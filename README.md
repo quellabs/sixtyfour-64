@@ -17,9 +17,10 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6 and 7a to 7c of [the plan](docs/plan.md). The
+**Status:** steps 1 to 6 and 7a to 7d of [the plan](docs/plan.md). The
 system loads its extensions from the boot disk with the KERNAL (the 1351
-mouse, `1351.KXT`, and a joystick in port 2, `JOY.KXT`), then runs with
+mouse, `1351.KXT`, a joystick in port 2, `JOY.KXT`, and the serial bus,
+`IEC.KXT`), asks each drive who it is, then runs with
 BASIC and the KERNAL banked out, the screen in VIC bank 3 with its own
 character set, and an interrupt that reads the keyboard and calls the
 extensions to move the pointer, into an event queue. Views
@@ -30,8 +31,10 @@ so do the desktop, its windows, the menu bar, dialogs and the controls
 in the system (button, static text, label, input line, check boxes,
 radio buttons, message box). Under it lie the allocator every program
 will share and the loader of relocatable (o65) programs, with the jump
-table at `$0400` programs call the system through; nothing loads from
-disk yet.
+table at `$0400` programs call the system through. Drives are reached
+through requests (`begin_io`, `do_io`) that `IEC.KXT` works off in
+pieces while the desktop goes on, with its own serial bus code instead of
+the KERNAL's.
 
 The test screen has three windows. With the mouse: click one to bring
 it forward, drag its title to move it or its bottom right corner to
@@ -45,8 +48,8 @@ Edit's Clear empties the line (disabled in window three); Cut, Copy and
 Paste are grey, as there is no clipboard yet. The system menu's About
 opens a window; Quit is grey until applications come (step 7).
 
-The Test menu opens a dialog with one of each control, and a message
-box. In a dialog, ← goes to the next control and SHIFT+← to the
+The Test menu opens a dialog with one of each control, a message box,
+and drive 8's directory, read in the background. In a dialog, ← goes to the next control and SHIFT+← to the
 previous one; a control's highlighted letter chooses it (alone, or with
 C= while typing in a line); RETURN presses the default button (» «) and
 RUN/STOP cancels. A pressed button sinks into its shadow; the cursor of
@@ -94,7 +97,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/view.s` | calling a class, the base view (TView) |
 | `src/group.s` | groups: inserting, the current view, passing events on |
 | `src/program.s` | getting events, messages, commands, modal views |
-| `src/commands.inc` | command numbers |
+| `sdk/commands.inc` | command numbers |
 | `src/window.s` | windows and their frames (TWindow, TFrame) |
 | `src/desktop.s` | the desktop, its background, the system's keys |
 | `src/menu.s` | the menu bar and its menus (TMenuBar, TMenuBox) |
@@ -110,9 +113,13 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/pointer.s` | the pointer: its sprite, its place, its buttons and events |
 | `src/kxt.s` | loading the `.KXT` files at start, with the KERNAL |
-| `src/ext.s` | the extensions: their list, starting them, the interrupt chain |
+| `src/ext.s` | the extensions: their list, matching drives, starting them, the chains |
+| `src/io.s` | requests: handing them to extensions, waiting, replies |
+| `sdk/request.inc` | the request record, its commands and errors |
+| `src/directory.s` | the demo's directory window |
 | `ext/1351.s` | `1351.KXT`, the 1351 mouse (from quellabs/c64) |
 | `ext/joy.s` | `JOY.KXT`, a joystick in port 2 |
+| `ext/iec.s` | `IEC.KXT`, the standard serial bus, for any drive |
 | `src/queue.s` | the event queue |
 | `src/charset.s` | the character set: ROM letters and our own shapes |
 | `tests/` | unit tests, run under sim65; `tests/files` the programs they load |

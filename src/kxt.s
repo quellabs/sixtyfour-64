@@ -10,6 +10,14 @@
 ;
 ; A file that cannot be loaded is named on the screen afterwards, with
 ; why (kxt_report), until a key is pressed.
+;
+; Then each device from 8 to 15 that answers is asked who it is (docs/plan.md,
+; "Matching"): sent "UJ", a reset (on a 1541 "UI" only sets the bus's
+; speed), it answers with its start-up message ("73,CBM DOS V2.6
+; 1541,00,00"), kept in drive_message for matching the storage
+; extensions to the drives. Whether a device is there is asked with
+; LISTEN alone: the KERNAL's CHKIN waits for ever for a device that is
+; not there to take the bus, and for one that is still starting.
 
         .include "hw.inc"
         .include "event.inc"
@@ -18,10 +26,14 @@
 
         .export kxt_load_all, kxt_report
 
-        .import o65_load, ext_add, queue_get
+        .import o65_load, ext_add, queue_get, mem_new_block, drive_message
         .importzp event, r0
 
 ; The KERNAL's routines and variables.
+LISTEN          = $FFB1
+SECOND          = $FF93
+UNLSN           = $FFAE
+CIOUT           = $FFA8
 SETLFS          = $FFBA
 SETNAM          = $FFBD
 OPEN            = $FFC0
@@ -39,6 +51,13 @@ NAMES_MAX       = 8             ; .KXT files it loads
 NAME_MAX        = 16            ; a name's characters on a 1541
 NAME_SIZE       = NAME_MAX + 1
 QUOTE           = $22
+COMMANDS        = 15            ; the logical file and channel of a drive's commands
+DRIVE_FIRST     = 8
+DRIVES          = 8
+MESSAGE_MAX     = 40
+TRIES           = 20            ; for the message after UJ, 0.1 s apart
+RESTART         = 30            ; tenths of a second a drive takes to start again
+SA_COMMANDS     = $6F
 
 ; Fills in the KERNAL routine for kernal_call, keeping A.
 .macro KERNAL routine
@@ -70,6 +89,11 @@ errors:     .res 1              ; files that could not be loaded
 error_name: .res NAMES_MAX      ; each one's name, by number
 error_code: .res NAMES_MAX      ; and why: O65_ or LOAD_
 line:       .res 1              ; kxt_report's row
+drive:      .res 1              ; identify_drives': the drive, less 8
+tries:      .res 1
+present:    .res 1              ; a bit for each drive that answered
+message:    .res MESSAGE_MAX + 1
+message_len: .res 1
 
         .segment "DATA"
 
@@ -162,6 +186,260 @@ kxt_load_all:
         inc     current
         bne     @file
 @done:
+        jmp     identify_drives
+
+; ------------------------------------------------------------------------
+; Asks each device from 8 to 15 who it is, and keeps the answers in
+; drive_message: first which are there, then those are reset together,
+; waited for together, and read one by one. No bus traffic may happen
+; while a drive starts again: a 1541 holds DATA under ATN until its
+; program runs, and misses an ATN that came before, so the bus hangs.
+; ------------------------------------------------------------------------
+identify_drives:
+        lda     #0
+        sta     present
+        sta     drive
+@find:
+        jsr     find_drive
+        inc     drive
+        lda     drive
+        cmp     #DRIVES
+        bcc     @find
+        lda     present
+        beq     @done
+
+        lda     #0
+        sta     drive
+@reset:
+        jsr     reset_drive
+        inc     drive
+        lda     drive
+        cmp     #DRIVES
+        bcc     @reset
+
+        lda     #RESTART
+        sta     tries
+@wait:
+        jsr     pause
+        dec     tries
+        bne     @wait
+
+        lda     #0
+        sta     drive
+@read:
+        jsr     identify
+        inc     drive
+        lda     drive
+        cmp     #DRIVES
+        bcc     @read
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Marks the device drive + 8 in present if it is there.
+; ------------------------------------------------------------------------
+find_drive:
+        jsr     set_device
+        jsr     answers
+        bcs     @done
+        ldx     drive
+        lda     present
+        ora     bit_of,x
+        sta     present
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sends "UJ" to the device drive + 8 if it is there.
+; ------------------------------------------------------------------------
+reset_drive:
+        ldx     drive
+        lda     present
+        and     bit_of,x
+        beq     @done
+        jsr     set_device
+        jsr     send_uj
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sends "UJ" on the device's command channel with the KERNAL's bus
+; routines alone: through OPEN and CLOSE, the CLOSE would wait for ever
+; for the drive, which is already starting again.
+; ------------------------------------------------------------------------
+send_uj:
+        lda     device
+        KERNAL  LISTEN
+        lda     #SA_COMMANDS
+        KERNAL  SECOND
+        lda     #'U'
+        KERNAL  CIOUT
+        lda     #'J'
+        KERNAL  CIOUT
+        KERNAL  UNLSN
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the start-up message of the device drive + 8 if it was there,
+; trying again while it is not ready.
+; ------------------------------------------------------------------------
+identify:
+        ldx     drive
+        lda     present
+        and     bit_of,x
+        beq     @done
+        jsr     set_device
+        lda     #TRIES
+        sta     tries
+@try:
+        jsr     answers
+        bcs     @again
+        jsr     read_message
+        bcc     @keep
+@again:
+        jsr     pause
+        dec     tries
+        bne     @try
+@done:
+        rts
+@keep:
+        jmp     keep_message
+
+; ------------------------------------------------------------------------
+; Sets device to drive + 8.
+; ------------------------------------------------------------------------
+set_device:
+        lda     drive
+        clc
+        adc     #DRIVE_FIRST
+        sta     device
+        rts
+
+; ------------------------------------------------------------------------
+; Asks whether the device is there: LISTEN and its command channel, then
+; UNLISTEN; one that is not there leaves bit 7 of the status set.
+;
+; @return C  set when it is not there
+; ------------------------------------------------------------------------
+answers:
+        lda     #0
+        sta     STATUS
+        lda     device
+        KERNAL  LISTEN
+        lda     #SA_COMMANDS
+        KERNAL  SECOND
+        KERNAL  UNLSN
+        lda     STATUS
+        asl
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the device's status line from its command channel into message.
+;
+; @return C  set when it does not answer
+; ------------------------------------------------------------------------
+read_message:
+        lda     #0
+        jsr     open_commands
+        ldx     #COMMANDS
+        KERNAL  CHKIN
+        bcs     @failed
+        lda     #0
+        sta     ended
+        sta     disk_error
+        sta     message_len
+@byte:
+        jsr     kernal_byte
+        bcs     @end
+        cmp     #KEY_RETURN
+        beq     @end
+        ldx     message_len
+        cpx     #MESSAGE_MAX
+        bcs     @byte
+        sta     message,x
+        inc     message_len
+        bne     @byte
+@end:
+        jsr     close_commands
+        lda     disk_error
+        bne     @no_answer
+        lda     message_len
+        beq     @no_answer
+        clc
+        rts
+@failed:
+        jsr     close_commands
+@no_answer:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Opens the command channel of the device, sending it a command.
+;
+; @param A  the command's length, 0 for none (X, Y: where it is)
+; ------------------------------------------------------------------------
+open_commands:
+        KERNAL  SETNAM
+        lda     #COMMANDS
+        ldx     device
+        ldy     #COMMANDS
+        KERNAL  SETLFS
+        KERNAL  OPEN
+        rts
+
+; ------------------------------------------------------------------------
+; Closes the command channel and sets input back to the keyboard.
+; ------------------------------------------------------------------------
+close_commands:
+        KERNAL  CLRCHN
+        lda     #COMMANDS
+        KERNAL  CLOSE
+        rts
+
+; ------------------------------------------------------------------------
+; Keeps message, ending in 0, in a block of the system's as drive's
+; message.
+; ------------------------------------------------------------------------
+keep_message:
+        ldx     message_len
+        lda     #0
+        sta     message,x
+        inx
+        txa
+        ldx     #0
+        ldy     #OWNER_SYSTEM
+        jsr     mem_new_block
+        bcs     @done
+        sta     r0
+        stx     r0+1
+        ldy     message_len
+@copy:
+        lda     message,y
+        sta     (r0),y
+        dey
+        bpl     @copy
+        lda     drive
+        asl
+        tax
+        lda     r0
+        sta     drive_message,x
+        lda     r0+1
+        sta     drive_message + 1,x
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Waits about a tenth of a second (interrupts are off).
+; ------------------------------------------------------------------------
+pause:
+        ldy     #80
+@outer:
+        ldx     #0
+@inner:
+        dex
+        bne     @inner
+        dey
+        bne     @outer
         rts
 
 ; ------------------------------------------------------------------------
@@ -543,6 +821,7 @@ wait_key:
         .segment "RODATA"
 
 dollar: .byte   "$"
+bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80
 kxt:    .byte   ".KXT"
 cannot: .byte   "?CANNOT LOAD ", 0
 colon:  .byte   ": ", 0

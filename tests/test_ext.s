@@ -1,36 +1,51 @@
 ; Test of the extensions (src/ext.s) with the real 1351.KXT and JOY.KXT,
 ; under sim65, where the chips' registers are plain memory the test sets:
 ; loading them, the higher version kept, starting by priority, the
-; interrupt chain, and the pointer they move.
+; interrupt chain, and the pointer they move. Then storage extensions
+; from tests/files matched to drives by their messages, and requests
+; routed to them (src/io.s).
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 memory pointer keyboard queue zp
+; links: ext o65 memory pointer keyboard queue zp io program view group draw rect dirty
 
         .include "memory.inc"
         .include "tag.inc"
         .include "o65.inc"
         .include "hw.inc"
         .include "event.inc"
+        .include "request.inc"
+        .include "commands.inc"
 
         .export _main
         .import _exit
         .import o65_load, ext_add, ext_start_all, ext_interrupt
-        .import ext_count, ext_tag, chain
+        .import ext_count, ext_tag, chain, ext_idle, device_ext, drive_message
+        .import begin_io, do_io, io_deliver
         .import mem_init, mem_largest
         .import pointer_init, pointer_update, mouse_x, mouse_y
         .import queue_init, queue_get
-        .importzp r0, r1, event
+        .importzp r0, r1, event, self
 
 TEST_HEAP = $8003
 TEST_END  = TEST_HEAP + 4096
 MOUSE_THERE = $40               ; a paddle reading: a 1351 is there
+WORKED      = $0340             ; the test storage extensions' idle counts
+DISK1541_SLOT = 2               ; slots, in the order they are added
+ANYDISK_SLOT  = 3
+DISK1581_SLOT = 4
 
         .segment "ZEROPAGE"
 
 src:    .res 2                  ; the reading routine's place in the file
 p:      .res 2
+
+        .segment "DATA"
+
+request:    REQUEST 0, 0, IO_READ, 0, 0, 0
+fake_view:  .word fake_class
+            .res 18                     ; the rest of a view (VIEW_SIZE 20)
 
         .segment "BSS"
 
@@ -38,6 +53,9 @@ check:  .res 1
 left:   .res 2
 save_y: .res 1
 free:   .res 2
+got_type:    .res 1             ; what the fake view was sent
+got_command: .res 1
+got_info:    .res 2
 
         .segment "RODATA"
 
@@ -49,6 +67,22 @@ oldjoy: .incbin "oldjoy.o65"
 oldjoy_end:
 sample: .incbin "sample.o65"
 sample_end:
+disk1541: .incbin "disk1541.o65"
+disk1541_end:
+anydisk: .incbin "anydisk.o65"
+anydisk_end:
+disk1581: .incbin "disk1581.o65"
+disk1581_end:
+
+; What the drives said at start: 8 and 9 are 1541s, 10 a 1571, the rest
+; did not answer.
+message_1541:   .byte "73,CBM DOS V2.6 1541,00,00", 0
+message_1571:   .byte "73,CBM DOS V3.0 1571,00,00", 0
+messages:       .word message_1541, message_1541, message_1571, 0
+                .word 0, 0, 0, 0
+
+; A view to reply to, whose handle_event keeps what it is sent.
+fake_class:     .word 0, fake_handle_event, 0, 0, 0, 0
 
 ; The jump table's routines, in its order, for make_jump_table.
 .macro J name
@@ -140,8 +174,12 @@ _main:
         sta     SID_POT_Y
 
         jsr     version_checks
+        jsr     add_storage
         jsr     start_checks
         jsr     move_checks
+        jsr     drive_checks
+        jsr     request_checks
+        jsr     reply_checks
 
         lda     #0
         tax
@@ -272,6 +310,151 @@ move_checks:
         bne     @event
         lda     event + EVENT_BUTTONS
         EXPECT_A BUTTON_LEFT
+        rts
+
+; ------------------------------------------------------------------------
+; Adds the test storage extensions, and the drives' messages.
+; ------------------------------------------------------------------------
+add_storage:
+        ADD     disk1541, disk1541_end
+        ADD     anydisk, anydisk_end
+        ADD     disk1581, disk1581_end
+        ldx     #15
+@message:
+        lda     messages,x
+        sta     drive_message,x
+        dex
+        bpl     @message
+        lda     #0
+        sta     WORKED
+        sta     WORKED + 1
+        sta     WORKED + 2
+        rts
+
+; ------------------------------------------------------------------------
+; Matching: each drive got the best storage extension that took it; one
+; that took none was given back, and only those taken do idle work.
+; ------------------------------------------------------------------------
+drive_checks:
+        ; 18-21: 8 a 1541's; 9 declined by it, so any drive's; 10 any
+        ; drive's; 11 none.
+        lda     device_ext
+        EXPECT_A DISK1541_SLOT
+        lda     device_ext + 1
+        EXPECT_A ANYDISK_SLOT
+        lda     device_ext + 2
+        EXPECT_A ANYDISK_SLOT
+        lda     device_ext + 3
+        EXPECT_A $FF
+
+        ; 22: the 1581's given back.
+        lda     ext_tag + DISK1581_SLOT * 2
+        ora     ext_tag + DISK1581_SLOT * 2 + 1
+        EXPECT_A 0
+
+        ; 23-25: the idle routines of those taken.
+        jsr     ext_idle
+        lda     WORKED
+        EXPECT_A 1
+        lda     WORKED + 1
+        EXPECT_A 1
+        lda     WORKED + 2
+        EXPECT_A 0
+        rts
+
+; ------------------------------------------------------------------------
+; Requests: to the extension of their device, or IO_NO_DEVICE.
+; ------------------------------------------------------------------------
+request_checks:
+        ; 26-27: drive 8's to DISK1541.
+        lda     #8
+        jsr     do_request
+        EXPECT_A IO_OK
+        lda     request + RQ_ACTUAL
+        EXPECT_A $41
+
+        ; 28-29: drive 9's to ANYDISK.
+        lda     #9
+        jsr     do_request
+        EXPECT_A IO_OK
+        lda     request + RQ_ACTUAL
+        EXPECT_A $42
+
+        ; 30-32: drive 11 has none, nor has device 3; done all the same.
+        lda     #11
+        jsr     do_request
+        EXPECT_A IO_NO_DEVICE
+        lda     request + RQ_DONE
+        EXPECT_A 1
+        lda     #3
+        jsr     do_request
+        EXPECT_A IO_NO_DEVICE
+        rts
+
+; ------------------------------------------------------------------------
+; Replies: a request naming a view is delivered to it as CM_IO_DONE, once.
+; ------------------------------------------------------------------------
+reply_checks:
+        ; 33: none waiting.
+        jsr     io_deliver
+        EXPECT_CC
+
+        ; 34-38: begin_io to drive 10 for the fake view: delivered once.
+        lda     #<fake_view
+        sta     request + RQ_REPLY
+        lda     #>fake_view
+        sta     request + RQ_REPLY + 1
+        lda     #10
+        sta     request + RQ_DEVICE
+        lda     #<request
+        ldx     #>request
+        jsr     begin_io
+        jsr     io_deliver
+        EXPECT_CS
+        lda     got_type
+        EXPECT_A EV_BROADCAST
+        lda     got_command
+        EXPECT_A CM_IO_DONE
+        lda     got_info
+        ldx     got_info + 1
+        inc     check
+        cmp     #<request
+        bne     @fail
+        cpx     #>request
+        bne     @fail
+        jsr     io_deliver
+        EXPECT_CC
+        rts
+@fail:
+        jmp     fail
+
+; ------------------------------------------------------------------------
+; Sends request to a device and waits for it, with no view to reply to.
+;
+; @param A  the device
+; @return A  its RQ_ERROR
+; ------------------------------------------------------------------------
+do_request:
+        sta     request + RQ_DEVICE
+        lda     #0
+        sta     request + RQ_REPLY
+        sta     request + RQ_REPLY + 1
+        lda     #<request
+        ldx     #>request
+        jmp     do_io
+
+; ------------------------------------------------------------------------
+; The fake view's handle_event: keeps the event.
+; ------------------------------------------------------------------------
+fake_handle_event:
+        lda     event + EVENT_TYPE
+        sta     got_type
+        lda     event + EVENT_COMMAND
+        sta     got_command
+        lda     event + EVENT_INFO
+        sta     got_info
+        lda     event + EVENT_INFO + 1
+        sta     got_info + 1
         rts
 
 ; ------------------------------------------------------------------------

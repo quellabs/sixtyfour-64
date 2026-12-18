@@ -1,0 +1,55 @@
+; Requests (docs/plan.md, "Requests"): how a program has a device do
+; something, as the Amiga's IORequest. It fills one in and hands it to
+; begin_io, which returns at once, or do_io, which waits; the extension
+; that took the device does the work, in pieces while the system is idle,
+; and replies: RQ_DONE becomes 1, and the view in RQ_REPLY, if any, gets
+; CM_IO_DONE as a broadcast with the request as its info.
+;
+; Storage commands, for drives on the serial bus:
+;
+;   IO_OPEN   opens a channel (RQ_UNIT: the secondary address, 0 to 14)
+;             with the name at RQ_DATA, RQ_LENGTH characters: a file
+;             ("NAME,S,R"), or "$" on unit 0 for the directory as LOAD"$"
+;             gives it
+;   IO_READ   reads up to RQ_LENGTH bytes from a unit into RQ_DATA; at the
+;             end of the file RQ_ERROR is IO_END, RQ_ACTUAL what was read
+;   IO_WRITE  writes RQ_LENGTH bytes from RQ_DATA to a unit
+;   IO_CLOSE  closes a unit
+;
+; Unit 15 is the drive's command channel: a drive command is an IO_WRITE
+; to it, its status an IO_READ from it; it needs no IO_OPEN.
+
+RQ_DEVICE       = 0             ; 1: the device, 8 to 15 for drives
+RQ_UNIT         = 1             ; 1: which part of it
+RQ_COMMAND      = 2             ; 1: IO_
+RQ_ERROR        = 3             ; 1: set by the extension
+RQ_POSITION     = 4             ; 4: as the command says (unused by drives)
+RQ_LENGTH       = 8             ; 2: how much to do
+RQ_ACTUAL       = 10            ; 2: how much was done
+RQ_DATA         = 12            ; 2: where the data or the name is
+RQ_DONE         = 14            ; 1: 1 once replied to
+RQ_REPLY        = 15            ; 2: the view to tell when done, or 0
+RQ_NEXT         = 17            ; 2: the system's and the extension's link
+RQ_SIZE         = 19
+
+; Commands.
+IO_OPEN         = 1
+IO_READ         = 2
+IO_WRITE        = 3
+IO_CLOSE        = 4
+
+; Errors.
+IO_OK           = 0
+IO_END          = 1             ; the end of the file: not a failure
+IO_NO_DEVICE    = 2             ; no device there, or no extension for it
+IO_TIMEOUT      = 3             ; the device did not answer in time
+IO_BAD_COMMAND  = 4
+
+; Declares a request.
+.macro REQUEST device, unit, command, data, length, reply
+        .byte   device, unit, command, 0
+        .dword  0
+        .word   length, 0, data
+        .byte   0
+        .word   reply, 0
+.endmacro

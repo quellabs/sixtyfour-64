@@ -16,6 +16,7 @@
 
         .importzp r1, self, target, event, ticks
         .import queue_get, redraw, dirty_count, call_method, draw_view
+        .import io_deliver, ext_idle
         .import insert, remove, set_current, set_state_of
 
 COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
@@ -43,8 +44,10 @@ result:           .res 1        ; exec_view's
 ; ------------------------------------------------------------------------
 ; Waits for the next event and puts it in event (TProgram::getEvent):
 ; first one put back with put_event, then the queue's. While there is
-; none, a change of the command set is broadcast (cmCommandSetChanged)
-; and the parts of the screen waiting are drawn.
+; none, a change of the command set is broadcast (cmCommandSetChanged),
+; replies to requests are delivered to their views (CM_IO_DONE), the
+; extensions do a piece of their work, and the parts of the screen
+; waiting are drawn.
 ; ------------------------------------------------------------------------
 get_event:
         lda     pending
@@ -75,6 +78,11 @@ get_event:
         rts
 
 @idle:
+        ; Replies to requests first, each as its own event; then a piece
+        ; of the extensions' work.
+        jsr     io_deliver
+        bcs     get_event
+        jsr     ext_idle
         jsr     blink
         lda     dirty_count
         beq     get_event

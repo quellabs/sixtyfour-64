@@ -24,3 +24,8 @@
         J       pointer_move            ; A across, Y down, signed
         J       pointer_buttons         ; A the BUTTON_ bits a device holds
         J       pointer_port1           ; A control port 1's lines, 1 = active
+
+        ; Requests (src/io.s, request.inc).
+        J       begin_io                ; A/X the request
+        J       do_io                   ; A/X the request: A its RQ_ERROR
+        J       io_reply                ; A/X the request (for extensions)

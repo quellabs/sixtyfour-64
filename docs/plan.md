@@ -2,8 +2,9 @@
 
 Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
 events), 4 (the desktop and windows), 5 (the menu bar), 6 (dialogs and
-controls), 7a (memory), 7b (the loader and the jump table) and 7c
-(extensions as files) built; the rest is plan.
+controls), 7a (memory), 7b (the loader and the jump table), 7c
+(extensions as files) and 7d (requests and the serial bus) built; the
+rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -612,9 +613,12 @@ The C64 has no PCI or USB to walk, and cartridges do not say what they
 are, so matching works where the hardware can answer:
 
 - **Drives say what they are.** At start the system asks each device from
-  8 to 15 for its start-up message on the command channel (after `UI`, a
-  warm reset: `73,CBM DOS V2.6 1541,00,00`, and an SD2IEC's or a CMD
-  drive's own). A storage extension's matches are texts to find in it
+  8 to 15 for its start-up message on the command channel (after `UJ`, a
+  reset: `73,CBM DOS V2.6 1541,00,00`, and an SD2IEC's or a CMD drive's
+  own; on a 1541 `UI` only sets the bus's speed). It first finds which
+  devices answer, then resets them all and waits three seconds before it
+  reads the messages: a drive that is starting holds DATA while ATN is
+  down and misses the ATN, so any bus traffic then hangs the bus. A storage extension's matches are texts to find in it
   (`1541`, `SD2IEC`, `CMD HD`), or none for "any drive". The most
   specific match takes the device, then the higher priority, then the
   higher version: an SD2IEC extension with a fast protocol takes device
@@ -646,19 +650,26 @@ does not have.
 ### Requests
 
 The system reaches an extension's code only through its tag. To have it
-do something it fills in a **request** (the Amiga's IORequest), about 17
-bytes, and calls `begin_io` with its address in A and X:
+do something it fills in a **request** (the Amiga's IORequest), 19
+bytes (`sdk/request.inc`), and calls `begin_io` with its address in A
+and X:
 
 | Field | Size | What |
 |---|---|---|
 | device, unit | 2 | the device it is for, and which part of it |
-| command | 1 | open, read, write, close, directory, drive command, and the kind's own |
+| command | 1 | open, read, write, close, and the kind's own |
 | error | 1 | set by the extension |
 | position | 4 | as the command says |
 | length, actual | 4 | how much to do, how much was done |
 | data | 2 | where the data is or goes (a name, for open) |
 | done | 1 | set by the extension when it replies |
 | reply to | 2 | the view to tell when done, or 0 |
+| next | 2 | the link of the list it waits in |
+
+A drive needs only four commands: open, read, write and close of a unit
+(a secondary address). The directory is `$` opened on unit 0, read as
+`LOAD"$"` gives it; a drive command is a write to unit 15, its status a
+read from it, with no open.
 
 The extension either does the work at once and replies, or starts it
 and does it **in pieces**, in its `idle`, each piece bounded in time
@@ -901,8 +912,37 @@ is tested, each needing only the ones before it.
   1541 in VICE with true drive emulation, which runs the drive's own ROM.
 - Visible: a demo window with a disk's directory.
 - The riskiest part: the serial bus's timing, without the KERNAL.
-- Open: whether writing files comes in this part or later in step 7
-  (the notepad needs it).
+- Writing files is part of 7d (decided; the notepad needs it).
+
+Built:
+
+- `src/io.s`: `begin_io` hands a request to the extension that took its
+  device (`IO_NO_DEVICE` when none did), `do_io` waits for one while
+  running the extensions' `idle` routines, `io_reply` marks one done.
+  Replies naming a view wait in a list; `get_event`, when there is no
+  event, delivers the oldest as a `CM_IO_DONE` broadcast with the request
+  as its info, then gives the extensions their `idle` turn.
+- `src/kxt.s` asks drives 8 to 15 for their start-up message, as
+  "Matching" says; `src/ext.s` gives each drive its storage extension by
+  that rule and gives back those no drive took.
+- `IEC.KXT` (`ext/iec.s`, for any drive) works off one request at a time,
+  eight bytes a piece. Reading never stops the machine between bytes:
+  the drive waits for the C64, which looks once a turn. Writing cannot
+  do that: once the C64 has said it is ready to send, it must start the
+  bits within 200 µs of the drive being ready for data, or the drive
+  takes the pause for EOI. So it waits with interrupts off, and the
+  pointer stops while a drive opens a file or stores a sector (up to a
+  few seconds, as with the KERNAL), and the same for the bytes under ATN,
+  which a busy drive takes only when it is done. Timeouts use CIA 1's
+  timer B.
+- The demo's Test menu has Directory: drive 8's directory in a window,
+  read in the background.
+- Tested in VICE with true drive emulation: the directory; a 300-byte SEQ
+  file written and read back byte for byte with `c1541`; `I0` sent and
+  the status read. In `sim65` (`test_ext`): matching by message, score
+  over priority, a probe declining a drive, unused extensions given
+  back, the idle chain, routing, `IO_NO_DEVICE`, and replies delivered
+  once.
 
 ### 7e: applications
 

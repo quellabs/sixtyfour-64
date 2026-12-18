@@ -9,7 +9,8 @@
 ; Clear empties the line, except in window three, where it is disabled;
 ; Cut, Copy and Paste are disabled everywhere (no clipboard yet). The
 ; system menu's About opens a window. The Test menu opens a dialog with
-; one of each control, and a message box.
+; one of each control, a message box, and drive 8's directory, read in
+; the background (directory.s).
 
         .include "hw.inc"
         .include "charset.inc"
@@ -22,6 +23,7 @@
 
         .export demo_start, demo_setup
         .export name_input, options, colours, cancel_button ; for the tests
+        .export window_list
 
         .importzp r0, r1, self, target, event
         .import view_handle_event, view_set_state
@@ -37,6 +39,7 @@
         .import static_text_class, label_class, button_class
         .import input_line_class, cluster_class
         .import buf_at, buf_fill, buf_text, buf_code, write_row, root_view
+        .import show_directory, setup_directory
 
 ; A line's fields, after the view's.
 L_LENGTH = VIEW_SIZE            ; 1: the characters typed
@@ -98,6 +101,7 @@ CM_PASTE = CM_USER + 2
 CM_CLEAR = CM_USER + 3
 CM_DIALOG = CM_USER + 4
 CM_MESSAGE = CM_USER + 5
+CM_DIRECTORY = CM_USER + 6
 
 ; The commands disabled in every window.
 disabled:   .byte CM_QUIT, CM_CUT, CM_COPY, CM_PASTE
@@ -127,13 +131,15 @@ window_menu:    .word window_title
                 ITEM  CM_CLOSE, 'w', close_text
 
 test_menu:      .word test_title
-                .byte 2
+                .byte 3
                 ITEM  CM_DIALOG, 'd', dialog_text
                 ITEM  CM_MESSAGE, 'b', message_text
+                ITEM  CM_DIRECTORY, 'r', directory_text
 
 test_title:     .byte "Test", 0
 dialog_text:    .byte "Dialog", 0
 message_text:   .byte "Message box", 0
+directory_text: .byte "Directory", 0
 edit_title:     .byte "Edit", 0
 cut_text:       .byte "Cut", 0
 copy_text:      .byte "Copy", 0
@@ -201,6 +207,7 @@ demo_setup:
         jsr     setup_commands
         jsr     setup_menus
         jsr     setup_dialog
+        jsr     setup_directory
         lda     #<program
         sta     root_view
         lda     #>program
@@ -410,6 +417,8 @@ demo_handle_event:
         beq     @about
         cmp     #CM_DIALOG
         beq     @dialog
+        cmp     #CM_DIRECTORY
+        beq     @directory
         cmp     #CM_MESSAGE
         bne     @done
         jsr     clear_event
@@ -420,6 +429,9 @@ demo_handle_event:
 @dialog:
         jsr     clear_event
         jmp     run_dialog
+@directory:
+        jsr     clear_event
+        jmp     show_directory
 @done:
         rts
 

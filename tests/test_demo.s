@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: demo dialog controls cluster input menu window desktop view group program draw rect dirty queue zp
+; links: demo dialog controls cluster input menu window desktop view group program draw rect dirty queue zp io ext o65 memory directory
 
         .include "hw.inc"
         .include "../src/charset.inc"
