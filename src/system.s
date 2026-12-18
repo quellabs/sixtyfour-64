@@ -1,18 +1,33 @@
 ; The system's start (docs/plan.md, "Step 1"): it clears its variables,
-; sets up the screen, the character set, the event queue, the keyboard,
+; sets up the heap, the screen, the character set, the event queue, the keyboard,
 ; the mouse and the interrupts, and hands over to the test screen of the
 ; step being built (demo.s).
 
         .include "hw.inc"
+        .include "memory.inc"
 
         .export system_start
 
         .import charset_build, keyboard_init, mouse_init, irq_init
-        .import queue_init, demo_start
-        .importzp r0
+        .import queue_init, demo_start, mem_init
+        .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__
 
         .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Makes $4E00 to $BFFF the heap of the one allocator.
+; ------------------------------------------------------------------------
+heap_init:
+        lda     #<HEAP_START
+        sta     r0
+        lda     #>HEAP_START
+        sta     r0+1
+        lda     #<HEAP_END
+        sta     r1
+        lda     #>HEAP_END
+        sta     r1+1
+        jmp     mem_init
 
 ; ------------------------------------------------------------------------
 ; Starts the system: called by the copier with BASIC and the KERNAL
@@ -23,6 +38,7 @@ system_start:
         txs
         cld
         jsr     clear_bss
+        jsr     heap_init
         jsr     screen_init
         jsr     charset_build
 

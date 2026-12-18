@@ -17,7 +17,7 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6 of [the plan](docs/plan.md). The system
+**Status:** steps 1 to 6 and 7a of [the plan](docs/plan.md). The system
 starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
 with its own character set, and an interrupt that reads the 1351 mouse
 (or a joystick in port 2) and the keyboard into an event queue. Views
@@ -96,6 +96,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/cluster.s` | check boxes and radio buttons (TCluster) |
 | `src/input.s` | the input line (TInputLine) |
 | `src/dialog.s` | dialogs and message boxes (TDialog, messageBox) |
+| `src/memory.s` | the one allocator: blocks and handles (the Memory Manager) |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
