@@ -1,6 +1,6 @@
 ; The pointer (docs/plan.md, "KERNAL extensions"): its sprite, its place
 ; and its buttons, and the mouse events they make. The devices that move
-; it are extensions (1351.KXT, JOY.KXT): from the interrupt chain each
+; it are extensions (1351, JOY): from the interrupt chain each
 ; frame they call pointer_move with how far it moved and pointer_buttons
 ; with the buttons they hold. Then the IRQ calls pointer_update, which
 ; moves the sprite, sends EV_MOUSE_MOVE when the pointer comes into

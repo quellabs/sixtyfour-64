@@ -18,7 +18,7 @@
 
         .import charset_build, keyboard_init, pointer_init, irq_init
         .import queue_init, demo_start, mem_init
-        .import kxt_load_all, kxt_report, kxt_finish, ext_start_all, irq_off
+        .import kxt_load_all, kxt_finish, ext_start_all, irq_off
         .import mem_grow
         .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__
@@ -57,7 +57,6 @@ system_start:
         jsr     ext_start_all
         jsr     irq_init
         jsr     screen_on
-        jsr     kxt_report
         jmp     demo_start
 
         .segment "HICODE"

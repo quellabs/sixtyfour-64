@@ -18,16 +18,18 @@ BOOT_FINISH     = BOOT_TABLE + 11 ; jmp: the progress bar full
 BOOT_ICON_DATA  = BOOT_TABLE + 14 ; 2: where the icon is (ICON_SIZE bytes)
 BOOT_OPEN       = BOOT_TABLE + 16 ; jmp: starts reading the file named at A/X
                                   ; (ending in 0) fast, and C clear; C set
-                                  ; when it cannot (not a 1541, no such
-                                  ; file): read it with the KERNAL. The
-                                  ; KERNAL must be banked in.
+                                  ; when it cannot: A 0 when it is not a
+                                  ; 1541 (read it with the KERNAL), 1 when
+                                  ; the drive could not read it (no such
+                                  ; file). The KERNAL must be banked in.
 BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when there
                                   ; is none, A then 0 at the end, 1 after an
                                   ; error. Keeps X and Y.
 BOOT_CLOSE      = BOOT_TABLE + 22 ; jmp: ends reading it, read to the end or not
-BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the .KXT files' names are: their
-                                  ; count, then BOOT_KXT_MAX names of
-                                  ; BOOT_KXT_SIZE bytes, each ending in 0
+BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the extensions' names are, as
+                                  ; the list file EXTENSIONS gives them:
+                                  ; their count, then BOOT_KXT_MAX names
+                                  ; of BOOT_KXT_SIZE bytes, each ending in 0
 BOOT_KXT_MAX    = 8
 BOOT_KXT_SIZE   = 17
 
@@ -35,8 +37,11 @@ BOOT_KXT_SIZE   = 17
 ; (10 SYS 2061).
 SYSTEM_START    = 2061
 
-; The icon option of an o65 file's header: its type, its data an icon.
+; The options of an o65 file's header the build adds: an icon, and a
+; copy of the tag's first TAG_COMMON bytes (sdk/tag.inc), always first,
+; so a file's kind is known from its first bytes.
 O65_ICON        = $10
+O65_TAG         = $11
 
 ; An icon: its colour, then nine 8x8 characters, three rows of three
 ; (24x24 pixels), each from the top. The build makes one from a text file

@@ -1,4 +1,4 @@
-; The standard serial bus (docs/plan.md, "Step 7d"): IEC.KXT, the storage
+; The standard serial bus (docs/plan.md, "Step 7d"): IEC, the storage
 ; extension for any drive, in place of the KERNAL's disk routines.
 ;
 ; The bus has three lines on CIA 2's port A: ATN, CLK and DATA, each

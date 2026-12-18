@@ -1,6 +1,10 @@
 ; Loading the extensions at start (docs/plan.md, "Built in and loaded"):
-; every .KXT file on the boot disk, read with the C64's own KERNAL before
-; the system has a disk extension of its own.
+; those the boot disk's list names (the SEQ file EXTENSIONS, a name a
+; line), read with the C64's own KERNAL before the system has a disk
+; extension of its own. Files have no suffix, and the disk is not
+; searched: a listed file whose tag (its copy at the start of the file)
+; says it is no extension is left after its first block, and named on
+; the screen as not one. With no list, none are loaded.
 ;
 ; The KERNAL is banked in only for each call (kernal_call) and each byte
 ; read (kernal_byte), which therefore sit in the first part of the system;
@@ -8,8 +12,8 @@
 ; KERNAL's zero page from $90 and its work area at $0200 to $03FF are left
 ; as it had them, and interrupts are off while it is used.
 ;
-; A file that cannot be loaded is named on the screen afterwards, with
-; why (kxt_report), until a key is pressed.
+; An extension that cannot be loaded (not on the disk, not an extension,
+; no room) is left out: the system starts without it.
 ;
 ; Started by the boot loader (booted), it reads each file fast when the
 ; loader can (BOOT_OPEN, a 1541), and goes on with the splash screen
@@ -31,9 +35,9 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export kxt_load_all, kxt_report, kxt_finish
+        .export kxt_load_all, kxt_finish
 
-        .import o65_load, ext_add, queue_get, mem_new_block, drive_message
+        .import o65_load, o65_want, ext_add, queue_get, mem_new_block, drive_message
         .import o65_icon, booted
         .importzp event, r0
 
@@ -55,10 +59,10 @@ LAST_DEVICE     = $BA           ; the device the system was loaded from
 BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
 
 CHANNEL         = 2             ; the logical file the loader uses
-NAMES_MAX       = BOOT_KXT_MAX  ; .KXT files it loads
+NAMES_MAX       = BOOT_KXT_MAX  ; extensions it loads
 NAME_MAX        = 16            ; a name's characters on a 1541
 NAME_SIZE       = BOOT_KXT_SIZE
-QUOTE           = $22
+RETURN          = 13
 COMMANDS        = 15            ; the logical file and channel of a drive's commands
 DRIVE_FIRST     = 8
 DRIVES          = 8
@@ -84,9 +88,8 @@ SA_COMMANDS     = $6F
 
 device:     .res 1
 name_count: .res 1              ; as the loader's list (BOOT_KXTS): the count,
-names:      .res NAMES_MAX * NAME_SIZE  ; then the .KXT files, each ending in 0
-name_at:    .res 1              ; reading a directory line: where in names
-quotes:     .res 1              ; the quotes seen on the line
+names:      .res NAMES_MAX * NAME_SIZE  ; then the extensions, each ending in 0
+name_at:    .res 1              ; reading the list: where in names
 open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
 open_len:   .res 1
 ended:      .res 1              ; 1 once the last byte was read
@@ -95,10 +98,6 @@ saved_a:    .res 1
 saved_x:    .res 1
 saved_y:    .res 1
 current:    .res 1              ; the name being loaded
-errors:     .res 1              ; files that could not be loaded
-error_name: .res NAMES_MAX      ; each one's name, by number
-error_code: .res NAMES_MAX      ; and why: O65_ or LOAD_
-line:       .res 1              ; kxt_report's row
 drive:      .res 1              ; identify_drives': the drive, less 8
 tries:      .res 1
 present:    .res 1              ; a bit for each drive that answered
@@ -219,13 +218,14 @@ count_byte:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Loads every .KXT file on the boot disk into the list of extensions
-; (ext_add); those that cannot be loaded are kept for kxt_report.
+; Loads the extensions the boot disk's list names into the list of
+; extensions (ext_add); those that cannot be loaded are left out.
 ; Interrupts must be off.
 ; ------------------------------------------------------------------------
 kxt_load_all:
+        lda     #WANT_EXTENSION
+        sta     o65_want
         lda     #0
-        sta     errors
         sta     name_count
         sta     counting
         sta     o65_icon + 1
@@ -254,6 +254,8 @@ kxt_load_all:
         inc     current
         bne     @file
 @done:
+        lda     #WANT_ANY
+        sta     o65_want
         jmp     identify_drives
 
 ; ------------------------------------------------------------------------
@@ -551,13 +553,13 @@ pause:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the .KXT files' names: from the boot loader, which read the
-; directory already, or from the directory.
+; Finds the extensions' names: from the boot loader, which read the list
+; already, or from the list.
 ; ------------------------------------------------------------------------
 find_names:
         lda     booted
         bne     @loader
-        jmp     read_directory
+        jmp     read_list
 @loader:
         lda     BOOT_KXTS
         sta     @name + 1
@@ -573,110 +575,65 @@ find_names:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the directory ("$", as LOAD"$",8 gives it: a BASIC listing) and
-; keeps the names that end in .KXT.
+; Reads the list of extensions (EXTENSIONS: a name a line, each ending
+; in RETURN) with the KERNAL, into names. With no list there are none.
 ; ------------------------------------------------------------------------
-read_directory:
-        lda     #1
-        ldx     #<dollar
-        ldy     #>dollar
+read_list:
+        lda     #LIST_OPEN_LENGTH
+        ldx     #<list_open
+        ldy     #>list_open
         KERNAL  SETNAM
-        lda     #0
+        lda     #CHANNEL
         jsr     open_channel
         bcs     @close
-
-        ; The load address, then line by line.
-        jsr     kernal_byte
-        jsr     kernal_byte
-@line:
-        jsr     kernal_byte             ; the link to the next line
-        bcs     @close
-        jsr     kernal_byte
-        bcs     @close
-        jsr     kernal_byte             ; the blocks
-        jsr     kernal_byte
-        bcs     @close
-        jsr     read_line
-        bcc     @line
-@close:
-        jmp     close_channel
-
-; ------------------------------------------------------------------------
-; Reads the rest of a directory line, to its 0, and keeps the name in its
-; quotes when it ends in .KXT.
-;
-; @return C  set when the directory ended
-; ------------------------------------------------------------------------
-read_line:
-        lda     #0
-        sta     quotes
-        lda     name_count
-        cmp     #NAMES_MAX
-        bcs     @skip_all
         jsr     name_slot
         stx     name_at
 @byte:
         jsr     kernal_byte
-        bcs     @done
-        cmp     #0
-        beq     @end
-        cmp     #QUOTE
-        beq     @quote
-        ldx     quotes
-        cpx     #1
-        bne     @byte
+        bcs     @end
+        cmp     #RETURN
+        beq     @line
+        sta     saved_a
+        lda     name_count              ; the list is full: the rest is
+        cmp     #NAMES_MAX              ; left out
+        bcs     @byte
+        jsr     name_slot
+        txa
+        clc
+        adc     #NAME_MAX
+        cmp     name_at
+        beq     @byte                   ; too long: the rest is left out
         ldx     name_at
+        lda     saved_a
         sta     names,x
         inc     name_at
         jmp     @byte
-@quote:
-        inc     quotes
+@line:
+        jsr     keep_name
         jmp     @byte
-
 @end:
         jsr     keep_name
-        clc
-@done:
-        rts
-
-@skip_all:
-        jsr     kernal_byte
-        bcs     @done
-        cmp     #0
-        bne     @skip_all
-        clc
-        rts
+@close:
+        jmp     close_channel
 
 ; ------------------------------------------------------------------------
-; Ends the name read on the line, and keeps it when it ends in .KXT.
+; Ends the name read from the list and keeps it (an empty line is none),
+; while there is room.
 ; ------------------------------------------------------------------------
 keep_name:
-        lda     quotes
-        cmp     #2
-        bcc     @drop
+        lda     name_count
+        cmp     #NAMES_MAX
+        bcs     @done
+        jsr     name_slot
+        cpx     name_at
+        beq     @done
         ldx     name_at
         lda     #0
         sta     names,x
-
-        ; At least one character, then ".KXT".
-        jsr     name_slot
-        stx     saved_x
-        lda     name_at
-        sec
-        sbc     saved_x
-        cmp     #5
-        bcc     @drop
-        ldx     name_at
-        ldy     #3
-@char:
-        dex
-        lda     names,x
-        cmp     kxt,y
-        bne     @drop
-        dey
-        bpl     @char
         inc     name_count
-@drop:
+        jsr     name_slot
+        stx     name_at
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -717,8 +674,7 @@ load_file:
         bcc     @load
         lda     #0
         sta     counting
-        jsr     close_channel
-        jmp     @disk
+        jmp     close_channel
 
 @load:
         lda     #<kernal_byte
@@ -737,26 +693,13 @@ load_file:
         jsr     close_file
         pla
         plp
-        bcs     @failed
+        bcs     @done                   ; left out
         jsr     ext_add
-        bcs     @record
+        bcs     @done
         lda     booted
         beq     @done
         jmp     BOOT_ICON
 @done:
-        rts
-
-@failed:
-        ldx     disk_error
-        beq     @record
-@disk:
-        lda     #LOAD_DISK
-@record:
-        ldx     errors
-        sta     error_code,x
-        lda     current
-        sta     error_name,x
-        inc     errors
         rts
 
 ; ------------------------------------------------------------------------
@@ -783,7 +726,13 @@ open_file:
         tax
         pla
         KERNAL  BOOT_OPEN
-        bcs     @kernal
+        bcc     @fast
+        cmp     #0
+        beq     @kernal
+        inc     disk_error              ; the drive could not read it
+        sec
+        rts
+@fast:
         inc     is_fast
         rts
 
@@ -797,14 +746,15 @@ open_file:
         jmp     open_channel
 
 ; ------------------------------------------------------------------------
-; Closes the file, as it was opened.
+; Closes the file, as it was opened, read to the end or not.
 ; ------------------------------------------------------------------------
 close_file:
         lda     is_fast
         bne     @fast
         jmp     close_channel
 @fast:
-        jmp     BOOT_CLOSE
+        KERNAL  BOOT_CLOSE              ; it may send UNLISTEN
+        rts
 
 ; ------------------------------------------------------------------------
 ; Shows the name current on the splash screen, if there is one, and
@@ -884,166 +834,9 @@ close_channel:
         KERNAL  CLOSE
         rts
 
-; ------------------------------------------------------------------------
-; Names the files that could not be loaded on the screen, with why, and
-; waits for a key or a click. Does nothing when all were loaded. The
-; interrupt must be running.
-; ------------------------------------------------------------------------
-kxt_report:
-        lda     errors
-        beq     @done
-        jsr     clear_screen
-
-        lda     #0
-        sta     line
-        sta     current
-@error:
-        jsr     report_one
-        inc     current
-        lda     current
-        cmp     errors
-        bcc     @error
-        inc     line
-        lda     #<press
-        ldx     #>press
-        jsr     print
-        jmp     wait_key
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Writes "?CANNOT LOAD <name>: <why>" for error number current.
-; ------------------------------------------------------------------------
-report_one:
-        lda     #<cannot
-        ldx     #>cannot
-        jsr     print
-        ldx     current
-        lda     error_name,x
-        jsr     name_offset
-        txa
-        clc
-        adc     #<names
-        pha
-        lda     #>names
-        adc     #0
-        tax
-        pla
-        jsr     print_more
-        lda     #<colon
-        ldx     #>colon
-        jsr     print_more
-        ldx     current
-        ldy     error_code,x
-        lda     why_low - 1,y
-        ldx     why_high - 1,y
-        jsr     print_more
-        inc     line
-        rts
-
-; ------------------------------------------------------------------------
-; Clears the screen: spaces in white.
-; ------------------------------------------------------------------------
-clear_screen:
-        ldx     #0
-@cell:
-        lda     #' '
-        sta     SCREEN,x
-        sta     SCREEN + $100,x
-        sta     SCREEN + $200,x
-        sta     SCREEN + $2E8,x
-        lda     #COLOR_WHITE
-        sta     COLOR_RAM,x
-        sta     COLOR_RAM + $100,x
-        sta     COLOR_RAM + $200,x
-        sta     COLOR_RAM + $2E8,x
-        inx
-        bne     @cell
-        rts
-
-; ------------------------------------------------------------------------
-; Writes a text at the start of row line (print), or on after the last
-; one (print_more). The character set is indexed by ASCII.
-;
-; @param A  the text, ending in 0, low byte (X high byte)
-; ------------------------------------------------------------------------
-print:
-        pha
-        lda     #0
-        sta     r0
-        lda     line
-        asl
-        asl
-        asl
-        sta     saved_y                 ; line * 8, then * 40 = * 32 + * 8
-        lda     #0
-        sta     r0 + 1
-        lda     line
-        ldy     #5
-@times_32:
-        asl
-        rol     r0 + 1
-        dey
-        bne     @times_32
-        clc
-        adc     saved_y
-        sta     r0
-        bcc     @screen
-        inc     r0 + 1
-@screen:
-        lda     r0 + 1
-        clc
-        adc     #>SCREEN
-        sta     r0 + 1
-        pla
-        ; fall through
-print_more:
-        sta     @text + 1
-        stx     @text + 2
-        ldx     #0
-@char:
-@text:
-        lda     $FFFF,x
-        beq     @done
-        ldy     #0
-        sta     (r0),y
-        inc     r0
-        bne     @next
-        inc     r0 + 1
-@next:
-        inx
-        bne     @char
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Waits for a key or a mouse button.
-; ------------------------------------------------------------------------
-wait_key:
-        jsr     queue_get
-        bcs     wait_key
-        lda     event + EVENT_TYPE
-        and     #EV_KEY_DOWN | EV_MOUSE_DOWN
-        beq     wait_key
-        rts
-
         .segment "RODATA"
 
-dollar: .byte   "$"
+list_open: .byte "EXTENSIONS,S"
+LIST_OPEN_LENGTH = * - list_open
 looking: .byte  "LOOKING FOR DRIVES", 0
 bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80
-kxt:    .byte   ".KXT"
-cannot: .byte   "?CANNOT LOAD ", 0
-colon:  .byte   ": ", 0
-press:  .byte   "PRESS A KEY", 0
-why_1:  .byte   "BAD FILE", 0
-why_2:  .byte   "NO ROOM", 0
-why_3:  .byte   "NO TAG", 0
-why_4:  .byte   "TOO NEW", 0
-why_5:  .byte   "NOT AN EXTENSION", 0
-why_6:  .byte   "TOO MANY", 0
-why_7:  .byte   "DISK ERROR", 0
-why_low:
-        .byte   <why_1, <why_2, <why_3, <why_4, <why_5, <why_6, <why_7
-why_high:
-        .byte   >why_1, >why_2, >why_3, >why_4, >why_5, >why_6, >why_7

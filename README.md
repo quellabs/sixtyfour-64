@@ -20,9 +20,10 @@ commands behave. It shares the design, not the code.
 **Status:** steps 1 to 6, 7a to 7d and the boot loader of [the
 plan](docs/plan.md). A boot loader shows a splash screen (the logo, an
 icon for each part loaded, a progress bar) while it loads the system. The
-system loads its extensions from the boot disk with the KERNAL (the 1351
-mouse, `1351.KXT`, a joystick in port 2, `JOY.KXT`, and the serial bus,
-`IEC.KXT`), asks each drive who it is, then runs with
+system loads the extensions the boot disk's list (`EXTENSIONS`) names,
+with the KERNAL (the 1351 mouse, `1351`, a joystick in port 2, `JOY`, and
+the serial bus, `IEC`; files have no suffix, the kind is in the file),
+asks each drive who it is, then runs with
 BASIC and the KERNAL banked out, the screen in VIC bank 3 with its own
 character set, and an interrupt that reads the keyboard and calls the
 extensions to move the pointer, into an event queue. Views
@@ -34,7 +35,7 @@ in the system (button, static text, label, input line, check boxes,
 radio buttons, message box). Under it lie the allocator every program
 will share and the loader of relocatable (o65) programs, with the jump
 table at `$0400` programs call the system through. Drives are reached
-through requests (`begin_io`, `do_io`) that `IEC.KXT` works off in
+through requests (`begin_io`, `do_io`) that `IEC` works off in
 pieces while the desktop goes on, with its own serial bus code instead of
 the KERNAL's.
 
@@ -127,14 +128,15 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/pointer.s` | the pointer: its sprite, its place, its buttons and events |
-| `src/kxt.s` | loading the `.KXT` files at start, with the KERNAL |
+| `src/kxt.s` | loading the extensions the list names at start, with the KERNAL |
+| `src/error.s` | the error page, for real errors (a blue screen) |
 | `src/ext.s` | the extensions: their list, matching drives, starting them, the chains |
 | `src/io.s` | requests: handing them to extensions, waiting, replies |
 | `sdk/request.inc` | the request record, its commands and errors |
 | `src/directory.s` | the demo's directory window |
-| `ext/1351.s` | `1351.KXT`, the 1351 mouse (from quellabs/c64) |
-| `ext/joy.s` | `JOY.KXT`, a joystick in port 2 |
-| `ext/iec.s` | `IEC.KXT`, the standard serial bus, for any drive |
+| `ext/1351.s` | `1351`, the 1351 mouse (from quellabs/c64) |
+| `ext/joy.s` | `JOY`, a joystick in port 2 |
+| `ext/iec.s` | `IEC`, the standard serial bus, for any drive |
 | `src/queue.s` | the event queue |
 | `src/charset.s` | the character set: ROM letters and our own shapes |
 | `tests/` | unit tests, run under sim65; `tests/files` the programs they load |

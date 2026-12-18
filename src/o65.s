@@ -16,6 +16,10 @@
 ; An extension's icon rides in a header option of its own (O65_ICON,
 ; added by build.ps1): when o65_icon holds an address, the icon is copied
 ; there as it is read, for the splash screen; it is never kept.
+;
+; The build also copies the start of the tag into the first header option
+; (O65_TAG): when o65_want asks for a kind, a file of another is turned
+; away there, its first 33 bytes read, before any memory is taken.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -23,6 +27,7 @@
         .include "boot.inc"
 
         .export o65_load, o65_handle, o65_text, o65_data, o65_icon
+        .export o65_want
 
         .import mem_new_code, mem_new_block
         .import mem_dispose_handle, mem_dispose_block
@@ -58,6 +63,9 @@ o65_handle: .res 2              ; the code handle, or 0
 o65_text:   .res 2              ; where the text went (the tag)
 o65_data:   .res 2              ; the data and bss block, or 0
 owner:      .res 1
+o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
+tag_seen:   .res 1              ; 1 once the O65_TAG option was read
+tag_head:   .res TAG_COMMON     ; its bytes
 head:       .res O_HEAD
 left:       .res 2              ; bytes still to copy or clear
 kind:       .res 1              ; a relocation entry's
@@ -92,6 +100,7 @@ o65_load:
         sta     o65_handle + 1
         sta     o65_data
         sta     o65_data + 1
+        sta     tag_seen
 
         jsr     read_header
         bcs     @fail
@@ -149,20 +158,28 @@ read_header:
 
 ; ------------------------------------------------------------------------
 ; Reads the header's options: each its length (counting itself), its type
-; and its bytes, up to a length of 0. Only an icon is kept, at o65_icon.
+; and its bytes, up to a length of 0. An icon is kept, at o65_icon; the
+; tag's copy is checked against o65_want.
 ;
-; @return C  set when the file ends (A = O65_BAD)
+; @return C  set when the file ends (A = O65_BAD) or is not what o65_want
+;            asks for (A = O65_NO_TAG or O65_WRONG_KIND)
 ; ------------------------------------------------------------------------
 skip_options:
         jsr     read_byte
         bcs     bad
         tax
-        beq     @done
+        bne     @option
+        jmp     check_want
+@option:
         dex
         beq     skip_options
         jsr     read_byte               ; the type
         bcs     bad
         dex
+        cmp     #O65_TAG
+        bne     @icon_option
+        jmp     read_tag_option
+@icon_option:
         cmp     #O65_ICON
         bne     @skip
         lda     o65_icon + 1
@@ -192,9 +209,6 @@ skip_options:
         dex
         bne     @byte
         beq     skip_options
-@done:
-        clc
-        rts
 
 ; ------------------------------------------------------------------------
 ; Fails with O65_BAD.
@@ -203,6 +217,75 @@ skip_options:
 ; ------------------------------------------------------------------------
 bad:
         lda     #O65_BAD
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the O65_TAG option's bytes into tag_head (the first TAG_COMMON of
+; them), and goes on with the next option.
+;
+; @param X  its bytes left
+; ------------------------------------------------------------------------
+read_tag_option:
+        ldy     #0
+@byte:
+        txa
+        beq     @done
+        jsr     read_byte
+        bcs     bad
+        cpy     #TAG_COMMON
+        bcs     @over
+        sta     tag_head,y
+@over:
+        iny
+        dex
+        jmp     @byte
+@done:
+        cpy     #TAG_COMMON
+        bcc     @short
+        lda     #1
+        sta     tag_seen
+@short:
+        jmp     skip_options
+
+; ------------------------------------------------------------------------
+; Tells whether the file is of the kind o65_want asks for, by its tag's
+; copy in the header (as the build adds it).
+;
+; @return C  set when not (A = O65_NO_TAG or O65_WRONG_KIND)
+; ------------------------------------------------------------------------
+check_want:
+        lda     o65_want
+        beq     @yes
+        lda     tag_seen
+        beq     @no_tag
+        lda     tag_head + TAG_MAGIC
+        cmp     magic
+        bne     @no_tag
+        lda     tag_head + TAG_MAGIC + 1
+        cmp     magic + 1
+        bne     @no_tag
+
+        ; An extension is any kind below the applications'.
+        lda     tag_head + TAG_KIND
+        ldx     o65_want
+        cpx     #WANT_EXTENSION
+        bne     @exact
+        cmp     #KIND_APPLICATION
+        bcs     @wrong
+        bcc     @yes
+@exact:
+        cmp     o65_want
+        bne     @wrong
+@yes:
+        clc
+        rts
+@no_tag:
+        lda     #O65_NO_TAG
+        sec
+        rts
+@wrong:
+        lda     #O65_WRONG_KIND
         sec
         rts
 

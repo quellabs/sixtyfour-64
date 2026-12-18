@@ -4,8 +4,10 @@
 # file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
 # writes build/sixtyfour64.d64: the boot loader's first stage first, so
 # LOAD"*",8 finds it, then its second as LOADER, the system (packed) as
-# SYSTEM, then the extensions as USR files named <name>.KXT. -Test also builds the programs in tests\files as o65 files
-# (cfg/program.cfg) and runs the unit tests in tests under sim65.
+# SYSTEM, the list of extensions to load as EXTENSIONS (SEQ), then the
+# extensions as USR files named <name>, with no suffix. -Test also builds
+# the programs in tests\files as o65 files (cfg/program.cfg) and runs the
+# unit tests in tests under sim65.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
@@ -36,8 +38,11 @@ function Find-Tool([string]$exe, [string[]]$candidates) {
     throw "$exe not found: install it, or set the folder (see the top of build.ps1)"
 }
 
-# The o65 header option an icon rides in (src/boot.inc).
+# The o65 header options an icon and a copy of the tag ride in
+# (src/boot.inc).
 $O65_ICON = 0x10
+$O65_TAG = 0x11
+$TAG_COMMON = 5
 
 # Reads an icon (src/boot.inc): a line "colour <n>", then 24 lines of 24
 # characters, # for a pixel. Gives its colour and its nine characters,
@@ -229,8 +234,29 @@ try {
     Pop-Location
 }
 
+# Copies the first bytes of an o65 file's tag (the start of its text:
+# "64", the jump table's version, the kind, the version) into its header,
+# as the first option: O65_TAG. So the system tells a file's kind from
+# its first 33 bytes, without reading on to the text. A file without a
+# tag is left as it is.
+function Add-TagOption([string]$o65) {
+    $data = [IO.File]::ReadAllBytes($o65)
+    $text = 26
+    while ($data[$text] -ne 0) {
+        $text += $data[$text]
+    }
+    $text++
+    if ($data[$text] -ne 0x36 -or $data[$text + 1] -ne 0x34) {
+        return
+    }
+    $tag = $data[$text..($text + $TAG_COMMON - 1)]
+    $option = [byte[]](@([byte](2 + $TAG_COMMON), [byte]$O65_TAG) + $tag)
+    $result = [byte[]]($data[0..25] + $option + $data[26..($data.Length - 1)])
+    [IO.File]::WriteAllBytes($o65, $result)
+}
+
 # Links an o65 program, with its icon when there is an .icn of its name
-# beside its source.
+# beside its source, and a copy of its tag first.
 function Build-Program([string]$src, [string]$obj, [string]$out) {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', (Join-Path $root 'src'), '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
@@ -238,16 +264,27 @@ function Build-Program([string]$src, [string]$obj, [string]$out) {
     if (Test-Path $icon) {
         Add-IconOption $out $icon
     }
+    Add-TagOption $out
 }
 
-# The extensions, each as build\<name>.kxt.
+# The extensions, each as build\<name>.kxt, on the disk as a USR file
+# named <name>, with no suffix: the system tells them by their tag.
 $extensions = @()
+$listed = @()
 foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $obj = Join-Path $build ('ext_' + $src.BaseName + '.o')
     $kxt = Join-Path $build ($src.BaseName.ToLower() + '.kxt')
     Build-Program $src.FullName $obj $kxt
-    $extensions += '-write', $kxt, ((Split-Path -Leaf $kxt) + ',u')
+    $extensions += '-write', $kxt, ($src.BaseName.ToLower() + ',u')
+    $listed += $src.BaseName.ToUpper()
 }
+
+# The list of extensions loaded at start (src/kxt.s), as a SEQ file named
+# EXTENSIONS: a name a line, each ending in RETURN (13), in the C64's
+# character codes (upper case as ASCII's).
+$list = Join-Path $build 'extensions.seq'
+$listBytes = [Text.Encoding]::ASCII.GetBytes((($listed | ForEach-Object { $_ + "`r" }) -join ''))
+[IO.File]::WriteAllBytes($list, $listBytes)
 
 # The disk: the boot loader's first stage first, so LOAD"*",8 finds it,
 # then its second, the system and the extensions.
@@ -255,7 +292,8 @@ $d64 = Join-Path $build 'sixtyfour64.d64'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $boot, 'sixtyfour/64',
     '-write', $loader, 'loader',
-    '-write', $packed, 'system') + $extensions) | Out-Null
+    '-write', $packed, 'system',
+    '-write', $list, 'extensions,s') + $extensions) | Out-Null
 Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
     "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
     "$((Get-Item $loader).Length))")
