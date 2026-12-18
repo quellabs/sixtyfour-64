@@ -1,4 +1,5 @@
 build/
+tools/cc65/
 *.d64
 *.o
 *.lst

@@ -1,0 +1,143 @@
+; The starting program: a BASIC line that calls the start-up code, and the
+; copier that puts the system's parts where they run (docs/plan.md,
+; "Memory" and "Step 1").
+;
+; The C64's KERNAL loads the whole file at $0801 and BASIC runs it. The
+; first part of the system runs at $0400, over the place it was loaded
+; to, so the copier first moves itself to $0340, out of the way.
+
+        .include "hw.inc"
+
+        .import system_start
+        .import __COPIER_LOAD__, __COPIER_RUN__, __COPIER_SIZE__
+        .import __CODE_LOAD__, __CODE_RUN__, __CODE_SIZE__
+        .import __RODATA_SIZE__, __DATA_SIZE__
+        .import __HICODE_LOAD__, __HICODE_RUN__, __HICODE_SIZE__
+        .import __VECTORS_LOAD__, __VECTORS_RUN__, __VECTORS_SIZE__
+
+; Zero page bytes for copying, used only before the system starts.
+copy_src  = $FB
+copy_dst  = $FD
+copy_len  = $02                 ; 2 bytes: low byte, then whole pages
+
+; The first part: code, constant data and data, one block in the file and
+; one block where it runs.
+LOW_SIZE  = __CODE_SIZE__ + __RODATA_SIZE__ + __DATA_SIZE__
+
+        .segment "LOADADDR"
+        .word   $0801
+
+; 10 SYS 2061
+        .segment "STARTUP"
+        .word   @next_line
+        .word   10
+        .byte   $9E, "2061", 0
+@next_line:
+        .word   0
+
+; ------------------------------------------------------------------------
+; Moves the copier to $0340 and runs it. Interrupts stay off from here
+; until the system has its own vectors.
+; ------------------------------------------------------------------------
+start:
+        sei
+        ldx     #0
+@copy:
+        lda     __COPIER_LOAD__,x
+        sta     __COPIER_RUN__,x
+        inx
+        cpx     #<__COPIER_SIZE__
+        bne     @copy
+        jmp     copy_system
+
+        .segment "COPIER"
+
+; ------------------------------------------------------------------------
+; Copies the second part and the vectors under the KERNAL ROM (writes go
+; to the RAM even while the ROM is in), then the first part down to
+; $0400, banks BASIC and the KERNAL out and starts the system.
+; ------------------------------------------------------------------------
+copy_system:
+        lda     #<__HICODE_LOAD__
+        ldx     #>__HICODE_LOAD__
+        ldy     #<__HICODE_RUN__
+        jsr     set_source
+        lda     #>__HICODE_RUN__
+        ldx     #<__HICODE_SIZE__
+        ldy     #>__HICODE_SIZE__
+        jsr     copy
+
+        lda     #<__VECTORS_LOAD__
+        ldx     #>__VECTORS_LOAD__
+        ldy     #<__VECTORS_RUN__
+        jsr     set_source
+        lda     #>__VECTORS_RUN__
+        ldx     #<__VECTORS_SIZE__
+        ldy     #>__VECTORS_SIZE__
+        jsr     copy
+
+        ; The first part last: it lands below where it was loaded, which
+        ; a forward copy may do, and over the start-up code at $0801.
+        lda     #<__CODE_LOAD__
+        ldx     #>__CODE_LOAD__
+        ldy     #<__CODE_RUN__
+        jsr     set_source
+        lda     #>__CODE_RUN__
+        ldx     #<LOW_SIZE
+        ldy     #>LOW_SIZE
+        jsr     copy
+
+        lda     #BANK_IO
+        sta     CPU_PORT
+        jmp     system_start
+
+; ------------------------------------------------------------------------
+; Sets where a copy comes from, and the low byte of where it goes.
+;
+; @param A  the source's low byte
+; @param X  the source's high byte
+; @param Y  the destination's low byte
+; ------------------------------------------------------------------------
+set_source:
+        sta     copy_src
+        stx     copy_src+1
+        sty     copy_dst
+        rts
+
+; ------------------------------------------------------------------------
+; Copies a block forwards, whole pages first, then the rest. A forward
+; copy is right when the destination lies below the source, or apart.
+;
+; @param A  the destination's high byte (its low byte from set_source)
+; @param X  the length's low byte
+; @param Y  the length's high byte: the number of whole pages
+; ------------------------------------------------------------------------
+copy:
+        sta     copy_dst+1
+        stx     copy_len
+        sty     copy_len+1
+
+        ldy     #0
+        ldx     copy_len+1
+        beq     @tail
+@page:
+        lda     (copy_src),y
+        sta     (copy_dst),y
+        iny
+        bne     @page
+        inc     copy_src+1
+        inc     copy_dst+1
+        dex
+        bne     @page
+
+@tail:
+        ldx     copy_len
+        beq     @done
+@byte:
+        lda     (copy_src),y
+        sta     (copy_dst),y
+        iny
+        dex
+        bne     @byte
+@done:
+        rts
