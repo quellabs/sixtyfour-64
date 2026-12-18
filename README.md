@@ -17,11 +17,15 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** step 1 of [the plan](docs/plan.md), the skeleton: the
-system starts with BASIC and the KERNAL banked out, the screen in VIC
-bank 3 with its own character set, and an interrupt that reads the 1351
-mouse and the keyboard into an event queue. A test screen shows the
-character set, echoes what you type and shows the last event.
+**Status:** steps 1 and 2 of [the plan](docs/plan.md). The system
+starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
+with its own character set, and an interrupt that reads the 1351 mouse
+and the keyboard into an event queue. Views write rows of cells straight
+into screen RAM, cut to their owners and against the views in front,
+with drop shadows; up to four dirty parts are drawn again. The test
+screen shows three overlapping windows. The front one moves with the
+cursor keys, or by dragging its title: as on the Mac, an outline follows
+the pointer and the window is drawn again where you let go.
 
 ## Building and running
 
@@ -47,7 +51,12 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 |---|---|
 | `cfg/system.cfg` | the linker file: where each part loads and runs |
 | `src/start.s` | the BASIC line and the copier that puts the parts in place |
-| `src/system.s` | start-up and the step 1 test screen |
+| `src/system.s` | start-up |
+| `src/demo.s` | the test screen of the step being built |
+| `src/draw.s` | drawing: rows cut against the views in front, shadows |
+| `src/dirty.s` | the parts of the screen waiting to be drawn again |
+| `src/rect.s` | rectangles in signed bytes |
+| `src/view.inc` | the view record |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
