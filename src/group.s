@@ -189,7 +189,8 @@ insert:
 
 ; ------------------------------------------------------------------------
 ; Takes target out of self (TGroup::remove): its place is drawn again and
-; another view may become current. It keeps its state.
+; another view may become current. It keeps its state, and has no owner
+; afterwards.
 ; ------------------------------------------------------------------------
 remove:
         lda     target+1
@@ -231,6 +232,11 @@ remove:
         jsr     unlink
         txa
         ldy     #V_STATE
+        sta     (target),y
+        lda     #0
+        ldy     #V_OWNER
+        sta     (target),y
+        iny
         sta     (target),y
         rts
 

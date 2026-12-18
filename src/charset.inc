@@ -32,5 +32,6 @@ CH_CLOSE        = 24            ; close box
 CH_ZOOM         = 25            ; zoom box
 CH_UNZOOM       = 26
 CH_DESKTOP      = 27            ; the desktop's pattern
+CH_CBM          = 28            ; the C= logo, for shortcuts shown in menus
 
 REVERSED        = $80
