@@ -4,7 +4,8 @@
 ;
 ; The colours: text light blue, shortcut letters and what has the focus
 ; white, what cannot be used grey. A button is a reversed bar with a
-; shadow; the default one has » and « at its ends.
+; shadow; the default one has » and « at its ends. Pressed, it sinks into
+; its shadow, as Turbo Vision's: one cell right and down, without it.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -23,6 +24,7 @@
         .import view_valid, view_shutdown, view_draw
         .import clear_event, draw_view, select, contains_mouse
         .import put_event, queue_get, command_enabled
+        .import call_method, move_to, redraw
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import view_origin, origin_x, origin_y
 
@@ -524,7 +526,7 @@ button_handle_event:
         jsr     key_matches
         bcc     @done
 @press:
-        jsr     press
+        jsr     key_press
         jmp     clear_event
 
 @click:
@@ -547,18 +549,171 @@ button_handle_event:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Waits for the button to be let go, and presses self if it is let go on
-; self.
+; Follows the mouse until the button is let go: self is shown pressed
+; while the pointer is on it, and pressed when it is let go on it.
 ; ------------------------------------------------------------------------
 track_click:
+        jsr     enabled
+        bcs     @track
+        rts
+@track:
+        lda     #1
+@show:
+        jsr     show_down
+@event:
         jsr     queue_get
-        bcs     track_click
+        bcs     @event
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_UP
-        bne     track_click
+        beq     @up
+        cmp     #EV_MOUSE_MOVE
+        bne     @event
+        jsr     over_self
+        jmp     @show
+
+@up:
+        jsr     over_self
+        pha
+        lda     #0
+        jsr     show_down
+        pla
+        bne     @press
+        rts
+@press:
+        jmp     press
+
+; ------------------------------------------------------------------------
+; Presses self from the keyboard: shown pressed for a moment first.
+; ------------------------------------------------------------------------
+key_press:
+        jsr     enabled
+        bcs     @press
+        rts
+@press:
+        lda     #1
+        jsr     show_down
+        jsr     pause
+        lda     #0
+        jsr     show_down
+        jmp     press
+
+; ------------------------------------------------------------------------
+; Tells whether the mouse in event is over self where it is let go or
+; where it sinks to when pressed (one cell right and down), as Turbo
+; Vision's button counts its shadow as its own. The same in both states,
+; so it does not flicker at the edges.
+;
+; @return A  1 when it is, else 0
+; ------------------------------------------------------------------------
+over_self:
         jsr     contains_mouse
-        bcc     press_done
-        ; fall through
+        bcs     @yes
+
+        ; The other place: one cell left and up of a pressed button, right
+        ; and down of one let go.
+        ldy     #BT_DOWN
+        lda     (self),y
+        beq     @down
+        inc     event + EVENT_COLUMN
+        inc     event + EVENT_ROW
+        jsr     contains_mouse
+        dec     event + EVENT_COLUMN
+        dec     event + EVENT_ROW
+        jmp     @answer
+@down:
+        dec     event + EVENT_COLUMN
+        dec     event + EVENT_ROW
+        jsr     contains_mouse
+        inc     event + EVENT_COLUMN
+        inc     event + EVENT_ROW
+@answer:
+        lda     #0
+        rol     a
+        rts
+@yes:
+        lda     #1
+        rts
+
+; ------------------------------------------------------------------------
+; Shows self pressed or not, and draws it at once: pressed, its shadow
+; goes and it moves one cell right and down; let go, back.
+;
+; @param A  1 pressed, 0 not
+; ------------------------------------------------------------------------
+show_down:
+        ldy     #BT_DOWN
+        cmp     (self),y
+        beq     @done
+        sta     (self),y
+        tax
+        beq     @up
+
+        lda     #SF_SHADOW
+        ldx     #0
+        METHOD  CLASS_SET_STATE
+        lda     #1
+        jsr     move_by
+        jmp     draw_now
+@up:
+        lda     #$FF
+        jsr     move_by
+        lda     #SF_SHADOW
+        ldx     #1
+        METHOD  CLASS_SET_STATE
+        jmp     draw_now
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves self by a step right and down, or left and up.
+;
+; @param A  1 or $FF (-1)
+; ------------------------------------------------------------------------
+move_by:
+        pha
+        ldy     #V_Y
+        clc
+        adc     (self),y
+        tax
+        pla
+        ldy     #V_X
+        clc
+        adc     (self),y
+        jmp     move_to
+
+; ------------------------------------------------------------------------
+; Draws the dirty parts now, not when the queue is next empty. Keeps
+; self.
+; ------------------------------------------------------------------------
+draw_now:
+        PUSH_SELF
+        jsr     redraw
+        POP_SELF
+        rts
+
+; ------------------------------------------------------------------------
+; Waits about a tenth of a second (100,000 cycles).
+; ------------------------------------------------------------------------
+pause:
+        ldy     #78
+@outer:
+        ldx     #0
+@inner:
+        dex
+        bne     @inner
+        dey
+        bne     @outer
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether self's command is enabled.
+;
+; @return C  set when it is
+; ------------------------------------------------------------------------
+enabled:
+        ldy     #BT_COMMAND
+        lda     (self),y
+        jmp     command_enabled
 
 ; ------------------------------------------------------------------------
 ; Presses a button: puts its command in the queue, with the button as the

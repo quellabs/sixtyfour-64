@@ -18,7 +18,7 @@
         .import _exit, demo_setup, get_event, pending, call_method
         .import queue_init, queue_put, queue_peek, irq_event
         .import redraw, dirty_count, menu_idle
-        .import name_input, options, colours
+        .import name_input, options, colours, cancel_button
         .importzp self
 
         .segment "BSS"
@@ -290,6 +290,33 @@ dialog_checks:
         QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
         jsr     run_events
         EXPECT_CELL 3, 4, CH_DESKTOP
+
+        ; 45-48: the mouse on Cancel (screen 21 to 30, row 16): pressed
+        ; and dragged off, it does nothing; pressed and let go on it (or
+        ; where it sank to), it cancels. It is back in its place, with
+        ; its shadow, afterwards.
+        QUEUE   EV_KEY_DOWN, 'd', MOD_CBM, 0
+        QUEUE   EV_MOUSE_DOWN, 22, 16, BUTTON_LEFT
+        QUEUE   EV_MOUSE_MOVE, 30, 20, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 30, 20, 0
+        QUEUE   EV_MOUSE_DOWN, 22, 16, BUTTON_LEFT
+        QUEUE   EV_MOUSE_MOVE, 23, 17, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 23, 17, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        jsr     run_events
+        lda     cancel_button + V_X
+        cmp     #18
+        jsr     expect_equal
+        lda     cancel_button + V_Y
+        cmp     #12
+        jsr     expect_equal
+        lda     cancel_button + BT_DOWN
+        cmp     #0
+        jsr     expect_equal
+        lda     cancel_button + V_STATE
+        and     #SF_SHADOW
+        cmp     #SF_SHADOW
+        jsr     expect_equal
         rts
 
 ; ------------------------------------------------------------------------

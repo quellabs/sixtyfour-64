@@ -11,15 +11,22 @@
         .export enable_command, disable_command, command_enabled
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
+        .export cursor_start, cursor_stop, cursor_on
         .export pending                 ; for the tests
 
-        .importzp r1, self, target, event
-        .import queue_get, redraw, dirty_count, call_method
+        .importzp r1, self, target, event, ticks
+        .import queue_get, redraw, dirty_count, call_method, draw_view
         .import insert, remove, set_current, set_state_of
 
 COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
 
+BLINK = 20                      ; frames between changes of the cursor
+
         .segment "BSS"
+
+cursor_view:    .res 2          ; the view whose cursor blinks, or 0
+cursor_on:      .res 1          ; 1 while the cursor is shown
+blink_at:       .res 1          ; ticks' low byte at the next change
 
 command_set:      .res COMMAND_SET_SIZE
 commands_changed: .res 1        ; not 0 once the set changed
@@ -68,12 +75,75 @@ get_event:
         rts
 
 @idle:
+        jsr     blink
         lda     dirty_count
         beq     get_event
         PUSH_SELF
         jsr     redraw
         POP_SELF
         jmp     get_event
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Shows the blinking cursor of self, which has the focus: steadily at
+; first, then blinking while nothing happens. Keeps self.
+; ------------------------------------------------------------------------
+cursor_start:
+        lda     self
+        sta     cursor_view
+        lda     self+1
+        sta     cursor_view + 1
+        lda     #1
+        sta     cursor_on
+        lda     ticks
+        clc
+        adc     #BLINK
+        sta     blink_at
+        rts
+
+; ------------------------------------------------------------------------
+; Stops the blinking cursor, if it is self's. Keeps self.
+; ------------------------------------------------------------------------
+cursor_stop:
+        lda     cursor_view
+        cmp     self
+        bne     @done
+        lda     cursor_view + 1
+        cmp     self+1
+        bne     @done
+        lda     #0
+        sta     cursor_view + 1
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Turns the blinking cursor on or off when its time has come, and has its
+; view drawn again: through the dirty parts, so a view in front of it is
+; never drawn over. Keeps self.
+; ------------------------------------------------------------------------
+blink:
+        lda     cursor_view + 1
+        beq     @done
+        lda     ticks
+        sec
+        sbc     blink_at
+        bmi     @done                   ; not yet
+
+        lda     cursor_on
+        eor     #1
+        sta     cursor_on
+        lda     ticks
+        clc
+        adc     #BLINK
+        sta     blink_at
+        PUSH_SELF
+        lda     cursor_view
+        sta     self
+        lda     cursor_view + 1
+        sta     self+1
+        jsr     draw_view
+        POP_SELF
 @done:
         rts
 

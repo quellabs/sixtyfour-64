@@ -44,7 +44,8 @@ The Test menu opens a dialog with one of each control, and a message
 box. In a dialog, ← goes to the next control and SHIFT+← to the
 previous one; a control's highlighted letter chooses it (alone, or with
 C= while typing in a line); RETURN presses the default button (» «) and
-RUN/STOP cancels.
+RUN/STOP cancels. A pressed button sinks into its shadow; the cursor of
+the line being typed in blinks.
 
 | Keys | What |
 |---|---|

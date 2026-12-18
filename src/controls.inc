@@ -19,6 +19,7 @@ LB_LIGHT        = VIEW_SIZE + 4 ; 1: not 0 while the control is focused
 BT_TITLE        = VIEW_SIZE     ; 2: the title, with its letter marked
 BT_COMMAND      = VIEW_SIZE + 2 ; 1: the command
 BT_FLAGS        = VIEW_SIZE + 3 ; 1: BF_ bits
+BT_DOWN         = VIEW_SIZE + 4 ; 1: not 0 while it is shown pressed
 BF_DEFAULT      = 1             ; pressed by RETURN in its dialog
 
 ; Input line (TInputLine): one line of text, scrolled within its width.
@@ -67,7 +68,7 @@ HOTKEY_OPTIONS  = OF_PRE_PROCESS | OF_POST_PROCESS
 .macro BUTTON xx, yy, ww, title, command, flags
         VIEW    button_class, xx, yy, ww, 1, SF_VISIBLE | SF_SHADOW, CONTROL_OPTIONS | HOTKEY_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST
         .word   title
-        .byte   command, flags
+        .byte   command, flags, 0
 .endmacro
 
 ; An input line, empty.

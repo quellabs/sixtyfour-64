@@ -3,7 +3,7 @@
 ; when there is more to the left or right.
 ;
 ; It is a reversed bar, white while it has the focus, with the cursor as
-; a cell that is not reversed. The keys: characters are put in at the
+; a cell that is not reversed, blinking while nothing is typed. The keys: characters are put in at the
 ; cursor, DEL takes away the one before it, left and right move it, HOME
 ; goes to the start, CLR empties the line. A click puts the cursor there.
 
@@ -20,11 +20,12 @@
         .import view_shutdown, clear_event, draw_view
         .import buf_at, buf_fill, buf_code, write_row
         .import mouse_rel, rel_x, focus_set_state
+        .import cursor_start, cursor_stop, cursor_on
 
         .segment "RODATA"
 
 input_line_class:
-        .word   draw_input_line, input_handle_event, focus_set_state
+        .word   draw_input_line, input_handle_event, input_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
         .segment "BSS"
@@ -34,6 +35,8 @@ column: .res 1                  ; the column being drawn
 len:    .res 1                  ; the text's length and the cursor, while
 pos:    .res 1                  ; a key changes them
 pos_offset: .res 1              ; the cursor's offset in self
+state_bit:  .res 1              ; input_set_state's arguments
+state_on:   .res 1
 
         .segment "CODE"
 
@@ -119,13 +122,37 @@ put_arrows:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the cursor, while the line has the focus: the cell at it not
-; reversed.
+; An input line's state: with the focus its cursor blinks, without it
+; there is none.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+input_set_state:
+        sta     state_bit
+        stx     state_on
+        jsr     focus_set_state
+        lda     state_bit
+        cmp     #SF_FOCUSED
+        bne     @done
+        lda     state_on
+        beq     @stop
+        jmp     cursor_start
+@stop:
+        jmp     cursor_stop
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Shows the cursor, while the line has the focus and the cursor is in its
+; shown half of the blink: the cell at it not reversed.
 ; ------------------------------------------------------------------------
 put_cursor:
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED
+        beq     @done
+        lda     cursor_on
         beq     @done
         ldy     #IL_POS
         lda     (self),y
@@ -174,6 +201,7 @@ input_handle_event:
         sta     pos
 @changed:
         jsr     store_text
+        jsr     cursor_start            ; shown steadily while typing
         jsr     draw_view
         jmp     clear_event
 @done:

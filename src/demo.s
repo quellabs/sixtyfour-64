@@ -21,7 +21,7 @@
         .include "controls.inc"
 
         .export demo_start, demo_setup
-        .export name_input, options, colours      ; for the tests
+        .export name_input, options, colours, cancel_button ; for the tests
 
         .importzp r0, r1, self, target, event
         .import view_handle_event, view_set_state
@@ -31,7 +31,7 @@
         .import window_class, frame_class, window_init
         .import insert, select, clear_event, draw_view, execute
         .import enable_all_commands, enable_command, disable_command
-        .import save_commands
+        .import save_commands, cursor_start, cursor_stop, cursor_on
         .import menu_bar_class, the_menu_bar, the_desktop, default_menus
         .import dialog_class, dialog_run, message_box, select_next
         .import static_text_class, label_class, button_class
@@ -86,6 +86,8 @@ commands1:  .res 32             ; the windows' command sets
 commands2:  .res 32
 commands3:  .res 32
 counter:    .res 1              ; setup_commands'
+state_bit:  .res 1              ; line_set_state's arguments
+state_on:   .res 1
 
         .segment "RODATA"
 
@@ -474,17 +476,24 @@ put_in_self:
 
 ; ------------------------------------------------------------------------
 ; A line's state: when it gets or loses the focus, it is drawn again, as
-; it shows a cursor while it has it.
+; it shows a blinking cursor while it has it.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
 line_set_state:
-        pha
+        sta     state_bit
+        stx     state_on
         jsr     view_set_state
-        pla
+        lda     state_bit
         cmp     #SF_FOCUSED
         bne     @done
+        lda     state_on
+        beq     @stop
+        jsr     cursor_start
+        jmp     draw_view
+@stop:
+        jsr     cursor_stop
         jmp     draw_view
 @done:
         rts
@@ -543,6 +552,7 @@ line_handle_event:
         txa
         ldy     #L_LENGTH
         sta     (self),y
+        jsr     cursor_start            ; shown steadily while typing
         jsr     draw_view
 @taken:
         jmp     clear_event
@@ -579,6 +589,8 @@ draw_line:
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED
+        beq     @write
+        lda     cursor_on
         beq     @write
         ldy     #L_LENGTH
         lda     (self),y
