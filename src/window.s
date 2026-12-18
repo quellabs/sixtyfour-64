@@ -702,8 +702,8 @@ draw_frame:
 
 ; ------------------------------------------------------------------------
 ; Puts the drag corner in the draw buffer, if the window can be sized:
-; the last two cells of the bottom line in single lines, as Turbo
-; Vision's TFrame draws its drag icon.
+; the bottom right corner in single lines, after Turbo Vision's TFrame
+; drag icon.
 ; ------------------------------------------------------------------------
 put_grip:
         jsr     window_to_r0
@@ -714,9 +714,6 @@ put_grip:
         jsr     width
         dey
         lda     #CH_BOTTOMRIGHT
-        sta     buf_code,y
-        dey
-        lda     #CH_HLINE
         sta     buf_code,y
 @done:
         rts
