@@ -608,8 +608,14 @@ a moment without a bad line, so the splash stays on. The drive reads the
 next block while it sends one. The system and the extensions then load
 in about 20 seconds instead of 60; other drives (1581, SD2IEC) are read
 with the KERNAL. Read through the DOS's job queue, a block still often
-waits a turn of the disk: a reader of its own in the drive, or packing
-the system smaller, would gain more.
+waits a turn of the disk; a reader of its own in the drive would gain
+more.
+
+SYSTEM is packed with exomizer (Magnus Lind's, the user's suggestion;
+a simpler packer of our own saved 14% against exomizer's 36%):
+`pack/unpack.s` puts the unpacking in front, so the file still starts on
+its own. Unpacking takes about 2.7 seconds; loading 27 fewer blocks
+saves about 5.
 
 ### The extension file
 
