@@ -1,8 +1,8 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
 Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
-events), 4 (the desktop and windows), 5 (the menu bar) and 6 (dialogs
-and controls) built; the rest is plan.
+events), 4 (the desktop and windows), 5 (the menu bar), 6 (dialogs and
+controls) and 7a (memory) built; the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -289,7 +289,7 @@ system puts the screen and its character set in bank 3:
 | `$0100`–`$01FF` | the stack |
 | `$0200`–`$03FF` | the event queue, the mouse, the system's variables (the KERNAL's work area is free) |
 | `$0400`–`$4DFF` | the system, first part: 18.5 KiB (the old screen at `$0400` is free, as the screen moves to bank 3) |
-| `$4E00`–`$BFFF` | extensions, widgets and applications, in pages: 28.5 KiB |
+| `$4E00`–`$BFFF` | the heap: extensions, widgets and applications, 28.5 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
 | `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), the system's buffers |
 | `$C800`–`$CFFF` | the character set |
@@ -304,7 +304,7 @@ and out now and then, never code and nothing the interrupt touches:
 
 - the save-under for menu boxes and their shadows, and for the outline
   while a window is dragged;
-- the page table and the list of running applications;
+- the list of running applications;
 - the snapshots of swapped-out applications' windows that are on the
   screen, while the REU is busy (step 9);
 - a cache of the last directory read from each drive.
@@ -317,13 +317,18 @@ writes the second part into the RAM under the KERNAL ROM (writes go to
 the RAM even while the ROM is in), sets the vectors and banks the ROMs
 out.
 
-The area from `$4E00` is handed out in 256-byte pages, each marked with
-the extension or application it belongs to (a table of 114 bytes).
-Extensions take theirs at start and keep them. Within its pages an application has
-three kinds of memory:
+The area from `$4E00` is one heap of blocks, as the first Macintosh's
+(built in step 7a, `src/memory.s`). Each block has a header of 6 bytes:
+its size, its kind (free, fixed or a handle's), whether it is locked,
+purgeable or never moved, its owner (the system, an extension or an
+application), and for a handle where its master pointer is. There is no
+page table: a block says whose it is. Extensions take theirs at start
+and keep them. An application has three kinds of memory:
 
-- **Its code**, with its class tables and constant data, in pages of
-  its own, which the system may move after loading (see *Applications*).
+- **Its code**, with its class tables and constant data, in a handle
+  whose data starts a page (the o65 loader relocates by pages), never
+  moved by compacting; the system may move it after loading (see
+  *Applications*, step 7h).
 - **Fixed blocks** for its views and its variables, which point at each
   other (owner, next, previous) and so must stay where they are: first
   fit with a 2-byte header, as a plain heap.
@@ -343,9 +348,10 @@ three kinds of memory:
   inside its own calls that allocate, never in the middle of an
   application's code, so a handler that makes no such call between
   reading the master pointer and using it needs no lock.
-- Master pointers sit in a table of the application's own (2 bytes each
-  and a byte of flags), so a handle stays valid as long as the
-  application runs.
+- Master pointers sit in groups of 16, each group a fixed block of the
+  system's: 4 bytes each, the block's data address (0 once purged), the
+  owner, and when the handle was last locked. A handle stays valid until
+  it is disposed of, through moves and purges.
 - **One allocator for everything:** applications' blocks and handles,
   the code of applications, extensions and widgets, and the system's own
   buffers all come from this one allocator and go back to it; nothing
@@ -419,8 +425,8 @@ desktop.
 - **Every window belongs to an application:** a byte in the window record
   says which. Quitting an application asks its windows whether they may
   close (`valid(cmQuit)`, for unsaved work), closes them, and frees every
-  page marked with its number.
-- **Loading anywhere:** the free pages differ from one load to the next,
+  block and handle of its number.
+- **Loading anywhere:** the free room differs from one load to the next,
   so applications are relocatable. ld65 writes them in the o65 format
   (code with a table of the addresses in it), and the loader puts each
   part on a page boundary and fixes the addresses as it loads.
@@ -689,8 +695,8 @@ a frame. With one, the system swaps **whole applications**:
   there with its relocation table (see *Applications*). Its views and
   variables must come back to the very pages they were in, as their
   addresses are kept in them; whoever holds those pages then has its
-  code moved aside, or is swapped out itself. The page table knows who is
-  where.
+  code moved aside, or is swapped out itself. The blocks' headers say
+  who is where.
 - **Its windows stay on the screen:** a swapped-out application's code is
   not there to draw its windows when they are uncovered. So when it goes
   out, the system keeps a snapshot of its windows' cells (screen codes
@@ -823,15 +829,16 @@ is tested, each needing only the ones before it.
 
 ### 7a: memory
 
-- The page table (`$4E00`–`$BFFF`), an owner's fixed blocks, and handles:
-  moving, locking, purging; the one allocator everything else uses,
-  with its rule for purging (the block used longest ago first).
-- Unit tests in `sim65` of the page table and the handles (moving blocks
-  to close gaps, purging, locked blocks staying put). Nothing visible.
+- One heap of blocks (`$4E00`–`$BFFF`), no page table: fixed blocks and
+  handles, moving, locking, purging; the one allocator everything else
+  uses, with its rule for purging (the handle locked longest ago first).
+- Unit tests in `sim65` of the blocks and the handles (moving blocks to
+  close gaps, purging, locked blocks staying put, code starting a page).
+  Nothing visible.
 
 ### 7b: relocatable files and the jump table
 
-- The o65 loader: each part of a file into free pages, its addresses
+- The o65 loader: each part of a file into a block starting a page, its addresses
   fixed as it loads.
 - The jump table at its fixed address; the headers of extensions,
   applications and widgets.
@@ -928,7 +935,7 @@ is tested, each needing only the ones before it.
   documentation says how to work in pieces, and RUN/STOP+RESTORE is the
   way out.
 - **Memory running out** with several applications loaded: loading checks
-  for enough free pages first and says so in a message box, and a heap
+  for enough free room first and says so in a message box, and a heap
   that cannot grow fails the allocation, which the application must
   handle.
 - **Handles used wrongly.** An application that keeps a block's address
