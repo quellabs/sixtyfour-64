@@ -4,8 +4,9 @@
 
         .segment "TAG"
 
-        .byte   $43, $36, $34, $58, API_VERSION + 1, KIND_APPLICATION, 0, 1, 0
-        .word   start, start, start
+        .byte   $36, $34, API_VERSION + 1, KIND_APPLICATION, 1
+        .word   start, start, 0
+        .byte   "NEWER", 0
 
         .segment "CODE"
 
