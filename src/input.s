@@ -13,7 +13,7 @@
         .include "view.inc"
         .include "controls.inc"
 
-        .export input_line_class
+        .export draw_input_line, input_handle_event, input_set_state
 
         .importzp self, event
         .import view_handle_event, view_change_bounds, view_valid
@@ -24,9 +24,6 @@
 
         .segment "RODATA"
 
-input_line_class:
-        .word   draw_input_line, input_handle_event, input_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
 
         .segment "BSS"
 

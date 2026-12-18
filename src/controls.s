@@ -14,7 +14,8 @@
         .include "commands.inc"
         .include "controls.inc"
 
-        .export static_text_class, label_class, button_class, draw_static_text
+        .export draw_static_text, draw_label, label_handle_event
+        .export draw_button, button_handle_event
         .export put_marked, marked_length, key_matches, owner_phase
         .export mouse_rel, rel_x, rel_y
         .export mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
@@ -30,15 +31,6 @@
 
         .segment "RODATA"
 
-static_text_class:
-        .word   draw_static_text, view_handle_event, view_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
-label_class:
-        .word   draw_label, label_handle_event, view_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
-button_class:
-        .word   draw_button, button_handle_event, focus_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
 
         .segment "BSS"
 

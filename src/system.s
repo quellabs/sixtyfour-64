@@ -22,6 +22,7 @@
         .import mem_grow
         .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__
+        .import __CLASSES_LOAD__, __CLASSES_RUN__, __CLASSES_SIZE__
 
         .segment "BSS"
 
@@ -37,6 +38,17 @@ system_start:
         ldx     #$FF
         txs
         cld
+
+        ; The class tables to $0340, where the copier ran (their load
+        ; place is under the BSS, cleared next).
+        ldx     #0
+@class:
+        lda     __CLASSES_LOAD__,x
+        sta     __CLASSES_RUN__,x
+        inx
+        cpx     #<__CLASSES_SIZE__
+        bne     @class
+
         jsr     clear_bss
         jsr     boot_check
         jsr     heap_init

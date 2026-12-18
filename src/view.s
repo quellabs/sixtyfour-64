@@ -8,7 +8,7 @@
         .include "rect.inc"
         .include "commands.inc"
 
-        .export call_method, view_class
+        .export call_method
         .export view_draw, view_handle_event, view_set_state
         .export view_change_bounds, view_valid, view_shutdown
         .export draw_view, contains_mouse, clear_event, select, make_first
@@ -22,9 +22,6 @@
         .segment "RODATA"
 
 ; The base view's class: Turbo Vision's TView.
-view_class:
-        .word   view_draw, view_handle_event, view_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
 
         .segment "BSS"
 

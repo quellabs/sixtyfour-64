@@ -84,10 +84,20 @@ messages:       .word message_1541, message_1541, message_1571, 0
 ; A view to reply to, whose handle_event keeps what it is sent.
 fake_class:     .word 0, fake_handle_event, 0, 0, 0, 0
 
-; The jump table's routines, in its order, for make_jump_table.
+; The jump table's routines, in its order, for make_jump_table: those up
+; to io_reply, which the test's programs call; 0 for the rest (views,
+; windows, dialogs), which would need the whole system linked.
+_jt_rest .set 0
 .macro J name
+    .if _jt_rest
+        .word   0
+    .else
         .import name
         .word   name
+    .endif
+    .if .xmatch(name, io_reply)
+        _jt_rest .set 1
+    .endif
 .endmacro
 routines:
         .include "jumptab.inc"

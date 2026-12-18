@@ -7,6 +7,7 @@
         .include "memory.inc"
 
 JUMP_TABLE      = $0400
+CLASS_TABLE     = $0340
 
 ; The system's zero page, at fixed addresses (src/zp.s checks them).
 ; A program may use r0 to r3 inside a handler; they are not kept between
@@ -28,3 +29,11 @@ _jt_entry       .set 0
         _jt_entry .set _jt_entry + 1
 .endmacro
         .include "jumptab.inc"
+
+; Each system class's table, under its name.
+_class_entry    .set 0
+.macro CLASS name, draw, handle_event, set_state, change_bounds, valid, shutdown
+        name    = CLASS_TABLE + 12 * _class_entry
+        _class_entry .set _class_entry + 1
+.endmacro
+        .include "classes.inc"

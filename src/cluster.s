@@ -13,7 +13,7 @@
         .include "view.inc"
         .include "controls.inc"
 
-        .export cluster_class
+        .export draw_cluster, cluster_handle_event
 
         .importzp r1, self, event
         .import view_handle_event, view_change_bounds, view_valid
@@ -24,9 +24,6 @@
 
         .segment "RODATA"
 
-cluster_class:
-        .word   draw_cluster, cluster_handle_event, focus_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
 
 bits:   .byte   1, 2, 4, 8, 16, 32, 64, 128
 

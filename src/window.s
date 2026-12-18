@@ -15,7 +15,7 @@
         .include "commands.inc"
         .include "window.inc"
 
-        .export window_class, frame_class, window_init
+        .export window_init, draw_frame, frame_handle_event, frame_set_state
         .export window_handle_event, window_set_state, for_self
 
         .importzp r0, r1, self, target, event
@@ -31,12 +31,6 @@
 
         .segment "RODATA"
 
-window_class:
-        .word   view_draw, window_handle_event, window_set_state
-        .word   group_change_bounds, group_valid, view_shutdown
-frame_class:
-        .word   draw_frame, frame_handle_event, frame_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
 
         .segment "BSS"
 
