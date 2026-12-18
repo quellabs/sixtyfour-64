@@ -1,37 +1,33 @@
 ; The system's start (docs/plan.md, "Step 1" and "Built in and loaded"):
 ; it clears its variables, sets up the heap, loads the extensions with the
-; KERNAL (the screen dark meanwhile, as the old one at $0400 holds the
-; system now), sets up the screen, the character set, the event queue,
+; KERNAL, sets up the screen, the character set, the event queue,
 ; the keyboard and the pointer, starts the extensions and the interrupts,
 ; names the files it could not load, and hands over to the test screen
 ; of the step being built (demo.s).
+;
+; Started by the boot loader (docs/plan.md, "The boot loader"), its splash
+; screen stays while the extensions load, and the heap stays below the
+; loader until then. Started on its own, the screen is dark meanwhile, as
+; the old one at $0400 holds the system now.
 
         .include "hw.inc"
         .include "memory.inc"
+        .include "boot.inc"
 
-        .export system_start
+        .export system_start, booted
 
         .import charset_build, keyboard_init, pointer_init, irq_init
         .import queue_init, demo_start, mem_init
-        .import kxt_load_all, kxt_report, ext_start_all, irq_off
+        .import kxt_load_all, kxt_report, kxt_finish, ext_start_all, irq_off
+        .import mem_grow
         .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__
 
-        .segment "CODE"
+        .segment "BSS"
 
-; ------------------------------------------------------------------------
-; Makes $4E00 to $BFFF the heap of the one allocator.
-; ------------------------------------------------------------------------
-heap_init:
-        lda     #<HEAP_START
-        sta     r0
-        lda     #>HEAP_START
-        sta     r0+1
-        lda     #<HEAP_END
-        sta     r1
-        lda     #>HEAP_END
-        sta     r1+1
-        jmp     mem_init
+booted:     .res 1              ; 1: started by the boot loader
+
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Starts the system: called by the copier with BASIC and the KERNAL
@@ -42,11 +38,17 @@ system_start:
         txs
         cld
         jsr     clear_bss
+        jsr     boot_check
         jsr     heap_init
-        jsr     screen_off
         jsr     irq_off
+        lda     booted
+        bne     @load
+        jsr     screen_off
+@load:
         jsr     kxt_load_all
+        jsr     boot_end
 
+        jsr     screen_off
         jsr     screen_init
         jsr     charset_build
         jsr     queue_init
@@ -57,6 +59,65 @@ system_start:
         jsr     screen_on
         jsr     kxt_report
         jmp     demo_start
+
+        .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Tells whether the boot loader started the system: its table is there.
+; ------------------------------------------------------------------------
+boot_check:
+        lda     BOOT_MAGIC
+        cmp     #'6'
+        bne     @done
+        lda     BOOT_MAGIC + 1
+        cmp     #'4'
+        bne     @done
+        lda     BOOT_NAME
+        cmp     #$4C                    ; JMP
+        bne     @done
+        inc     booted
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Makes $4E00 to $BFFF the heap of the one allocator; started by the boot
+; loader, only up to its table, until boot_end.
+; ------------------------------------------------------------------------
+heap_init:
+        lda     #<HEAP_START
+        sta     r0
+        lda     #>HEAP_START
+        sta     r0+1
+        lda     #<HEAP_END
+        sta     r1
+        lda     #>HEAP_END
+        ldx     booted
+        beq     @end
+        lda     #>BOOT_TABLE
+@end:
+        sta     r1+1
+        jmp     mem_init
+
+; ------------------------------------------------------------------------
+; Ends the boot loader's part: the bar full, its table gone (so a system
+; started later on its own does not take it for there), and its memory
+; the heap's.
+; ------------------------------------------------------------------------
+boot_end:
+        lda     booted
+        beq     @done
+        jsr     kxt_finish
+        lda     #0
+        sta     BOOT_MAGIC
+        lda     #<BOOT_END
+        sta     r1
+        lda     #>BOOT_END
+        sta     r1+1
+        jmp     mem_grow
+@done:
+        rts
+
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Turns the picture off (the border colour only), or on again.

@@ -1,9 +1,11 @@
 # Builds SIXTYFOUR/64: assembles src, links the system with cfg/system.cfg,
-# links each extension in ext as an o65 file (cfg/program.cfg), and writes
-# build/sixtyfour64.d64 with the system as the first file and the
-# extensions after it, as USR files named <name>.KXT. -Test also
-# builds the programs in tests\files as o65 files (cfg/program.cfg) and
-# runs the unit tests in tests under sim65.
+# the boot loader in boot with cfg/boot.cfg (its logo and icons made from
+# boot/logo.txt and boot/*.icn), links each extension in ext as an o65
+# file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
+# writes build/sixtyfour64.d64: the boot loader first, so LOAD"*",8 finds
+# it, then the system as SYSTEM, then the extensions as USR files named
+# <name>.KXT. -Test also builds the programs in tests\files as o65 files
+# (cfg/program.cfg) and runs the unit tests in tests under sim65.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH.
@@ -30,6 +32,116 @@ function Find-Tool([string]$exe, [string[]]$candidates) {
         return Split-Path $cmd.Source
     }
     throw "$exe not found: install it, or set the folder (see the top of build.ps1)"
+}
+
+# The o65 header option an icon rides in (src/boot.inc).
+$O65_ICON = 0x10
+
+# Reads an icon (src/boot.inc): a line "colour <n>", then 24 lines of 24
+# characters, # for a pixel. Gives its colour and its nine characters,
+# three rows of three, each from the top.
+function Read-Icon([string]$path) {
+    $lines = @(Get-Content $path)
+    if ($lines.Count -ne 25 -or $lines[0] -notmatch '^colour\s+(\d+)$') {
+        throw "${path}: not an icon (a colour line, then 24 lines of 24)"
+    }
+    $bytes = New-Object System.Collections.Generic.List[byte]
+    $bytes.Add([byte][int]$Matches[1])
+    for ($cellRow = 0; $cellRow -lt 3; $cellRow++) {
+        for ($cellCol = 0; $cellCol -lt 3; $cellCol++) {
+            for ($y = 0; $y -lt 8; $y++) {
+                $line = $lines[1 + $cellRow * 8 + $y].PadRight(24)
+                $byte = 0
+                for ($x = 0; $x -lt 8; $x++) {
+                    if ($line[$cellCol * 8 + $x] -eq '#') {
+                        $byte = $byte -bor (0x80 -shr $x)
+                    }
+                }
+                $bytes.Add([byte]$byte)
+            }
+        }
+    }
+    return ,$bytes.ToArray()
+}
+
+# Puts an icon into an o65 file's header, as the first option: its length
+# (counting itself), O65_ICON, the icon. Only for 16-bit files, whose
+# header ends at byte 26.
+function Add-IconOption([string]$o65, [string]$iconPath) {
+    $data = [IO.File]::ReadAllBytes($o65)
+    if ($data[7] -band 0x20) {
+        throw "${o65}: a 32-bit o65 file"
+    }
+    $icon = Read-Icon $iconPath
+    $option = [byte[]](@([byte](2 + $icon.Length), [byte]$O65_ICON) + $icon)
+    $result = [byte[]]($data[0..25] + $option + $data[26..($data.Length - 1)])
+    [IO.File]::WriteAllBytes($o65, $result)
+}
+
+# The logo's characters (boot/logo.txt is drawn with these), each 4 pixels
+# wide: a row of 4 bits from the top, the leftmost pixel the highest bit.
+# Double lines lie on rows 2 and 5, columns 0 and 2.
+$logoGlyphs = @{
+    [char]0x0020 = @(0, 0, 0, 0, 0, 0, 0, 0)            # space
+    [char]0x2588 = @(15, 15, 15, 15, 15, 15, 15, 15)    # full block
+    [char]0x2550 = @(0, 0, 15, 0, 0, 15, 0, 0)          # double horizontal
+    [char]0x2551 = @(10, 10, 10, 10, 10, 10, 10, 10)    # double vertical
+    [char]0x2557 = @(0, 0, 14, 2, 2, 10, 10, 10)        # down and left
+    [char]0x2554 = @(0, 0, 15, 8, 8, 11, 10, 10)        # down and right
+    [char]0x255D = @(10, 10, 10, 2, 2, 14, 0, 0)        # up and left
+    [char]0x255A = @(10, 10, 11, 8, 8, 15, 0, 0)        # up and right
+}
+$LOGO_ROWS = 6
+$LOGO_COLS = 36
+$LOGO_CHARS = 32
+
+# Makes the logo's characters and screen for the boot loader: each pair of
+# the art's characters is one character of the C64's. Two spaces are a
+# space ($20); the other pairs get $80 on (boot/loader.s, LOGO_FIRST).
+function Write-Logo([string]$art, [string]$charsFile, [string]$screenFile) {
+    $rows = @(Get-Content -Encoding UTF8 $art)
+    if ($rows.Count -ne $LOGO_ROWS) {
+        throw "${art}: $LOGO_ROWS rows wanted"
+    }
+    $codes = @{}
+    $chars = New-Object byte[] ($LOGO_CHARS * 8)
+    $screen = New-Object System.Collections.Generic.List[byte]
+    foreach ($row in $rows) {
+        $row = $row.PadRight($LOGO_COLS * 2)
+        if ($row.Length -gt $LOGO_COLS * 2) {
+            throw "${art}: wider than $($LOGO_COLS * 2)"
+        }
+        for ($i = 0; $i -lt $LOGO_COLS * 2; $i += 2) {
+            $pair = $row.Substring($i, 2)
+            if ($pair -eq '  ') {
+                $screen.Add([byte]0x20)
+                continue
+            }
+            if (-not $codes.ContainsKey($pair)) {
+                $n = $codes.Count
+                if ($n -ge $LOGO_CHARS) {
+                    throw "${art}: more than $LOGO_CHARS different pairs"
+                }
+                $left = $logoGlyphs[$pair[0]]
+                $right = $logoGlyphs[$pair[1]]
+                if (-not $left -or -not $right) {
+                    throw "${art}: a character the logo cannot draw in '$pair'"
+                }
+                for ($y = 0; $y -lt 8; $y++) {
+                    $chars[$n * 8 + $y] = [byte](($left[$y] -shl 4) -bor $right[$y])
+                }
+                $codes[$pair] = 0x80 + $n
+            }
+            $screen.Add([byte]$codes[$pair])
+        }
+    }
+    [IO.File]::WriteAllBytes($charsFile, $chars)
+    [IO.File]::WriteAllBytes($screenFile, $screen.ToArray())
+}
+
+# Writes an icon as a file of its bytes, for the boot loader to include.
+function Write-Icon([string]$iconPath, [string]$file) {
+    [IO.File]::WriteAllBytes($file, (Read-Icon $iconPath))
 }
 
 # Runs a tool and stops the build when it fails.
@@ -67,21 +179,52 @@ Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\system.cfg'),
     '-Ln', (Join-Path $build 'system.lbl'),
     '-o', $prg) + $objects)
 
+# The boot loader, with its logo and icons.
+$bootDir = Join-Path $root 'boot'
+Write-Logo (Join-Path $bootDir 'logo.txt') (Join-Path $build 'logo_chars.bin') `
+    (Join-Path $build 'logo_screen.bin')
+Write-Icon (Join-Path $bootDir 'system.icn') (Join-Path $build 'system.icon')
+Write-Icon (Join-Path $bootDir 'default.icn') (Join-Path $build 'default.icon')
+$bootObjects = @()
+foreach ($src in Get-ChildItem $bootDir -Filter '*.s') {
+    $obj = Join-Path $build ('boot_' + $src.BaseName + '.o')
+    Invoke-Tool $ca65 @('-g', '-I', (Join-Path $root 'src'), '--bin-include-dir', $build,
+        '-o', $obj, $src.FullName)
+    $bootObjects += $obj
+}
+$boot = Join-Path $build 'boot.prg'
+Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\boot.cfg'),
+    '-m', (Join-Path $build 'boot.map'),
+    '-Ln', (Join-Path $build 'boot.lbl'),
+    '-o', $boot) + $bootObjects)
+
+# Links an o65 program, with its icon when there is an .icn of its name
+# beside its source.
+function Build-Program([string]$src, [string]$obj, [string]$out) {
+    Invoke-Tool $ca65 @('-I', $sdk, '-I', (Join-Path $root 'src'), '-o', $obj, $src)
+    Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
+    $icon = [IO.Path]::ChangeExtension($src, '.icn')
+    if (Test-Path $icon) {
+        Add-IconOption $out $icon
+    }
+}
+
 # The extensions, each as build\<name>.kxt.
 $extensions = @()
 foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $obj = Join-Path $build ('ext_' + $src.BaseName + '.o')
     $kxt = Join-Path $build ($src.BaseName.ToLower() + '.kxt')
-    Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
-    Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $kxt, $obj)
+    Build-Program $src.FullName $obj $kxt
     $extensions += '-write', $kxt, ((Split-Path -Leaf $kxt) + ',u')
 }
 
-# The disk: the system first, so LOAD"*",8 finds it, then the extensions.
+# The disk: the boot loader first, so LOAD"*",8 finds it, then the system
+# and the extensions.
 $d64 = Join-Path $build 'sixtyfour64.d64'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
-    '-write', $prg, 'sixtyfour64') + $extensions) | Out-Null
-Write-Host "built $d64 ($((Get-Item $prg).Length) bytes)"
+    '-write', $boot, 'sixtyfour/64',
+    '-write', $prg, 'system') + $extensions) | Out-Null
+Write-Host "built $d64 (system $((Get-Item $prg).Length) bytes, boot loader $((Get-Item $boot).Length))"
 
 # The unit tests: each tests\test_*.s, linked with the sources its
 # "; links:" line names, under sim65; a test passes when it exits with 0.
@@ -89,9 +232,7 @@ if ($Test) {
     # The programs the tests load, each as build\<name>.o65.
     foreach ($src in Get-ChildItem (Join-Path $root 'tests\files') -Filter '*.s') {
         $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
-        Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
-        Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'),
-            '-o', (Join-Path $build ($src.BaseName + '.o65')), $obj)
+        Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65'))
     }
 
     $failed = 0

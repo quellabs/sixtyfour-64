@@ -16,7 +16,7 @@
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner
-        .export mem_compact, mem_largest
+        .export mem_compact, mem_largest, mem_grow
 
         .importzp r0, r1, r2, r3
 
@@ -76,6 +76,32 @@ mem_init:
         lda     r1+1
         sbc     r0+1
         sta     (r0),y
+        jmp     free_block
+
+; ------------------------------------------------------------------------
+; Adds the memory from the heap's end up to a new end to the heap, as a
+; free block (the boot loader's, once the system has started).
+;
+; @param r1  the new end (the first byte after it)
+; ------------------------------------------------------------------------
+mem_grow:
+        lda     heap_end
+        sta     r0
+        lda     heap_end + 1
+        sta     r0+1
+        ldy     #H_SIZE
+        lda     r1
+        sec
+        sbc     r0
+        sta     (r0),y
+        iny
+        lda     r1+1
+        sbc     r0+1
+        sta     (r0),y
+        lda     r1
+        sta     heap_end
+        lda     r1+1
+        sta     heap_end + 1
         jmp     free_block
 
 ; ------------------------------------------------------------------------

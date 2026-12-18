@@ -17,7 +17,9 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6 and 7a to 7d of [the plan](docs/plan.md). The
+**Status:** steps 1 to 6, 7a to 7d and the boot loader of [the
+plan](docs/plan.md). A boot loader shows a splash screen (the logo, an
+icon for each part loaded, a progress bar) while it loads the system. The
 system loads its extensions from the boot disk with the KERNAL (the 1351
 mouse, `1351.KXT`, a joystick in port 2, `JOY.KXT`, and the serial bus,
 `IEC.KXT`), asks each drive who it is, then runs with
@@ -87,6 +89,10 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 |---|---|
 | `cfg/system.cfg` | the linker file: where each part loads and runs |
 | `cfg/program.cfg` | the linker file for loaded programs (o65) |
+| `cfg/boot.cfg` | the linker file for the boot loader |
+| `boot/loader.s` | the boot loader: the splash screen, loading the system |
+| `boot/logo.txt`, `boot/*.icn` | the logo and the system's and default icons; `ext/*.icn` each extension's |
+| `src/boot.inc` | the table the loader leaves the system at `$B000` |
 | `src/start.s` | the BASIC line and the copier that puts the parts in place |
 | `src/system.s` | start-up |
 | `src/demo.s` | the test screen of the step being built |

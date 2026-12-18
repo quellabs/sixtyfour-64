@@ -14,7 +14,7 @@
         .import mem_new_handle, mem_new_code, mem_dispose_handle
         .import mem_reallocate, mem_lock, mem_unlock
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner
-        .import mem_compact, mem_largest
+        .import mem_compact, mem_largest, mem_grow
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -135,6 +135,7 @@ _main:
         jsr     move_checks
         jsr     purge_checks
         jsr     code_checks
+        jsr     grow_checks
 
         lda     #0
         tax
@@ -356,6 +357,25 @@ code_checks:
         jsr     mem_dispose_owner
         jsr     mem_largest
         EXPECT_AX 2048 - GROUP_BLOCK - HEADER
+        rts
+
+; ------------------------------------------------------------------------
+; Growing: the boot loader's memory added at the end joins the free room.
+; ------------------------------------------------------------------------
+grow_checks:
+        ; 22-23: 512 bytes more; a block larger than the old heap fits.
+        lda     #<(TEST_END + 512)
+        sta     r1
+        lda     #>(TEST_END + 512)
+        sta     r1+1
+        jsr     mem_grow
+        jsr     mem_largest
+        EXPECT_AX 2048 + 512 - GROUP_BLOCK - HEADER
+        lda     #<2300
+        ldx     #>2300
+        ldy     #2
+        jsr     mem_new_block
+        EXPECT_CC
         rts
 
 ; ------------------------------------------------------------------------

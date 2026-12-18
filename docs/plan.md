@@ -3,8 +3,8 @@
 Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
 events), 4 (the desktop and windows), 5 (the menu bar), 6 (dialogs and
 controls), 7a (memory), 7b (the loader and the jump table), 7c
-(extensions as files) and 7d (requests and the serial bus) built; the
-rest is plan.
+(extensions as files), 7d (requests and the serial bus) and the boot
+loader built; the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -572,6 +572,34 @@ loaded after the KERNAL is gone.
 
 Two files with the same name in their tags are one extension: the higher
 version is kept.
+
+### The boot loader
+
+The first file on the disk is the boot loader (`boot/loader.s`), so
+`LOAD"*",8` and `RUN` start it (decided with the user: a character
+screen, an icon parade, the KERNAL for loading, the logo the user's art).
+It moves itself to `$B000`, under BASIC's ROM, and shows the splash
+screen in the system's VIC bank:
+
+- the logo (`boot/logo.txt`, ANSI Shadow lettering 71 characters wide),
+  each pair of its characters one character of the C64's, so it fits in
+  36 columns; each pair of rows in its colour;
+- a row of icons, one for each part loaded, left-aligned with the bar,
+  as the Mac's extensions parade at start: the system's, then each
+  extension's (from its `.icn`, 24x24, carried in an o65 header option,
+  `O65_ICON`, and never kept in memory), or a chip for one without;
+- the name of what is loading, and a progress bar of units: a block of
+  each file to load (counted from the directory) and the drives' asking.
+
+It loads `SYSTEM` with the KERNAL byte by byte and starts it. The system
+goes on with the splash through the loader's table at `$B000`
+(`src/boot.inc`) while it loads the extensions and asks the drives who
+they are; the heap stays below `$B000` until then. Then it fills the
+bar, clears the table's magic and gives `$B000`-`$BFFF` to the heap
+(`mem_grow`). Started on its own, the system works as before.
+
+Loading through the KERNAL's serial routines is slow: about 400 bytes a
+second, a minute for the system and the extensions on a 1541.
 
 ### The extension file
 
