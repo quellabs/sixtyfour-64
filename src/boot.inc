@@ -16,6 +16,18 @@ BOOT_TICK       = BOOT_TABLE + 5  ; jmp: one unit of progress done
 BOOT_ICON       = BOOT_TABLE + 8  ; jmp: draws the icon in the next place
 BOOT_FINISH     = BOOT_TABLE + 11 ; jmp: the progress bar full
 BOOT_ICON_DATA  = BOOT_TABLE + 14 ; 2: where the icon is (ICON_SIZE bytes)
+BOOT_OPEN       = BOOT_TABLE + 16 ; jmp: starts reading the file named at A/X
+                                  ; (ending in 0) fast, and C clear; C set
+                                  ; when it cannot (not a 1541, no such
+                                  ; file): read it with the KERNAL. The
+                                  ; KERNAL must be banked in.
+BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when there
+                                  ; is none, A then 0 at the end, 1 after an
+                                  ; error. Keeps X and Y.
+BOOT_CLOSE      = BOOT_TABLE + 22 ; jmp: ends reading it, read to the end or not
+BOOT_SETUP      = BOOT_TABLE + 25 ; jmp: writes the fast loader's program into
+                                  ; the drive again (after the KERNAL used
+                                  ; it). The KERNAL must be banked in.
 
 ; Where the loader starts the system: after the BASIC line of src/start.s
 ; (10 SYS 2061).

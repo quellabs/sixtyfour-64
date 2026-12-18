@@ -599,7 +599,17 @@ bar, clears the table's magic and gives `$B000`-`$BFFF` to the heap
 (`mem_grow`). Started on its own, the system works as before.
 
 Loading through the KERNAL's serial routines is slow: about 400 bytes a
-second, a minute for the system and the extensions on a 1541.
+second, a minute for the system and the extensions on a 1541. So a drive
+that runs a 1541's DOS (asked with M-R) gets a small program
+(`boot/fast.s`, written in with M-W, started with M-E for each file)
+that finds the file and sends it a byte per handshake, two bits at a time
+on CLK and DATA, as Michael Steil's fastboot1541 does; the C64 waits for
+a moment without a bad line, so the splash stays on. The drive reads the
+next block while it sends one. The system and the extensions then load
+in about 20 seconds instead of 60; other drives (1581, SD2IEC) are read
+with the KERNAL. Read through the DOS's job queue, a block still often
+waits a turn of the disk: a reader of its own in the drive, or packing
+the system smaller, would gain more.
 
 ### The extension file
 

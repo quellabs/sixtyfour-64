@@ -11,7 +11,8 @@
 ; A file that cannot be loaded is named on the screen afterwards, with
 ; why (kxt_report), until a key is pressed.
 ;
-; Started by the boot loader (booted), it goes on with the splash screen
+; Started by the boot loader (booted), it reads each file fast when the
+; loader can (BOOT_OPEN, a 1541), and goes on with the splash screen
 ; through the loader's table (boot.inc): each file's name while it loads,
 ; a unit of progress for each block, its icon once it is in, and the
 ; drives' units while they start again; kxt_finish fills the bar.
@@ -101,7 +102,8 @@ line:       .res 1              ; kxt_report's row
 drive:      .res 1              ; identify_drives': the drive, less 8
 tries:      .res 1
 present:    .res 1              ; a bit for each drive that answered
-counting:   .res 1              ; 1: kernal_byte counts blocks for the splash
+counting:   .res 1              ; 1: the bytes read count blocks for the splash
+is_fast:    .res 1              ; 1: the file is read through BOOT_BYTE
 counted:    .res 1              ; bytes of the block being loaded
 tick_in:    .res 1              ; pauses before the next unit
 message:    .res MESSAGE_MAX + 1
@@ -145,18 +147,7 @@ kernal_byte:
         sty     saved_y
         KERNAL  CHRIN
         sta     saved_a
-
-        ; A block loaded is a unit of progress on the splash screen.
-        lda     counting
-        beq     @status
-        inc     counted
-        lda     counted
-        cmp     #BLOCK_BYTES
-        bne     @status
-        lda     #0
-        sta     counted
-        jsr     BOOT_TICK
-@status:
+        jsr     count_byte
 
         ; The status: the end is fine (this byte still counts), anything
         ; else is an error.
@@ -179,6 +170,50 @@ kernal_byte:
         sta     ended
 @none:
         sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the next byte through the boot loader's fast loader, for the o65
+; loader.
+;
+; @return A  the byte; C set when there is none (the end, or an error:
+;            disk_error is then 1). Keeps X and Y.
+; ------------------------------------------------------------------------
+fast_byte:
+        stx     saved_x
+        sty     saved_y
+        jsr     BOOT_BYTE
+        bcs     @none
+        sta     saved_a
+        jsr     count_byte
+        ldx     saved_x
+        ldy     saved_y
+        lda     saved_a
+        clc
+        rts
+@none:
+        cmp     #0
+        beq     @end
+        sta     disk_error
+@end:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Counts a byte read: a block loaded is a unit of progress on the splash
+; screen.
+; ------------------------------------------------------------------------
+count_byte:
+        lda     counting
+        beq     @done
+        inc     counted
+        lda     counted
+        cmp     #BLOCK_BYTES
+        bne     @done
+        lda     #0
+        sta     counted
+        jsr     BOOT_TICK
+@done:
         rts
 
         .segment "HICODE"
@@ -209,6 +244,10 @@ kxt_load_all:
         sta     device
 
         jsr     read_directory
+        lda     booted
+        beq     @files
+        KERNAL  BOOT_SETUP              ; the directory used the drive
+@files:
         lda     #0
         sta     current
 @file:
@@ -656,13 +695,7 @@ name_offset:
 ; ------------------------------------------------------------------------
 load_file:
         jsr     show_file
-        jsr     make_open_name
-        lda     open_len
-        ldx     #<open_name
-        ldy     #>open_name
-        KERNAL  SETNAM
-        lda     #CHANNEL
-        jsr     open_channel
+        jsr     open_file
         bcc     @load
         lda     #0
         sta     counting
@@ -672,13 +705,18 @@ load_file:
 @load:
         lda     #<kernal_byte
         ldx     #>kernal_byte
+        ldy     is_fast
+        beq     @reader
+        lda     #<fast_byte
+        ldx     #>fast_byte
+@reader:
         ldy     #OWNER_SYSTEM
         jsr     o65_load
         php
         pha
         lda     #0
         sta     counting
-        jsr     close_channel
+        jsr     close_file
         pla
         plp
         bcs     @failed
@@ -702,6 +740,53 @@ load_file:
         sta     error_name,x
         inc     errors
         rts
+
+; ------------------------------------------------------------------------
+; Opens the file named current: fast when the boot loader can, otherwise
+; with the KERNAL.
+;
+; @return C  set when it cannot be opened
+; ------------------------------------------------------------------------
+open_file:
+        lda     #0
+        sta     is_fast
+        sta     ended
+        sta     disk_error
+        lda     booted
+        beq     @kernal
+        lda     current
+        jsr     name_offset
+        txa
+        clc
+        adc     #<names
+        pha
+        lda     #>names
+        adc     #0
+        tax
+        pla
+        KERNAL  BOOT_OPEN
+        bcs     @kernal
+        inc     is_fast
+        rts
+
+@kernal:
+        jsr     make_open_name
+        lda     open_len
+        ldx     #<open_name
+        ldy     #>open_name
+        KERNAL  SETNAM
+        lda     #CHANNEL
+        jmp     open_channel
+
+; ------------------------------------------------------------------------
+; Closes the file, as it was opened.
+; ------------------------------------------------------------------------
+close_file:
+        lda     is_fast
+        bne     @fast
+        jmp     close_channel
+@fast:
+        jmp     BOOT_CLOSE
 
 ; ------------------------------------------------------------------------
 ; Shows the name current on the splash screen, if there is one, and

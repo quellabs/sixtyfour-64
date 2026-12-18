@@ -1,8 +1,8 @@
 ; The boot loader (docs/plan.md, "The boot loader"): the first file on the
 ; disk, which LOAD"*",8 and RUN start. It shows the splash screen (the
 ; logo, a row of icons for what is loaded, the name of what is loading
-; and a progress bar), loads the system with the KERNAL, byte by byte,
-; and starts it. The system then loads its extensions, calling the
+; and a progress bar), loads the system and starts it: fast from a 1541
+; (boot/fast.s), otherwise with the KERNAL, byte by byte. The system then loads its extensions, calling the
 ; loader's table at $B000 (src/boot.inc) to go on showing them.
 ;
 ; The loader copies itself from $0801 to $B000, under BASIC's ROM, which
@@ -18,6 +18,10 @@
 
         .import __TABLE_LOAD__, __TABLE_RUN__
         .import __TABLE_SIZE__, __CODE_SIZE__, __RODATA_SIZE__, __DATA_SIZE__
+        .import fast_setup, fast_open, fast_byte, fast_block, fast_close
+        .import F_BUF
+        .export device
+        .exportzp ptr
 
 ; The machine.
 CPU_PORT        = $01
@@ -139,12 +143,20 @@ table_tick:     jmp     tick
 table_icon:     jmp     show_icon
 table_finish:   jmp     finish
 table_data:     .word   icon
+table_open:     jmp     fast_open
+table_byte:     jmp     fast_byte
+table_close:    jmp     fast_close
+table_setup:    jmp     fast_setup
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
         .assert table_icon = BOOT_ICON, error, "BOOT_ICON moved"
         .assert table_finish = BOOT_FINISH, error, "BOOT_FINISH moved"
         .assert table_data = BOOT_ICON_DATA, error, "BOOT_ICON_DATA moved"
+        .assert table_open = BOOT_OPEN, error, "BOOT_OPEN moved"
+        .assert table_byte = BOOT_BYTE, error, "BOOT_BYTE moved"
+        .assert table_close = BOOT_CLOSE, error, "BOOT_CLOSE moved"
+        .assert table_setup = BOOT_SETUP, error, "BOOT_SETUP moved"
 
         .segment "BSS"
 
@@ -157,6 +169,8 @@ device:     .res 1
 ended:      .res 1              ; get_byte's: 1 after the last byte
 failed:     .res 1              ; and 1 after an error
 counted:    .res 1              ; bytes of the block being loaded
+is_fast:    .res 1              ; 1 while the file is read fast
+dest:       .res 2              ; load_blocks': where the next block goes
 blocks:     .res 2              ; a directory line's
 quotes:     .res 1
 name:       .res NAME_MAX + 1   ; a directory line's name, ending in 0
@@ -189,6 +203,7 @@ main:
 
         jsr     screen_setup
         jsr     count_units
+        jsr     fast_setup
         lda     #<system_name
         ldx     #>system_name
         jsr     show_name
@@ -714,23 +729,23 @@ counts:
 ; @return C  set when it could not be loaded
 ; ------------------------------------------------------------------------
 load_system:
-        lda     #SYSTEM_LENGTH
-        ldx     #<system_name
-        ldy     #>system_name
-        jsr     SETNAM
-        lda     #CHANNEL
-        jsr     open_file
+        jsr     open_system
         bcs     @failed
         lda     #0
         sta     counted
-        jsr     get_byte
+        jsr     next_byte
         sta     @store + 1
-        jsr     get_byte
+        jsr     next_byte
         sta     @store + 2
         bcs     @failed
+        lda     is_fast
+        beq     @byte
+        lda     @store + 1
+        ldx     @store + 2
+        jmp     load_blocks
 
 @byte:
-        jsr     get_byte
+        jsr     next_byte
         bcs     @end
 @store:
         sta     $FFFF
@@ -753,12 +768,114 @@ load_system:
 @end:
         lda     failed
         bne     @failed
-        jsr     close_file
+        jsr     close_system
         clc
         rts
 @failed:
-        jsr     close_file
+        jsr     close_system
         sec
+        rts
+
+; ------------------------------------------------------------------------
+; Loads the rest of SYSTEM read fast, a block at a time, each a unit.
+;
+; @param A  where it goes, low byte (X high byte)
+; @return C  set when it could not be loaded
+; ------------------------------------------------------------------------
+load_blocks:
+        sta     dest
+        stx     dest + 1
+@block:
+        jsr     fast_block
+        bcs     @failed
+        cmp     #0
+        beq     @end
+        sta     counted
+        lda     dest
+        sta     ptr
+        lda     dest + 1
+        sta     ptr+1
+        ldy     #0
+@copy:
+        lda     F_BUF,x
+        sta     (ptr),y
+        inx
+        iny
+        cpy     counted
+        bne     @copy
+
+        ; On past it, below the loader.
+        tya
+        clc
+        adc     dest
+        sta     dest
+        bcc     @below
+        inc     dest + 1
+@below:
+        lda     dest + 1
+        cmp     #>BOOT_TABLE
+        bcs     @failed
+        jsr     tick
+        jmp     @block
+
+@end:
+        jsr     fast_close
+        clc
+        rts
+@failed:
+        jsr     fast_close
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Opens SYSTEM: fast when the drive allows, otherwise with the KERNAL.
+;
+; @return C  set when it cannot be opened
+; ------------------------------------------------------------------------
+open_system:
+        lda     #0
+        sta     failed
+        lda     #<system_name
+        ldx     #>system_name
+        jsr     fast_open
+        lda     #1
+        bcc     @fast
+        lda     #SYSTEM_LENGTH
+        ldx     #<system_name
+        ldy     #>system_name
+        jsr     SETNAM
+        lda     #CHANNEL
+        jsr     open_file
+        lda     #0
+@fast:
+        sta     is_fast
+        rts
+
+; ------------------------------------------------------------------------
+; Closes SYSTEM, as it was opened.
+; ------------------------------------------------------------------------
+close_system:
+        lda     is_fast
+        beq     close_file
+        jmp     fast_close
+
+; ------------------------------------------------------------------------
+; Reads the next byte of SYSTEM, as it was opened.
+;
+; @return A  the byte; C set when there is none (the end, or an error:
+;            failed 1)
+; ------------------------------------------------------------------------
+next_byte:
+        lda     is_fast
+        beq     get_byte
+        jsr     fast_byte
+        bcc     @done
+        cmp     #0
+        beq     @none                   ; A 0: the end
+        sta     failed
+@none:
+        sec
+@done:
         rts
 
 ; ------------------------------------------------------------------------
