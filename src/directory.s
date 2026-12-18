@@ -15,6 +15,7 @@
         .include "controls.inc"
         .include "commands.inc"
         .include "request.inc"
+        .include "memory.inc"
 
         .export show_directory, setup_directory
 
@@ -30,7 +31,6 @@ BUFFER          = 2048          ; bytes of the listing read
 TEXT            = 2048          ; and of the text made of it
 LINE_MAX        = 40            ; the longest line written
 SHIFTED_SPACE   = $A0
-OWNER_SYSTEM    = 1             ; memory.inc's (its GROUP_SIZE clashes with view.inc's)
 
         .segment "DATA"
 

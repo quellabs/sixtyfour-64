@@ -12,7 +12,7 @@
         .include "event.inc"
         .include "rect.inc"
 
-        .export group_class, group_handle_event, group_set_state, group_valid
+        .export group_handle_event, group_set_state, group_valid
         .export group_change_bounds
         .export link_front, unlink, insert, remove, reset_current
         .export set_current
@@ -26,9 +26,6 @@
         .segment "RODATA"
 
 ; A plain group's class: Turbo Vision's TGroup.
-group_class:
-        .word   view_draw, group_handle_event, group_set_state
-        .word   group_change_bounds, group_valid, view_shutdown
 
         .segment "ZEROPAGE"
 

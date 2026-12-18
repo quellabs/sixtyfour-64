@@ -14,6 +14,7 @@
         .export program_handle_event
 
         .importzp self, event
+        .import app_handle_event
         .import view_draw, view_handle_event, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
         .import group_handle_event, group_set_state, group_change_bounds
@@ -51,7 +52,8 @@ program_handle_event:
         beq     @pass
         jsr     key_to_command
 @pass:
-        jmp     group_handle_event
+        jsr     group_handle_event
+        jmp     app_handle_event        ; Quit, and the applications'
 
 ; ------------------------------------------------------------------------
 ; Turns C= with a number into a broadcast to the window with it.

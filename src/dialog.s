@@ -16,8 +16,9 @@
         .include "window.inc"
         .include "controls.inc"
 
-        .export dialog_class, dialog_run, message_box
+        .export dialog_run, message_box, dialog_handle_event
 
+        .import dialog_class
         .importzp r0, r1, self, target, event
         .import window_handle_event, window_set_state, window_init, for_self
         .import view_draw, view_shutdown, group_change_bounds, group_valid
@@ -27,9 +28,6 @@
 
         .segment "RODATA"
 
-dialog_class:
-        .word   view_draw, dialog_handle_event, window_set_state
-        .word   group_change_bounds, group_valid, view_shutdown
 
 ; The message box's buttons for each MB_ value: how many, and where their
 ; commands start in commands.

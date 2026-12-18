@@ -8,7 +8,9 @@ W_FLAGS         = GROUP_SIZE + 3 ; 1: WF_ bits
 W_ZOOM          = GROUP_SIZE + 4 ; 4: its rectangle before it was zoomed
 W_MENU          = GROUP_SIZE + 8 ; 2: its menu list (menu.inc), or 0 for the default
 W_COMMANDS      = GROUP_SIZE + 10 ; 2: its command set (32 bytes), or 0 for none
-WINDOW_SIZE     = GROUP_SIZE + 12
+W_OWNER         = GROUP_SIZE + 12 ; 1: the application it belongs to (its
+                                  ; memory owner), or 0 for the system's
+WINDOW_SIZE     = GROUP_SIZE + 13
 W_FRAME         = WINDOW_SIZE   ; its frame's record
 
 ; What a window lets the user do (Turbo Vision's wfXxxx).
@@ -47,5 +49,6 @@ WINDOW_EVENTS   = EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST
         .else
         .word   commands
         .endif
+        .byte   0
         VIEW    frame_class, 0, 0, ww, hh, SF_VISIBLE, 0, EV_MOUSE_DOWN, GF_GROW_SIZE
 .endmacro

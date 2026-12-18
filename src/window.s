@@ -15,7 +15,7 @@
         .include "commands.inc"
         .include "window.inc"
 
-        .export window_class, frame_class, window_init
+        .export window_init, draw_frame, frame_handle_event, frame_set_state
         .export window_handle_event, window_set_state, for_self
 
         .importzp r0, r1, self, target, event
@@ -23,7 +23,7 @@
         .import view_change_bounds, view_shutdown
         .import group_handle_event, group_set_state, group_change_bounds
         .import group_valid, insert, remove, select, clear_event, draw_view
-        .import select_next
+        .import select_next, app_window_closed
         .import get_event, put_event, queue_get, redraw, dirty_count
         .import load_commands, save_commands, redraw_menu_bar
         .import buf_at, buf_fill, buf_code, buf_color, write_row
@@ -31,12 +31,6 @@
 
         .segment "RODATA"
 
-window_class:
-        .word   view_draw, window_handle_event, window_set_state
-        .word   group_change_bounds, group_valid, view_shutdown
-frame_class:
-        .word   draw_frame, frame_handle_event, frame_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
 
         .segment "BSS"
 
@@ -227,6 +221,12 @@ close:
         jsr     remove
         POP_SELF
         METHOD  CLASS_SHUTDOWN
+
+        ; An application with no window left ends (app.s).
+        ldy     #W_OWNER
+        lda     (self),y
+        beq     @done
+        jmp     app_window_closed
 @done:
         rts
 

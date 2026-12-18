@@ -15,7 +15,9 @@
         .export _main
         .import _exit
         .importzp self, target, event
-        .import call_method, group_class, view_draw, view_handle_event
+        .import call_method, view_draw, view_handle_event
+        .import group_handle_event, group_set_state, group_change_bounds
+        .import group_valid
         .import view_set_state, view_change_bounds, view_valid, view_shutdown
         .import insert, remove, make_first, end_modal, exec_view, message
         .import enable_command, disable_command, command_enabled
@@ -23,6 +25,14 @@
         .import irq_event, full_paint_area, move_to
 
 ID = V_HELP                     ; a logging view's number
+
+        .segment "RODATA"
+
+; The system's group class (sdk/classes.inc), here without the rest of
+; the class tables.
+group_class:
+        .word   view_draw, group_handle_event, group_set_state
+        .word   group_change_bounds, group_valid, view_shutdown
 
         .segment "DATA"
 

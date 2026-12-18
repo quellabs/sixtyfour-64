@@ -21,7 +21,8 @@
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off
         .import mem_grow
         .importzp r0, r1
-        .import __BSS_RUN__, __BSS_SIZE__
+        .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
+        .import __CLASSES_LOAD__, __CLASSES_RUN__, __CLASSES_SIZE__
 
         .segment "BSS"
 
@@ -37,6 +38,17 @@ system_start:
         ldx     #$FF
         txs
         cld
+
+        ; The class tables to $0340, where the copier ran (their load
+        ; place is under the BSS, cleared next).
+        ldx     #0
+@class:
+        lda     __CLASSES_LOAD__,x
+        sta     __CLASSES_RUN__,x
+        inx
+        cpx     #<__CLASSES_SIZE__
+        bne     @class
+
         jsr     clear_bss
         jsr     boot_check
         jsr     heap_init
@@ -120,27 +132,52 @@ boot_end:
 
 ; ------------------------------------------------------------------------
 ; Turns the picture off (the border colour only), or on again.
+;
+; Bit 7 is cleared in both: written, it is bit 8 of the raster line the
+; IRQ comes at (irq.s's lines are all below 256); read, it is bit 8 of
+; the line the beam is on. Written back as read below line 256, the IRQ
+; would wait for a line past the screen's last, and never come.
 ; ------------------------------------------------------------------------
 screen_off:
         lda     VIC_CTRL1
-        and     #%11101111
+        and     #%01101111
         sta     VIC_CTRL1
         rts
 screen_on:
         lda     VIC_CTRL1
+        and     #%01111111
         ora     #%00010000
         sta     VIC_CTRL1
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the system's variables.
+; Clears the system's variables: those in the first part and those in
+; the second (HIBSS).
 ; ------------------------------------------------------------------------
 clear_bss:
         lda     #<__BSS_RUN__
         sta     r0
         lda     #>__BSS_RUN__
         sta     r0+1
+        lda     #<__BSS_SIZE__
         ldx     #>__BSS_SIZE__
+        jsr     clear_area
+        lda     #<__HIBSS_RUN__
+        sta     r0
+        lda     #>__HIBSS_RUN__
+        sta     r0+1
+        lda     #<__HIBSS_SIZE__
+        ldx     #>__HIBSS_SIZE__
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Clears memory.
+;
+; @param r0  where it starts
+; @param A   how many bytes, low byte (X high byte)
+; ------------------------------------------------------------------------
+clear_area:
+        sta     r1
         ldy     #0
         tya
 @page:
@@ -154,7 +191,7 @@ clear_bss:
         dex
         jmp     @page
 @tail:
-        cpy     #<__BSS_SIZE__
+        cpy     r1
         beq     @done
         sta     (r0),y
         iny
