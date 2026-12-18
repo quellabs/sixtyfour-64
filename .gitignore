@@ -1,0 +1,5 @@
+build/
+*.d64
+*.o
+*.lst
+*.map
