@@ -23,8 +23,8 @@ with its own character set, and an interrupt that reads the 1351 mouse
 and the keyboard into an event queue. Views write rows of cells straight
 into screen RAM, cut to their owners and against the views in front,
 with drop shadows; up to four dirty parts are drawn again. The test
-screen shows three overlapping windows; the cursor keys move the front
-one.
+screen shows three overlapping windows; dragging the front one's title
+with the mouse, or the cursor keys, move it.
 
 ## Building and running
 

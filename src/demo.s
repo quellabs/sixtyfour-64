@@ -1,7 +1,8 @@
 ; The test screen of step 2 (docs/plan.md, "Step 2"): a menu bar, the
 ; desktop's pattern and three overlapping windows with drop shadows, all
-; drawn through the views and the cutting in draw.s. The cursor keys move
-; the front window; the parts it leaves and enters are drawn again.
+; drawn through the views and the cutting in draw.s. Dragging the front
+; window's title bar with the mouse, or the cursor keys, move it; the
+; parts it leaves and enters are drawn again.
 ;
 ; The views here are plain records with a draw routine each; step 3 makes
 ; them real views, and step 4 real windows.
@@ -11,7 +12,7 @@
         .include "event.inc"
         .include "view.inc"
 
-        .export demo_start
+        .export demo_start, move_window, move_x, move_y, window1, root
 
         .importzp r0, self, event
         .import queue_get, buf_at, buf_fill, buf_text, write_row
@@ -42,10 +43,10 @@ window_class:   .word draw_window
 desktop_class:  .word draw_desktop
 
 menu_text:  .byte "File  Edit  View  Window", 0
-title1:     .byte "Window one", 0
+title1:     .byte " Window one ", 0
 title2:     .byte " Window two ", 0
 title3:     .byte " Window three ", 0
-text1:      .byte "Cursor keys", 0
+text1:      .byte "Drag my title", 0
 text2:      .byte "Shadows on me", 0
 text3:      .byte "Behind both", 0
 
@@ -56,12 +57,14 @@ frame_code:  .res 1             ; a window's side, and its colour
 frame_color: .res 1
 move_x:      .res 1             ; move_window's arguments
 move_y:      .res 1
+dragging:    .res 1             ; not 0 while the title bar is dragged
+grab:        .res 1             ; the column in it the pointer holds
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Draws the screen and moves the front window with the cursor keys.
-; Never returns.
+; Draws the screen, then moves the front window as the mouse drags it or
+; the cursor keys push it. Never returns.
 ; ------------------------------------------------------------------------
 demo_start:
         lda     #<root
@@ -76,10 +79,83 @@ demo_start:
 @wait:
         jsr     queue_get
         bcs     @wait
+        jsr     handle_event
+        jmp     @wait
+
+; ------------------------------------------------------------------------
+; Acts on the event in event.
+; ------------------------------------------------------------------------
+handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_KEY_DOWN
-        bne     @wait
+        beq     on_key
+        cmp     #EV_BUTTON_DOWN
+        beq     on_press
+        cmp     #EV_MOUSE_MOVE
+        beq     on_drag
+        cmp     #EV_BUTTON_UP
+        bne     @done
+        lda     #0
+        sta     dragging
+@done:
+        rts
 
+; ------------------------------------------------------------------------
+; Starts dragging when the left button goes down on the front window's
+; top row.
+; ------------------------------------------------------------------------
+on_press:
+        lda     event + EVENT_BUTTONS
+        and     #BUTTON_LEFT
+        beq     @done
+        lda     event + EVENT_ROW
+        cmp     window1 + V_Y
+        bne     @done
+
+        ; Inside its columns? grab is the column within it.
+        lda     event + EVENT_COLUMN
+        sec
+        sbc     window1 + V_X
+        cmp     window1 + V_W
+        bcs     @done
+        sta     grab
+        lda     #1
+        sta     dragging
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the front window with the pointer while it is dragged, keeping
+; its top row below the menu bar.
+; ------------------------------------------------------------------------
+on_drag:
+        lda     dragging
+        beq     @done
+
+        lda     event + EVENT_ROW
+        bne     @row
+        lda     #1
+@row:
+        sec
+        sbc     window1 + V_Y
+        sta     move_y
+        lda     event + EVENT_COLUMN
+        sec
+        sbc     grab
+        sec
+        sbc     window1 + V_X
+        sta     move_x
+        ora     move_y
+        beq     @done
+        jmp     move_window
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the front window a cell with the cursor keys, but not onto the
+; menu bar.
+; ------------------------------------------------------------------------
+on_key:
         lda     event + EVENT_CODE
         ldx     #0
         ldy     #0
@@ -91,19 +167,24 @@ demo_start:
         inx
 :       cmp     #KEY_UP
         bne     :+
+        lda     window1 + V_Y
+        cmp     #2
+        bcc     :+
         dey
-:       cmp     #KEY_DOWN
+:       lda     event + EVENT_CODE
+        cmp     #KEY_DOWN
         bne     :+
         iny
 :       txa
         bne     @move
         tya
-        beq     @wait
+        beq     @done
 @move:
         stx     move_x
         sty     move_y
-        jsr     move_window
-        jmp     @wait
+        jmp     move_window
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Moves the front window by move_x and move_y, and draws again the cells
@@ -219,9 +300,9 @@ write_whole_row:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Draws a window: the active one with a reversed white title bar and
-; double white sides, the others with single light blue lines; its title
-; and a line of text.
+; Draws a window: the active one with a double white frame and its title
+; reversed in white, the others with single light blue lines; and a line
+; of text.
 ; ------------------------------------------------------------------------
 draw_window:
         jsr     window_top
@@ -274,11 +355,12 @@ window_top:
         jsr     is_active
         beq     @inactive
 
-        ; A title bar: reversed white across, the title in it.
-        jsr     width
-        lda     #' ' | REVERSED
-        ldx     #COLOR_WHITE
-        jsr     buf_fill
+        ; A double white line, the title reversed in it.
+        lda     #CH_DTOPLEFT
+        ldx     #CH_DHLINE
+        ldy     #CH_DTOPRIGHT
+        jsr     buf_line
+        jsr     recolor_white
         lda     #REVERSED
         ldx     #COLOR_WHITE
         jmp     @title
