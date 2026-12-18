@@ -22,6 +22,7 @@
         .import mem_grow
         .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
+        .import __SHARED_RUN__
         .import __CLASSES_LOAD__, __CLASSES_RUN__, __CLASSES_SIZE__
 
         .segment "BSS"
@@ -151,8 +152,8 @@ screen_on:
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the system's variables: those in the first part and those in
-; the second (HIBSS).
+; Clears the system's variables: those in the first part, and those at
+; $C440 (SHARED, then HIBSS right after it).
 ; ------------------------------------------------------------------------
 clear_bss:
         lda     #<__BSS_RUN__
@@ -162,12 +163,12 @@ clear_bss:
         lda     #<__BSS_SIZE__
         ldx     #>__BSS_SIZE__
         jsr     clear_area
-        lda     #<__HIBSS_RUN__
+        lda     #<__SHARED_RUN__
         sta     r0
-        lda     #>__HIBSS_RUN__
+        lda     #>__SHARED_RUN__
         sta     r0+1
-        lda     #<__HIBSS_SIZE__
-        ldx     #>__HIBSS_SIZE__
+        lda     #<(__HIBSS_RUN__ + __HIBSS_SIZE__ - __SHARED_RUN__)
+        ldx     #>(__HIBSS_RUN__ + __HIBSS_SIZE__ - __SHARED_RUN__)
         ; fall through
 
 ; ------------------------------------------------------------------------

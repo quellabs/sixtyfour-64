@@ -5,7 +5,7 @@
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, 0, "SAMPLE"
+        APPLICATION 1, init, quit, "SAMPLE"
 
 ; Right after the tag: the high bytes of msg + 0 to 255, so that some
 ; need the carry from their low bytes, wherever the data goes.

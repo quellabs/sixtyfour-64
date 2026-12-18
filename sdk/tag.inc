@@ -4,7 +4,9 @@
 ; fixed by the loader with the rest.
 ;
 ; Five bytes every file has, then its kind's own fields, then its name,
-; ending in 0. Write it with the EXTENSION, APPLICATION or WIDGET macro.
+; ending in 0; an application's and a widget's then name the widgets
+; they need, each name ending in 0 and the list in another 0. Write it
+; with the EXTENSION, APPLICATION or WIDGET macro.
 
 API_VERSION     = 1             ; the jump table's version this system has
 
@@ -29,13 +31,12 @@ TAG_EXTENSION   = 20            ; its name
 ; An application's.
 TAG_INIT        = 5             ; 2: make its windows and menus
 TAG_QUIT        = 7             ; 2: close them
-TAG_WIDGETS     = 9             ; 2: the names of the widgets it needs, or 0
-TAG_APPLICATION = 11            ; its name
+TAG_APPLICATION = 9             ; its name, then the widgets it needs
 
 ; A widget's.
-TAG_CLASSES     = 5             ; 2: its class tables
-TAG_USES        = 7             ; 2: the names of the widgets it needs, or 0
-TAG_WIDGET      = 9             ; its name
+TAG_CLASSES     = 5             ; 2: its class tables, 12 bytes each, or 0
+TAG_ENTRIES     = 7             ; 2: its entry table: a JMP each, or 0
+TAG_WIDGET      = 9             ; its name, then the widgets it needs
 
 ; Kinds: the extensions' first, then the others.
 KIND_POINTER    = 1
@@ -61,16 +62,35 @@ KIND_WIDGET     = 17
         .byte   name, 0
 .endmacro
 
-; An application's tag.
-.macro APPLICATION version, init, quit, widgets, name
-        TAG     KIND_APPLICATION, version
-        .word   init, quit, widgets
-        .byte   name, 0
+; The names of the widgets needed, up to four, and the list's end.
+.macro NEEDS w1, w2, w3, w4
+        .ifnblank w1
+        .byte   w1, 0
+        .endif
+        .ifnblank w2
+        .byte   w2, 0
+        .endif
+        .ifnblank w3
+        .byte   w3, 0
+        .endif
+        .ifnblank w4
+        .byte   w4, 0
+        .endif
+        .byte   0
 .endmacro
 
-; A widget's tag.
-.macro WIDGET version, classes, uses, name
-        TAG     KIND_WIDGET, version
-        .word   classes, uses
+; An application's tag, with the widgets it needs.
+.macro APPLICATION version, init, quit, name, w1, w2, w3, w4
+        TAG     KIND_APPLICATION, version
+        .word   init, quit
         .byte   name, 0
+        NEEDS   w1, w2, w3, w4
+.endmacro
+
+; A widget's tag, with the widgets it needs.
+.macro WIDGET version, classes, entries, name, w1, w2, w3, w4
+        TAG     KIND_WIDGET, version
+        .word   classes, entries
+        .byte   name, 0
+        NEEDS   w1, w2, w3, w4
 .endmacro

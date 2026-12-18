@@ -19,6 +19,7 @@
         .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
 
         .import queue_put, irq_event, port1_lines
+        .importzp ticks
 
 WIDTH           = 320           ; the pointer's range, in pixels
 HEIGHT          = 200
@@ -26,6 +27,7 @@ SPRITE_X0       = 24            ; the screen's top left in sprite coordinates
 SPRITE_Y0       = 50
 AUTO_DELAY      = 20            ; frames before a held button repeats
 AUTO_RATE       = 3             ; frames between repeats
+DOUBLE_TIME     = 25            ; frames within which a second press is a double click
 
         .segment "BSS"
 
@@ -37,6 +39,10 @@ cell_row:    .res 1
 buttons:     .res 1             ; BUTTON_ bits held
 held:        .res 1             ; BUTTON_ bits the devices hold this frame
 auto_wait:   .res 1             ; frames until the next EV_MOUSE_AUTO
+double:      .res 1             ; BUTTON_DOUBLE for the press being sent, or 0
+last_down:   .res 1             ; ticks at the last press
+last_column: .res 1             ; and its cell
+last_row:    .res 1
 
         .segment "RODATA"
 
@@ -200,11 +206,45 @@ button_events:
         stx     buttons
         and     buttons
         beq     @release
+        jsr     double_click
         lda     #EV_MOUSE_DOWN
         jmp     send
 @release:
         lda     #EV_MOUSE_UP
         jmp     send
+
+; ------------------------------------------------------------------------
+; Tells a press that is a double click (Turbo Vision's meDoubleClick): in
+; the cell of the last press, within DOUBLE_TIME frames of it. A third
+; press soon after is a first again.
+; ------------------------------------------------------------------------
+double_click:
+        lda     ticks
+        sec
+        sbc     last_down
+        cmp     #DOUBLE_TIME
+        bcs     @first
+        lda     column
+        cmp     last_column
+        bne     @first
+        lda     cell_row
+        cmp     last_row
+        bne     @first
+        lda     #BUTTON_DOUBLE
+        sta     double
+        lda     ticks
+        sec
+        sbc     #DOUBLE_TIME            ; the next is no double click
+        sta     last_down
+        rts
+@first:
+        lda     ticks
+        sta     last_down
+        lda     column
+        sta     last_column
+        lda     cell_row
+        sta     last_row
+        rts
 
 ; ------------------------------------------------------------------------
 ; Sends EV_MOUSE_AUTO while a button stays down: after AUTO_DELAY frames,
@@ -346,5 +386,8 @@ send:
         lda     cell_row
         sta     irq_event + EVENT_ROW
         lda     buttons
+        ora     double
         sta     irq_event + EVENT_BUTTONS
+        lda     #0
+        sta     double
         jmp     queue_put

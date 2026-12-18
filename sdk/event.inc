@@ -44,6 +44,7 @@ MOD_CBM         = %00000100     ; C=, the Command key (docs/plan.md, "The keys")
 ; Mouse buttons.
 BUTTON_LEFT     = %00000001
 BUTTON_RIGHT    = %00000010
+BUTTON_DOUBLE   = %10000000     ; EV_MOUSE_DOWN: a second press, soon after the first
 
 ; Codes of keys that are not characters. Characters are ASCII.
 KEY_DELETE      = $08

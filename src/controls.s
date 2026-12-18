@@ -17,7 +17,8 @@
         .export draw_static_text, draw_label, label_handle_event
         .export draw_button, button_handle_event
         .export put_marked, marked_length, key_matches, owner_phase
-        .export mouse_rel, rel_x, rel_y
+        .export mouse_rel
+        .import rel_x, rel_y            ; shared.s
         .export mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
 
         .importzp r0, r1, self, event
@@ -40,8 +41,6 @@ mark_bits:  .res 1
 mark_end:   .res 1
 in_hot:     .res 1
 key_want:   .res 1              ; key_matches'
-rel_x:      .res 1              ; mouse_rel's: the mouse in self
-rel_y:      .res 1
 text_at:    .res 2              ; draw_static_text's
 row:        .res 1
 width:      .res 1

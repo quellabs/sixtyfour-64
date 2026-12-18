@@ -22,6 +22,16 @@ vector          = $0E
 event           = $10
 ticks           = $14
 
+; The variables programs share with the system, at fixed addresses
+; (src/shared.s checks them): the draw buffer a view fills before
+; write_row, and where the mouse is in self after mouse_rel.
+buf_code        = $C440         ; 40 screen codes
+buf_color       = $C468         ; 40 colours
+buf_at          = $C490         ; where buf_fill and buf_text write next
+rel_x           = $C491
+rel_y           = $C492
+cursor_on       = $C493         ; 1 while the blinking cursor is shown
+
 ; Each jump table entry's address, under its routine's name.
 _jt_entry       .set 0
 .macro J name
@@ -37,3 +47,28 @@ _class_entry    .set 0
         _class_entry .set _class_entry + 1
 .endmacro
         .include "classes.inc"
+
+; Puts class n of a widget's class tables (r1, as widget_find gives them)
+; into a view's class field.
+.macro WIDGET_CLASS view, n
+        lda     r1
+        clc
+        adc     #<(12 * (n))
+        sta     view
+        lda     r1 + 1
+        adc     #>(12 * (n))
+        sta     view + 1
+.endmacro
+
+; Points a JMP of the program's own at entry n of a widget's entry table
+; (in r2, from widget_find's A/X): a call to the JMP is a call to the
+; entry.
+.macro WIDGET_ENTRY jump, n
+        lda     r2
+        clc
+        adc     #<(3 * (n))
+        sta     jump + 1
+        lda     r2 + 1
+        adc     #>(3 * (n))
+        sta     jump + 2
+.endmacro
