@@ -147,7 +147,8 @@ window_checks:
         QUEUE   EV_MOUSE_MOVE, 30, 14, BUTTON_LEFT
         QUEUE   EV_MOUSE_UP, 30, 14, 0
         jsr     run_events
-        EXPECT_CELL 30, 14, CH_GRIP
+        EXPECT_CELL 30, 14, CH_BOTTOMRIGHT
+        EXPECT_CELL 29, 14, CH_HLINE
         EXPECT_CELL 35, 16, CH_DESKTOP
         EXPECT_CELL 29, 9, ' '
 

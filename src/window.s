@@ -701,8 +701,9 @@ draw_frame:
         jmp     frame_bottom
 
 ; ------------------------------------------------------------------------
-; Puts the grip in the bottom right corner of the draw buffer, if the
-; window can be sized: it shows where to drag (the Mac's size box).
+; Puts the drag corner in the draw buffer, if the window can be sized:
+; the last two cells of the bottom line in single lines, as Turbo
+; Vision's TFrame draws its drag icon.
 ; ------------------------------------------------------------------------
 put_grip:
         jsr     window_to_r0
@@ -712,7 +713,10 @@ put_grip:
         beq     @done
         jsr     width
         dey
-        lda     #CH_GRIP
+        lda     #CH_BOTTOMRIGHT
+        sta     buf_code,y
+        dey
+        lda     #CH_HLINE
         sta     buf_code,y
 @done:
         rts
