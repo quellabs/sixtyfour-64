@@ -15,7 +15,7 @@
         .export demo_start, move_window, move_x, move_y, window1, root
 
         .importzp r0, self, event
-        .import queue_get, buf_at, buf_fill, buf_text, write_row
+        .import queue_get, queue_peek, buf_at, buf_fill, buf_text, write_row
         .import view_area, area_rect, paint, full_paint_area
         .import mark_dirty, redraw, root_view, buf_color
 
@@ -126,11 +126,18 @@ on_press:
 
 ; ------------------------------------------------------------------------
 ; Moves the front window with the pointer while it is dragged, keeping
-; its top row below the menu bar.
+; its top row below the menu bar. When the pointer has moved on again
+; already, this move is left for the next one: drawing the window at
+; every cell it passed would leave it trailing behind.
 ; ------------------------------------------------------------------------
 on_drag:
         lda     dragging
         beq     @done
+        jsr     queue_peek
+        bcs     @latest
+        cmp     #EV_MOUSE_MOVE
+        beq     @done
+@latest:
 
         lda     event + EVENT_ROW
         bne     @row

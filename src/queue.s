@@ -8,7 +8,7 @@
 
         .include "event.inc"
 
-        .export queue_init, queue_put, queue_get, irq_event
+        .export queue_init, queue_put, queue_get, queue_peek, irq_event
         .importzp event
 
 QUEUE_BYTES = 16 * EVENT_SIZE
@@ -92,6 +92,23 @@ queue_get:
         clc
         rts
 
+@empty:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Tells the type of the next event without taking it out.
+;
+; @return A  its type
+; @return C  set when the queue is empty
+; ------------------------------------------------------------------------
+queue_peek:
+        ldx     tail
+        cpx     head
+        beq     @empty
+        lda     queue + EVENT_TYPE,x
+        clc
+        rts
 @empty:
         sec
         rts

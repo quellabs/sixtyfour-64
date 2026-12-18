@@ -9,6 +9,11 @@
 ; the row's 40 columns get a mask: each view in front marks its columns
 ; hidden or shaded, and the row is written through the mask in one go.
 ;
+; What does not change from row to row is worked out once, when paint
+; calls a view's draw: where the view may write (clip), and the views in
+; front that reach into that (the front list). So write_row only works
+; inside a draw that paint called.
+;
 ; So every cell is written only by the view that is frontmost there, and
 ; a part of the screen is drawn again by painting every view that touches
 ; it, in any order.
@@ -31,6 +36,7 @@ COLOR_SHADOW    = COLOR_BLACK   ; the theme's shadow (docs/plan.md, "Colours")
 
 SHADED          = %00000001     ; in mask: only a shadow covers the cell
 HIDDEN          = %00000010     ; a view in front covers it
+FRONT_MAX       = 24            ; views in front of one, at most
 
         .segment "BSS"
 
@@ -57,6 +63,17 @@ base_high:  .res 1              ; its sign
 lo:         .res 1              ; the columns written: lo to hi - 1
 hi:         .res 1
 mask:       .res SCREEN_COLUMNS ; SHADED and HIDDEN, by column
+
+front_ax:   .res FRONT_MAX      ; the front list: views in front of the
+front_ay:   .res FRONT_MAX      ; one being drawn, on the screen, that
+front_bx:   .res FRONT_MAX      ; reach into its clip
+front_by:   .res FRONT_MAX
+front_sh:   .res FRONT_MAX      ; SF_SHADOW, or 0
+front_count: .res 1
+entry:      .res 1              ; build_mask's place in the list
+sib_sh:     .res 1
+reach_x:    .res 1              ; a view's right and bottom edge, with its
+reach_y:    .res 1              ; shadow
 
 sib_ax:     .res 1              ; a view in front, on the screen
 sib_ay:     .res 1
@@ -156,7 +173,8 @@ buf_text:
 
 ; ------------------------------------------------------------------------
 ; Writes cells from the draw buffer, from its first on, into a row of
-; self (TView::writeLine for one row). Changes r0 to r3.
+; self (TView::writeLine for one row). Only inside a draw that paint
+; called. Changes r0 to r3.
 ;
 ; @param A  the first column, in self
 ; @param X  the row, in self
@@ -166,18 +184,6 @@ write_row:
         sta     write_x
         stx     write_y
         sty     write_n
-
-        ; Cut to the part being drawn, self and its owners; a view not
-        ; visible, or with an owner not visible, writes nothing.
-        ldx     #RECT_SIZE - 1
-@copy:
-        lda     paint_area,x
-        sta     clip,x
-        dex
-        bpl     @copy
-        jsr     view_origin
-        jsr     clip_to_owners
-        bcs     @done
 
         jsr     find_row
         bcs     @done
@@ -393,9 +399,8 @@ view_origin:
         rts
 
 ; ------------------------------------------------------------------------
-; Fills mask for columns lo to hi - 1: HIDDEN where a view in front of
-; self, or of one of its owners, covers the row, SHADED where only a
-; shadow does.
+; Fills mask for columns lo to hi - 1 from the front list: HIDDEN where a
+; view in front covers the row, SHADED where only a shadow does.
 ; ------------------------------------------------------------------------
 build_mask:
         lda     #0
@@ -406,65 +411,34 @@ build_mask:
         cpx     hi
         bne     @clear
 
-        jsr     self_owner_origin
-@level:
-        ; The views in front of r2, from the one just in front.
-        ldy     #V_PREV
-        lda     (r2),y
-        sta     r3
-        iny
-        lda     (r2),y
-        sta     r3+1
-@in_front:
-        lda     r3
-        ora     r3+1
-        beq     @up
+        ldx     #0
+@entry:
+        cpx     front_count
+        beq     @done
+        stx     entry
+        lda     front_ax,x
+        sta     sib_ax
+        lda     front_ay,x
+        sta     sib_ay
+        lda     front_bx,x
+        sta     sib_bx
+        lda     front_by,x
+        sta     sib_by
+        lda     front_sh,x
+        sta     sib_sh
         jsr     mark_view_in_front
-        ldy     #V_PREV
-        lda     (r3),y
-        tax
-        iny
-        lda     (r3),y
-        sta     r3+1
-        stx     r3
-        jmp     @in_front
-
-@up:
-        jsr     up_a_level
-        bcc     @level
+        ldx     entry
+        inx
+        bne     @entry
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Marks the columns of row that the view (r3) covers: its body HIDDEN, its
-; shadow SHADED. The shadow is a column right of it, from its second row
-; on, and a row below it, from its second column on.
+; Marks the columns of row that the view in sib_ covers: its body HIDDEN,
+; its shadow SHADED. The shadow is a column right of it, from its second
+; row on, and a row below it, from its second column on.
 ; ------------------------------------------------------------------------
 mark_view_in_front:
-        ldy     #V_STATE
-        lda     (r3),y
-        and     #SF_VISIBLE
-        beq     @done
-
-        ; Its rectangle on the screen.
-        ldy     #V_X
-        lda     (r3),y
-        clc
-        adc     owner_x
-        sta     sib_ax
-        ldy     #V_W
-        clc
-        adc     (r3),y
-        sta     sib_bx
-        ldy     #V_Y
-        lda     (r3),y
-        clc
-        adc     owner_y
-        sta     sib_ay
-        ldy     #V_H
-        clc
-        adc     (r3),y
-        sta     sib_by
-
         ; Above it, the row is clear of it.
         lda     row
         LESS_SIGNED sib_ay
@@ -478,7 +452,7 @@ mark_view_in_front:
         ldx     sib_bx
         ldy     #HIDDEN
         jsr     mark_columns
-        jsr     has_shadow
+        lda     sib_sh
         beq     @done
         lda     row
         cmp     sib_ay
@@ -491,7 +465,7 @@ mark_view_in_front:
 
 @below:
         ; The row just below it: its shadow's bottom row.
-        jsr     has_shadow
+        lda     sib_sh
         beq     @done
         lda     row
         cmp     sib_by
@@ -507,14 +481,129 @@ mark_view_in_front:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the view (r3) casts a shadow.
+; Sets clip to where self may write, and fills the front list. self_rect
+; must have set origin_x and origin_y.
 ;
-; @return Z  clear when it does
+; @return C  set when self may write nowhere
 ; ------------------------------------------------------------------------
-has_shadow:
+prepare_view:
+        ; The part being drawn, cut to self and its owners, all visible.
+        ldx     #RECT_SIZE - 1
+@copy:
+        lda     paint_area,x
+        sta     clip,x
+        dex
+        bpl     @copy
+        jsr     clip_to_owners
+        bcs     @done
+        lda     #<clip
+        sta     r0
+        lda     #>clip
+        sta     r0+1
+        jsr     rect_empty
+        bcs     @done
+
+        lda     #0
+        sta     front_count
+        jsr     self_owner_origin
+@level:
+        ; The views in front of r2, from the one just in front.
+        ldy     #V_PREV
+        lda     (r2),y
+        sta     r3
+        iny
+        lda     (r2),y
+        sta     r3+1
+@in_front:
+        lda     r3
+        ora     r3+1
+        beq     @up
+        jsr     add_front
+        ldy     #V_PREV
+        lda     (r3),y
+        tax
+        iny
+        lda     (r3),y
+        sta     r3+1
+        stx     r3
+        jmp     @in_front
+
+@up:
+        jsr     up_a_level
+        bcc     @level
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the view (r3) on the front list if it is visible and it or its
+; shadow reaches into clip. Past FRONT_MAX views, the rest are left out.
+; ------------------------------------------------------------------------
+add_front:
+        ldy     #V_STATE
+        lda     (r3),y
+        and     #SF_VISIBLE
+        beq     @done
+        ldx     front_count
+        cpx     #FRONT_MAX
+        beq     @done
+
+        ; Its rectangle on the screen, straight into the list.
+        jsr     front_rect
         ldy     #V_STATE
         lda     (r3),y
         and     #SF_SHADOW
+        sta     front_sh,x
+
+        ; With its shadow, does it reach into clip?
+        lda     front_bx,x
+        sta     reach_x
+        lda     front_by,x
+        sta     reach_y
+        lda     front_sh,x
+        beq     @overlap
+        inc     reach_x
+        inc     reach_y
+@overlap:
+        lda     front_ax,x
+        LESS_SIGNED clip + RECT_BX
+        bpl     @done
+        lda     front_ay,x
+        LESS_SIGNED clip + RECT_BY
+        bpl     @done
+        lda     clip + RECT_AX
+        LESS_SIGNED reach_x
+        bpl     @done
+        lda     clip + RECT_AY
+        LESS_SIGNED reach_y
+        bpl     @done
+        inc     front_count
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sets entry X of the front list to the view (r3)'s rectangle on the
+; screen, from its owner's origin in owner_x and owner_y. Keeps X.
+; ------------------------------------------------------------------------
+front_rect:
+        ldy     #V_X
+        lda     (r3),y
+        clc
+        adc     owner_x
+        sta     front_ax,x
+        ldy     #V_W
+        clc
+        adc     (r3),y
+        sta     front_bx,x
+        ldy     #V_Y
+        lda     (r3),y
+        clc
+        adc     owner_y
+        sta     front_ay,x
+        ldy     #V_H
+        clc
+        adc     (r3),y
+        sta     front_by,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -545,7 +634,17 @@ mark_columns:
         LESS_SIGNED mark_b
         bpl     @done
 
+        ; HIDDEN wins over SHADED, so it is simply stored.
         ldx     mark_a
+        lda     mark_bits
+        cmp     #HIDDEN
+        bne     @column
+@hide:
+        sta     mask,x
+        inx
+        cpx     mark_b
+        bne     @hide
+        rts
 @column:
         lda     mask,x
         ora     mark_bits
@@ -688,7 +787,9 @@ paint:
         and     #OF_GROUP
         bne     paint_views
 
-        ; Its class's draw.
+        ; Its class's draw, once where it may write is known.
+        jsr     prepare_view
+        bcs     @done
         ldy     #V_CLASS
         lda     (self),y
         sta     r0
