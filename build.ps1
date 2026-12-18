@@ -1,0 +1,99 @@
+# Builds SIXTYFOUR/64: assembles src, links the system with cfg/system.cfg
+# and writes build/sixtyfour64.d64 with it as the first file. -Test also
+# runs the unit tests in tests under sim65.
+#
+# Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
+# from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH.
+
+param(
+    [switch]$Test
+)
+
+$ErrorActionPreference = 'Stop'
+$root  = $PSScriptRoot
+$build = Join-Path $root 'build'
+
+# Finds a tool's folder: the first of the candidates holding the program,
+# else the folder the PATH gives.
+function Find-Tool([string]$exe, [string[]]$candidates) {
+    foreach ($dir in $candidates) {
+        if ($dir -and (Test-Path (Join-Path $dir "$exe.exe"))) {
+            return $dir
+        }
+    }
+    $cmd = Get-Command $exe -ErrorAction SilentlyContinue
+    if ($cmd) {
+        return Split-Path $cmd.Source
+    }
+    throw "$exe not found: install it, or set the folder (see the top of build.ps1)"
+}
+
+# Runs a tool and stops the build when it fails.
+function Invoke-Tool([string]$exe, [string[]]$arguments) {
+    & $exe @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$(Split-Path -Leaf $exe) failed ($LASTEXITCODE)"
+    }
+}
+
+$cc65Bin = Find-Tool 'ca65' @(
+    $(if ($env:CC65_HOME) { Join-Path $env:CC65_HOME 'bin' }),
+    (Join-Path $root 'tools\cc65\bin'))
+$viceBin = Find-Tool 'c1541' @($env:VICE_HOME, 'C:\GTK3VICE-3.8-win64\bin')
+$ca65  = Join-Path $cc65Bin 'ca65.exe'
+$ld65  = Join-Path $cc65Bin 'ld65.exe'
+$cl65  = Join-Path $cc65Bin 'cl65.exe'
+$sim65 = Join-Path $cc65Bin 'sim65.exe'
+$c1541 = Join-Path $viceBin 'c1541.exe'
+
+New-Item -ItemType Directory -Force $build | Out-Null
+
+# Assemble every source.
+$objects = @()
+foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s') {
+    $obj = Join-Path $build ($src.BaseName + '.o')
+    Invoke-Tool $ca65 @('-g', '-I', (Join-Path $root 'src'), '-o', $obj, $src.FullName)
+    $objects += $obj
+}
+
+# Link the system, with a map and labels for VICE's monitor.
+$prg = Join-Path $build 'system.prg'
+Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\system.cfg'),
+    '-m', (Join-Path $build 'system.map'),
+    '-Ln', (Join-Path $build 'system.lbl'),
+    '-o', $prg) + $objects)
+
+# The disk: the system first, so LOAD"*",8 finds it.
+$d64 = Join-Path $build 'sixtyfour64.d64'
+Invoke-Tool $c1541 @('-format', 'sixtyfour 64,64', 'd64', $d64,
+    '-write', $prg, 'sixtyfour64') | Out-Null
+Write-Host "built $d64 ($((Get-Item $prg).Length) bytes)"
+
+# The unit tests: each tests\test_*.s, linked with the sources its
+# "; links:" line names, under sim65; a test passes when it exits with 0.
+if ($Test) {
+    $failed = 0
+    foreach ($testFile in Get-ChildItem (Join-Path $root 'tests') -Filter 'test_*.s') {
+        $name  = $testFile.BaseName
+        $exe   = Join-Path $build $name
+        $links = Select-String -Path $testFile.FullName -Pattern '^; links:(.*)$' |
+            Select-Object -First 1
+        if (-not $links) {
+            throw "$name has no '; links:' line"
+        }
+        $sources = $links.Matches[0].Groups[1].Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) |
+            ForEach-Object { Join-Path $root "src\$_.s" }
+        Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
+            '-I', (Join-Path $root 'src'), '-o', $exe, $testFile.FullName) + $sources)
+        & $sim65 $exe
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "pass $name"
+        } else {
+            Write-Host "FAIL $name (check $LASTEXITCODE)"
+            $failed++
+        }
+    }
+    if ($failed) {
+        throw "$failed test(s) failed"
+    }
+}

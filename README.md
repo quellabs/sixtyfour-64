@@ -17,9 +17,40 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** design only. Nothing is built yet. See [docs/plan.md](docs/plan.md).
+**Status:** step 1 of [the plan](docs/plan.md), the skeleton: the
+system starts with BASIC and the KERNAL banked out, the screen in VIC
+bank 3 with its own character set, and an interrupt that reads the 1351
+mouse and the keyboard into an event queue. A test screen shows the
+character set, echoes what you type and shows the last event.
 
-## Tools
+## Building and running
 
-- [cc65](https://cc65.github.io/): ca65, ld65 (o65 output) and sim65
-- [VICE](https://vice-emu.sourceforge.io/): `x64sc` and `c1541`
+Needs PowerShell and:
+
+- [cc65](https://cc65.github.io/) (ca65, ld65, cl65, sim65): in
+  `tools\cc65` (unpack the Windows snapshot there; it is not in git), or
+  in `$env:CC65_HOME`, or on the PATH;
+- [VICE](https://vice-emu.sourceforge.io/) 3.8 (`x64sc`, `c1541`): in
+  `C:\GTK3VICE-3.8-win64\bin`, or in `$env:VICE_HOME`, or on the PATH.
+
+```
+.\build.ps1          # build\sixtyfour64.d64
+.\build.ps1 -Test    # and run the unit tests under sim65
+.\run.ps1            # build and start it in VICE, a 1351 mouse in port 1
+```
+
+In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `cfg/system.cfg` | the linker file: where each part loads and runs |
+| `src/start.s` | the BASIC line and the copier that puts the parts in place |
+| `src/system.s` | start-up and the step 1 test screen |
+| `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
+| `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
+| `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
+| `src/queue.s` | the event queue |
+| `src/charset.s` | the character set: ROM letters and our own shapes |
+| `tests/` | unit tests, run under sim65 |
