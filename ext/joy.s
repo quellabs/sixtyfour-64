@@ -1,5 +1,5 @@
 ; A joystick in control port 2 as the pointer (docs/plan.md, "KERNAL
-; extensions"): once part of the system (src/mouse.s), now JOY.KXT. Its
+; extensions"): once part of the system (src/mouse.s), now the file JOY. Its
 ; fire button is the left button.
 ;
 ; A joystick cannot be detected: it has no probe and is always taken. Its

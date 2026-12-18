@@ -1,6 +1,6 @@
 ; The 1351 mouse in control port 1 (docs/plan.md, "KERNAL extensions"),
 ; ported from quellabs/c64's mouse_driver; once part of the system
-; (src/mouse.s), now an extension: 1351.KXT.
+; (src/mouse.s), now an extension: the file 1351.
 ;
 ; The 1351 in proportional mode puts its position, modulo 64, on the SID's
 ; paddle lines; the difference between two readings is the movement. The

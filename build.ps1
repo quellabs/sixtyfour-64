@@ -4,8 +4,10 @@
 # file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
 # writes build/sixtyfour64.d64: the boot loader's first stage first, so
 # LOAD"*",8 finds it, then its second as LOADER, the system (packed) as
-# SYSTEM, then the extensions as USR files named <name>.KXT. -Test also builds the programs in tests\files as o65 files
-# (cfg/program.cfg) and runs the unit tests in tests under sim65.
+# SYSTEM, the list of extensions to load as EXTENSIONS (SEQ), then the
+# extensions as USR files named <name>, with no suffix. -Test also builds
+# the programs in tests\files as o65 files (cfg/program.cfg) and runs the
+# unit tests in tests under sim65.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
