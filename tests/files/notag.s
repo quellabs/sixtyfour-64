@@ -4,8 +4,9 @@
 
         .segment "TAG"
 
-        .byte   "NOPE", API_VERSION, KIND_APPLICATION, 0, 1, 0
-        .word   start, start, start
+        .byte   "NO", API_VERSION, KIND_APPLICATION, 1
+        .word   start, start, 0
+        .byte   "NOTAG", 0
 
         .segment "CODE"
 

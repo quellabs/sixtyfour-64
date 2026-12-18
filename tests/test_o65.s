@@ -22,6 +22,7 @@ TEST_HEAP = $8003               ; an odd start: the text must still start a page
 TEST_END  = TEST_HEAP + 2048
 SMALL_END = TEST_HEAP + 120     ; too small for the sample
 OWNER     = 2
+HIGHS     = TAG_APPLICATION + 7     ; the sample's table, after "SAMPLE", 0
 
         .segment "ZEROPAGE"
 
@@ -137,7 +138,7 @@ sample_checks:
         lda     o65_data + 1
         sta     data + 1
 
-        ; 3-4: its kind as written; its name's address fixed.
+        ; 3-4: its kind; its name, at the end of the tag.
         lda     o65_text
         sta     r0
         lda     o65_text + 1
@@ -145,14 +146,12 @@ sample_checks:
         ldy     #TAG_KIND
         lda     (r0),y
         EXPECT_A KIND_APPLICATION
-        ldy     #TAG_NAME
-        jsr     word_at
-        ldy     #0
-        lda     (p),y
+        ldy     #TAG_APPLICATION
+        lda     (r0),y
         EXPECT_A 'S'
 
         ; 5: its init, through the tag, gives msg: the start of its data.
-        ldy     #TAG_START
+        ldy     #TAG_INIT
         jsr     run
         EXPECT_AX_VAR data
 
@@ -183,7 +182,7 @@ sample_checks:
         sta     r0
         lda     o65_text + 1
         sta     r0+1
-        ldy     #TAG_STOP
+        ldy     #TAG_QUIT
         jsr     run
         stx     p
         EXPECT_A 41
@@ -275,7 +274,7 @@ check_highs:
         inc     check
         lda     o65_text
         clc
-        adc     #TAG_APPLICATION
+        adc     #HIGHS
         sta     p
         lda     o65_text + 1
         adc     #0

@@ -91,8 +91,15 @@ saved_color:   .res SAVE_SIZE
         .segment "DATA"
 
 bar_open:      .byte NONE       ; the title shown open, or NONE
-menu_idle:     .word no_idle    ; called while a menu waits for an event,
-                                ; as TProgram::idle
+
+; ------------------------------------------------------------------------
+; Calls the routine at menu_idle while a menu waits for an event, as
+; TProgram::idle. menu_idle is this JMP's address, written by whoever
+; wants the calls (a JMP (vector) would fail with the vector at $xxFF).
+; ------------------------------------------------------------------------
+idle:
+        jmp     no_idle
+menu_idle = idle + 1
 
         .segment "CODE"
 
@@ -487,12 +494,6 @@ run_menu:
 
         ; The event was the menu's: no view gets it.
         jmp     clear_event
-
-; ------------------------------------------------------------------------
-; Calls menu_idle.
-; ------------------------------------------------------------------------
-idle:
-        jmp     (menu_idle)
 
 ; ------------------------------------------------------------------------
 ; Does nothing: menu_idle's first value.

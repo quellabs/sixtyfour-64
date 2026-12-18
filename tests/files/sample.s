@@ -1,12 +1,11 @@
-; A small application for test_o65: its tag, code calling nothing,
+; A small application for test_o65: its tag with its name, code calling nothing,
 ; constant data, data and bss, with addresses of each kind to fix.
 
         .include "sixtyfour.inc"
 
         .segment "TAG"
 
-        TAG     KIND_APPLICATION, 1, 2, name, init, quit
-        .word   0                       ; TAG_WIDGETS: none
+        APPLICATION 1, init, quit, 0, "SAMPLE"
 
 ; Right after the tag: the high bytes of msg + 0 to 255, so that some
 ; need the carry from their low bytes, wherever the data goes.
@@ -32,10 +31,6 @@ quit:
         adc     counter
         ldx     #>(msg + $F0)
         rts
-
-        .segment "RODATA"
-
-name:   .byte   "SAMPLE", 0
 
         .segment "DATA"
 

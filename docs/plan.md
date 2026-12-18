@@ -570,17 +570,22 @@ version is kept.
 ### The extension file
 
 Built and relocated like an application (o65), into pages of its own
-from `$4E00`. It starts with its **tag** (the Amiga's RomTag), 25 bytes
-(`sdk/tag.inc`):
+from `$4E00`. It starts with its **tag** (the Amiga's RomTag)
+(`sdk/tag.inc`): five bytes every loaded file has, then its kind's own
+fields, then its name as text, so each kind carries only what it uses.
 
 | Field | Size | What |
 |---|---|---|
-| magic | 4 | `C64X` |
+| magic | 2 | `64` |
 | api | 1 | the version of the system's table it was built for |
-| kind | 1 | pointer, storage, memory expansion, clock, printer, serial |
+| kind | 1 | pointer, storage, memory expansion, clock, printer, serial; application, widget |
+| version | 1 | of two copies of one extension, the higher is kept |
+
+An extension's own fields, 15 bytes:
+
+| Field | Size | What |
+|---|---|---|
 | priority | 1 | breaks ties between equal matches |
-| version, revision | 2 | |
-| name | 2 | address of the name (`1351`) |
 | `start` | 2 | take the device |
 | `stop` | 2 | let it go (not called until unloading comes) |
 | matches | 2 | address of what it is for, for storage (below); 0 for the others |
@@ -589,12 +594,12 @@ from `$4E00`. It starts with its **tag** (the Amiga's RomTag), 25 bytes
 | `idle` | 2 | a piece of a request's work, when the system is idle; may be 0 |
 | `interrupt` | 2 | called from the IRQ each frame, or the NMI; may be 0 |
 
-Applications and widgets start with the same first 15 bytes, kind
-*application* or *widget*, so one loader reads them all: an
-application's `start` and `stop` are its `init` and `quit`, followed by
-the names of the widgets it needs; a widget's by the widgets it needs
-and its class tables. The loader checks the magic and that the api is
-not newer than the system's.
+An application's are its `init` and `quit` and the names of the widgets
+it needs (6 bytes); a widget's its class tables and the widgets it needs
+(4 bytes). Then the name, ending in 0 (`1351`). So the tag is 20 bytes
+and the name for an extension, 11 for an application, 9 for a widget.
+The loader checks the magic and that the api is not newer than the
+system's.
 
 ### Matching
 

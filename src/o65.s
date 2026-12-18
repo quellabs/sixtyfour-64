@@ -62,7 +62,7 @@ delta_high: .res SEG_BSS + 1
         .segment "RODATA"
 
 marker: .byte   $01, $00, $6F, $36, $35, $00    ; "o65", version 0
-magic:  .byte   $43, $36, $34, $58              ; "C64X"
+magic:  .byte   $36, $34                        ; "64"
 
         .segment "HICODE"
 
@@ -555,7 +555,7 @@ check_tag:
         sta     r0
         lda     o65_text + 1
         sta     r0+1
-        ldy     #TAG_MAGIC + 3
+        ldy     #TAG_MAGIC + 1
 @magic:
         lda     (r0),y
         cmp     magic,y
