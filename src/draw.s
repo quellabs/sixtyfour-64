@@ -26,7 +26,7 @@
         .export buf_code, buf_color, buf_at, buf_fill, buf_text
         .export write_row, view_origin, origin_x, origin_y
         .export view_area, area_rect, paint, paint_area, full_paint_area
-        .export outline, invert_outline
+        .export outline, invert_outline, row_low, row_high
 
         .importzp r0, r1, r2, r3, self, vector
         .import rect_intersect, rect_empty

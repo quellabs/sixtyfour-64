@@ -1,12 +1,8 @@
 ; The desktop and the program (docs/plan.md, "Step 4"), as Turbo Vision's
 ; TDeskTop, TBackground and TProgram: the desktop holds the windows in
-; front of its pattern; the
-; program turns the system's keys into commands (docs/plan.md, "The menu
-; bar"):
-;
-;   C=+W            cmClose, the active window
-;   C=+M            cmZoom
-;   C=+1 to C=+9    the window with that number comes forward
+; front of its pattern; the program turns C=+1 to C=+9 into bringing the
+; window with that number forward (docs/plan.md, "The menu bar"). The
+; other C= keys are the shortcuts of menu items (menu.s).
 
         .include "hw.inc"
         .include "charset.inc"
@@ -15,6 +11,7 @@
         .include "commands.inc"
 
         .export program_class, desktop_class, background_class
+        .export program_handle_event
 
         .importzp self, event
         .import view_draw, view_handle_event, view_set_state, view_valid
@@ -35,13 +32,6 @@ background_class:
         .word   draw_background, view_handle_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-; The C= keys and their commands.
-key_codes:
-        .byte   'w', 'm'
-key_commands:
-        .byte   CM_CLOSE, CM_ZOOM
-KEYS = * - key_commands
-
         .segment "BSS"
 
 rows:   .res 1                  ; the row draw_background is at
@@ -49,8 +39,8 @@ rows:   .res 1                  ; the row draw_background is at
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; The program's events: a C= key of the system's becomes its command
-; first; then its views get the event.
+; The program's events: C= with a number brings that window forward;
+; then its views get the event.
 ; ------------------------------------------------------------------------
 program_handle_event:
         lda     event + EVENT_TYPE
@@ -64,15 +54,14 @@ program_handle_event:
         jmp     group_handle_event
 
 ; ------------------------------------------------------------------------
-; Turns the C= key in event into the system's command, if it is one.
+; Turns C= with a number into a broadcast to the window with it.
 ; ------------------------------------------------------------------------
 key_to_command:
-        ; A number: the window with it.
         lda     event + EVENT_CODE
         cmp     #'1'
-        bcc     @letter
+        bcc     @done
         cmp     #'9' + 1
-        bcs     @letter
+        bcs     @done
         sec
         sbc     #'0'
         sta     event + EVENT_INFO
@@ -82,33 +71,7 @@ key_to_command:
         sta     event + EVENT_TYPE
         lda     #CM_SELECT_WINDOW_NUM
         sta     event + EVENT_COMMAND
-        rts
-
-@letter:
-        ora     #$20                    ; with SHIFT too
-        ldx     #KEYS - 1
-@key:
-        cmp     key_codes,x
-        beq     @found
-        dex
-        bpl     @key
-        rts
-@found:
-        lda     key_commands,x
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Makes event a command, for whichever window is active.
-;
-; @param A  the command
-; ------------------------------------------------------------------------
-to_command:
-        sta     event + EVENT_COMMAND
-        lda     #EV_COMMAND
-        sta     event + EVENT_TYPE
-        lda     #0
-        sta     event + EVENT_INFO
-        sta     event + EVENT_INFO + 1
+@done:
         rts
 
 ; ------------------------------------------------------------------------

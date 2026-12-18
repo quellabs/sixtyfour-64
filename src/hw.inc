@@ -54,3 +54,4 @@ COLOR_BLACK     = 0
 COLOR_WHITE     = 1
 COLOR_BLUE      = 6
 COLOR_LIGHTBLUE = 14
+COLOR_GREY      = 12            ; disabled menu items

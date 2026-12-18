@@ -23,6 +23,7 @@
         .import group_handle_event, group_set_state, group_change_bounds
         .import group_valid, insert, remove, select, clear_event, draw_view
         .import get_event, put_event, queue_get, redraw, dirty_count
+        .import load_commands, save_commands, redraw_menu_bar
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import view_origin, origin_x, origin_y, outline, invert_outline
 
@@ -142,7 +143,9 @@ for_self:
 
 ; ------------------------------------------------------------------------
 ; A window's state (TWindow::setState): being selected makes it active,
-; and so its frame and views.
+; and so its frame and views; and puts its command set in force, or
+; keeps the one in force in it when it stops being selected; the menu
+; bar shows the active window's menus.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -153,8 +156,36 @@ window_set_state:
         pla
         cmp     #SF_SELECTED
         bne     @done
+        txa
+        pha
+        jsr     switch_commands
+        pla
+        tax
         lda     #SF_ACTIVE
-        jmp     group_set_state
+        jsr     group_set_state
+        jmp     redraw_menu_bar
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Loads self's command set, or saves into it, if it has one.
+;
+; @param X  0 to save, else load
+; ------------------------------------------------------------------------
+switch_commands:
+        ldy     #W_COMMANDS
+        lda     (self),y
+        sta     r1
+        iny
+        lda     (self),y
+        sta     r1+1
+        ora     r1
+        beq     @done
+        cpx     #0
+        beq     @save
+        jmp     load_commands
+@save:
+        jmp     save_commands
 @done:
         rts
 

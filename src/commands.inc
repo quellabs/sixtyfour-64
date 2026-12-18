@@ -17,6 +17,7 @@ CM_CANCEL       = 11
 CM_YES          = 12
 CM_NO           = 13
 CM_DEFAULT      = 14
+CM_ABOUT        = 20            ; the system menu's About
 
 ; Broadcasts.
 CM_RECEIVED_FOCUS       = 50

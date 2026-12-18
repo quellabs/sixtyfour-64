@@ -1,11 +1,12 @@
-; Test of the step 4 screen (src/demo.s), its windows and desktop, under sim65: events are put in
+; Test of the step 5 screen (src/demo.s), its windows, desktop and menus,
+; under sim65: events are put in
 ; the queue as the interrupt would, the program handles them as its modal
 ; loop would, and the screen is read back.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: demo window desktop view group program draw rect dirty queue zp
+; links: demo menu window desktop view group program draw rect dirty queue zp
 
         .include "../src/hw.inc"
         .include "../src/charset.inc"
@@ -15,13 +16,14 @@
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method
         .import queue_init, queue_put, queue_peek, irq_event
-        .import redraw, dirty_count
+        .import redraw, dirty_count, menu_idle
         .importzp self
 
         .segment "BSS"
 
-check:   .res 1
-program: .res 2
+check:    .res 1
+program:  .res 2
+snapshot: .res 4
 
         .segment "CODE"
 
@@ -36,6 +38,17 @@ program: .res 2
         lda     #b3
         sta     irq_event + 3
         jsr     queue_put
+.endmacro
+
+; Fails the test unless the cell at (column, row) has colour.
+.macro EXPECT_COLOR column, row, color
+        inc     check
+        lda     COLOR_RAM + (row) * 40 + (column)
+        and     #$0F
+        cmp     #color
+        beq     :+
+        jmp     fail
+:
 .endmacro
 
 ; Fails the test unless the cell at (column, row) holds code.
@@ -95,6 +108,7 @@ _main:
         EXPECT_CELL 2, 13, CH_DESKTOP
 
         jsr     window_checks
+        jsr     menu_checks
         lda     #0
         tax
         rts
@@ -138,6 +152,112 @@ window_checks:
         EXPECT_CELL 29, 9, ' '
 
         rts
+
+; ------------------------------------------------------------------------
+; The menu bar: clicking a menu open and an item in it, the keys, the
+; shortcuts, the system menu, and the bar following the active window.
+; Window one is at (4,3), its line at (6,5); the bar then shows the
+; system menu at 1, Edit at 4 to 7 and Window at 10 to 15.
+; ------------------------------------------------------------------------
+menu_checks:
+        ; 22-23: window two is active: its bar has only Window, at 4.
+        EXPECT_CELL 4, 0, 'W' | REVERSED
+        ; C=+1: window one, with Edit first.
+        QUEUE   EV_KEY_DOWN, '1', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 4, 0, 'E' | REVERSED
+
+        ; 24-29: a click on Edit opens its box (3,1)-(14,7), which stays
+        ; open (read while the menu waits: see_box); Cut is grey, with its
+        ; shortcut C=+X. A click on Clear then empties the line.
+        QUEUE   EV_MOUSE_DOWN, 5, 0, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 5, 0, 0
+        lda     #<see_box
+        sta     menu_idle
+        lda     #>see_box
+        sta     menu_idle + 1
+        jsr     run_events
+        lda     snapshot
+        cmp     #CH_TOPLEFT
+        jsr     expect_equal
+        lda     snapshot + 1
+        cmp     #'C'
+        jsr     expect_equal
+        lda     snapshot + 2
+        cmp     #CH_CBM
+        jsr     expect_equal
+        lda     snapshot + 3
+        and     #$0F
+        cmp     #COLOR_GREY
+        jsr     expect_equal
+        EXPECT_CELL 6, 5, ' ' | REVERSED
+        EXPECT_CELL 4, 3, CH_DTOPLEFT
+
+        ; 30-31: the keys: F1, right twice (Window, Zoom chosen), RETURN
+        ; zooms; C=+M, its shortcut, puts it back.
+        QUEUE   EV_KEY_DOWN, KEY_F1, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RIGHT, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RIGHT, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        jsr     run_events
+        EXPECT_CELL 0, 1, CH_DTOPLEFT
+        QUEUE   EV_KEY_DOWN, 'm', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 4, 3, CH_DTOPLEFT
+
+        ; 32-33: C=+K clears what was typed; C=+X (disabled) does not
+        ; reach the line as an X.
+        QUEUE   EV_KEY_DOWN, 'a', 0, 0
+        QUEUE   EV_KEY_DOWN, 'k', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, 'x', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 6, 5, ' ' | REVERSED
+        EXPECT_CELL 7, 5, ' '
+
+        ; 34-35: the system menu, pressed and dragged to About, opens the
+        ; About window at (9,9); RUN/STOP closes a menu opened with F1.
+        QUEUE   EV_MOUSE_DOWN, 1, 0, BUTTON_LEFT
+        QUEUE   EV_MOUSE_MOVE, 3, 2, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 3, 2, 0
+        QUEUE   EV_KEY_DOWN, KEY_F1, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
+        jsr     run_events
+        EXPECT_CELL 9, 9, CH_DTOPLEFT
+        EXPECT_COLOR 1, 0, COLOR_LIGHTBLUE
+        rts
+
+; ------------------------------------------------------------------------
+; Called by the open menu while it waits (menu_idle): keeps cells of its
+; box in snapshot, then queues a click on Clear and is not called again.
+; ------------------------------------------------------------------------
+see_box:
+        lda     SCREEN + 1 * 40 + 3
+        sta     snapshot
+        lda     SCREEN + 2 * 40 + 5
+        sta     snapshot + 1
+        lda     SCREEN + 2 * 40 + 11
+        sta     snapshot + 2
+        lda     COLOR_RAM + 2 * 40 + 5
+        sta     snapshot + 3
+        lda     #<no_more
+        sta     menu_idle
+        lda     #>no_more
+        sta     menu_idle + 1
+        QUEUE   EV_MOUSE_DOWN, 6, 6, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 6, 6, 0
+no_more:
+        rts
+
+; ------------------------------------------------------------------------
+; Fails the test unless Z is set.
+; ------------------------------------------------------------------------
+expect_equal:
+        php
+        inc     check
+        plp
+        beq     :+
+        jmp     fail
+:       rts
 
 ; Ends the program with the failed check's number, from however deep.
 fail:

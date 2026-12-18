@@ -9,11 +9,11 @@
 
         .export get_event, put_event, message, message_owner, msg_info
         .export enable_command, disable_command, command_enabled
-        .export enable_all_commands, command_set
+        .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
         .export pending                 ; for the tests
 
-        .importzp self, target, event
+        .importzp r1, self, target, event
         .import queue_get, redraw, dirty_count, call_method
         .import insert, remove, set_current, set_state_of
 
@@ -251,6 +251,38 @@ command_enabled:
         jsr     command_bit
         and     command_set,x
         cmp     #1
+        rts
+
+; ------------------------------------------------------------------------
+; Puts a command set in force, as a window does when it becomes the
+; selected one, and notes the change.
+;
+; @param r1  the set (32 bytes)
+; ------------------------------------------------------------------------
+load_commands:
+        ldy     #COMMAND_SET_SIZE - 1
+@byte:
+        lda     (r1),y
+        sta     command_set,y
+        dey
+        bpl     @byte
+        lda     #1
+        sta     commands_changed
+        rts
+
+; ------------------------------------------------------------------------
+; Keeps the command set in force, as a window does when it stops being
+; the selected one.
+;
+; @param r1  where to (32 bytes)
+; ------------------------------------------------------------------------
+save_commands:
+        ldy     #COMMAND_SET_SIZE - 1
+@byte:
+        lda     command_set,y
+        sta     (r1),y
+        dey
+        bpl     @byte
         rts
 
 ; ------------------------------------------------------------------------

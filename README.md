@@ -17,24 +17,31 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 4 of [the plan](docs/plan.md). The system
+**Status:** steps 1 to 5 of [the plan](docs/plan.md). The system
 starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
 with its own character set, and an interrupt that reads the 1351 mouse
 (or a joystick in port 2) and the keyboard into an event queue. Views
 write rows of cells straight into screen RAM, cut to their owners and
 against the views in front, with drop shadows; up to four dirty parts
 are drawn again. Views, groups and events work as in Turbo Vision, and
-so do the desktop and its windows.
+so do the desktop, its windows and the menu bar.
 
 The test screen has three windows. With the mouse: click one to bring
 it forward, drag its title to move it or its bottom right corner to
 size it (as an outline, as on the Mac), click its close box (top left)
-or zoom box (top right). With the keys:
+or zoom box (top right).
+
+The menu bar shows the system menu (≡) and the active window's menus:
+windows one and three have Edit and Window, window two only Window.
+Press a title and let go on an item, or click a title and then an item.
+Edit's Clear empties the line (disabled in window three); Cut, Copy and
+Paste are grey, as there is no clipboard yet. The system menu's About
+opens a window; Quit is grey until applications come (step 7).
 
 | Keys | What |
 |---|---|
-| C=+W | close the active window |
-| C=+M | zoom it, or put it back |
+| F1 | open the menu bar; then the cursor keys, RETURN to choose, RUN/STOP or F1 to close |
+| C=+letter | an item's shortcut, shown in its menu: C=+W close, C=+M zoom, C=+K clear |
 | C=+1 to C=+9 | bring that window forward |
 
 Typing goes to the active window's line.
@@ -75,6 +82,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/commands.inc` | command numbers |
 | `src/window.s` | windows and their frames (TWindow, TFrame) |
 | `src/desktop.s` | the desktop, its background, the system's keys |
+| `src/menu.s` | the menu bar and its menus (TMenuBar, TMenuBox) |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
