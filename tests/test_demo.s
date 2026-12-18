@@ -81,8 +81,8 @@ _main:
         EXPECT_CELL 30, 9, ' ' | REVERSED
         EXPECT_CELL 15, 5, ' '
 
-        ; 9: C=+<- brings the window at the back, three, to the front.
-        QUEUE   EV_KEY_DOWN, KEY_ARROW, MOD_CBM, 0
+        ; 9: C=+3 brings window three, at the back, to the front.
+        QUEUE   EV_KEY_DOWN, '3', MOD_CBM, 0
         jsr     run_events
         EXPECT_CELL 2, 13, CH_DTOPLEFT
 

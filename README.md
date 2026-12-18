@@ -35,7 +35,6 @@ or zoom box (top right). With the keys:
 |---|---|
 | C=+W | close the active window |
 | C=+M | zoom it, or put it back |
-| C=+<- | bring the window at the back forward |
 | C=+1 to C=+9 | bring that window forward |
 
 Typing goes to the active window's line.

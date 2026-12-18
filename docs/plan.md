@@ -180,8 +180,7 @@ shapes, or too few columns.
   command.
 - **The desktop and windows:** a frame with a title, window number, close
   box and zoom box; moving by dragging the title; sizing by dragging the
-  corner; zooming; closing; the next window; ALT+number becomes
-  C=+number.
+  corner; zooming; closing; ALT+number becomes C=+number.
 - **Menus:** the menu bar, pull-down menu boxes, submenus one level deep,
   shortcut letters, keys shown beside items, separator lines, disabled
   items.
@@ -264,13 +263,13 @@ Mac, and F2 to F8 are left to applications:
 | C=+W | close the window |
 | C=+Q | quit the active window's application |
 | C=+M | zoom |
-| C=+← | next window (the Mac's Command+\`, on the key in the same place) |
 | C=+number | window number 1 to 9 |
 | ← and SHIFT+← | next and previous control in a dialog (the C64 has no TAB key) |
 | RUN/STOP | cancel: close a menu, a dialog's Cancel |
 
-Windows are moved and sized with the mouse only: there are no keys for
-it (user's decision in step 4).
+Windows are moved and sized with the mouse only, and there is no key for
+the next window: a window comes forward by a click or C=+its number
+(user's decisions in step 4).
 As ← moves between controls, an input line takes the underscore as
 SHIFT+minus, which the keyboard table maps to it.
 
@@ -740,7 +739,7 @@ Made on 2026-12-18:
 - The desktop and its pattern; windows with frame, title, number, close
   and zoom boxes, active and inactive frames.
 - Moving by the title (outline while dragging); sizing by the corner;
-  zoom; close; the next window.
+  zoom; close; a window by its number.
 
 ## Step 5: the menu bar
 
