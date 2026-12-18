@@ -1,0 +1,614 @@
+; The loader of relocatable files (docs/plan.md, "Applications", "Step
+; 7b"): extensions, applications and widgets, written by ld65 in the o65
+; format (André Fachat's "o65 object file format", version 1.3).
+;
+; It reads the file a byte at a time, through a routine the caller gives,
+; so it loads from memory, from the KERNAL at start, or from a drive. The
+; file's text (its code and constant data, starting with its tag) goes
+; into a code handle whose data starts a page; its data and its bss go
+; into one fixed block, the bss cleared. Then the addresses in them are
+; fixed by the file's relocation tables, as they are read.
+;
+; It loads 6502 files with 16-bit sizes and byte-wise relocation, as
+; ld65 writes them; with no zero page of their own and no references
+; left open (programs reach the system through the jump table).
+
+        .include "memory.inc"
+        .include "tag.inc"
+        .include "o65.inc"
+
+        .export o65_load, o65_handle, o65_text, o65_data
+
+        .import mem_new_code, mem_new_block
+        .import mem_dispose_handle, mem_dispose_block
+        .importzp r0
+
+; The header's fields after the marker and version, as kept in head.
+O_MODE          = 0
+O_TBASE         = 2
+O_TLEN          = 4
+O_DBASE         = 6
+O_DLEN          = 8
+O_BBASE         = 10
+O_BLEN          = 12
+O_ZBASE         = 14
+O_ZLEN          = 16
+O_STACK         = 18
+O_HEAD          = 20
+
+; The mode's high byte: what it must not have. A 65816 file, page-wise
+; relocation, 32-bit sizes, an object file (not linked), a chain.
+MODE_REFUSED    = %11110100
+
+; Relocation entries: the kind in the high nibble, the segment in the low.
+R_WORD          = $80
+R_HIGH          = $40
+R_LOW           = $20
+SEG_ABSOLUTE    = 1
+SEG_BSS         = 4
+
+        .segment "BSS"
+
+o65_handle: .res 2              ; the code handle, or 0
+o65_text:   .res 2              ; where the text went (the tag)
+o65_data:   .res 2              ; the data and bss block, or 0
+owner:      .res 1
+head:       .res O_HEAD
+left:       .res 2              ; bytes still to copy or clear
+kind:       .res 1              ; a relocation entry's
+delta_low:  .res SEG_BSS + 1    ; what each segment moved by
+delta_high: .res SEG_BSS + 1
+
+        .segment "RODATA"
+
+marker: .byte   $01, $00, $6F, $36, $35, $00    ; "o65", version 0
+magic:  .byte   $43, $36, $34, $58              ; "C64X"
+
+        .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Loads a file: its parts into memory of an owner, its addresses fixed,
+; its tag checked.
+;
+; @param A  the reading routine, low byte (X high byte): it gives the
+;           next byte in A, or C set when there is none, and keeps X and Y
+; @param Y  the owner of the memory it takes
+; @return C  set when it cannot, A then an O65_ error and nothing kept;
+;            else o65_handle is the code's handle, o65_text where its
+;            text (the tag) went and o65_data its data
+; Changes r0 to r3.
+; ------------------------------------------------------------------------
+o65_load:
+        sta     read_byte + 1
+        stx     read_byte + 2
+        sty     owner
+        lda     #0
+        sta     o65_handle
+        sta     o65_handle + 1
+        sta     o65_data
+        sta     o65_data + 1
+
+        jsr     read_header
+        bcs     @fail
+        jsr     take_room
+        bcs     @fail
+        jsr     read_parts
+        bcs     @fail
+        jsr     relocate_all
+        bcs     @fail
+        jsr     check_tag
+        bcs     @fail
+        rts
+
+@fail:
+        ; Nothing of a file that did not load is kept.
+        pha
+        jsr     give_back
+        pla
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the marker, the header and its options, and checks them.
+;
+; @return C  set when the file cannot be loaded (A = O65_BAD)
+; ------------------------------------------------------------------------
+read_header:
+        ldx     #0
+@marker:
+        jsr     read_byte
+        bcs     bad
+        cmp     marker,x
+        bne     bad
+        inx
+        cpx     #6
+        bne     @marker
+
+        ldx     #0
+@field:
+        jsr     read_byte
+        bcs     bad
+        sta     head,x
+        inx
+        cpx     #O_HEAD
+        bne     @field
+
+        ; A 6502 file as ld65 writes it, with no zero page of its own.
+        lda     head + O_MODE + 1
+        and     #MODE_REFUSED
+        bne     bad
+        lda     head + O_ZLEN
+        ora     head + O_ZLEN + 1
+        bne     bad
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Skips the header's options: each its length (counting itself) and its
+; bytes, up to a length of 0.
+;
+; @return C  set when the file ends (A = O65_BAD)
+; ------------------------------------------------------------------------
+skip_options:
+        jsr     read_byte
+        bcs     bad
+        tax
+        beq     @done
+@byte:
+        dex
+        beq     skip_options
+        jsr     read_byte
+        bcs     bad
+        bcc     @byte
+@done:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Fails with O65_BAD.
+;
+; @return C  set, A = O65_BAD
+; ------------------------------------------------------------------------
+bad:
+        lda     #O65_BAD
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Takes the room for the parts: a code handle for the text, a fixed block
+; for the data and the bss.
+;
+; @return C  set when they do not fit (A = O65_NO_ROOM)
+; ------------------------------------------------------------------------
+take_room:
+        lda     head + O_TLEN
+        ldx     head + O_TLEN + 1
+        ldy     owner
+        jsr     mem_new_code
+        bcs     @no_room
+        sta     o65_handle
+        stx     o65_handle + 1
+
+        lda     head + O_DLEN
+        clc
+        adc     head + O_BLEN
+        tax
+        lda     head + O_DLEN + 1
+        adc     head + O_BLEN + 1
+        bcs     @no_room
+        pha
+        txa
+        tay
+        pla
+        tax
+        tya
+        ldy     owner
+        jsr     mem_new_block
+        bcs     @no_room
+        sta     o65_data
+        stx     o65_data + 1
+
+        ; The code never moves (BF_STAYS): its address holds from now on.
+        lda     o65_handle
+        sta     r0
+        lda     o65_handle + 1
+        sta     r0+1
+        ldy     #MP_ADDRESS
+        lda     (r0),y
+        sta     o65_text
+        iny
+        lda     (r0),y
+        sta     o65_text + 1
+        clc
+        rts
+
+@no_room:
+        lda     #O65_NO_ROOM
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the text and the data into their places and clears the bss after
+; the data; then checks that the file leaves no reference open.
+;
+; @return C  set when the file is cut short or has open references
+;            (A = O65_BAD)
+; ------------------------------------------------------------------------
+read_parts:
+        lda     o65_text
+        ldx     o65_text + 1
+        ldy     #O_TLEN
+        jsr     read_into
+        bcs     @bad
+        lda     o65_data
+        ldx     o65_data + 1
+        ldy     #O_DLEN
+        jsr     read_into
+        bcs     @bad
+        jsr     clear_bss
+
+        ; The list of references to other files: it must be empty.
+        jsr     read_byte
+        bcs     @bad
+        cmp     #0
+        bne     @bad
+        jsr     read_byte
+        bcs     @bad
+        cmp     #0
+        bne     @bad
+        clc
+        rts
+@bad:
+        jmp     bad
+
+; ------------------------------------------------------------------------
+; Reads a part of the file into memory.
+;
+; @param A  where to, low byte (X high byte)
+; @param Y  the field of head with its length
+; @return C  set when the file ends first
+; ------------------------------------------------------------------------
+read_into:
+        jsr     start_part
+@byte:
+        jsr     count_down
+        bcc     @done
+        jsr     read_byte
+        bcs     @end
+        ldy     #0
+        sta     (r0),y
+        jsr     step_r0
+        jmp     @byte
+@done:
+        clc
+@end:
+        rts
+
+; ------------------------------------------------------------------------
+; Clears the bss, after the data.
+; ------------------------------------------------------------------------
+clear_bss:
+        lda     o65_data
+        clc
+        adc     head + O_DLEN
+        pha
+        lda     o65_data + 1
+        adc     head + O_DLEN + 1
+        tax
+        pla
+        ldy     #O_BLEN
+        jsr     start_part
+@byte:
+        jsr     count_down
+        bcc     @done
+        lda     #0
+        tay
+        sta     (r0),y
+        jsr     step_r0
+        jmp     @byte
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at a part's place and sets left to its length.
+;
+; @param A  where it goes, low byte (X high byte)
+; @param Y  the field of head with its length
+; ------------------------------------------------------------------------
+start_part:
+        sta     r0
+        stx     r0+1
+        lda     head,y
+        sta     left
+        lda     head + 1,y
+        sta     left + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Counts a byte off left.
+;
+; @return C  set when there was one to count; clear when left was 0
+; ------------------------------------------------------------------------
+count_down:
+        lda     left
+        ora     left + 1
+        beq     @none
+        lda     left
+        bne     @low
+        dec     left + 1
+@low:
+        dec     left
+        sec
+        rts
+@none:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Moves r0 on by a byte.
+; ------------------------------------------------------------------------
+step_r0:
+        inc     r0
+        bne     @done
+        inc     r0+1
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Works out what each segment moved by, then fixes the addresses in the
+; text and the data, as their relocation tables say.
+;
+; @return C  set when a table is cut short or asks for what this loader
+;            does not do (A = O65_BAD)
+; ------------------------------------------------------------------------
+relocate_all:
+        jsr     deltas
+        lda     o65_text
+        ldx     o65_text + 1
+        jsr     relocate
+        bcs     @done
+        lda     o65_data
+        ldx     o65_data + 1
+        jmp     relocate
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sets delta_low and delta_high for each segment: where it went less
+; where it was linked for. Absolute values do not move.
+; ------------------------------------------------------------------------
+deltas:
+        lda     #0
+        sta     delta_low + SEG_ABSOLUTE
+        sta     delta_high + SEG_ABSOLUTE
+
+        ; The text, then the data.
+        lda     o65_text
+        sta     r0
+        lda     o65_text + 1
+        sta     r0+1
+        ldx     #SEG_ABSOLUTE + 1
+        ldy     #O_TBASE
+        jsr     delta
+        lda     o65_data
+        sta     r0
+        lda     o65_data + 1
+        sta     r0+1
+        ldy     #O_DBASE
+        jsr     delta
+
+        ; The bss, after the data.
+        lda     o65_data
+        clc
+        adc     head + O_DLEN
+        sta     r0
+        lda     o65_data + 1
+        adc     head + O_DLEN + 1
+        sta     r0+1
+        ldy     #O_BBASE
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Sets one segment's delta: r0 less its base.
+;
+; @param X  its segment number: on to the next
+; @param Y  the field of head with its base
+; ------------------------------------------------------------------------
+delta:
+        lda     r0
+        sec
+        sbc     head,y
+        sta     delta_low,x
+        lda     r0+1
+        sbc     head + 1,y
+        sta     delta_high,x
+        inx
+        rts
+
+; ------------------------------------------------------------------------
+; Fixes the addresses in a part, as its relocation table says. Each entry
+; is the distance from the last address fixed (255: 254 on, nothing
+; fixed), starting one before the part, then the kind and segment of the
+; value there; 0 ends the table. A high byte carries its low byte after
+; it, so the carry from the low byte is right.
+;
+; @param A  the part's address, low byte (X high byte)
+; @return C  set when the table is cut short or asks for what this
+;            loader does not do (A = O65_BAD)
+; ------------------------------------------------------------------------
+relocate:
+        sec
+        sbc     #1
+        sta     r0
+        txa
+        sbc     #0
+        sta     r0+1
+@entry:
+        jsr     read_byte
+        bcs     @bad
+        cmp     #0
+        beq     @done
+        cmp     #255
+        bne     @offset
+        lda     #254
+        jsr     add_to_r0
+        jmp     @entry
+@offset:
+        jsr     add_to_r0
+        jsr     read_byte
+        bcs     @bad
+        jsr     fix
+        bcc     @entry
+@bad:
+        jmp     bad
+@done:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Fixes the value at r0.
+;
+; @param A  its kind and segment
+; @return C  set when they are not ones this loader knows
+; ------------------------------------------------------------------------
+fix:
+        sta     kind
+        and     #$0F
+        tax
+        beq     @bad                    ; a reference to another file
+        cpx     #SEG_BSS + 1
+        bcs     @bad                    ; zero page, or unknown
+        lda     kind
+        and     #$F0
+        cmp     #R_WORD
+        beq     @word
+        cmp     #R_HIGH
+        beq     @high
+        cmp     #R_LOW
+        beq     @low
+@bad:
+        sec
+        rts
+
+@word:
+        ldy     #0
+        lda     (r0),y
+        clc
+        adc     delta_low,x
+        sta     (r0),y
+        iny
+        lda     (r0),y
+        adc     delta_high,x
+        sta     (r0),y
+        clc
+        rts
+
+@high:
+        ; Its low byte, from the table, gives the carry.
+        jsr     read_byte
+        bcs     @bad
+        clc
+        adc     delta_low,x
+        ldy     #0
+        lda     (r0),y
+        adc     delta_high,x
+        sta     (r0),y
+        clc
+        rts
+
+@low:
+        ldy     #0
+        lda     (r0),y
+        clc
+        adc     delta_low,x
+        sta     (r0),y
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Adds A to r0.
+;
+; @param A  how much
+; ------------------------------------------------------------------------
+add_to_r0:
+        clc
+        adc     r0
+        sta     r0
+        bcc     @done
+        inc     r0+1
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Checks the tag at the start of the text: there, with the magic, and for
+; a jump table this system has.
+;
+; @return C  set when not (A = O65_NO_TAG or O65_TOO_NEW)
+; ------------------------------------------------------------------------
+check_tag:
+        lda     head + O_TLEN + 1
+        bne     @long_enough
+        lda     head + O_TLEN
+        cmp     #TAG_COMMON
+        bcc     @no_tag
+@long_enough:
+        lda     o65_text
+        sta     r0
+        lda     o65_text + 1
+        sta     r0+1
+        ldy     #TAG_MAGIC + 3
+@magic:
+        lda     (r0),y
+        cmp     magic,y
+        bne     @no_tag
+        dey
+        bpl     @magic
+
+        ldy     #TAG_API
+        lda     #API_VERSION
+        cmp     (r0),y
+        bcc     @too_new
+        clc
+        rts
+@no_tag:
+        lda     #O65_NO_TAG
+        sec
+        rts
+@too_new:
+        lda     #O65_TOO_NEW
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Gives back what a file that did not load took.
+; ------------------------------------------------------------------------
+give_back:
+        lda     o65_handle + 1
+        beq     @data
+        ldx     o65_handle + 1
+        lda     o65_handle
+        jsr     mem_dispose_handle
+@data:
+        lda     o65_data + 1
+        beq     @done
+        ldx     o65_data + 1
+        lda     o65_data
+        jsr     mem_dispose_block
+@done:
+        lda     #0
+        sta     o65_handle
+        sta     o65_handle + 1
+        sta     o65_data
+        sta     o65_data + 1
+        rts
+
+        .segment "DATA"
+
+; ------------------------------------------------------------------------
+; Reads the next byte of the file, through the caller's routine: o65_load
+; writes its address into the JMP (a JMP (vector) would fail with the
+; vector at $xxFF).
+;
+; @return A  the byte; C set when there is none. Keeps X and Y.
+; ------------------------------------------------------------------------
+read_byte:
+        jmp     $0000

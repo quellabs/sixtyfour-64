@@ -17,7 +17,7 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6 and 7a of [the plan](docs/plan.md). The system
+**Status:** steps 1 to 6, 7a and 7b of [the plan](docs/plan.md). The system
 starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
 with its own character set, and an interrupt that reads the 1351 mouse
 (or a joystick in port 2) and the keyboard into an event queue. Views
@@ -26,7 +26,10 @@ against the views in front, with drop shadows; up to four dirty parts
 are drawn again. Views, groups and events work as in Turbo Vision, and
 so do the desktop, its windows, the menu bar, dialogs and the controls
 in the system (button, static text, label, input line, check boxes,
-radio buttons, message box).
+radio buttons, message box). Under it lie the allocator every program
+will share and the loader of relocatable (o65) programs, with the jump
+table at `$0400` programs call the system through; nothing loads from
+disk yet.
 
 The test screen has three windows. With the mouse: click one to bring
 it forward, drag its title to move it or its bottom right corner to
@@ -78,6 +81,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | Path | What |
 |---|---|
 | `cfg/system.cfg` | the linker file: where each part loads and runs |
+| `cfg/program.cfg` | the linker file for loaded programs (o65) |
 | `src/start.s` | the BASIC line and the copier that puts the parts in place |
 | `src/system.s` | start-up |
 | `src/demo.s` | the test screen of the step being built |
@@ -97,9 +101,12 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/input.s` | the input line (TInputLine) |
 | `src/dialog.s` | dialogs and message boxes (TDialog, messageBox) |
 | `src/memory.s` | the one allocator: blocks and handles (the Memory Manager) |
+| `src/o65.s` | the loader of relocatable programs |
+| `src/jumptab.s` | the jump table at `$0400` |
+| `sdk/` | what programs build against: the jump table, the zero page, the tag |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
 | `src/queue.s` | the event queue |
 | `src/charset.s` | the character set: ROM letters and our own shapes |
-| `tests/` | unit tests, run under sim65 |
+| `tests/` | unit tests, run under sim65; `tests/files` the programs they load |

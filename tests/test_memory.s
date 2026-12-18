@@ -6,7 +6,7 @@
 ;
 ; links: memory zp
 
-        .include "../src/memory.inc"
+        .include "memory.inc"
 
         .export _main
         .import _exit
