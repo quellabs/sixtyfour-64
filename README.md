@@ -17,7 +17,7 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6, 7a to 7d and the boot loader of [the
+**Status:** steps 1 to 6, 7a to 7e and the boot loader of [the
 plan](docs/plan.md). A boot loader shows a splash screen (the logo, an
 icon for each part loaded, a progress bar) while it loads the system. The
 system loads the extensions the boot disk's list (`EXTENSIONS`) names,
@@ -37,7 +37,10 @@ will share and the loader of relocatable (o65) programs, with the jump
 table at `$0400` programs call the system through. Drives are reached
 through requests (`begin_io`, `do_io`) that `IEC` works off in
 pieces while the desktop goes on, with its own serial bus code instead of
-the KERNAL's.
+the KERNAL's. Applications are files of their own too, loaded from
+drive 8 when started: their windows join the desktop, the system menu
+lists them, and Quit or RUN/STOP+RESTORE ends them. The example is
+`NOTEPAD`, with the system's memo view (text of several lines).
 
 The test screen has three windows. With the mouse: click one to bring
 it forward, drag its title to move it or its bottom right corner to
@@ -49,10 +52,16 @@ windows one and three have Edit and Window, window two only Window.
 Press a title and let go on an item, or click a title and then an item.
 Edit's Clear empties the line (disabled in window three); Cut, Copy and
 Paste are grey, as there is no clipboard yet. The system menu's About
-opens a window; Quit is grey until applications come (step 7).
+opens a window; the running applications follow it (choose one to bring
+it forward); Quit ends the active window's application, and is grey for
+the test windows, which belong to the system.
 
 The Test menu opens a dialog with one of each control, a message box,
-and drive 8's directory, read in the background. In a dialog, ← goes to the next control and SHIFT+← to the
+and drive 8's directory, read in the background; Notepad starts the
+notepad. Its File menu opens and saves SEQ files on drive 8 by a name
+typed in a dialog, and it asks before unsaved changes are lost.
+RUN/STOP+RESTORE ends the active application at once, without asking
+(for one that hangs). In a dialog, ← goes to the next control and SHIFT+← to the
 previous one; a control's highlighted letter chooses it (alone, or with
 C= while typing in a line); RETURN presses the default button (» «) and
 RUN/STOP cancels. A pressed button sinks into its shadow; the cursor of

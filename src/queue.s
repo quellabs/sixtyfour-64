@@ -1,8 +1,9 @@
 ; The event queue (docs/plan.md, "Step 3", started in step 1): the
 ; interrupt puts events in, the main loop takes them out.
 ;
-; A ring of 16 events of 4 bytes, one of them always empty to tell full
-; from empty, so it holds 15. Only the interrupt moves the head and only
+; A ring of 64 events of 4 bytes, one of them always empty to tell full
+; from empty, so it holds 63: some 30 keys, each going down and up, while
+; the main loop draws. Only the interrupt moves the head and only
 ; the main loop moves the tail, and each is one byte written at once, so
 ; neither side needs to turn interrupts off.
 
@@ -11,12 +12,15 @@
         .export queue_init, queue_put, queue_get, queue_peek, irq_event
         .importzp event
 
-QUEUE_BYTES = 16 * EVENT_SIZE
+QUEUE_BYTES = 64 * EVENT_SIZE  ; at most 256: head and tail are bytes
 QUEUE_MASK  = QUEUE_BYTES - 1
+
+        .segment "HIBSS"
+
+queue:     .res QUEUE_BYTES
 
         .segment "BSS"
 
-queue:     .res QUEUE_BYTES
 head:      .res 1               ; where the next event goes
 tail:      .res 1               ; where the next event comes from
 irq_event: .res EVENT_SIZE      ; the event the interrupt is building

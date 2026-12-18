@@ -290,14 +290,14 @@ system puts the screen and its character set in bank 3:
 |---|---|
 | `$0002`–`$00FF` | zero page, all the system's: its pointers and registers |
 | `$0100`–`$01FF` | the stack |
-| `$0200`–`$03FF` | the event queue, the mouse, the system's variables (the KERNAL's work area is free) |
+| `$0200`–`$03FF` | the system's variables (the KERNAL's work area is free); the class tables programs use at `$0340` |
 | `$0400`–`$4DFF` | the system, first part: 18.5 KiB (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$4E00`–`$BFFF` | the heap: extensions, widgets and applications, 28.5 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
 | `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), the system's buffers |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the system, second part: 8 KiB of code, where the KERNAL ROM was |
+| `$E000`–`$FFF9` | the system, second part: 8 KiB of code, where the KERNAL ROM was, and after it variables (`HIBSS`: the event queue, the applications') |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -1025,7 +1025,51 @@ Built:
   of running applications in the system menu; quitting one (asking its
   windows, `valid(cmQuit)`); RUN/STOP+RESTORE ending the active one.
 - Visible: an example notepad, started from a demo menu for now.
-- Open: the name of application files (`.APP` or another).
+- Application files have no suffix, as extensions (decided): the kind is
+  in the tag.
+
+Built:
+
+- The system's class tables at `$0340` (`sdk/classes.inc`), and the
+  routines of views, groups, windows, dialogs, commands and the cursor in
+  the jump table: an application builds its windows and its own classes
+  on the system's.
+- `src/app.s`: `app_start` reads an application from drive 8 through
+  requests, as o65 with `KIND_APPLICATION` wanted, into memory of an
+  owner of its own (16 and on, six at once), and calls its `init` with
+  that owner; `open_window` (jump table) marks a window with it
+  (`W_OWNER`) and puts it on the desktop. The system menu lists the
+  running applications by their tag's name; choosing one brings its
+  front window forward. Quit asks the active window's application's
+  windows (`valid(CM_QUIT)`) and ends it if they agree; so does
+  `app_quit` (jump table), for its own menu. An application whose last
+  window closed ends too. Ending waits for its command to come round, so
+  none of its code is running: its `quit` is called, its windows taken
+  off, its memory given back by owner.
+- RUN/STOP+RESTORE: the NMI reads RUN/STOP in the keyboard matrix; with
+  an application's window active, it starts the stack again, takes modal
+  dialogs off, ends the application without asking, draws the screen
+  and goes on with the event loop.
+- `src/memo.s`: the memo (`TMemo`), text of several lines in a block the
+  program gives, lines ended by RETURN: typing, DEL, RETURN, the cursor
+  keys, HOME, CLR, a click places the cursor; it scrolls to keep the
+  cursor in sight, grows with its window, and notes changes
+  (`M_CHANGED`). `memo_reset` (jump table) after new text.
+- `apps/notepad.s`: the example, in Test's Notepad. File: Open, Save,
+  Save as (a name dialog with an input line), Quit Notepad; SEQ files on
+  drive 8, replaced with `@0:`, the drive's status read after opening and
+  writing. Asks to save unsaved changes before its window closes or it
+  ends.
+- The menu bar shows the menus of the frontmost window that has some: a
+  dialog, which has none, leaves the bar to the window behind it, as on
+  the Mac.
+- Found on the way: the raster IRQ could stop for good at start, as
+  `screen_on` wrote back $D011's raster bit 8 as read; the cursor's
+  blink froze after a long wait (a signed comparison); and the event
+  queue, 15 events, lost keys typed fast while a view was drawn: now 63.
+- Tested in VICE with true drive emulation: starting Notepad, typing,
+  Save as, quitting it, starting it again and Open; the question before
+  unsaved changes are lost; a missing application's message.
 
 ### 7f: widgets
 

@@ -58,9 +58,9 @@ _main:
         jsr     queue_get
         bcc     fail
 
-        ; 5: it holds 15, and the 16th is refused.
+        ; 5: it holds 63, and the 64th is refused.
         inc     check
-        ldx     #15
+        ldx     #63
 @fill:
         txa
         pha

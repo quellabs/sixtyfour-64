@@ -192,7 +192,9 @@ lay_out_title:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r2 at the menu list shown: the active window's, or the default.
+; Points r2 at the menu list shown: that of the frontmost window with one
+; (a dialog has none, and leaves the bar to the window behind it), or the
+; default.
 ; ------------------------------------------------------------------------
 active_list:
         lda     default_menus
@@ -205,9 +207,10 @@ active_list:
         sta     r3+1
         ora     r3
         beq     @done
+        ldy     #G_FIRST
 
-        ; The desktop's current view: a window, with a list or not.
-        ldy     #G_CURRENT
+        ; The next view, front to back; a window (a group) with a list?
+@link:
         lda     (r3),y
         tax
         iny
@@ -215,15 +218,22 @@ active_list:
         beq     @done
         sta     r3+1
         stx     r3
+        ldy     #V_OPTIONS
+        lda     (r3),y
+        and     #OF_GROUP
+        beq     @next
         ldy     #W_MENU + 1
         lda     (r3),y
-        beq     @done
+        beq     @next
         sta     r2+1
         dey
         lda     (r3),y
         sta     r2
 @done:
         rts
+@next:
+        ldy     #V_NEXT
+        bne     @link
 
 ; ------------------------------------------------------------------------
 ; Points r3 at menu X.
