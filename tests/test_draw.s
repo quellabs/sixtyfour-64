@@ -17,6 +17,7 @@
         .import buf_at, buf_fill, write_row, paint, full_paint_area, paint_area
         .import rect_intersect, rect_union, rect_empty
         .import mark_dirty, dirty, dirty_count
+        .import outline, invert_outline
 
 ; A test view draws itself filled with the code in its V_HELP byte and the
 ; colour in the byte after.
@@ -156,6 +157,7 @@ _main:
 
         jsr     rect_checks
         jsr     dirty_checks
+        jsr     outline_checks
         lda     #0
         tax
         rts
@@ -236,6 +238,34 @@ point_at_rects:
         sta     r1
         lda     #>rect_b
         sta     r1+1
+        rts
+
+; ------------------------------------------------------------------------
+; Checks the outline: its edge reversed, inside and off the screen left
+; alone, and reversing again putting it back.
+; ------------------------------------------------------------------------
+outline_checks:
+        jsr     clear_screen
+        lda     #37
+        sta     outline + RECT_AX
+        lda     #22
+        sta     outline + RECT_AY
+        lda     #42
+        sta     outline + RECT_BX
+        lda     #27
+        sta     outline + RECT_BY
+        jsr     invert_outline
+
+        ; 28-31: the corner, the edges on the screen, not the inside.
+        EXPECT_CELL 37, 22, ' ' | REVERSED, 0
+        EXPECT_CELL 39, 22, ' ' | REVERSED, 0
+        EXPECT_CELL 37, 24, ' ' | REVERSED, 0
+        EXPECT_CELL 38, 23, ' ', 0
+
+        ; 32-33: again, and all is back.
+        jsr     invert_outline
+        EXPECT_CELL 37, 22, ' ', 0
+        EXPECT_CELL 37, 24, ' ', 0
         rts
 
 ; ------------------------------------------------------------------------

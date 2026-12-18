@@ -1,8 +1,10 @@
 ; The test screen of step 2 (docs/plan.md, "Step 2"): a menu bar, the
 ; desktop's pattern and three overlapping windows with drop shadows, all
-; drawn through the views and the cutting in draw.s. Dragging the front
-; window's title bar with the mouse, or the cursor keys, move it; the
-; parts it leaves and enters are drawn again.
+; drawn through the views and the cutting in draw.s. The front window
+; moves with the cursor keys, or by dragging its title bar with the mouse:
+; as on the Mac, an outline follows the pointer and the window is drawn
+; again where the button is let go. The parts it leaves and enters are
+; drawn again.
 ;
 ; The views here are plain records with a draw routine each; step 3 makes
 ; them real views, and step 4 real windows.
@@ -11,13 +13,15 @@
         .include "charset.inc"
         .include "event.inc"
         .include "view.inc"
+        .include "rect.inc"
 
         .export demo_start, move_window, move_x, move_y, window1, root
 
         .importzp r0, self, event
-        .import queue_get, queue_peek, buf_at, buf_fill, buf_text, write_row
+        .import queue_get, buf_at, buf_fill, buf_text, write_row
         .import view_area, area_rect, paint, full_paint_area
         .import mark_dirty, redraw, root_view, buf_color
+        .import outline, invert_outline
 
 ; A window's own fields, after the view's.
 W_TITLE = VIEW_SIZE             ; 2: its title
@@ -88,16 +92,14 @@ demo_start:
 handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_KEY_DOWN
-        beq     on_key
-        cmp     #EV_BUTTON_DOWN
+        bne     :+
+        jmp     on_key
+:       cmp     #EV_BUTTON_DOWN
         beq     on_press
         cmp     #EV_MOUSE_MOVE
         beq     on_drag
         cmp     #EV_BUTTON_UP
-        bne     @done
-        lda     #0
-        sta     dragging
-@done:
+        beq     on_release
         rts
 
 ; ------------------------------------------------------------------------
@@ -121,38 +123,87 @@ on_press:
         sta     grab
         lda     #1
         sta     dragging
+
+        ; The outline starts on the window.
+        lda     window1 + V_X
+        ldx     window1 + V_Y
+        jsr     set_outline
+        jmp     invert_outline
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the front window with the pointer while it is dragged, keeping
-; its top row below the menu bar. When the pointer has moved on again
-; already, this move is left for the next one: drawing the window at
-; every cell it passed would leave it trailing behind.
+; Sets outline to the front window's size at a place.
+;
+; @param A  its column
+; @param X  its row
+; ------------------------------------------------------------------------
+set_outline:
+        sta     outline + RECT_AX
+        clc
+        adc     window1 + V_W
+        sta     outline + RECT_BX
+        txa
+        sta     outline + RECT_AY
+        clc
+        adc     window1 + V_H
+        sta     outline + RECT_BY
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the outline with the pointer while the title bar is dragged,
+; keeping its top row below the menu bar.
 ; ------------------------------------------------------------------------
 on_drag:
         lda     dragging
         beq     @done
-        jsr     queue_peek
-        bcs     @latest
-        cmp     #EV_MOUSE_MOVE
-        beq     @done
-@latest:
 
+        ; Where the pointer would put the window.
         lda     event + EVENT_ROW
         bne     @row
         lda     #1
 @row:
-        sec
-        sbc     window1 + V_Y
-        sta     move_y
+        tax
         lda     event + EVENT_COLUMN
         sec
         sbc     grab
+        cmp     outline + RECT_AX
+        bne     @move
+        cpx     outline + RECT_AY
+        beq     @done
+
+@move:
+        pha
+        txa
+        pha
+        jsr     invert_outline
+        pla
+        tax
+        pla
+        jsr     set_outline
+        jmp     invert_outline
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Ends dragging: takes the outline away and moves the window to it.
+; ------------------------------------------------------------------------
+on_release:
+        lda     dragging
+        beq     @done
+        lda     #0
+        sta     dragging
+        jsr     invert_outline
+
+        lda     outline + RECT_AX
         sec
         sbc     window1 + V_X
         sta     move_x
-        ora     move_y
+        lda     outline + RECT_AY
+        sec
+        sbc     window1 + V_Y
+        sta     move_y
+        ora     move_x
         beq     @done
         jmp     move_window
 @done:

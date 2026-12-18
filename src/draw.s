@@ -26,6 +26,7 @@
         .export buf_code, buf_color, buf_at, buf_fill, buf_text
         .export write_row, view_origin, origin_x, origin_y
         .export view_area, area_rect, paint, paint_area, full_paint_area
+        .export outline, invert_outline
 
         .importzp r0, r1, r2, r3, self, vector
         .import rect_intersect, rect_empty
@@ -82,6 +83,11 @@ sib_by:     .res 1
 mark_a:     .res 1              ; mark_columns' arguments
 mark_b:     .res 1
 mark_bits:  .res 1
+
+outline:    .res RECT_SIZE      ; invert_outline's rectangle
+cell_x:     .res 1              ; invert_outline's place, and how many
+cell_y:     .res 1              ; cells are left on the line
+cell_n:     .res 1
 
 fill_code:  .res 1              ; buf_fill's and buf_text's arguments
 fill_color: .res 1
@@ -843,5 +849,87 @@ paint_views:
         pla
         sta     self
         jmp     @view
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reverses the cells along the edge of the rectangle outline, as far as
+; they are on the screen: the outline a dragged window shows, as the Mac
+; draws one in XOR (docs/plan.md, "Step 2"). Doing it again puts the
+; cells back. The rectangle must be at least 2 by 2, or a cell would be
+; reversed twice.
+; ------------------------------------------------------------------------
+invert_outline:
+        ; The top and bottom lines.
+        lda     outline + RECT_AY
+        jsr     invert_line
+        lda     outline + RECT_BY
+        sec
+        sbc     #1
+        jsr     invert_line
+
+        ; The sides, between them.
+        lda     outline + RECT_AY
+        sta     cell_y
+        lda     outline + RECT_BY
+        sec
+        sbc     outline + RECT_AY
+        sec
+        sbc     #2
+        beq     @done
+        sta     cell_n
+@side:
+        inc     cell_y
+        lda     outline + RECT_AX
+        jsr     invert_at
+        lda     outline + RECT_BX
+        sec
+        sbc     #1
+        jsr     invert_at
+        dec     cell_n
+        bne     @side
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reverses a line of outline's width.
+;
+; @param A  its row
+; ------------------------------------------------------------------------
+invert_line:
+        sta     cell_y
+        lda     outline + RECT_AX
+        sta     cell_x
+        lda     outline + RECT_BX
+        sec
+        sbc     outline + RECT_AX
+        sta     cell_n
+@cell:
+        lda     cell_x
+        jsr     invert_at
+        inc     cell_x
+        dec     cell_n
+        bne     @cell
+        rts
+
+; ------------------------------------------------------------------------
+; Reverses one cell in row cell_y, if it is on the screen.
+;
+; @param A  its column, signed
+; ------------------------------------------------------------------------
+invert_at:
+        cmp     #SCREEN_COLUMNS         ; unsigned: below 0 is above 127
+        bcs     @done
+        tay
+        ldx     cell_y
+        cpx     #SCREEN_ROWS
+        bcs     @done
+        lda     row_low,x
+        sta     r0
+        lda     row_high,x
+        sta     r0+1
+        lda     (r0),y
+        eor     #REVERSED
+        sta     (r0),y
 @done:
         rts
