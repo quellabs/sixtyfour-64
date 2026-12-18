@@ -1,19 +1,29 @@
 ; Events: what the interrupt puts in the queue and the main loop takes out
-; (docs/plan.md, "Step 3", started in step 1).
+; (docs/plan.md, "Step 3"). Each type is a bit, so that a view's event
+; mask can name the types it takes, as Turbo Vision's evXxxx do.
 ;
 ; An event is 4 bytes:
 ;
-;   type   EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_BUTTON_DOWN, EV_BUTTON_UP
-;   keys:  code (ASCII or a KEY_ code), modifiers (MOD_), key (0-63 in the matrix)
-;   mouse: column (0-39), row (0-24), buttons (BUTTON_)
+;   type      one EV_ bit, or EV_NOTHING once a view has handled it
+;   keys:     code (ASCII or a KEY_ code), modifiers (MOD_), key (0-63)
+;   mouse:    column (0-39), row (0-24), buttons (BUTTON_)
+;   commands: the command (CM_, commands.inc), and 2 bytes of info
 
 EVENT_SIZE      = 4
 
-EV_KEY_DOWN     = 1             ; also sent again while a key is held
-EV_KEY_UP       = 2
-EV_MOUSE_MOVE   = 3             ; the pointer moved to another cell
-EV_BUTTON_DOWN  = 4
-EV_BUTTON_UP    = 5
+EV_NOTHING      = 0
+EV_MOUSE_DOWN   = %00000001
+EV_MOUSE_UP     = %00000010
+EV_MOUSE_MOVE   = %00000100     ; the pointer moved to another cell
+EV_MOUSE_AUTO   = %00001000     ; a button held: sent again and again
+EV_KEY_DOWN     = %00010000     ; also sent again while a key is held
+EV_KEY_UP       = %00100000
+EV_COMMAND      = %01000000
+EV_BROADCAST    = %10000000
+
+EV_MOUSE        = EV_MOUSE_DOWN | EV_MOUSE_UP | EV_MOUSE_MOVE | EV_MOUSE_AUTO
+EV_KEYBOARD     = EV_KEY_DOWN
+EV_MESSAGE      = EV_COMMAND | EV_BROADCAST
 
 ; Offsets in an event.
 EVENT_TYPE      = 0
@@ -23,6 +33,8 @@ EVENT_KEY       = 3
 EVENT_COLUMN    = 1
 EVENT_ROW       = 2
 EVENT_BUTTONS   = 3
+EVENT_COMMAND   = 1
+EVENT_INFO      = 2
 
 ; Modifiers held with a key.
 MOD_SHIFT       = %00000001

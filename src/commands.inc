@@ -1,0 +1,27 @@
+; Commands (docs/plan.md, "What stays from Turbo Vision"): 8-bit numbers,
+; Turbo Vision's own where it has one. Each can be enabled or disabled in
+; the command set (program.s).
+
+CM_VALID        = 0             ; asked of valid when a view is made
+CM_QUIT         = 1
+CM_ERROR        = 2
+CM_MENU         = 3
+CM_CLOSE        = 4
+CM_ZOOM         = 5
+CM_RESIZE       = 6
+CM_NEXT         = 7             ; the next window
+CM_PREV         = 8
+CM_HELP         = 9
+CM_OK           = 10            ; dialogs
+CM_CANCEL       = 11
+CM_YES          = 12
+CM_NO           = 13
+CM_DEFAULT      = 14
+
+; Broadcasts.
+CM_RECEIVED_FOCUS       = 50
+CM_RELEASED_FOCUS       = 51
+CM_COMMAND_SET_CHANGED  = 52
+
+; The first command free for applications.
+CM_USER         = 100

@@ -1,164 +1,437 @@
-; The test screen of step 2 (docs/plan.md, "Step 2"): a menu bar, the
-; desktop's pattern and three overlapping windows with drop shadows, all
-; drawn through the views and the cutting in draw.s. The front window
-; moves with the cursor keys, or by dragging its title bar with the mouse:
-; as on the Mac, an outline follows the pointer and the window is drawn
-; again where the button is let go. The parts it leaves and enters are
-; drawn again.
+; The test screen of step 3 (docs/plan.md, "Step 3"), built as Turbo
+; Vision builds a program: a program group holding the menu bar in front
+; and the desktop behind it; the desktop holding its pattern and three
+; windows; each window a group holding its frame and a line to type on.
 ;
-; The views here are plain records with a draw routine each; step 3 makes
-; them real views, and step 4 real windows.
+; A click on a window brings it to the front and makes it active; its
+; title dragged moves it, as an outline (as on the Mac). Keys go down the
+; chain of focused views to the active window's line. C=+<- is turned
+; into the command cmNext, which the desktop takes to bring the window at
+; the back to the front.
+;
+; Step 4 makes the windows real ones, with their keys and boxes.
 
         .include "hw.inc"
         .include "charset.inc"
         .include "event.inc"
         .include "view.inc"
         .include "rect.inc"
+        .include "commands.inc"
 
-        .export demo_start, move_window, move_x, move_y, window1, root
+        .export demo_start, demo_setup
 
-        .importzp r0, self, event
-        .import queue_get, buf_at, buf_fill, buf_text, write_row
-        .import view_area, area_rect, paint, full_paint_area
-        .import mark_dirty, redraw, root_view, buf_color
-        .import outline, invert_outline
+        .importzp r0, self, target, event
+        .import call_method, view_draw, view_handle_event, view_set_state
+        .import view_change_bounds, view_valid, view_shutdown
+        .import group_handle_event, group_set_state, group_valid, group_class
+        .import insert, select, clear_event, draw_view, move_to
+        .import get_event, put_event, execute, enable_all_commands
+        .import buf_at, buf_fill, buf_text, buf_code, buf_color, write_row
+        .import view_origin, origin_x, origin_y
+        .import queue_get, redraw, dirty_count, root_view, outline, invert_outline
 
-; A window's own fields, after the view's.
-W_TITLE = VIEW_SIZE             ; 2: its title
-W_TEXT  = VIEW_SIZE + 2         ; 2: a line of text inside
+; A window's fields, after the group's.
+W_TITLE = GROUP_SIZE            ; 2: its title
+
+; A line's fields, after the view's.
+L_LENGTH = VIEW_SIZE            ; 1: the characters typed
+L_TEXT   = VIEW_SIZE + 1        ; up to L_MAX of them
+L_MAX    = 16
+
+WINDOW_OPTIONS = OF_SELECTABLE | OF_TOP_SELECT | OF_FIRST_CLICK
+WINDOW_EVENTS  = EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST
+
+; Declares a window, its frame and its line.
+.macro WINDOW name, xx, yy, ww, hh, title, text
+name:
+        GROUP   window_class, xx, yy, ww, hh, SF_VISIBLE | SF_SHADOW, WINDOW_OPTIONS, WINDOW_EVENTS
+        .word   title
+.ident(.concat(.string(name), "_frame")):
+        VIEW    frame_class, 0, 0, ww, hh, SF_VISIBLE, 0, EV_MOUSE_DOWN
+.ident(.concat(.string(name), "_line")):
+        VIEW    line_class, 2, 2, ww - 4, 1, SF_VISIBLE, OF_SELECTABLE, EV_MOUSE_DOWN | EV_KEY_DOWN
+        .byte   .strlen(text), text
+        .res    L_MAX - .strlen(text)
+.endmacro
 
         .segment "DATA"
 
-root:       VIEW 0, 0, 0, 0, 0, 0, 40, 25, SF_VISIBLE, OF_GROUP
-            .word menu_bar
-menu_bar:   VIEW menu_bar_class, root, window1, 0, 0, 0, 40, 1, SF_VISIBLE, 0
-window1:    VIEW window_class, root, window2, menu_bar, 4, 3, 20, 8, SF_VISIBLE | SF_SHADOW | SF_ACTIVE, 0
-            .word title1, text1
-window2:    VIEW window_class, root, window3, window1, 14, 7, 22, 10, SF_VISIBLE | SF_SHADOW, 0
-            .word title2, text2
-window3:    VIEW window_class, root, desktop, window2, 2, 13, 18, 8, SF_VISIBLE | SF_SHADOW, 0
-            .word title3, text3
-desktop:    VIEW desktop_class, root, 0, window3, 0, 1, 40, 24, SF_VISIBLE, 0
+program:    GROUP program_class, 0, 0, 40, 25, SF_VISIBLE | SF_SELECTED | SF_FOCUSED | SF_MODAL, 0, $FF
+menu_bar:   VIEW  menu_bar_class, 0, 0, 40, 1, SF_VISIBLE, 0, 0
+desktop:    GROUP desktop_class, 0, 1, 40, 24, SF_VISIBLE, OF_SELECTABLE, $FF
+background: VIEW  background_class, 0, 0, 40, 24, SF_VISIBLE, 0, 0
+
+            WINDOW window1, 4, 2, 20, 8, title1, "Type here"
+            WINDOW window2, 14, 6, 22, 10, title2, "Shadows on me"
+            WINDOW window3, 2, 12, 18, 8, title3, "C=+<- next"
 
         .segment "RODATA"
 
-menu_bar_class: .word draw_menu_bar
-window_class:   .word draw_window
-desktop_class:  .word draw_desktop
+program_class:
+        .word   view_draw, program_handle_event, group_set_state
+        .word   view_change_bounds, group_valid, view_shutdown
+desktop_class:
+        .word   view_draw, desktop_handle_event, group_set_state
+        .word   view_change_bounds, group_valid, view_shutdown
+window_class:
+        .word   view_draw, group_handle_event, window_set_state
+        .word   view_change_bounds, group_valid, view_shutdown
+frame_class:
+        .word   draw_frame, frame_handle_event, frame_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
+line_class:
+        .word   draw_line, line_handle_event, line_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
+menu_bar_class:
+        .word   draw_menu_bar, view_handle_event, view_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
+background_class:
+        .word   draw_background, view_handle_event, view_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
 
 menu_text:  .byte "File  Edit  View  Window", 0
 title1:     .byte " Window one ", 0
 title2:     .byte " Window two ", 0
 title3:     .byte " Window three ", 0
-text1:      .byte "Drag my title", 0
-text2:      .byte "Shadows on me", 0
-text3:      .byte "Behind both", 0
 
         .segment "BSS"
 
 rows:        .res 1             ; the row a draw routine is at
-frame_code:  .res 1             ; a window's side, and its colour
+frame_code:  .res 1             ; a frame's side, and its colour
 frame_color: .res 1
-move_x:      .res 1             ; move_window's arguments
-move_y:      .res 1
-dragging:    .res 1             ; not 0 while the title bar is dragged
-grab:        .res 1             ; the column in it the pointer holds
+grab:        .res 1             ; the column of the title the pointer holds
+start_x:     .res 1             ; the window's place when dragging began
+start_y:     .res 1
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Draws the screen, then moves the front window as the mouse drags it or
-; the cursor keys push it. Never returns.
+; Puts the views together and runs the program. Never returns.
 ; ------------------------------------------------------------------------
 demo_start:
-        lda     #<root
+        jsr     demo_setup
+@run:
+        jsr     execute
+        jmp     @run
+
+; ------------------------------------------------------------------------
+; Puts the views together, with self the program afterwards.
+; ------------------------------------------------------------------------
+demo_setup:
+        jsr     enable_all_commands
+        lda     #<program
         sta     root_view
-        sta     self
-        lda     #>root
+        lda     #>program
         sta     root_view+1
+
+        ; Each window's frame at the back, its line in front.
+        lda     #<window1
+        ldx     #>window1
+        jsr     put_window
+        lda     #<window2
+        ldx     #>window2
+        jsr     put_window
+        lda     #<window3
+        ldx     #>window3
+        jsr     put_window
+
+        ; The desktop: its pattern at the back, then the windows, the
+        ; last one in front and active.
+        lda     #<desktop
+        sta     self
+        lda     #>desktop
         sta     self+1
-        jsr     full_paint_area
-        jsr     paint
+        lda     #<background
+        ldx     #>background
+        jsr     put_in_self
+        lda     #<window3
+        ldx     #>window3
+        jsr     put_in_self
+        lda     #<window2
+        ldx     #>window2
+        jsr     put_in_self
+        lda     #<window1
+        ldx     #>window1
+        jsr     put_in_self
 
-@wait:
-        jsr     queue_get
-        bcs     @wait
-        jsr     handle_event
-        jmp     @wait
+        ; The program: the desktop, and the menu bar in front of it.
+        lda     #<program
+        sta     self
+        lda     #>program
+        sta     self+1
+        lda     #<desktop
+        ldx     #>desktop
+        jsr     put_in_self
+        lda     #<menu_bar
+        ldx     #>menu_bar
+        jmp     put_in_self
 
 ; ------------------------------------------------------------------------
-; Acts on the event in event.
+; Puts a window's frame and line in it. The line follows the frame in
+; memory, the frame the window.
+;
+; @param A  the window, low byte
+; @param X  its high byte
 ; ------------------------------------------------------------------------
-handle_event:
+put_window:
+        sta     self
+        stx     self+1
+        clc
+        adc     #GROUP_SIZE + 2
+        tay
+        txa
+        adc     #0
+        tax
+        tya
+        pha
+        txa
+        pha
+        tya
+        jsr     put_in_self                 ; the frame
+
+        pla
+        tax
+        pla
+        clc
+        adc     #VIEW_SIZE
+        bcc     :+
+        inx
+:       jmp     put_in_self                 ; the line
+
+; ------------------------------------------------------------------------
+; Inserts a view in the group self.
+;
+; @param A  the view, low byte
+; @param X  its high byte
+; ------------------------------------------------------------------------
+put_in_self:
+        sta     target
+        stx     target+1
+        jmp     insert
+
+; ------------------------------------------------------------------------
+; The program's events: its views' first; then C=+<- becomes cmNext.
+; ------------------------------------------------------------------------
+program_handle_event:
+        jsr     group_handle_event
         lda     event + EVENT_TYPE
         cmp     #EV_KEY_DOWN
-        bne     :+
-        jmp     on_key
-:       cmp     #EV_BUTTON_DOWN
-        beq     on_press
-        cmp     #EV_MOUSE_MOVE
-        beq     on_drag
-        cmp     #EV_BUTTON_UP
-        beq     on_release
-        rts
-
-; ------------------------------------------------------------------------
-; Starts dragging when the left button goes down on the front window's
-; top row.
-; ------------------------------------------------------------------------
-on_press:
-        lda     event + EVENT_BUTTONS
-        and     #BUTTON_LEFT
-        beq     @done
-        lda     event + EVENT_ROW
-        cmp     window1 + V_Y
         bne     @done
+        lda     event + EVENT_CODE
+        cmp     #KEY_ARROW
+        bne     @done
+        lda     event + EVENT_MODS
+        and     #MOD_CBM
+        beq     @done
 
-        ; Inside its columns? grab is the column within it.
-        lda     event + EVENT_COLUMN
-        sec
-        sbc     window1 + V_X
-        cmp     window1 + V_W
-        bcs     @done
-        sta     grab
-        lda     #1
-        sta     dragging
-
-        ; The outline starts on the window.
-        lda     window1 + V_X
-        ldx     window1 + V_Y
-        jsr     set_outline
-        jmp     invert_outline
+        lda     #EV_COMMAND
+        sta     event + EVENT_TYPE
+        lda     #CM_NEXT
+        sta     event + EVENT_COMMAND
+        jsr     put_event
+        jmp     clear_event
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets outline to the front window's size at a place.
-;
-; @param A  its column
-; @param X  its row
+; The desktop's events: its views' first; then cmNext brings the window
+; at the back to the front.
 ; ------------------------------------------------------------------------
-set_outline:
-        sta     outline + RECT_AX
-        clc
-        adc     window1 + V_W
-        sta     outline + RECT_BX
-        txa
-        sta     outline + RECT_AY
-        clc
-        adc     window1 + V_H
-        sta     outline + RECT_BY
+desktop_handle_event:
+        jsr     group_handle_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_COMMAND
+        bne     @done
+        lda     event + EVENT_COMMAND
+        cmp     #CM_NEXT
+        bne     @done
+
+        ; The last view that can be selected.
+        lda     #0
+        sta     r0
+        sta     r0+1
+        ldy     #G_FIRST
+        lda     (self),y
+        sta     target
+        iny
+        lda     (self),y
+        sta     target+1
+@view:
+        lda     target
+        ora     target+1
+        beq     @found
+        ldy     #V_OPTIONS
+        lda     (target),y
+        and     #OF_SELECTABLE
+        beq     @next
+        lda     target
+        sta     r0
+        lda     target+1
+        sta     r0+1
+@next:
+        ldy     #V_NEXT
+        lda     (target),y
+        tax
+        iny
+        lda     (target),y
+        sta     target+1
+        stx     target
+        jmp     @view
+
+@found:
+        jsr     clear_event
+        lda     r0
+        ora     r0+1
+        beq     @done
+        PUSH_SELF
+        lda     r0
+        sta     self
+        lda     r0+1
+        sta     self+1
+        jsr     select
+        POP_SELF
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the outline with the pointer while the title bar is dragged,
-; keeping its top row below the menu bar.
+; A window's state (TWindow::setState): being selected makes it active,
+; and so its frame and line.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
-on_drag:
-        lda     dragging
-        beq     @done
+window_set_state:
+        pha
+        jsr     group_set_state
+        pla
+        cmp     #SF_SELECTED
+        bne     @done
+        lda     #SF_ACTIVE
+        jmp     group_set_state
+@done:
+        rts
 
-        ; Where the pointer would put the window.
+; ------------------------------------------------------------------------
+; A frame's state: when it becomes active or not, it is drawn again.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+frame_set_state:
+        pha
+        jsr     view_set_state
+        pla
+        cmp     #SF_ACTIVE
+        bne     @done
+        jmp     draw_view
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; A line's state: when it gets or loses the focus, it is drawn again, as
+; it shows a cursor while it has it.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+line_set_state:
+        pha
+        jsr     view_set_state
+        pla
+        cmp     #SF_FOCUSED
+        bne     @done
+        jmp     draw_view
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; A frame's events: the left button down on its top row drags the window.
+; ------------------------------------------------------------------------
+frame_handle_event:
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_DOWN
+        bne     @done
+        jsr     view_origin
+        lda     event + EVENT_ROW
+        cmp     origin_y
+        bne     @done
+        jsr     clear_event
+
+        PUSH_SELF
+        ldy     #V_OWNER
+        lda     (self),y
+        tax
+        iny
+        lda     (self),y
+        sta     self+1
+        stx     self
+        jsr     drag
+        POP_SELF
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Drags the window self by its title until the button is let go: an
+; outline follows the pointer, and the window moves there at the end.
+; ------------------------------------------------------------------------
+drag:
+        ; What waits is drawn first, so the outline goes on the screen
+        ; as it will stay.
+        lda     dirty_count
+        beq     @drawn
+        PUSH_SELF
+        jsr     redraw
+        POP_SELF
+@drawn:
+        jsr     view_origin
+        lda     origin_x
+        sta     start_x
+        lda     origin_y
+        sta     start_y
+        lda     event + EVENT_COLUMN
+        sec
+        sbc     origin_x
+        sta     grab
+        lda     origin_x
+        ldx     origin_y
+        jsr     set_outline
+        jsr     invert_outline
+
+@event:
+        jsr     queue_get
+        bcs     @event
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_UP
+        beq     @drop
+        cmp     #EV_MOUSE_MOVE
+        bne     @event
+        jsr     follow
+        jmp     @event
+
+@drop:
+        jsr     invert_outline
+        ldy     #V_X
+        lda     (self),y
+        clc
+        adc     outline + RECT_AX
+        sec
+        sbc     start_x
+        pha
+        ldy     #V_Y
+        lda     (self),y
+        clc
+        adc     outline + RECT_AY
+        sec
+        sbc     start_y
+        tax
+        pla
+        jmp     move_to
+
+; ------------------------------------------------------------------------
+; Moves the outline to where the pointer puts the window, keeping its top
+; row below the menu bar.
+; ------------------------------------------------------------------------
+follow:
         lda     event + EVENT_ROW
         bne     @row
         lda     #1
@@ -171,7 +444,6 @@ on_drag:
         bne     @move
         cpx     outline + RECT_AY
         beq     @done
-
 @move:
         pha
         txa
@@ -186,107 +458,121 @@ on_drag:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends dragging: takes the outline away and moves the window to it.
+; Sets outline to self's size at a place on the screen.
+;
+; @param A  its column
+; @param X  its row
 ; ------------------------------------------------------------------------
-on_release:
-        lda     dragging
-        beq     @done
-        lda     #0
-        sta     dragging
-        jsr     invert_outline
-
-        lda     outline + RECT_AX
-        sec
-        sbc     window1 + V_X
-        sta     move_x
-        lda     outline + RECT_AY
-        sec
-        sbc     window1 + V_Y
-        sta     move_y
-        ora     move_x
-        beq     @done
-        jmp     move_window
-@done:
+set_outline:
+        sta     outline + RECT_AX
+        clc
+        ldy     #V_W
+        adc     (self),y
+        sta     outline + RECT_BX
+        txa
+        sta     outline + RECT_AY
+        clc
+        ldy     #V_H
+        adc     (self),y
+        sta     outline + RECT_BY
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the front window a cell with the cursor keys, but not onto the
-; menu bar.
+; A line's events: a click selects it (the base view's); a character is
+; added, DEL takes the last one away.
 ; ------------------------------------------------------------------------
-on_key:
+line_handle_event:
+        jsr     view_handle_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_KEY_DOWN
+        bne     @done
+
+        ldy     #L_LENGTH
+        lda     (self),y
+        tax
         lda     event + EVENT_CODE
-        ldx     #0
-        ldy     #0
-        cmp     #KEY_LEFT
-        bne     :+
-        dex
-:       cmp     #KEY_RIGHT
-        bne     :+
+        cmp     #KEY_DELETE
+        beq     @delete
+        cmp     #' '
+        bcc     @done
+        cmp     #127
+        bcs     @done
+
+        ; Room for it, and for the cursor after it?
+        pha
+        txa
+        clc
+        adc     #2
+        ldy     #V_W
+        cmp     (self),y
+        pla
+        bcs     @taken
+        cpx     #L_MAX
+        bcs     @taken
+        pha
+        txa
+        clc
+        adc     #L_TEXT
+        tay
+        pla
+        sta     (self),y
         inx
-:       cmp     #KEY_UP
-        bne     :+
-        lda     window1 + V_Y
-        cmp     #2
-        bcc     :+
-        dey
-:       lda     event + EVENT_CODE
-        cmp     #KEY_DOWN
-        bne     :+
-        iny
-:       txa
-        bne     @move
-        tya
-        beq     @done
-@move:
-        stx     move_x
-        sty     move_y
-        jmp     move_window
+        jmp     @store
+
+@delete:
+        cpx     #0
+        beq     @taken
+        dex
+@store:
+        txa
+        ldy     #L_LENGTH
+        sta     (self),y
+        jsr     draw_view
+@taken:
+        jmp     clear_event
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the front window by move_x and move_y, and draws again the cells
-; it leaves and the cells it comes to.
+; Draws a line: its text in white, a reversed cell for the cursor while
+; it has the focus, blanks after.
 ; ------------------------------------------------------------------------
-move_window:
-        jsr     point_at_window1
-        jsr     mark_window
-
-        jsr     point_at_window1
-        ldy     #V_X
+draw_line:
+        lda     #0
+        sta     buf_at
+        ldy     #V_W
         lda     (self),y
-        clc
-        adc     move_x
-        sta     (self),y
-        ldy     #V_Y
+        tay
+        lda     #' '
+        ldx     #COLOR_WHITE
+        jsr     buf_fill
+
+        ldy     #L_LENGTH
         lda     (self),y
-        clc
-        adc     move_y
-        sta     (self),y
+        beq     @cursor
+        tax
+        ldy     #L_TEXT
+@char:
+        lda     (self),y
+        sta     buf_code - L_TEXT,y
+        iny
+        dex
+        bne     @char
 
-        jsr     mark_window
-        jmp     redraw
-
-; ------------------------------------------------------------------------
-; Points self at the front window.
-; ------------------------------------------------------------------------
-point_at_window1:
-        lda     #<window1
-        sta     self
-        lda     #>window1
-        sta     self+1
-        rts
-
-; ------------------------------------------------------------------------
-; Marks the cells self and its shadow cover to be drawn again.
-; ------------------------------------------------------------------------
-mark_window:
-        jsr     view_area
-        lda     #<area_rect
-        sta     r0
-        lda     #>area_rect
-        sta     r0+1
-        jmp     mark_dirty
+@cursor:
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_FOCUSED
+        beq     @write
+        ldy     #L_LENGTH
+        lda     (self),y
+        tax
+        lda     #' ' | REVERSED
+        sta     buf_code,x
+@write:
+        lda     #0
+        sta     rows
+        jmp     write_whole_row
 
 ; ------------------------------------------------------------------------
 ; Draws the menu bar: reversed cells, blue on light blue, the system
@@ -323,14 +609,12 @@ draw_menu_bar:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Draws the desktop: its pattern in every cell.
+; Draws the desktop's background: its pattern in every cell.
 ; ------------------------------------------------------------------------
-draw_desktop:
+draw_background:
         lda     #0
         sta     buf_at
-        ldy     #V_W
-        lda     (self),y
-        tay
+        jsr     width
         lda     #CH_DESKTOP
         ldx     #COLOR_LIGHTBLUE
         jsr     buf_fill
@@ -350,51 +634,22 @@ draw_desktop:
 ; Writes the draw buffer across row rows of self.
 ; ------------------------------------------------------------------------
 write_whole_row:
-        ldy     #V_W
-        lda     (self),y
-        tay
+        jsr     width
         lda     #0
         ldx     rows
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Draws a window: the active one with a double white frame and its title
-; reversed in white, the others with single light blue lines; and a line
-; of text.
+; Draws a window's frame: the active one with double white lines and the
+; title reversed in white, the others with single light blue lines.
 ; ------------------------------------------------------------------------
-draw_window:
-        jsr     window_top
-        jsr     window_sides
-        jsr     window_bottom
-
-        ; The text, two rows down.
-        lda     #0
-        sta     buf_at
-        ldy     #W_TEXT
-        jsr     point_r0_at_field
-        lda     #0
-        ldx     #COLOR_WHITE
-        jsr     buf_text
-        ldy     buf_at
-        lda     #2
-        ldx     #2
-        jmp     write_row
+draw_frame:
+        jsr     frame_top
+        jsr     frame_sides
+        jmp     frame_bottom
 
 ; ------------------------------------------------------------------------
-; Points r0 at the text a field of self points to.
-;
-; @param Y  the field
-; ------------------------------------------------------------------------
-point_r0_at_field:
-        lda     (self),y
-        sta     r0
-        iny
-        lda     (self),y
-        sta     r0+1
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether self is the active window.
+; Tells whether self is active.
 ;
 ; @return Z  clear when it is
 ; ------------------------------------------------------------------------
@@ -405,9 +660,9 @@ is_active:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a window's top row, with its title from the third column.
+; Draws a frame's top row, with its window's title from the third column.
 ; ------------------------------------------------------------------------
-window_top:
+frame_top:
         lda     #0
         sta     buf_at
         jsr     is_active
@@ -432,11 +687,15 @@ window_top:
         ldx     #COLOR_LIGHTBLUE
 
 @title:
+        ; The reversal and the colour, kept while the title is found.
+        pha
+        txa
         pha
         lda     #2
         sta     buf_at
-        ldy     #W_TITLE
-        jsr     point_r0_at_field
+        jsr     point_r0_at_title
+        pla
+        tax
         pla
         jsr     buf_text
 
@@ -445,10 +704,29 @@ window_top:
         jmp     write_whole_row
 
 ; ------------------------------------------------------------------------
-; Draws a window's sides on every row but the top and bottom ones, with
+; Points r0 at the title of self's window, its owner.
+; ------------------------------------------------------------------------
+point_r0_at_title:
+        ldy     #V_OWNER
+        lda     (self),y
+        sta     r0
+        iny
+        lda     (self),y
+        sta     r0+1
+        ldy     #W_TITLE
+        lda     (r0),y
+        tax
+        iny
+        lda     (r0),y
+        sta     r0+1
+        stx     r0
+        rts
+
+; ------------------------------------------------------------------------
+; Draws a frame's sides on every row but the top and bottom ones, with
 ; blank cells between.
 ; ------------------------------------------------------------------------
-window_sides:
+frame_sides:
         jsr     is_active
         bne     @active
         lda     #CH_VLINE
@@ -493,9 +771,9 @@ window_sides:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a window's bottom row.
+; Draws a frame's bottom row.
 ; ------------------------------------------------------------------------
-window_bottom:
+frame_bottom:
         lda     #0
         sta     buf_at
         jsr     is_active

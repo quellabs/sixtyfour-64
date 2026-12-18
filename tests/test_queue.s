@@ -8,6 +8,7 @@
         .include "../src/event.inc"
 
         .export _main
+        .import _exit
         .import queue_init, queue_put, queue_get, irq_event
         .importzp event
 
@@ -88,10 +89,11 @@ _main:
 fail_2:
         lda     #2
         sta     check
+; Ends the program with the failed check's number, from however deep.
 fail:
         lda     check
         ldx     #0
-        rts
+        jmp     _exit
 
 ; ------------------------------------------------------------------------
 ; Puts an event whose bytes are A, A+1, A+2 and A+3.
