@@ -14,7 +14,7 @@
         .include "commands.inc"
         .include "controls.inc"
 
-        .export static_text_class, label_class, button_class
+        .export static_text_class, label_class, button_class, draw_static_text
         .export put_marked, marked_length, key_matches, owner_phase
         .export mouse_rel, rel_x, rel_y
         .export mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
