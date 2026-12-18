@@ -1,8 +1,8 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
 Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
-events), 4 (the desktop and windows) and 5 (the menu bar) built; the
-rest is plan.
+events), 4 (the desktop and windows), 5 (the menu bar) and 6 (dialogs
+and controls) built; the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,

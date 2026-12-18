@@ -16,11 +16,12 @@
         .export group_change_bounds
         .export link_front, unlink, insert, remove, reset_current
         .export set_current
-        .export set_state_of
+        .export set_state_of, select_next
 
         .importzp r0, r1, self, target, event
         .import call_method, view_draw, view_handle_event, view_set_state
         .import view_change_bounds, view_shutdown, draw_view, contains_mouse
+        .import select
 
         .segment "RODATA"
 
@@ -42,6 +43,9 @@ child_rect: .res RECT_SIZE      ; a view's new rectangle, as it grows
 grow_bits:  .res 1
 delta_x:    .res 1
 delta_y:    .res 1
+backwards:  .res 1              ; select_next's
+start:      .res 2
+steps:      .res 1
 
         .segment "CODE"
 
@@ -864,4 +868,104 @@ move_edge_y:
         clc
         adc     delta_y
         sta     child_rect,x
+        rts
+
+; ------------------------------------------------------------------------
+; Selects the next view that can be selected, in the order the views were
+; put in (TGroup::selectNext): how ← and SHIFT+← go from one control to
+; the next in a dialog. The first one put in is the backmost, so going
+; forwards goes to the front, round to the back.
+;
+; @param A  0 forwards, else backwards
+; ------------------------------------------------------------------------
+select_next:
+        sta     backwards
+        ldy     #G_FIRST + 1
+        lda     (self),y
+        beq     @done
+        ldy     #G_CURRENT
+        lda     (self),y
+        sta     target
+        sta     start
+        iny
+        lda     (self),y
+        sta     target+1
+        sta     start+1
+        lda     #0
+        sta     steps
+
+@step:
+        dec     steps                   ; at most 255 steps
+        beq     @done
+        jsr     step_target
+        lda     target
+        cmp     start
+        bne     @check
+        lda     target+1
+        cmp     start+1
+        beq     @done                   ; round to where it began
+@check:
+        ldy     #V_OPTIONS
+        lda     (target),y
+        and     #OF_SELECTABLE
+        beq     @step
+        ldy     #V_STATE
+        lda     (target),y
+        and     #SF_VISIBLE | SF_DISABLED
+        cmp     #SF_VISIBLE
+        bne     @step
+
+        PUSH_SELF
+        lda     target
+        sta     self
+        lda     target+1
+        sta     self+1
+        jsr     select
+        POP_SELF
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves target to the next view of self in the order they were put in,
+; or the one before: round the ends; from none, to the first.
+; ------------------------------------------------------------------------
+step_target:
+        lda     target
+        ora     target+1
+        beq     @wrap
+        ldy     #V_PREV
+        lda     backwards
+        beq     @link
+        ldy     #V_NEXT
+@link:
+        lda     (target),y
+        tax
+        iny
+        lda     (target),y
+        sta     target+1
+        stx     target
+        ora     target
+        bne     @done
+
+@wrap:
+        ; Forwards round to the backmost view, backwards to the frontmost.
+        ldy     #G_FIRST
+        lda     (self),y
+        sta     target
+        iny
+        lda     (self),y
+        sta     target+1
+        lda     backwards
+        bne     @done
+@back:
+        ldy     #V_NEXT + 1
+        lda     (target),y
+        beq     @done
+        tax
+        dey
+        lda     (target),y
+        sta     target
+        stx     target+1
+        jmp     @back
+@done:
         rts

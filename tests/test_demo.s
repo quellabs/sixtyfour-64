@@ -6,17 +6,19 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: demo menu window desktop view group program draw rect dirty queue zp
+; links: demo dialog controls cluster input menu window desktop view group program draw rect dirty queue zp
 
         .include "../src/hw.inc"
         .include "../src/charset.inc"
         .include "../src/event.inc"
         .include "../src/view.inc"
+        .include "../src/controls.inc"
 
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method
         .import queue_init, queue_put, queue_peek, irq_event
         .import redraw, dirty_count, menu_idle
+        .import name_input, options, colours, cancel_button
         .importzp self
 
         .segment "BSS"
@@ -109,6 +111,7 @@ _main:
 
         jsr     window_checks
         jsr     menu_checks
+        jsr     dialog_checks
         lda     #0
         tax
         rts
@@ -225,6 +228,95 @@ menu_checks:
         jsr     run_events
         EXPECT_CELL 9, 9, CH_DTOPLEFT
         EXPECT_COLOR 1, 0, COLOR_LIGHTBLUE
+        rts
+
+; ------------------------------------------------------------------------
+; The test dialog, run with the keys only: typing a name, ← to the check
+; boxes, SPACE and a letter there, ← to the radio buttons, down, and
+; RETURN for the default button; then RETURN closes the message box
+; that follows. A message box with three buttons closes with RUN/STOP.
+; ------------------------------------------------------------------------
+dialog_checks:
+        QUEUE   EV_KEY_DOWN, 'd', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, 'B', MOD_SHIFT, 0
+        QUEUE   EV_KEY_DOWN, 'o', 0, 0
+        QUEUE   EV_KEY_DOWN, 'x', 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_DELETE, 0, 0
+        QUEUE   EV_KEY_DOWN, 'b', 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_ARROW, 0, 0
+        QUEUE   EV_KEY_DOWN, ' ', 0, 0
+        QUEUE   EV_KEY_DOWN, 'w', 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_ARROW, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_DOWN, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        jsr     run_events
+
+        ; 36-40: the name is "Bob", Shadows and Wrap are checked, Green
+        ; is chosen.
+        lda     name_input + IL_LEN
+        cmp     #3
+        jsr     expect_equal
+        lda     name_input + IL_DATA
+        cmp     #'B'
+        jsr     expect_equal
+        lda     name_input + IL_DATA + 2
+        cmp     #'b'
+        jsr     expect_equal
+        lda     options + CL_VALUE
+        cmp     #%101
+        jsr     expect_equal
+        lda     colours + CL_VALUE
+        cmp     #1
+        jsr     expect_equal
+
+        ; 41-42: the dialog opens with the focus where it was left; C=+N
+        ; (the label's letter) goes to the name, SHIFT+<- from there back
+        ; to Cancel, and SPACE presses it; the name stays.
+        QUEUE   EV_KEY_DOWN, 'd', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, 'n', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, KEY_ARROW, MOD_SHIFT, 0
+        QUEUE   EV_KEY_DOWN, ' ', 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        jsr     run_events
+        lda     name_input + IL_LEN
+        cmp     #3
+        jsr     expect_equal
+        EXPECT_CELL 3, 4, CH_DESKTOP
+
+        ; 43: the message box with Yes, No and Cancel closes with
+        ; RUN/STOP, and the desktop is drawn again where it was.
+        QUEUE   EV_KEY_DOWN, 'b', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
+        jsr     run_events
+        EXPECT_CELL 3, 4, CH_DESKTOP
+
+        ; 45-48: the mouse on Cancel (screen 21 to 30, row 16): pressed
+        ; and dragged off, it does nothing; pressed and let go on it (or
+        ; where it sank to), it cancels. It is back in its place, with
+        ; its shadow, afterwards.
+        QUEUE   EV_KEY_DOWN, 'd', MOD_CBM, 0
+        QUEUE   EV_MOUSE_DOWN, 22, 16, BUTTON_LEFT
+        QUEUE   EV_MOUSE_MOVE, 30, 20, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 30, 20, 0
+        QUEUE   EV_MOUSE_DOWN, 22, 16, BUTTON_LEFT
+        QUEUE   EV_MOUSE_MOVE, 23, 17, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 23, 17, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        jsr     run_events
+        lda     cancel_button + V_X
+        cmp     #18
+        jsr     expect_equal
+        lda     cancel_button + V_Y
+        cmp     #12
+        jsr     expect_equal
+        lda     cancel_button + BT_DOWN
+        cmp     #0
+        jsr     expect_equal
+        lda     cancel_button + V_STATE
+        and     #SF_SHADOW
+        cmp     #SF_SHADOW
+        jsr     expect_equal
         rts
 
 ; ------------------------------------------------------------------------

@@ -33,5 +33,7 @@ CH_ZOOM         = 25            ; zoom box
 CH_UNZOOM       = 26
 CH_DESKTOP      = 27            ; the desktop's pattern
 CH_CBM          = 28            ; the C= logo, for shortcuts shown in menus
+CH_DEFAULT_L    = 29            ; » and «: the ends of a default button
+CH_DEFAULT_R    = 30
 
 REVERSED        = $80

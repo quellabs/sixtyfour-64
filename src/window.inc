@@ -28,7 +28,12 @@ WINDOW_EVENTS   = EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST
 ; Declares a window and its frame, not yet in a group: with a menu list
 ; and a command set of its own, if given.
 .macro WINDOW xx, yy, ww, hh, title, number, flags, menu, commands
-        GROUP   window_class, xx, yy, ww, hh, SF_VISIBLE | SF_SHADOW, WINDOW_OPTIONS, WINDOW_EVENTS
+        WINDOW_OF window_class, xx, yy, ww, hh, title, number, flags, menu, commands
+.endmacro
+
+; Declares a window of another class (a dialog's), as WINDOW.
+.macro WINDOW_OF class, xx, yy, ww, hh, title, number, flags, menu, commands
+        GROUP   class, xx, yy, ww, hh, SF_VISIBLE | SF_SHADOW, WINDOW_OPTIONS, WINDOW_EVENTS
         .word   title
         .byte   number, flags
         .byte   0, 0, 0, 0

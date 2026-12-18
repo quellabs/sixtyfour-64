@@ -13,7 +13,8 @@
 
         .include "hw.inc"
 
-        .export irq_init, ticks
+        .export irq_init
+        .importzp ticks
 
         .import mouse_move, mouse_buttons, keyboard_scan
 
@@ -22,7 +23,6 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
         .segment "BSS"
 
-ticks:  .res 2                  ; frames since start
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 
         .segment "CODE"

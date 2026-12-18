@@ -8,7 +8,8 @@
 ; own menus and command set: the bar changes with the active window. Edit's
 ; Clear empties the line, except in window three, where it is disabled;
 ; Cut, Copy and Paste are disabled everywhere (no clipboard yet). The
-; system menu's About opens a window.
+; system menu's About opens a window. The Test menu opens a dialog with
+; one of each control, and a message box.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -17,8 +18,10 @@
         .include "window.inc"
         .include "menu.inc"
         .include "commands.inc"
+        .include "controls.inc"
 
         .export demo_start, demo_setup
+        .export name_input, options, colours, cancel_button ; for the tests
 
         .importzp r0, r1, self, target, event
         .import view_handle_event, view_set_state
@@ -28,8 +31,11 @@
         .import window_class, frame_class, window_init
         .import insert, select, clear_event, draw_view, execute
         .import enable_all_commands, enable_command, disable_command
-        .import save_commands
+        .import save_commands, cursor_start, cursor_stop, cursor_on
         .import menu_bar_class, the_menu_bar, the_desktop, default_menus
+        .import dialog_class, dialog_run, message_box, select_next
+        .import static_text_class, label_class, button_class
+        .import input_line_class, cluster_class
         .import buf_at, buf_fill, buf_text, buf_code, write_row, root_view
 
 ; A line's fields, after the view's.
@@ -62,12 +68,26 @@ about_line: VIEW   line_class, 2, 2, 18, 1, SF_VISIBLE, 0, 0, 0
             .byte  17, "Turbo Vision, C64"
             .res   L_MAX - 17
 
+; The test dialog: one of each control, the tab order as put in.
+test_dialog:    DIALOG 3, 3, 34, 16, dialog_title
+name_label:     LABEL 3, 2, 6, name_text, name_input
+name_input:     INPUT_LINE 10, 2, 20, 30
+options_label:  LABEL 3, 4, 12, options_text, options
+options:        CHECK_BOXES 3, 5, 14, 3, option_items
+colour_label:   LABEL 19, 4, 12, colour_text, colours
+colours:        RADIO_BUTTONS 19, 5, 12, 3, colour_items
+dialog_note:    STATIC_TEXT 3, 9, 28, 2, note_text
+ok_button:      BUTTON 6, 12, 10, ok_text, CM_OK, BF_DEFAULT
+cancel_button:  BUTTON 18, 12, 10, cancel_text, CM_CANCEL, 0
+
         .segment "BSS"
 
 commands1:  .res 32             ; the windows' command sets
 commands2:  .res 32
 commands3:  .res 32
 counter:    .res 1              ; setup_commands'
+state_bit:  .res 1              ; line_set_state's arguments
+state_on:   .res 1
 
         .segment "RODATA"
 
@@ -76,6 +96,8 @@ CM_CUT   = CM_USER
 CM_COPY  = CM_USER + 1
 CM_PASTE = CM_USER + 2
 CM_CLEAR = CM_USER + 3
+CM_DIALOG = CM_USER + 4
+CM_MESSAGE = CM_USER + 5
 
 ; The commands disabled in every window.
 disabled:   .byte CM_QUIT, CM_CUT, CM_COPY, CM_PASTE
@@ -87,10 +109,10 @@ demo_class:
 
 ; The menu lists: windows one and three have Edit and Window, two and
 ; the About window only Window.
-edit_list:      .byte 2
-                .word edit_menu, window_menu
-window_list:    .byte 1
-                .word window_menu
+edit_list:      .byte 3
+                .word edit_menu, window_menu, test_menu
+window_list:    .byte 2
+                .word window_menu, test_menu
 
 edit_menu:      .word edit_title
                 .byte 5
@@ -104,6 +126,14 @@ window_menu:    .word window_title
                 ITEM  CM_ZOOM, 'm', zoom_text
                 ITEM  CM_CLOSE, 'w', close_text
 
+test_menu:      .word test_title
+                .byte 2
+                ITEM  CM_DIALOG, 'd', dialog_text
+                ITEM  CM_MESSAGE, 'b', message_text
+
+test_title:     .byte "Test", 0
+dialog_text:    .byte "Dialog", 0
+message_text:   .byte "Message box", 0
 edit_title:     .byte "Edit", 0
 cut_text:       .byte "Cut", 0
 copy_text:      .byte "Copy", 0
@@ -113,6 +143,33 @@ window_title:   .byte "Window", 0
 zoom_text:      .byte "Zoom", 0
 close_text:     .byte "Close", 0
 about_title:    .byte " About ", 0
+
+dialog_title:   .byte " Test dialog ", 0
+name_text:      .byte "~N~ame", 0
+options_text:   .byte "O~p~tions", 0
+colour_text:    .byte "~C~olour", 0
+note_text:      .byte "Turbo Vision on a C64:", KEY_RETURN
+                .byte "buttons, boxes, lines.", 0
+ok_text:        .byte "O~K~", 0
+cancel_text:    .byte "Cancel", 0
+option_items:   .word shadows_text, blink_text, wrap_text
+colour_items:   .word red_text, green_text, blue_text
+shadows_text:   .byte "~S~hadows", 0
+blink_text:     .byte "~B~link", 0
+wrap_text:      .byte "~W~rap", 0
+red_text:       .byte "~R~ed", 0
+green_text:     .byte "~G~reen", 0
+blue_text:      .byte "Bl~u~e", 0
+ok_message:     .byte "The dialog ended with OK.", 0
+cancel_message: .byte "The dialog was cancelled.", 0
+question:       .byte "Save the changes to", KEY_RETURN
+                .byte "window one?", 0
+
+; The test dialog's views, in the order they are put in.
+dialog_views:   .word name_label, name_input, options_label, options
+                .word colour_label, colours, dialog_note, ok_button
+                .word cancel_button
+DIALOG_VIEWS = (* - dialog_views) / 2
 
 line_class:
         .word   draw_line, line_handle_event, line_set_state
@@ -143,6 +200,7 @@ demo_start:
 demo_setup:
         jsr     setup_commands
         jsr     setup_menus
+        jsr     setup_dialog
         lda     #<program
         sta     root_view
         lda     #>program
@@ -281,6 +339,64 @@ setup_menus:
         jmp     put_in_self
 
 ; ------------------------------------------------------------------------
+; Puts the test dialog together, with its first control current.
+; ------------------------------------------------------------------------
+setup_dialog:
+        lda     #<test_dialog
+        sta     self
+        lda     #>test_dialog
+        sta     self+1
+        jsr     window_init
+        lda     #0
+        sta     counter
+@view:
+        lda     counter
+        asl     a
+        tax
+        lda     dialog_views,x
+        pha
+        lda     dialog_views + 1,x
+        tax
+        pla
+        jsr     put_in_self
+        inc     counter
+        lda     counter
+        cmp     #DIALOG_VIEWS
+        bne     @view
+        lda     #0
+        jmp     select_next
+
+; ------------------------------------------------------------------------
+; Runs the test dialog, then says how it ended in a message box.
+; ------------------------------------------------------------------------
+run_dialog:
+        lda     #<test_dialog
+        ldx     #>test_dialog
+        jsr     dialog_run
+        ldx     #<ok_message
+        ldy     #>ok_message
+        cmp     #CM_OK
+        beq     @say
+        ldx     #<cancel_message
+        ldy     #>cancel_message
+@say:
+        stx     r1
+        sty     r1+1
+        lda     #MB_OK | MB_INFORMATION
+        jmp     message_box
+
+; ------------------------------------------------------------------------
+; Asks a question in a message box with Yes, No and Cancel.
+; ------------------------------------------------------------------------
+ask_question:
+        lda     #<question
+        sta     r1
+        lda     #>question
+        sta     r1+1
+        lda     #MB_YES_NO_CANCEL | MB_CONFIRMATION
+        jmp     message_box
+
+; ------------------------------------------------------------------------
 ; The program's events (program.s's first): About shows the About window,
 ; on the desktop again if it was closed.
 ; ------------------------------------------------------------------------
@@ -291,9 +407,19 @@ demo_handle_event:
         bne     @done
         lda     event + EVENT_COMMAND
         cmp     #CM_ABOUT
+        beq     @about
+        cmp     #CM_DIALOG
+        beq     @dialog
+        cmp     #CM_MESSAGE
         bne     @done
         jsr     clear_event
+        jmp     ask_question
+@about:
+        jsr     clear_event
         jmp     show_about
+@dialog:
+        jsr     clear_event
+        jmp     run_dialog
 @done:
         rts
 
@@ -350,17 +476,24 @@ put_in_self:
 
 ; ------------------------------------------------------------------------
 ; A line's state: when it gets or loses the focus, it is drawn again, as
-; it shows a cursor while it has it.
+; it shows a blinking cursor while it has it.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
 line_set_state:
-        pha
+        sta     state_bit
+        stx     state_on
         jsr     view_set_state
-        pla
+        lda     state_bit
         cmp     #SF_FOCUSED
         bne     @done
+        lda     state_on
+        beq     @stop
+        jsr     cursor_start
+        jmp     draw_view
+@stop:
+        jsr     cursor_stop
         jmp     draw_view
 @done:
         rts
@@ -419,6 +552,7 @@ line_handle_event:
         txa
         ldy     #L_LENGTH
         sta     (self),y
+        jsr     cursor_start            ; shown steadily while typing
         jsr     draw_view
 @taken:
         jmp     clear_event
@@ -455,6 +589,8 @@ draw_line:
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED
+        beq     @write
+        lda     cursor_on
         beq     @write
         ldy     #L_LENGTH
         lda     (self),y

@@ -17,14 +17,16 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 5 of [the plan](docs/plan.md). The system
+**Status:** steps 1 to 6 of [the plan](docs/plan.md). The system
 starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
 with its own character set, and an interrupt that reads the 1351 mouse
 (or a joystick in port 2) and the keyboard into an event queue. Views
 write rows of cells straight into screen RAM, cut to their owners and
 against the views in front, with drop shadows; up to four dirty parts
 are drawn again. Views, groups and events work as in Turbo Vision, and
-so do the desktop, its windows and the menu bar.
+so do the desktop, its windows, the menu bar, dialogs and the controls
+in the system (button, static text, label, input line, check boxes,
+radio buttons, message box).
 
 The test screen has three windows. With the mouse: click one to bring
 it forward, drag its title to move it or its bottom right corner to
@@ -37,6 +39,13 @@ Press a title and let go on an item, or click a title and then an item.
 Edit's Clear empties the line (disabled in window three); Cut, Copy and
 Paste are grey, as there is no clipboard yet. The system menu's About
 opens a window; Quit is grey until applications come (step 7).
+
+The Test menu opens a dialog with one of each control, and a message
+box. In a dialog, ← goes to the next control and SHIFT+← to the
+previous one; a control's highlighted letter chooses it (alone, or with
+C= while typing in a line); RETURN presses the default button (» «) and
+RUN/STOP cancels. A pressed button sinks into its shadow; the cursor of
+the line being typed in blinks.
 
 | Keys | What |
 |---|---|
@@ -83,6 +92,10 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/window.s` | windows and their frames (TWindow, TFrame) |
 | `src/desktop.s` | the desktop, its background, the system's keys |
 | `src/menu.s` | the menu bar and its menus (TMenuBar, TMenuBox) |
+| `src/controls.s` | static text, label, button (TStaticText, TLabel, TButton) |
+| `src/cluster.s` | check boxes and radio buttons (TCluster) |
+| `src/input.s` | the input line (TInputLine) |
+| `src/dialog.s` | dialogs and message boxes (TDialog, messageBox) |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
