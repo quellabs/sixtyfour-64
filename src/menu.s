@@ -22,6 +22,7 @@
         .include "menu.inc"
 
         .export menu_bar_class, the_menu_bar, the_desktop, default_menus
+        .export system_menu, quit_text
         .export redraw_menu_bar, menu_idle
 
         .importzp r0, r1, r2, r3, self, event
@@ -42,17 +43,21 @@ menu_bar_class:
         .word   draw_menu_bar, menu_bar_handle_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-; The system menu (docs/plan.md, "The menu bar"): the running
-; applications join it in step 7.
+system_title:   .byte CH_SYSTEM, 0
+about_text:     .byte "About SIXTYFOUR/64", 0
+quit_text:      .byte "Quit", 0
+
+        .segment "DATA"
+
+; The system menu (docs/plan.md, "The menu bar"): About, the running
+; applications (app.s writes them in), Quit.
 system_menu:
         .word   system_title
         .byte   3
         ITEM    CM_ABOUT, 0, about_text
         SEPARATOR
         ITEM    CM_QUIT, 'q', quit_text
-system_title:   .byte CH_SYSTEM, 0
-about_text:     .byte "About SIXTYFOUR/64", 0
-quit_text:      .byte "Quit", 0
+        .res    (ITEMS_MAX - 3) * ITEM_SIZE
 
         .segment "BSS"
 

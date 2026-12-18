@@ -18,6 +18,10 @@ CM_YES          = 12
 CM_NO           = 13
 CM_DEFAULT      = 14
 CM_ABOUT        = 20            ; the system menu's About
+CM_APP_QUIT     = 21            ; info: an application's owner, to be quit
+CM_APP_ENDED    = 22            ; info: an owner whose window closed
+CM_APP_FIRST    = 30            ; 30 to 35: bring a running application
+                                ; forward (the system menu's list)
 
 ; Broadcasts.
 CM_RECEIVED_FOCUS       = 50

@@ -70,3 +70,8 @@
         J       load_commands           ; r1 the set (32 bytes)
         J       cursor_start            ; self's blinking cursor, shown
         J       cursor_stop
+
+        ; Applications (app.s).
+        J       open_window             ; A/X a window, Y the owner init got
+        J       app_quit                ; Y the owner: quit, when its windows agree
+        J       memo_reset              ; self a memo: new text put in

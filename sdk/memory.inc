@@ -32,7 +32,7 @@ MP_SIZE         = 4
 MP_PER_GROUP    = 16            ; master pointers in a group (a fixed block)
 GROUP_NEXT      = 0             ; 2: the next group, or 0
 GROUP_ENTRIES   = 2
-GROUP_SIZE      = GROUP_ENTRIES + MP_PER_GROUP * MP_SIZE
+MP_GROUP_SIZE   = GROUP_ENTRIES + MP_PER_GROUP * MP_SIZE
 
 ; The heap of the system (docs/plan.md, "Memory"): from the end of the
 ; system's first part to the screen.

@@ -27,7 +27,7 @@ BLINK = 20                      ; frames between changes of the cursor
 
 cursor_view:    .res 2          ; the view whose cursor blinks, or 0
 cursor_on:      .res 1          ; 1 while the cursor is shown
-blink_at:       .res 1          ; ticks' low byte at the next change
+blink_from:     .res 2          ; ticks at the last change
 
 command_set:      .res COMMAND_SET_SIZE
 commands_changed: .res 1        ; not 0 once the set changed
@@ -104,10 +104,16 @@ cursor_start:
         sta     cursor_view + 1
         lda     #1
         sta     cursor_on
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Notes the frame the cursor changed in.
+; ------------------------------------------------------------------------
+blink_now:
         lda     ticks
-        clc
-        adc     #BLINK
-        sta     blink_at
+        sta     blink_from
+        lda     ticks+1
+        sta     blink_from + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -129,22 +135,29 @@ cursor_stop:
 ; Turns the blinking cursor on or off when its time has come, and has its
 ; view drawn again: through the dirty parts, so a view in front of it is
 ; never drawn over. Keeps self.
+;
+; The frames since the last change are counted in 16 bits and compared
+; without sign, so a long wait without idling (a slow start, a disk read)
+; only makes the next change come at once.
 ; ------------------------------------------------------------------------
 blink:
         lda     cursor_view + 1
         beq     @done
         lda     ticks
         sec
-        sbc     blink_at
-        bmi     @done                   ; not yet
+        sbc     blink_from
+        tax
+        lda     ticks+1
+        sbc     blink_from + 1
+        bne     @change                 ; 256 frames or more
+        cpx     #BLINK
+        bcc     @done                   ; not yet
 
+@change:
         lda     cursor_on
         eor     #1
         sta     cursor_on
-        lda     ticks
-        clc
-        adc     #BLINK
-        sta     blink_at
+        jsr     blink_now
         PUSH_SELF
         lda     cursor_view
         sta     self

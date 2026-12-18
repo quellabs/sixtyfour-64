@@ -279,6 +279,15 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $listed += $src.BaseName.ToUpper()
 }
 
+# The applications, each on the disk as a USR file of its name, like the
+# extensions; they are started by name, not listed.
+foreach ($src in Get-ChildItem (Join-Path $root 'apps') -Filter '*.s') {
+    $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
+    $app = Join-Path $build ($src.BaseName.ToLower() + '.app')
+    Build-Program $src.FullName $obj $app
+    $extensions += '-write', $app, ($src.BaseName.ToLower() + ',u')
+}
+
 # The list of extensions loaded at start (src/kxt.s), as a SEQ file named
 # EXTENSIONS: a name a line, each ending in RETURN (13), in the C64's
 # character codes (upper case as ASCII's).

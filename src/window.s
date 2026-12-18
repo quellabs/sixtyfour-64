@@ -23,7 +23,7 @@
         .import view_change_bounds, view_shutdown
         .import group_handle_event, group_set_state, group_change_bounds
         .import group_valid, insert, remove, select, clear_event, draw_view
-        .import select_next
+        .import select_next, app_window_closed
         .import get_event, put_event, queue_get, redraw, dirty_count
         .import load_commands, save_commands, redraw_menu_bar
         .import buf_at, buf_fill, buf_code, buf_color, write_row
@@ -221,6 +221,12 @@ close:
         jsr     remove
         POP_SELF
         METHOD  CLASS_SHUTDOWN
+
+        ; An application with no window left ends (app.s).
+        ldy     #W_OWNER
+        lda     (self),y
+        beq     @done
+        jmp     app_window_closed
 @done:
         rts
 

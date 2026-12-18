@@ -9,15 +9,15 @@
 ; a mouse moved more than 31 steps between two readings seems to move the
 ; other way; calling the chain twice a frame halves the steps.
 ;
-; The NMI (the RESTORE key, CIA 2) does nothing yet: RUN/STOP+RESTORE
-; comes with applications (step 7).
+; The NMI comes from the RESTORE key: with RUN/STOP held, it ends the
+; active window's application (app.s); otherwise it is ignored.
 
         .include "hw.inc"
 
         .export irq_init, irq_off
         .importzp ticks
 
-        .import ext_interrupt, pointer_update, keyboard_scan
+        .import ext_interrupt, pointer_update, keyboard_scan, app_nmi
 
 FRAME_LINE = 251                ; the first line below the text area
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
@@ -25,6 +25,7 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
         .segment "BSS"
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
+nmi_keys: .res 1                ; the NMI's: the keyboard's row with RUN/STOP
 
         .segment "CODE"
 
@@ -125,9 +126,26 @@ irq:
         rti
 
 ; ------------------------------------------------------------------------
-; The NMI: ignored for now.
+; The NMI (RESTORE): with RUN/STOP held (row 7, column 7 of the keyboard),
+; on to app_nmi; otherwise ignored. The keyboard's row is put back, as the
+; IRQ may have been scanning it.
 ; ------------------------------------------------------------------------
 nmi:
+        pha
+        lda     CIA1_PRA
+        pha
+        lda     #%01111111
+        sta     CIA1_PRA
+        lda     CIA1_PRB
+        sta     nmi_keys
+        pla
+        sta     CIA1_PRA
+        lda     nmi_keys
+        bmi     @ignored                ; bit 7 set: RUN/STOP not held
+        pla
+        jmp     app_nmi
+@ignored:
+        pla
         rti
 
 ; ------------------------------------------------------------------------

@@ -21,7 +21,7 @@
         .include "commands.inc"
         .include "controls.inc"
 
-        .export demo_start, demo_setup
+        .export demo_start, demo_setup, demo_run
         .export name_input, options, colours, cancel_button ; for the tests
         .export window_list
 
@@ -39,7 +39,7 @@
         .import static_text_class, label_class, button_class
         .import input_line_class, cluster_class
         .import buf_at, buf_fill, buf_text, buf_code, write_row, root_view
-        .import show_directory, setup_directory
+        .import show_directory, setup_directory, app_start
 
 ; A line's fields, after the view's.
 L_LENGTH = VIEW_SIZE            ; 1: the characters typed
@@ -102,6 +102,7 @@ CM_CLEAR = CM_USER + 3
 CM_DIALOG = CM_USER + 4
 CM_MESSAGE = CM_USER + 5
 CM_DIRECTORY = CM_USER + 6
+CM_NOTEPAD = CM_USER + 7
 
 ; The commands disabled in every window.
 disabled:   .byte CM_QUIT, CM_CUT, CM_COPY, CM_PASTE
@@ -131,15 +132,19 @@ window_menu:    .word window_title
                 ITEM  CM_CLOSE, 'w', close_text
 
 test_menu:      .word test_title
-                .byte 3
+                .byte 5
                 ITEM  CM_DIALOG, 'd', dialog_text
                 ITEM  CM_MESSAGE, 'b', message_text
                 ITEM  CM_DIRECTORY, 'r', directory_text
+                SEPARATOR
+                ITEM  CM_NOTEPAD, 'n', notepad_text
 
 test_title:     .byte "Test", 0
 dialog_text:    .byte "Dialog", 0
 message_text:   .byte "Message box", 0
 directory_text: .byte "Directory", 0
+notepad_text:   .byte "Notepad", 0
+notepad_file:   .byte "NOTEPAD", 0
 edit_title:     .byte "Edit", 0
 cut_text:       .byte "Cut", 0
 copy_text:      .byte "Copy", 0
@@ -196,9 +201,15 @@ WINDOWS = 3
 ; ------------------------------------------------------------------------
 demo_start:
         jsr     demo_setup
-@run:
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Runs the program, self, for ever; where RUN/STOP+RESTORE starts it
+; again (app.s).
+; ------------------------------------------------------------------------
+demo_run:
         jsr     execute
-        jmp     @run
+        jmp     demo_run
 
 ; ------------------------------------------------------------------------
 ; Puts the views together, with self the program afterwards.
@@ -419,6 +430,8 @@ demo_handle_event:
         beq     @dialog
         cmp     #CM_DIRECTORY
         beq     @directory
+        cmp     #CM_NOTEPAD
+        beq     @notepad
         cmp     #CM_MESSAGE
         bne     @done
         jsr     clear_event
@@ -432,6 +445,11 @@ demo_handle_event:
 @directory:
         jsr     clear_event
         jmp     show_directory
+@notepad:
+        jsr     clear_event
+        lda     #<notepad_file
+        ldx     #>notepad_file
+        jmp     app_start
 @done:
         rts
 

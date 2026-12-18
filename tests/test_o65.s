@@ -280,8 +280,8 @@ refusal_checks:
         jsr     mem_largest
         sta     free
         stx     free + 1
-        lda     #<(2048 - GROUP_SIZE - 2 * HEADER)
-        ldx     #>(2048 - GROUP_SIZE - 2 * HEADER)
+        lda     #<(2048 - MP_GROUP_SIZE - 2 * HEADER)
+        ldx     #>(2048 - MP_GROUP_SIZE - 2 * HEADER)
         EXPECT_AX_VAR free
         rts
 

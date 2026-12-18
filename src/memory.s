@@ -1004,9 +1004,9 @@ free_master_in_group:
 ; @return C  set when there is no room
 ; ------------------------------------------------------------------------
 new_group:
-        lda     #<(GROUP_SIZE + HEADER)
+        lda     #<(MP_GROUP_SIZE + HEADER)
         sta     want
-        lda     #>(GROUP_SIZE + HEADER)
+        lda     #>(MP_GROUP_SIZE + HEADER)
         sta     want + 1
         lda     #BK_FIXED
         sta     kind
@@ -1023,7 +1023,7 @@ new_group:
         jsr     data_of_r0
         sta     r1
         stx     r1+1
-        ldy     #GROUP_SIZE - 1
+        ldy     #MP_GROUP_SIZE - 1
         lda     #0
 @clear:
         sta     (r1),y
