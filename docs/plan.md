@@ -47,7 +47,8 @@ each part of that:
 
 **What is borrowed from it:**
 
-- **The 1351 mouse driver** (`mouse_driver`), the basis of `1351.KXT`
+- **The 1351 mouse driver** (`mouse_driver`), the basis of the `1351`
+  extension
   (step 3). Its decoding is right and works well: the difference of two
   pot readings modulo 128, the noise bit dropped, a step of -1 ignored as
   jitter, and acceleration above a threshold. What changes:
@@ -540,8 +541,8 @@ the same wherever its code is:
 
 The hardware around a C64 varies: a 1351 mouse or a joystick, a 1541, an
 SD2IEC or a CMD hard drive, an REU or a GeoRAM, a real-time clock, an
-RS-232 cartridge. The support for each is an **extension**, a `.KXT`
-file, designed as SIXTYFOUR OS's are ([docs/extensions.md](https://github.com/quellabs/C64OS/blob/master/docs/extensions.md)): from the
+RS-232 cartridge. The support for each is an **extension**, a USR file
+with no suffix (`1351`, `JOY`, `IEC`), designed as SIXTYFOUR OS's are ([docs/extensions.md](https://github.com/quellabs/C64OS/blob/master/docs/extensions.md)): from the
 Amiga a tag in the file, a table of entry points into the system and
 requests answered when done; from macOS's kexts matching each extension
 to the hardware it is for. Only the parts the 6510 cannot afford, or the
@@ -552,23 +553,42 @@ C64 has no use for, change.
 As Kickstart kept its ROM modules, the system keeps what must work when
 loading fails: the keyboard (needed for RUN/STOP+RESTORE, and Turbo
 Vision works by keyboard alone), the VIC-II screen (the only one there
-is) and the error screen. Everything else is an extension.
+is) and the error page (`src/error.s`). Everything else is an extension.
+
+**No suffixes** (decided with the user): a C64 has no file suffixes but
+the types its DOS gives (PRG, SEQ, USR), and a suffix costs four of a
+name's sixteen characters. So extensions, applications and widgets are
+plain USR files, and the kind is in the file: the build copies the
+start of its tag (below) into the first option of its o65 header
+(`O65_TAG`), so a file's kind is known from its first 33 bytes. The o65
+loader checks it there when asked for a kind (`o65_want`), before it
+takes any memory, and the fast loader can leave a file after its first
+block.
+
+**The list** (decided with the user): the start does not search the disk
+for extensions, which on a real 1541 would mean opening every file at
+every start. A SEQ file, `EXTENSIONS`, names the extensions to load, a
+name a line; the build writes it with the extensions it makes. Later a
+driver manager in the system finds the extensions on a disk (by their
+tags, when asked), lets the user choose, and writes the list, as GEOS
+had its input and printer drivers chosen once and remembered.
 
 The system loads the extensions at start with the C64's own KERNAL
-(`src/kxt.s`): it reads the boot disk's directory and every `.KXT` file
-on it (USR files, `1351.KXT`), or later in its `EXTENSIONS` folder on a
-drive with folders (CMD, SD2IEC), through the KERNAL's `OPEN` and
+(`src/kxt.s`): those the boot disk's list names (or, later, those in an
+`EXTENSIONS` folder on a drive with folders, CMD, SD2IEC), through the
+KERNAL's `OPEN` and
 `CHRIN` straight into the o65 loader. So no disk extension is needed to
 load the disk extensions, as SIXTYFOUR OS's UEFI loader hands over its
 extensions. The KERNAL is banked in only for each call and each byte;
 every interrupt source is off meanwhile, as the KERNAL's serial routines
 turn interrupts on, and the picture is off, as the old screen at `$0400`
-holds the system by then. There is no list to keep: what is there is loaded, and
-matching and `probe` decide what serves what. A file it refuses is named
-on the start-up screen (`?CANNOT LOAD 1351.KXT: NO TAG`), which stays
-until a key is pressed; with no storage
-extension at all it says so and stays in BASIC, as nothing could be
-loaded after the KERNAL is gone.
+holds the system by then. Matching and `probe` decide what serves what.
+An extension that cannot be loaded (not on the disk, not an extension,
+no room) is left out, and the system starts without it: that is no
+error (the user's decision), so nothing is shown. The error page is kept
+for real errors: in the manner of a blue screen, a red border, the
+system's name reversed at the top, what happened, and "Press any key to
+continue" with a C64 BASIC cursor blinking (`error_page`).
 
 Two files with the same name in their tags are one extension: the higher
 version is kept.
@@ -583,10 +603,11 @@ loads it slowly. Right after RUN it shows the splash's colours, the name
 and a dot for each step, so something is seen to happen at once (the
 user's wish); it puts the fast loader at the end of `$B000`-`$BFFF`,
 writes its program into the drive and loads the second stage, `LOADER`
-(`boot/loader.s`), at `$B000`, under BASIC's ROM. That reads the
-directory (the units, and the `.KXT` files' names, which it hands the
-system through its table, `BOOT_KXTS`, so the system reads the directory
-no more) and shows the splash screen in the system's VIC bank:
+(`boot/loader.s`), at `$B000`, under BASIC's ROM. That reads the list
+of extensions (which it hands the system through its table, `BOOT_KXTS`,
+so the system reads it no more) and the directory (the units: the
+blocks of SYSTEM and of the extensions listed), and shows the splash
+screen in the system's VIC bank:
 
 - the logo (`boot/logo.txt`, ANSI Shadow lettering 71 characters wide),
   each pair of its characters one character of the C64's, so it fits in
@@ -656,7 +677,9 @@ it needs (6 bytes); a widget's its class tables and the widgets it needs
 (4 bytes). Then the name, ending in 0 (`1351`). So the tag is 20 bytes
 and the name for an extension, 11 for an application, 9 for a widget.
 The loader checks the magic and that the api is not newer than the
-system's.
+system's. The build copies the five common bytes into the file's first
+header option (`O65_TAG`), so the kind can be checked from the start of
+the file (above).
 
 ### Matching
 

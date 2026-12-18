@@ -29,8 +29,16 @@
 ; cycles, so the C64's reads fall at least 2 cycles inside each pair's
 ; 12. Nothing may stop the C64 in the middle: it waits until no bad
 ; line can come (the raster line's place among the character rows,
-; VIC_CTRL1's scroll), with interrupts off; sprites must be off. ATN is
-; not used, so other devices on the bus do not notice.
+; VIC_CTRL1's scroll), with interrupts off; sprites must be off.
+;
+; Before each block the drive asks whether to go on: it lets CLK go, and
+; the C64 either lets DATA go (send it: the drive holds CLK again, the C64
+; DATA, and the block's bytes follow as above) or pulls ATN (stop: the
+; drive goes back to its DOS, and the KERNAL's UNLISTEN, under that ATN,
+; leaves the bus as it was). So a file can be left part way, as the
+; system does with one that is not an extension, once it has read its
+; tag. ATN is used for nothing else, so other devices on the bus notice
+; nothing while a file is read.
 ;
 ; The drive holds CLK from its start; the C64, holding DATA, waits for
 ; that to know the program runs.
@@ -58,6 +66,7 @@ SA_COMMANDS     = $6F
 CIA2_PRA        = $DD00
 KEEP_BITS       = %00000111     ; the VIC-II's bank and RS-232's output
 DATA_OUT        = %00100000     ; 1: DATA pulled
+ATN_OUT         = %00001000     ; 1: ATN pulled
                                 ; bit 7 reads DATA, bit 6 CLK: 1 when released
 VIC_CTRL1       = $D011         ; bits 0 to 2: the scroll
 RASTER          = $D012
@@ -81,6 +90,7 @@ D_PORT          = $1800         ; VIA 1, port B
 D_DATA_IN       = %00000001     ; 1: DATA pulled
 D_DATA_OUT      = %00000010     ; 1: DATA pulled
 D_CLK_OUT       = %00001000     ; 1: CLK pulled
+                                ; bit 7 reads ATN: 1 when pulled
 JOB_READ        = $80
 JOB_ERRORS      = 2             ; results from here on are errors
 DIR_TRACK       = 18
@@ -318,13 +328,20 @@ fast_open:
         jsr     read_block
         lda     f_state
         cmp     #F_FAILED
-        beq     @lost
+        beq     @unread
         clc
+        rts
+@unread:
+        ; The drive could not read it (no such file): the program stays
+        ; in the drive, and the KERNAL would not find it either.
+        lda     #1
+        sec
         rts
 @lost:
         lda     #0                      ; the KERNAL reads it, and may
         sta     fast                    ; use the program's buffers
 @no:
+        lda     #0
         sec
         rts
 
@@ -465,14 +482,20 @@ fast_block:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends reading a file fast (table): reads what the drive still sends, so
-; it goes back to its DOS. Keeps nothing.
+; Ends reading a file fast (table), read to the end or not: part way, the
+; drive is told to stop when it asks about the next block (ATN), and the
+; KERNAL's UNLISTEN sends it back to listening. Keeps nothing. The KERNAL
+; must be banked in.
 ; ------------------------------------------------------------------------
 fast_close:
         lda     f_state
         bne     @done
-        jsr     read_block
-        jmp     fast_close
+        lda     #F_ENDED
+        sta     f_state
+        lda     f_busy
+        ora     #ATN_OUT
+        sta     CIA2_PRA
+        jsr     UNLSN
 @done:
         rts
 
@@ -488,6 +511,17 @@ read_block:
         sta     f_pos
         ldx     f_ready
         ldy     f_busy
+
+        ; The drive asks whether to go on: yes.
+@asked:
+        bit     CIA2_PRA
+        bvc     @asked                  ; CLK held: not yet
+        stx     CIA2_PRA
+@heard:
+        bit     CIA2_PRA
+        bvs     @heard                  ; CLK let go: not yet seen
+        sty     CIA2_PRA
+
         jsr     byte_in
         sta     f_count
         beq     @ended
@@ -717,6 +751,22 @@ d_send:
         inx
 @end:
         stx     d_end
+
+        ; Asks the C64 whether to go on: DATA let go is yes, ATN stop.
+        lda     #0
+        sta     D_PORT
+@ask:
+        lda     D_PORT
+        bmi     d_stop
+        and     #D_DATA_IN
+        bne     @ask
+        lda     #D_CLK_OUT
+        sta     D_PORT
+@held:
+        lda     D_PORT
+        and     #D_DATA_IN
+        beq     @held
+
         ldy     #0
 @byte:
         lda     D_BUF + 1,y
@@ -763,6 +813,17 @@ d_send:
         iny
         cpy     d_end
         bne     @byte
+        rts
+
+; Stops in the middle of a file, as the C64 asked: waits for the block
+; being read ahead, and goes back to the DOS, which takes the ATN.
+d_stop:
+        pla                             ; d_send's return
+        pla
+        ldy     #1
+        jsr     d_wait
+        lda     #0
+        sta     D_PORT
         rts
 
 ; Each half byte as two pairs: bits 3 (CLK) and 1 (DATA) the low pair,

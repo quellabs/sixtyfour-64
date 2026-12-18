@@ -56,6 +56,7 @@ BLNSW           = $CC           ; not 0: the cursor does not blink
 
 CHANNEL         = 2
 QUOTE           = $22
+RETURN          = 13
 NAME_MAX        = 16
 
 ; A directory entry, as the drive keeps it (its block less the link).
@@ -145,7 +146,9 @@ code:       .res 1
 logo_at:    .res 1
 left:       .res 1              ; count_units': bytes of the block not yet read
 at:         .res 1              ; and where its next entry is in F_BUF
-kxt_list:                       ; the .KXT files' names (table)
+list_at:    .res 1              ; is_listed's: the entry, where and which
+list_entry: .res 1
+kxt_list:                       ; the extensions' names (table)
 kxt_count:  .res 1
 kxt_names:  .res BOOT_KXT_MAX * BOOT_KXT_SIZE
 
@@ -165,6 +168,7 @@ main:
         sta     pixels
 
         jsr     screen_setup
+        jsr     read_list
         jsr     count_units
         lda     #<system_name
         ldx     #>system_name
@@ -562,8 +566,8 @@ finish:
         rts
 
 ; ------------------------------------------------------------------------
-; Counts the units (the blocks of SYSTEM and of each .KXT file, and the
-; drives') and keeps the .KXT files' names for the system: from the
+; Counts the units (the blocks of SYSTEM and of each extension listed,
+; and the drives'): from the
 ; directory's own blocks, fast from a 1541, otherwise from the listing
 ; the KERNAL gives.
 ; ------------------------------------------------------------------------
@@ -572,7 +576,6 @@ count_units:
         sta     total
         lda     #0
         sta     total + 1
-        sta     kxt_count
         lda     #<dollar
         ldx     #>dollar
         jsr     fast_open
@@ -680,14 +683,13 @@ count_listing:
 
 ; ------------------------------------------------------------------------
 ; Counts the file read (name, blocks) when the start loads it: SYSTEM,
-; or a .KXT file, whose name is kept.
+; or an extension the list names.
 ; ------------------------------------------------------------------------
 note_file:
         jsr     is_system
         bcs     @count
-        jsr     is_kxt
+        jsr     is_listed
         bcc     @done
-        jsr     keep_kxt
 @count:
         lda     total
         clc
@@ -787,27 +789,100 @@ is_system:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the name read ends in .KXT.
+; Tells whether the list names the name read.
 ;
 ; @return C  set when it does
 ; ------------------------------------------------------------------------
-is_kxt:
-        lda     name_len
-        cmp     #5
-        bcc     @no
-        tax
-        ldy     #3
+is_listed:
+        lda     #0
+        sta     list_at
+        sta     list_entry
+@entry:
+        lda     list_entry
+        cmp     kxt_count
+        bcs     @no
+        ldy     #0
+        ldx     list_at
 @char:
-        dex
-        lda     name,x
-        cmp     kxt,y
-        bne     @no
-        dey
-        bpl     @char
+        lda     name,y
+        cmp     kxt_names,x
+        bne     @next
+        inx
+        iny
+        cmp     #0
+        bne     @char
         sec
         rts
+@next:
+        lda     list_at
+        clc
+        adc     #BOOT_KXT_SIZE
+        sta     list_at
+        inc     list_entry
+        jmp     @entry
 @no:
         clc
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the list of extensions to load (LIST_NAME: a name a line, each
+; ending in RETURN) into kxt_list, for the system: fast when the drive
+; allows, otherwise with the KERNAL. With no list, none are loaded.
+; ------------------------------------------------------------------------
+read_list:
+        lda     #0
+        sta     kxt_count
+        sta     failed
+        sta     name_len
+        lda     #<list_name
+        ldx     #>list_name
+        jsr     fast_open
+        bcc     @fast
+        cmp     #0
+        bne     @done                   ; the drive found no list
+        lda     #LIST_OPEN_LENGTH
+        ldx     #<list_open
+        ldy     #>list_open
+        jsr     SETNAM
+        lda     #CHANNEL
+        jsr     open_file
+        lda     #0
+        .byte   $2C                     ; bit $xxxx: skips the next lda
+@fast:
+        lda     #1
+        sta     is_fast
+
+@byte:
+        jsr     next_byte
+        bcs     @end
+        cmp     #RETURN
+        beq     @line
+        ldx     name_len
+        cpx     #NAME_MAX
+        bcs     @byte
+        sta     name,x
+        inc     name_len
+        bne     @byte
+@line:
+        jsr     list_name_read
+        jmp     @byte
+@end:
+        jsr     list_name_read
+        jmp     close_system
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Ends a name read from the list, and keeps it (an empty line is none).
+; ------------------------------------------------------------------------
+list_name_read:
+        ldx     name_len
+        beq     @done
+        lda     #0
+        sta     name,x
+        sta     name_len
+        jmp     keep_kxt
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -940,7 +1015,7 @@ open_system:
         rts
 
 ; ------------------------------------------------------------------------
-; Closes SYSTEM, as it was opened.
+; Closes SYSTEM or the list, as it was opened.
 ; ------------------------------------------------------------------------
 close_system:
         lda     is_fast
@@ -948,7 +1023,7 @@ close_system:
         jmp     fast_close
 
 ; ------------------------------------------------------------------------
-; Reads the next byte of SYSTEM, as it was opened.
+; Reads the next byte of SYSTEM or the list, as it was opened.
 ;
 ; @return A  the byte; C set when there is none (the end, or an error:
 ;            failed 1)
@@ -1065,4 +1140,6 @@ system_name:    .byte   "SYSTEM", 0
 SYSTEM_LENGTH = * - system_name - 1
 cannot:         .byte   "?CANNOT LOAD SYSTEM", 0
 dollar:         .byte   "$", 0
-kxt:            .byte   ".KXT"
+list_name:      .byte   "EXTENSIONS", 0
+list_open:      .byte   "EXTENSIONS,S"
+LIST_OPEN_LENGTH = * - list_open

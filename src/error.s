@@ -1,0 +1,253 @@
+; The error page: for an error the system cannot go on from as it was,
+; in the manner of a blue screen. The border turns red, the screen is
+; cleared to the system's blue, the system's name stands reversed at the
+; top, the caller's text below it, and a C64 BASIC cursor blinks after
+; "Press any key to continue" until a key or a mouse button is pressed.
+; The border then gets its colour back; the caller draws its screen
+; again. The interrupt must be running (the keys come through it).
+;
+; Things that are not errors (an extension the start leaves out) do not
+; come here.
+
+        .include "hw.inc"
+        .include "charset.inc"
+        .include "event.inc"
+
+        .export error_page
+
+        .importzp r0, r1, event, ticks
+        .import queue_get
+
+COLOR_RED       = 2
+
+PAGE_TOP        = 5             ; the title's row
+PAGE_MARGIN     = 2             ; the text's column
+PAGE_WIDTH      = 40
+RETURN          = 13
+BLINK           = 17            ; PAL frames between the cursor's changes:
+                                ; a third of a second, as the KERNAL's 20
+                                ; of its 60 Hz interrupts
+
+        .segment "BSS"
+
+line:       .res 1              ; the row and column being written
+column:     .res 1
+reverse:    .res 1              ; REVERSED, or 0
+border:     .res 1              ; the border's colour before the page
+times_8:    .res 1              ; cell_at's
+cursor:     .res 2              ; wait_key's: the cursor's cell
+blink_at:   .res 1              ; ticks when last looked
+blink_left: .res 1              ; and frames before the cursor changes
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Shows the error page and waits for a key or a mouse button.
+;
+; @param A  the text, low byte (X high byte): lines of at most 36
+;           characters, each ended by RETURN (13), the whole by 0
+; Changes r0 and r1.
+; ------------------------------------------------------------------------
+error_page:
+        sta     r1
+        stx     r1 + 1
+        lda     VIC_BORDER
+        sta     border
+        lda     #COLOR_RED
+        sta     VIC_BORDER
+        jsr     clear_page
+
+        ; The title, reversed and in the middle.
+        lda     #PAGE_TOP
+        sta     line
+        lda     #(PAGE_WIDTH - TITLE_LENGTH) / 2
+        sta     column
+        lda     #REVERSED
+        sta     reverse
+        lda     #<title
+        ldx     #>title
+        jsr     print
+        lda     #0
+        sta     reverse
+
+        ; The caller's text, then the key to go on.
+        lda     #PAGE_TOP + 3
+        sta     line
+        jsr     print_lines
+        inc     line
+        lda     #PAGE_MARGIN
+        sta     column
+        lda     #<press
+        ldx     #>press
+        jsr     print
+        jsr     wait_key
+
+        jsr     clear_page
+        lda     border
+        sta     VIC_BORDER
+        rts
+
+; ------------------------------------------------------------------------
+; Writes the caller's text at PAGE_MARGIN, from row line on, a row for
+; each line, and leaves line after the last.
+;
+; @param r1  the text, as error_page takes it
+; ------------------------------------------------------------------------
+print_lines:
+        lda     #PAGE_MARGIN
+        sta     column
+        jsr     cell_at
+        ldy     #0
+@char:
+        lda     (r1),y
+        beq     @done
+        iny
+        cmp     #RETURN
+        beq     @line
+        sty     times_8                 ; scratch: where in the text
+        ldy     #0
+        sta     (r0),y
+        inc     r0
+        bne     @next
+        inc     r0 + 1
+@next:
+        ldy     times_8
+        bne     @char
+@line:
+        inc     line
+        tya
+        clc
+        adc     r1
+        sta     r1
+        bcc     print_lines
+        inc     r1 + 1
+        bcs     print_lines
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Clears the screen: spaces in white, on the paper's blue.
+; ------------------------------------------------------------------------
+clear_page:
+        ldx     #0
+@cell:
+        lda     #' '
+        sta     SCREEN,x
+        sta     SCREEN + $100,x
+        sta     SCREEN + $200,x
+        sta     SCREEN + $2E8,x
+        lda     #COLOR_WHITE
+        sta     COLOR_RAM,x
+        sta     COLOR_RAM + $100,x
+        sta     COLOR_RAM + $200,x
+        sta     COLOR_RAM + $2E8,x
+        inx
+        bne     @cell
+        rts
+
+; ------------------------------------------------------------------------
+; Writes a text at row line, column column, each character with reverse
+; added. The character set is indexed by ASCII.
+;
+; @param A  the text, ending in 0, low byte (X high byte)
+; @return r0  the cell after it
+; ------------------------------------------------------------------------
+print:
+        sta     @text + 1
+        stx     @text + 2
+        jsr     cell_at
+        ldx     #0
+@char:
+@text:
+        lda     $FFFF,x
+        beq     @done
+        ora     reverse
+        ldy     #0
+        sta     (r0),y
+        inc     r0
+        bne     @next
+        inc     r0 + 1
+@next:
+        inx
+        bne     @char
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at the cell at row line, column column.
+; ------------------------------------------------------------------------
+cell_at:
+        lda     #0
+        sta     r0 + 1
+        lda     line                    ; line * 40 = line * 32 + line * 8
+        asl
+        asl
+        asl
+        sta     times_8
+        lda     line
+        ldy     #5
+@times_32:
+        asl
+        rol     r0 + 1
+        dey
+        bne     @times_32
+        clc
+        adc     times_8
+        bcc     @column
+        inc     r0 + 1
+        clc
+@column:
+        adc     column
+        sta     r0
+        lda     r0 + 1
+        adc     #>SCREEN
+        sta     r0 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Waits for a key or a mouse button, with a cursor at r0 blinking as
+; C64 BASIC's does: the cell reversed and back every BLINK frames. Its
+; address is kept apart: queue_get uses r0.
+; ------------------------------------------------------------------------
+wait_key:
+        lda     r0
+        sta     cursor
+        lda     r0 + 1
+        sta     cursor + 1
+        lda     ticks
+        sta     blink_at
+        lda     #BLINK - 1
+        sta     blink_left
+        lda     #' ' | REVERSED
+        ldy     #0
+        sta     (r0),y
+@wait:
+        lda     ticks
+        cmp     blink_at
+        beq     @key
+        sta     blink_at
+        dec     blink_left
+        bpl     @key
+        lda     #BLINK - 1
+        sta     blink_left
+        lda     cursor
+        sta     r0
+        lda     cursor + 1
+        sta     r0 + 1
+        ldy     #0
+        lda     (r0),y
+        eor     #REVERSED
+        sta     (r0),y
+@key:
+        jsr     queue_get
+        bcs     @wait
+        lda     event + EVENT_TYPE
+        and     #EV_KEY_DOWN | EV_MOUSE_DOWN
+        beq     @wait
+        rts
+
+        .segment "RODATA"
+
+title:  .byte   " SIXTYFOUR/64 ", 0
+TITLE_LENGTH = * - title - 1
+press:  .byte   "Press any key to continue ", 0
