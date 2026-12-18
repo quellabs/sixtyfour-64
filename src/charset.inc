@@ -33,5 +33,6 @@ CH_ZOOM         = 25            ; zoom box
 CH_UNZOOM       = 26
 CH_DESKTOP      = 27            ; the desktop's pattern
 CH_CBM          = 28            ; the C= logo, for shortcuts shown in menus
+CH_GRIP         = 29            ; the corner a window is sized by
 
 REVERSED        = $80

@@ -28,7 +28,7 @@ so do the desktop, its windows and the menu bar.
 
 The test screen has three windows. With the mouse: click one to bring
 it forward, drag its title to move it or its bottom right corner to
-size it (as an outline, as on the Mac), click its close box (top left)
+size it by the ◢ grip (as an outline, as on the Mac), click its close box (top left)
 or zoom box (top right).
 
 The menu bar shows the system menu (≡) and the active window's menus:
