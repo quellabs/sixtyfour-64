@@ -185,10 +185,12 @@ shapes, or too few columns.
 - **Menus:** the menu bar, pull-down menu boxes, submenus one level deep,
   shortcut letters, keys shown beside items, separator lines, disabled
   items.
-- **Controls:** button (with default button), static text, label (which
-  selects its control), input line (with scrolling within its width),
-  check boxes, radio buttons, scroll bar, list viewer and list box, and a
-  message box.
+- **Controls in the system:** button (with default button), static
+  text, label (which selects its control), input line (with scrolling
+  within its width), check boxes, radio buttons, and a message box.
+- **Controls as widgets:** scroll bar, list viewer and list box, and the
+  file dialog, are loaded from files when an application needs them
+  (see "Widgets" below).
 - **Drawing only what changed,** in up to four parts of the screen, as
   the C port does now (`tv_mark_dirty`), and not drawing views hidden
   behind one that covers the part.
@@ -209,6 +211,7 @@ shapes, or too few columns.
   text editor can be an application.
 - **The file dialog** becomes a simple one for a disk drive's directory:
   one list of names (16 characters), the drive number, and an input line.
+  It is a widget, with the list box it is made of.
 - **Writing to the screen:** the C port paints into a screen buffer and
   copies it out. On the C64 that would cost 2 KiB and a copy. Borland's
   Turbo Vision 1.0 wrote straight into video memory instead, cutting each
@@ -286,7 +289,7 @@ system puts the screen and its character set in bank 3:
 | `$0100`–`$01FF` | the stack |
 | `$0200`–`$03FF` | the event queue, the mouse, the system's variables (the KERNAL's work area is free) |
 | `$0400`–`$4DFF` | the system, first part: 18.5 KiB (the old screen at `$0400` is free, as the screen moves to bank 3) |
-| `$4E00`–`$BFFF` | extensions and applications, in pages: 28.5 KiB |
+| `$4E00`–`$BFFF` | extensions, widgets and applications, in pages: 28.5 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
 | `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), the system's buffers |
 | `$C800`–`$CFFF` | the character set |
@@ -355,15 +358,16 @@ three kinds of memory:
 | extensions: loading, tags, matching drives, requests and their pieces, the interrupt chain, files and devices through them | 1.5 KiB |
 | desktop, windows, frame, moving and sizing | 2.5 KiB |
 | menu bar and menu boxes | 2.5 KiB |
-| controls: button, labels, input line, clusters, scroll bar, list | 4 KiB |
-| message box, file dialog | 1.5 KiB |
+| controls: button, static text, label, input line, check boxes and radio buttons | 3 KiB |
+| message box | 0.5 KiB |
+| widgets: loading, sharing, counting their users | 0.5 KiB |
 | heap, strings, jump table | 1 KiB |
 | handles: moving, locking and purging blocks | 1 KiB |
 | applications: pages, loading, relocating and moving code, the list, quitting | 2 KiB |
 | the shell: directory window, starting applications | 2 KiB |
-| **total** | **26.5 KiB** |
+| **total** | **25 KiB** |
 
-Extensions are not in this table: they are loaded into the pages from
+Extensions and widgets are not in this table: they are loaded into the pages from
 `$4E00`, and only the ones the machine needs. The usual set, the standard
 serial bus extension and a 1351 mouse, takes about 2 KiB. Swapping to a RAM
 Expansion Unit (step 9, about 1 KiB) is loaded the same way, only when an
@@ -460,6 +464,43 @@ desktop.
   extensions, holds the shell's data, an editor of 8 KiB and a few small
   tools of 1 to 2 KiB. Purgeable blocks stretch that; with an REU,
   applications that are not in use make room (below).
+
+## Widgets
+
+All of Turbo Vision's controls in the system would cost too much of the
+RAM applications need, and most applications use only a few of them. So
+the system has the controls nearly every dialog uses: button, static
+text, label, input line, check boxes and radio buttons, and the message
+box built from them (which the system needs for its own questions and
+errors). The others are **widgets**: files with controls in them, loaded
+when an application needs one. To begin with: the scroll bar, the list
+viewer and list box, and the file dialog (with the list box it uses).
+Later ones, as they are wanted: a multi-line input, a history list, an
+outline, a colour picker.
+
+Which controls are in the system can change: one that turns out to be in
+nearly every application can move in, one that is seldom used can move
+out (user's decision).
+
+A control is a class table and its routines, and a view only holds a
+pointer to its class (see "Objects in machine code"), so a control works
+the same wherever its code is:
+
+- **The widget file** is built and relocated like an application (o65),
+  into pages of its own. It starts with a header: its name, the jump
+  table version it needs, its sizes, and a table of the classes in it.
+  A widget may need another (the file dialog needs the list box).
+- **Loading:** an application's header lists the widgets it uses. The
+  system loads each one when the first application that needs it starts,
+  and counts its users; when the last of them quits, its pages are freed.
+  An application may also ask for a widget while it runs, and give it
+  back (the file dialog, only while it is open).
+- **Not loaded:** if a widget cannot be found or does not fit, the
+  application does not start, with a message saying which widget, as an
+  extension that cannot load is named.
+- **Moving:** widget code stays where it is loaded at first. It can move
+  later as applications' code does: the system knows every view and can
+  fix their class pointers.
 
 ## KERNAL extensions
 
@@ -754,8 +795,9 @@ Made on 2026-12-18:
 ## Step 6: dialogs and controls
 
 - Dialog, button and default button, static text, label, input line,
-  check boxes, radio buttons, scroll bar, list viewer and list box,
-  message box; ← and SHIFT+← between controls, shortcut letters.
+  check boxes, radio buttons, message box; ← and SHIFT+← between
+  controls, shortcut letters. Only the controls in the system: the
+  others are widgets (step 7).
 - A test application with one of each, in VICE.
 
 ## Step 7: the shell and applications
@@ -783,7 +825,9 @@ Made on 2026-12-18:
 - The shell: the directory window for each drive, starting a program.
 - The jump table, documented for application writers, and two example
   applications running at once (a notepad and a calculator).
-- The file dialog.
+- Widgets: the widget file, loading and sharing them, counting their
+  users; the scroll bar, list viewer and list box, and the file dialog
+  as the first ones.
 
 ## Step 8: real hardware
 
@@ -809,8 +853,8 @@ Made on 2026-12-18:
 
 - **Size.** 26.5 KiB for the system is tight for this much. Each step
   measures its part against the budget; menus and controls are where it
-  is most likely to run over, and the file dialog is the first to become
-  optional. Every KiB the system takes is one the applications lose.
+  is most likely to run over; a control that does not fit becomes a
+  widget. Every KiB the system takes is one the applications lose.
 - **Applications that do not share.** A handler that loops for long, or
   waits for a key itself, stops every other application, and one that
   writes where it should not can break them all. The jump table
