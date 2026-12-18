@@ -701,6 +701,36 @@ draw_frame:
         jmp     frame_bottom
 
 ; ------------------------------------------------------------------------
+; Puts the drag corner in the draw buffer, if the window can be sized:
+; the bottom right corner in single lines, after Turbo Vision's TFrame
+; drag icon.
+; ------------------------------------------------------------------------
+put_grip:
+        jsr     window_to_r0
+        ldy     #W_FLAGS
+        lda     (r0),y
+        and     #WF_GROW
+        beq     @done
+        jsr     width
+        dey
+        lda     #CH_BOTTOMRIGHT
+        sta     buf_code,y
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at the frame's window, its owner, to reach the window's fields.
+; ------------------------------------------------------------------------
+window_to_r0:
+        ldy     #V_OWNER
+        lda     (self),y
+        sta     r0
+        iny
+        lda     (self),y
+        sta     r0+1
+        rts
+
+; ------------------------------------------------------------------------
 ; Tells whether self is active.
 ;
 ; @return Z  clear when it is
@@ -739,13 +769,7 @@ frame_top:
         sta     reverse
         stx     ink
 
-        ; The window's fields, through r0: the frame's owner.
-        ldy     #V_OWNER
-        lda     (self),y
-        sta     r0
-        iny
-        lda     (self),y
-        sta     r0+1
+        jsr     window_to_r0
         jsr     put_title
         jsr     put_number
         jsr     is_active
@@ -930,6 +954,7 @@ frame_bottom:
         ldx     #CH_DHLINE
         ldy     #CH_DBOTTOMRIGHT
         jsr     buf_line
+        jsr     put_grip
         jsr     recolor_white
         jmp     @write
 @inactive:

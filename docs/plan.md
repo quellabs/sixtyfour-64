@@ -492,15 +492,19 @@ the same wherever its code is:
   A widget may need another (the file dialog needs the list box).
 - **Loading:** an application's header lists the widgets it uses. The
   system loads each one when the first application that needs it starts,
-  and counts its users; when the last of them quits, its pages are freed.
-  An application may also ask for a widget while it runs, and give it
-  back (the file dialog, only while it is open).
+  and counts its users. An application may also ask for a widget while it
+  runs, and give it back (the file dialog, only while it is open).
 - **Not loaded:** if a widget cannot be found or does not fit, the
   application does not start, with a message saying which widget, as an
   extension that cannot load is named.
-- **Moving:** widget code stays where it is loaded at first. It can move
-  later as applications' code does: the system knows every view and can
-  fix their class pointers.
+- **Unloading:** a widget nobody uses any more stays loaded, in case it
+  is wanted again soon, but its pages may be taken back. When room is
+  needed for another widget or an application, the system unloads
+  unused widgets, the one used longest ago first; one that is wanted
+  again later is loaded again from its file (user's decision). A widget
+  in use is never unloaded: views point to its classes.
+- **Moving:** a widget in use can move as applications' code does: the
+  system knows every view and can fix their class pointers.
 
 ## KERNAL extensions
 
@@ -826,7 +830,7 @@ Made on 2026-12-18:
 - The jump table, documented for application writers, and two example
   applications running at once (a notepad and a calculator).
 - Widgets: the widget file, loading and sharing them, counting their
-  users; the scroll bar, list viewer and list box, and the file dialog
+  users, unloading unused ones when room is needed; the scroll bar, list viewer and list box, and the file dialog
   as the first ones.
 
 ## Step 8: real hardware
