@@ -346,6 +346,14 @@ three kinds of memory:
 - Master pointers sit in a table of the application's own (2 bytes each
   and a byte of flags), so a handle stays valid as long as the
   application runs.
+- **One allocator for everything:** applications' blocks and handles,
+  the code of applications, extensions and widgets, and the system's own
+  buffers all come from this one allocator and go back to it; nothing
+  keeps memory of its own beside it (user's decision). Its one rule for
+  purgeable blocks holds for all of them: when an allocation finds no
+  room, it moves blocks to close gaps, then throws away purgeable ones,
+  the one used longest ago first, until there is room. (So a block
+  carries a mark of when it was last used; how, is settled in step 7a.)
 
 **Size budget for the system,** to be measured after every step:
 
@@ -497,12 +505,16 @@ the same wherever its code is:
 - **Not loaded:** if a widget cannot be found or does not fit, the
   application does not start, with a message saying which widget, as an
   extension that cannot load is named.
-- **Unloading:** a widget nobody uses any more stays loaded, in case it
-  is wanted again soon, but its pages may be taken back. When room is
-  needed for another widget or an application, the system unloads
-  unused widgets, the one used longest ago first; one that is wanted
-  again later is loaded again from its file (user's decision). A widget
-  in use is never unloaded: views point to its classes.
+- **Unloading:** a widget's code is a block from the same allocator as
+  everything else (see "One allocator for everything" under Memory),
+  owned by the system: **locked** while anyone uses it, as views point
+  to its classes, and **purgeable** once its last user is done, as an
+  application marks a resource it can build again (the first Macintosh
+  handled code segments the same way: `UnloadSeg` made them purgeable).
+  So an unused widget stays in memory until the allocator needs the
+  room, and goes by the allocator's rule, like any purgeable block; one
+  that is wanted again after that is loaded again from its file. There
+  is no unloading of widgets of their own (user's decision).
 - **Moving:** a widget in use can move as applications' code does: the
   system knows every view and can fix their class pointers.
 
@@ -812,7 +824,8 @@ is tested, each needing only the ones before it.
 ### 7a: memory
 
 - The page table (`$4E00`–`$BFFF`), an owner's fixed blocks, and handles:
-  moving, locking, purging.
+  moving, locking, purging; the one allocator everything else uses,
+  with its rule for purging (the block used longest ago first).
 - Unit tests in `sim65` of the page table and the handles (moving blocks
   to close gaps, purging, locked blocks staying put). Nothing visible.
 
@@ -860,8 +873,9 @@ is tested, each needing only the ones before it.
 
 ### 7f: widgets
 
-- The widget file, loading and sharing widgets, counting their users,
-  unloading the unused one used longest ago when room is needed.
+- The widget file, loading and sharing widgets, counting their users;
+  a widget's code locked while used, purgeable after, through the
+  allocator of 7a.
 - The scroll bar, list viewer and list box; then the file dialog, which
   reads directories through 7d.
 
