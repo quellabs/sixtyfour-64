@@ -17,21 +17,30 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 3 of [the plan](docs/plan.md). The system
+**Status:** steps 1 to 4 of [the plan](docs/plan.md). The system
 starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
 with its own character set, and an interrupt that reads the 1351 mouse
 (or a joystick in port 2) and the keyboard into an event queue. Views
 write rows of cells straight into screen RAM, cut to their owners and
 against the views in front, with drop shadows; up to four dirty parts
-are drawn again. Views, groups and events work as in Turbo Vision:
-class tables, the current view and the focus, positional, focused and
-broadcast events with pre- and post-processing, commands and the
-command set, and modal views.
+are drawn again. Views, groups and events work as in Turbo Vision, and
+so do the desktop and its windows.
 
-The test screen is built as a Turbo Vision program: a click brings a
-window to the front, dragging its title moves it (as an outline, as on
-the Mac), typing goes to the active window's line, and C=+<- brings the
-window at the back to the front.
+The test screen has three windows. With the mouse: click one to bring
+it forward, drag its title to move it or its bottom right corner to
+size it (as an outline, as on the Mac), click its close box (top left)
+or zoom box (top right). With the keys:
+
+| Keys | What |
+|---|---|
+| C=+W | close the active window |
+| C=+M | zoom it, or put it back |
+| C=+<- | bring the window at the back forward |
+| C=+SHIFT+<- | send the active window to the back |
+| C=+1 to C=+9 | bring that window forward |
+| C=+R | move it with the cursor keys, size it with C= and them; RETURN keeps it, RUN/STOP puts it back (until the system menu has it) |
+
+Typing goes to the active window's line.
 
 ## Building and running
 
@@ -67,6 +76,8 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/group.s` | groups: inserting, the current view, passing events on |
 | `src/program.s` | getting events, messages, commands, modal views |
 | `src/commands.inc` | command numbers |
+| `src/window.s` | windows and their frames (TWindow, TFrame) |
+| `src/desktop.s` | the desktop, its background, the system's keys |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
 | `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |

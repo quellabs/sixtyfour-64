@@ -1,11 +1,11 @@
-; Test of the step 3 screen (src/demo.s) under sim65: events are put in
+; Test of the step 4 screen (src/demo.s), its windows and desktop, under sim65: events are put in
 ; the queue as the interrupt would, the program handles them as its modal
 ; loop would, and the screen is read back.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: demo view group program draw rect dirty queue zp
+; links: demo window desktop view group program draw rect dirty queue zp
 
         .include "../src/hw.inc"
         .include "../src/charset.inc"
@@ -94,8 +94,66 @@ _main:
         EXPECT_CELL 4, 15, CH_DTOPLEFT
         EXPECT_CELL 2, 13, CH_DESKTOP
 
+        jsr     window_checks
         lda     #0
         tax
+        rts
+
+; ------------------------------------------------------------------------
+; Closing, zooming, choosing by number, sending to the back, sizing with
+; the mouse and moving with the keys.
+; ------------------------------------------------------------------------
+window_checks:
+        ; 12-14: window three's close box (5,15: it is at 4,15) closes it; window
+        ; two is active again.
+        QUEUE   EV_MOUSE_DOWN, 5, 15, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 5, 15, 0
+        jsr     run_events
+        EXPECT_CELL 4, 15, CH_DESKTOP
+        EXPECT_CELL 14, 7, CH_DTOPLEFT
+        EXPECT_CELL 32, 7, '2'
+
+        ; 15-17: C=+M zooms it to fill the desktop; again puts it back.
+        QUEUE   EV_KEY_DOWN, 'm', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 0, 1, CH_DTOPLEFT
+        EXPECT_CELL 38, 1, CH_UNZOOM
+        QUEUE   EV_KEY_DOWN, 'm', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 14, 7, CH_DTOPLEFT
+
+        ; 18: C=+1 brings window one forward.
+        QUEUE   EV_KEY_DOWN, '1', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 4, 3, CH_DTOPLEFT
+
+        ; 19-20: C=+SHIFT+<- sends it to the back; two is active.
+        QUEUE   EV_KEY_DOWN, KEY_ARROW, MOD_CBM | MOD_SHIFT, 0
+        jsr     run_events
+        EXPECT_CELL 14, 7, CH_DTOPLEFT
+        EXPECT_CELL 4, 3, CH_TOPLEFT
+
+        ; 21-23: its bottom right corner (35,16) dragged to (30,14) sizes
+        ; it; its line grows with it, here smaller.
+        QUEUE   EV_MOUSE_DOWN, 35, 16, BUTTON_LEFT
+        QUEUE   EV_MOUSE_MOVE, 30, 14, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 30, 14, 0
+        jsr     run_events
+        EXPECT_CELL 30, 14, CH_DBOTTOMRIGHT
+        EXPECT_CELL 35, 16, CH_DESKTOP
+        EXPECT_CELL 29, 9, ' '
+
+        ; 24-25: C=+R, then the right key and RETURN, moves it a cell;
+        ; C=+R, C=+right and RUN/STOP leaves it as it was.
+        QUEUE   EV_KEY_DOWN, 'r', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, KEY_RIGHT, 0, 0
+        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
+        QUEUE   EV_KEY_DOWN, 'r', MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, KEY_RIGHT, MOD_CBM, 0
+        QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
+        jsr     run_events
+        EXPECT_CELL 15, 7, CH_DTOPLEFT
+        EXPECT_CELL 31, 14, CH_DBOTTOMRIGHT
         rts
 
 ; Ends the program with the failed check's number, from however deep.
