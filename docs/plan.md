@@ -806,32 +806,81 @@ Made on 2026-12-18:
 
 ## Step 7: the shell and applications
 
-- Extensions as files: the tag, loading every `.KXT` at start, matching
-  drives by their start-up message and probing the rest, the interrupt
-  chain; the pointer extensions taken out of the system into files.
+Step 7 is built in eight parts, each ending in something that works and
+is tested, each needing only the ones before it.
+
+### 7a: memory
+
+- The page table (`$4E00`–`$BFFF`), an owner's fixed blocks, and handles:
+  moving, locking, purging.
+- Unit tests in `sim65` of the page table and the handles (moving blocks
+  to close gaps, purging, locked blocks staying put). Nothing visible.
+
+### 7b: relocatable files and the jump table
+
+- The o65 loader: each part of a file into free pages, its addresses
+  fixed as it loads.
+- The jump table at its fixed address; the headers of extensions,
+  applications and widgets.
+- Tested in `sim65` by relocating a small o65 file held in memory.
+
+### 7c: extensions as files
+
+- The tag, loading every `.KXT` at start with the KERNAL's own `LOAD`
+  while it is still banked in, the system's table, matching drives by
+  their start-up message and probing the rest, the interrupt chain.
+- The pointer extensions taken out of the system into files: `1351.KXT`
+  and `JOY.KXT`.
+- Visible: the demo as before, its pointer coming from a file, which
+  proves the loader on a real boot.
+
+### 7d: requests and the serial bus
+
 - Requests: `begin_io`, `do_io`, work in pieces in `idle`, replies as
   `cmIoDone` events.
 - The standard serial bus storage extension, in place of the KERNAL's disk
   routines: talk, listen, sending and receiving bytes with EOI through
   CIA 2, opening, reading, writing and closing files, reading a
   directory, drive commands and their status, all as requests, in
-  pieces. Files and devices in the jump table, through it. Tested on the 1541 in VICE with true drive
-  emulation, which runs the drive's own ROM.
-- The page table, an application's fixed blocks and handles (moving,
-  locking, purging), loading and relocating an application file, the
-  list of running applications, quitting one, and RUN/STOP+RESTORE
-  ending the active one.
+  pieces. Files and devices in the jump table, through it. Tested on the
+  1541 in VICE with true drive emulation, which runs the drive's own ROM.
+- Visible: a demo window with a disk's directory.
+- The riskiest part: the serial bus's timing, without the KERNAL.
+- Open: whether writing files comes in this part or later in step 7
+  (the notepad needs it).
+
+### 7e: applications
+
+- Loading and relocating an application file from disk, its `init` and
+  `quit` entry points; every window belongs to an application; the list
+  of running applications in the system menu; quitting one (asking its
+  windows, `valid(cmQuit)`); RUN/STOP+RESTORE ending the active one.
+- Visible: an example notepad, started from a demo menu for now.
+- Open: the name of application files (`.APP` or another).
+
+### 7f: widgets
+
+- The widget file, loading and sharing widgets, counting their users,
+  unloading the unused one used longest ago when room is needed.
+- The scroll bar, list viewer and list box; then the file dialog, which
+  reads directories through 7d.
+
+### 7g: the shell
+
+- The directory window for each drive, made with the list box widget,
+  and starting a program from it. The shell takes the demo's place at
+  start.
+- Two example applications running at once (a notepad and a
+  calculator), and the jump table documented for application writers.
+
+### 7h: moving code
+
 - Moving an application's code: keeping its relocation table, fixing its
   views' class pointers and its entry points, closing gaps when one
   quits.
-- Unit tests in `sim65` of the page table, the handles (moving blocks to
-  close gaps, purging, locked blocks staying put) and moving code.
-- The shell: the directory window for each drive, starting a program.
-- The jump table, documented for application writers, and two example
-  applications running at once (a notepad and a calculator).
-- Widgets: the widget file, loading and sharing them, counting their
-  users, unloading unused ones when room is needed; the scroll bar, list viewer and list box, and the file dialog
-  as the first ones.
+- Unit tests in `sim65` of moving code.
+- Applications work without it, only with more gaps between them; it
+  may move to step 9, where the REU needs it.
 
 ## Step 8: real hardware
 
