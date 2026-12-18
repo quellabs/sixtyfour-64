@@ -8,7 +8,9 @@
 # (cfg/program.cfg) and runs the unit tests in tests under sim65.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
-# from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH.
+# from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
+# (built from its source, with its exodecrs\exodecrunch.s) from
+# $env:EXOMIZER_HOME or tools\exomizer.
 
 param(
     [switch]$Test
@@ -161,6 +163,12 @@ $ld65  = Join-Path $cc65Bin 'ld65.exe'
 $cl65  = Join-Path $cc65Bin 'cl65.exe'
 $sim65 = Join-Path $cc65Bin 'sim65.exe'
 $c1541 = Join-Path $viceBin 'c1541.exe'
+$exoHome = $(if ($env:EXOMIZER_HOME) { $env:EXOMIZER_HOME } else { Join-Path $root 'tools\exomizer' })
+$exomizer = Join-Path $exoHome 'src\exomizer.exe'
+$exodecrunch = Join-Path $exoHome 'exodecrs\exodecrunch.s'
+if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
+    throw "exomizer not found in ${exoHome}: build it there (see README.md)"
+}
 
 New-Item -ItemType Directory -Force $build | Out-Null
 
@@ -178,6 +186,21 @@ Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\system.cfg'),
     '-m', (Join-Path $build 'system.map'),
     '-Ln', (Join-Path $build 'system.lbl'),
     '-o', $prg) + $objects)
+
+# The system packed with exomizer (pack/unpack.s): it unpacks itself at
+# its start, below the packed bytes, which end at $B000.
+$packed = Join-Path $build 'system.packed.prg'
+$exo = Join-Path $build 'system.exo'
+Invoke-Tool $exomizer @('level', '-f', '-q', $prg, '-o', $exo)
+if (0x0801 + (Get-Item $prg).Length - 2 -gt 0xB000 - (Get-Item $exo).Length) {
+    throw "the system is too large to unpack below its packed bytes"
+}
+Invoke-Tool $ca65 @('-I', (Join-Path $root 'src'), '--bin-include-dir', $build,
+    '-o', (Join-Path $build 'unpack.o'), (Join-Path $root 'pack/unpack.s'))
+Invoke-Tool $ca65 @('-D', 'DECRUNCH_FORWARDS=1', '-D', 'INLINE_GET_BITS=1', '-o', (Join-Path $build 'exodecrunch.o'),
+    $exodecrunch)
+Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg/pack.cfg'), '-o', $packed,
+    (Join-Path $build 'unpack.o'), (Join-Path $build 'exodecrunch.o'))
 
 # The boot loader, with its logo and icons.
 $bootDir = Join-Path $root 'boot'
@@ -223,8 +246,9 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
 $d64 = Join-Path $build 'sixtyfour64.d64'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $boot, 'sixtyfour/64',
-    '-write', $prg, 'system') + $extensions) | Out-Null
-Write-Host "built $d64 (system $((Get-Item $prg).Length) bytes, boot loader $((Get-Item $boot).Length))"
+    '-write', $packed, 'system') + $extensions) | Out-Null
+Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
+    "$((Get-Item $packed).Length), boot loader $((Get-Item $boot).Length))")
 
 # The unit tests: each tests\test_*.s, linked with the sources its
 # "; links:" line names, under sim65; a test passes when it exits with 0.
