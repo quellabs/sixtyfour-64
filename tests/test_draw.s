@@ -7,7 +7,7 @@
 ;
 ; links: draw rect dirty zp
 
-        .include "../src/hw.inc"
+        .include "hw.inc"
         .include "../src/view.inc"
         .include "../src/rect.inc"
         .include "../src/charset.inc"

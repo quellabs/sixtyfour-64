@@ -2,8 +2,8 @@
 
 Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
 events), 4 (the desktop and windows), 5 (the menu bar), 6 (dialogs and
-controls), 7a (memory) and 7b (the loader and the jump table) built;
-the rest is plan.
+controls), 7a (memory), 7b (the loader and the jump table) and 7c
+(extensions as files) built; the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -553,14 +553,19 @@ loading fails: the keyboard (needed for RUN/STOP+RESTORE, and Turbo
 Vision works by keyboard alone), the VIC-II screen (the only one there
 is) and the error screen. Everything else is an extension.
 
-The starting program loads the extensions, while the C64's KERNAL is
-still banked in, with the KERNAL's own `LOAD`: every `.KXT` file on the
-boot disk (USR files, `1351.KXT`), or in its `EXTENSIONS` folder on a
-drive with folders (CMD, SD2IEC). So no disk extension is needed to load
-the disk extensions, as SIXTYFOUR OS's UEFI loader hands over its
-extensions. There is no list to keep: what is there is loaded, and
+The system loads the extensions at start with the C64's own KERNAL
+(`src/kxt.s`): it reads the boot disk's directory and every `.KXT` file
+on it (USR files, `1351.KXT`), or later in its `EXTENSIONS` folder on a
+drive with folders (CMD, SD2IEC), through the KERNAL's `OPEN` and
+`CHRIN` straight into the o65 loader. So no disk extension is needed to
+load the disk extensions, as SIXTYFOUR OS's UEFI loader hands over its
+extensions. The KERNAL is banked in only for each call and each byte;
+every interrupt source is off meanwhile, as the KERNAL's serial routines
+turn interrupts on, and the picture is off, as the old screen at `$0400`
+holds the system by then. There is no list to keep: what is there is loaded, and
 matching and `probe` decide what serves what. A file it refuses is named
-on the start-up screen (`?CANNOT LOAD 1351.KXT: NO TAG`); with no storage
+on the start-up screen (`?CANNOT LOAD 1351.KXT: NO TAG`), which stays
+until a key is pressed; with no storage
 extension at all it says so and stays in BASIC, as nothing could be
 loaded after the KERNAL is gone.
 
@@ -868,18 +873,26 @@ is tested, each needing only the ones before it.
 
 ### 7c: extensions as files
 
-- The tag, loading every `.KXT` at start with the KERNAL's own `LOAD`
-  while it is still banked in, the system's table, matching drives by
-  their start-up message and probing the rest, the interrupt chain.
+- The tag, loading every `.KXT` at start with the KERNAL (`OPEN` and
+  `CHRIN`) while it is banked in for each call, the system's table,
+  probing, starting by priority, the higher version of two copies kept,
+  the interrupt chain.
 - The pointer extensions taken out of the system into files: `1351.KXT`
-  and `JOY.KXT`.
+  (`ext/1351.s`) and `JOY.KXT` (`ext/joy.s`). The pointer itself stays
+  in the system (`src/pointer.s`): the extensions report movement and
+  buttons through the jump table (`pointer_move`, `pointer_buttons`,
+  `pointer_port1`) from their interrupt routines, which get the round
+  in A (0 for the frame's, 1 for the half-way one) and use no zero page.
 - Visible: the demo as before, its pointer coming from a file, which
   proves the loader on a real boot.
+- Matching drives by their start-up message moves to 7d, with the first
+  storage extension it serves.
 
 ### 7d: requests and the serial bus
 
 - Requests: `begin_io`, `do_io`, work in pieces in `idle`, replies as
   `cmIoDone` events.
+- Matching drives by their start-up message (moved here from 7c).
 - The standard serial bus storage extension, in place of the KERNAL's disk
   routines: talk, listen, sending and receiving bytes with EOI through
   CIA 2, opening, reading, writing and closing files, reading a

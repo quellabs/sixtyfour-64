@@ -3,20 +3,21 @@
 ; the system's own.
 ;
 ; The IRQ comes from the VIC-II's raster, twice a frame: below the text
-; area for the whole round (mouse, keyboard, buttons), and half a frame
-; later for the mouse alone. The 1351 gives its position modulo 64, so a
-; mouse moved more than 31 steps between two readings seems to move the
-; other way; reading twice a frame halves the steps (src/mouse.s).
+; area for the whole round (the extensions' interrupt chain, the
+; keyboard, the pointer and its buttons), and half a frame later for the
+; chain and the pointer alone. The 1351 gives its position modulo 64, so
+; a mouse moved more than 31 steps between two readings seems to move the
+; other way; calling the chain twice a frame halves the steps.
 ;
 ; The NMI (the RESTORE key, CIA 2) does nothing yet: RUN/STOP+RESTORE
 ; comes with applications (step 7).
 
         .include "hw.inc"
 
-        .export irq_init
+        .export irq_init, irq_off
         .importzp ticks
 
-        .import mouse_move, mouse_buttons, keyboard_scan
+        .import ext_interrupt, pointer_update, keyboard_scan
 
 FRAME_LINE = 251                ; the first line below the text area
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
@@ -28,15 +29,29 @@ phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Turns the CIAs' interrupts off and the raster interrupt on.
+; Turns every source of interrupts off: the CIAs' (the KERNAL's 60 Hz
+; timer among them) and the VIC-II's. The KERNAL's serial routines turn
+; interrupts on (CLI) while the extensions load, so there must be none to
+; take. Its serial timing reads the CIA's flags, which are set all the same.
 ; ------------------------------------------------------------------------
-irq_init:
+irq_off:
         sei
         lda     #%01111111
         sta     CIA1_ICR
         sta     CIA2_ICR
         lda     CIA1_ICR                ; reading clears what was pending
         lda     CIA2_ICR
+        lda     #0
+        sta     VIC_IRQ_ENABLE
+        lda     #%00001111
+        sta     VIC_IRQ                 ; and the VIC-II's
+        rts
+
+; ------------------------------------------------------------------------
+; Turns the raster interrupt on, the others off.
+; ------------------------------------------------------------------------
+irq_init:
+        jsr     irq_off
 
         lda     #FRAME_LINE
         sta     VIC_RASTER
@@ -57,9 +72,11 @@ irq_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; The IRQ. At FRAME_LINE: the mouse's paddle lines first, while port 1 is
-; still picked, then the keyboard, then the mouse buttons the scan read.
-; At MOUSE_LINE: the mouse alone. Each sets the line of the other.
+; The IRQ. At FRAME_LINE: the interrupt chain first, while port 1's
+; paddle lines are still picked for the 1351, then the keyboard, then the
+; pointer. At MOUSE_LINE: the chain and the pointer alone. Each sets the
+; line of the other. The chain and the pointer get the round in A: 0 for
+; the frame's, 1 for the half-way one.
 ; ------------------------------------------------------------------------
 irq:
         pha
@@ -79,7 +96,10 @@ irq:
         sta     phase
         lda     #FRAME_LINE
         sta     VIC_RASTER
-        jsr     mouse_move
+        lda     #1
+        jsr     ext_interrupt
+        lda     #1
+        jsr     pointer_update
         jmp     @done
 
 @frame:
@@ -87,9 +107,11 @@ irq:
         sta     phase
         lda     #MOUSE_LINE
         sta     VIC_RASTER
-        jsr     mouse_move
+        lda     #0
+        jsr     ext_interrupt
         jsr     keyboard_scan
-        jsr     mouse_buttons
+        lda     #0
+        jsr     pointer_update
 
         inc     ticks
         bne     @done

@@ -1,24 +1,22 @@
-; The 1351 mouse in control port 1 (docs/plan.md, "An earlier attempt"),
-; ported from quellabs/c64's mouse_driver. Linked into the system until
-; extensions are files (step 7), then 1351.KXT.
+; The pointer (docs/plan.md, "KERNAL extensions"): its sprite, its place
+; and its buttons, and the mouse events they make. The devices that move
+; it are extensions (1351.KXT, JOY.KXT): from the interrupt chain each
+; frame they call pointer_move with how far it moved and pointer_buttons
+; with the buttons they hold. Then the IRQ calls pointer_update, which
+; moves the sprite, sends EV_MOUSE_MOVE when the pointer comes into
+; another cell, and EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO (as Turbo
+; Vision's evMouseAuto) when the buttons of all devices together change
+; or stay down.
 ;
-; The 1351 in proportional mode puts its position, modulo 64, on the SID's
-; paddle lines; the difference between two readings is the movement. The
-; buttons are port 1's fire (left) and up (right) lines, read by the
-; keyboard scan (keyboard.s, port1_lines).
-;
-; Each frame: mouse_move before the keyboard scan, while port 1's paddle
-; lines are still picked; mouse_buttons after it.
-;
-; A joystick in control port 2 moves the same pointer, and its fire button
-; is the left button (docs/plan.md, "Step 3"). A button held down sends
-; EV_MOUSE_AUTO again and again, as Turbo Vision's evMouseAuto.
+; Everything here runs in the IRQ, or before it starts, and uses no zero
+; page: extensions call it from their interrupt routines.
 
         .include "hw.inc"
         .include "event.inc"
 
-        .export mouse_init, mouse_move, mouse_buttons
-        .export decode, add_x, subtract_y, mouse_x, mouse_y   ; for the tests
+        .export pointer_init, pointer_update
+        .export pointer_move, pointer_buttons, pointer_port1
+        .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
 
         .import queue_put, irq_event, port1_lines
 
@@ -26,24 +24,19 @@ WIDTH           = 320           ; the pointer's range, in pixels
 HEIGHT          = 200
 SPRITE_X0       = 24            ; the screen's top left in sprite coordinates
 SPRITE_Y0       = 50
-ACCELERATE      = 10            ; steps from this size on count double
 AUTO_DELAY      = 20            ; frames before a held button repeats
 AUTO_RATE       = 3             ; frames between repeats
-JOY_FAST        = 24            ; calls a joystick is held before it speeds up
 
         .segment "BSS"
 
 mouse_x:     .res 2             ; 0 to WIDTH - 1
 mouse_y:     .res 1             ; 0 to HEIGHT - 1
-old_pot_x:   .res 1             ; the last reading that moved the pointer
-old_pot_y:   .res 1
-new_pot:     .res 1             ; scratch for decode
+scratch:     .res 1
 column:      .res 1             ; the cell the pointer is in
 cell_row:    .res 1
 buttons:     .res 1             ; BUTTON_ bits held
+held:        .res 1             ; BUTTON_ bits the devices hold this frame
 auto_wait:   .res 1             ; frames until the next EV_MOUSE_AUTO
-joy_held:    .res 1             ; calls the joystick has been pushed
-joy_step:    .res 1             ; pixels it moves the pointer a call
 
         .segment "RODATA"
 
@@ -59,7 +52,7 @@ pointer_shape:
 ; ------------------------------------------------------------------------
 ; Puts the pointer in the middle of the screen and turns its sprite on.
 ; ------------------------------------------------------------------------
-mouse_init:
+pointer_init:
         ldx     #63 - 1
 @shape:
         lda     pointer_shape,x
@@ -77,10 +70,7 @@ mouse_init:
         sta     mouse_y
         lda     #0
         sta     buttons
-        lda     SID_POT_X
-        sta     old_pot_x
-        lda     SID_POT_Y
-        sta     old_pot_y
+        sta     held
 
         lda     #COLOR_WHITE
         sta     VIC_SPR0_COLOR
@@ -92,28 +82,87 @@ mouse_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Reads the paddle lines, moves the pointer, and sends EV_MOUSE_MOVE when
-; it comes into another cell.
+; Moves the pointer (jump table): a device's movement since its last call.
+;
+; @param A  across, signed: right is positive
+; @param Y  down, signed: down is positive
+; Keeps nothing but the pointer's place; uses no zero page.
 ; ------------------------------------------------------------------------
-mouse_move:
-        lda     SID_POT_X
-        ldy     old_pot_x
-        jsr     decode
-        beq     @no_x
-        sty     old_pot_x
+pointer_move:
+        tax
+        beq     @down
+        jsr     sign_of_a
         jsr     add_x
-@no_x:
-        lda     SID_POT_Y
-        ldy     old_pot_y
-        jsr     decode
-        beq     @no_y
-        sty     old_pot_y
-        jsr     subtract_y
-@no_y:
-        jsr     joystick
-        jsr     place_sprite
+@down:
+        tya
+        beq     @done
 
-        ; A move to another cell is an event; one within a cell is not.
+        ; subtract_y counts up as the pointer goes up: the opposite.
+        eor     #$FF
+        clc
+        adc     #1
+        jsr     sign_of_a
+        jmp     subtract_y
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sets X to the high byte of the signed byte in A.
+;
+; @param A  the byte
+; @return X  $00 or $FF; A kept
+; ------------------------------------------------------------------------
+sign_of_a:
+        ldx     #$00
+        cmp     #$80
+        bcc     @done
+        ldx     #$FF
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Adds a device's buttons for this frame (jump table): those of all
+; devices together count.
+;
+; @param A  the BUTTON_ bits it holds
+; ------------------------------------------------------------------------
+pointer_buttons:
+        ora     held
+        sta     held
+        rts
+
+; ------------------------------------------------------------------------
+; Gives control port 1's lines as the keyboard scan last read them (jump
+; table): the 1351's buttons share them with the keyboard.
+;
+; @return A  the lines, 1 = active: fire is bit 4, up bit 0
+; ------------------------------------------------------------------------
+pointer_port1:
+        lda     port1_lines
+        rts
+
+; ------------------------------------------------------------------------
+; After the devices had their say: moves the sprite and sends the events.
+;
+; @param A  0 for the frame's round (buttons too), else the half-way one
+; ------------------------------------------------------------------------
+pointer_update:
+        pha
+        jsr     place_sprite
+        jsr     cell_event
+        pla
+        bne     @done
+        ldx     held
+        lda     #0
+        sta     held
+        jmp     button_events
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sends EV_MOUSE_MOVE when the pointer came into another cell.
+; ------------------------------------------------------------------------
+cell_event:
         lda     column
         pha
         lda     cell_row
@@ -133,29 +182,12 @@ mouse_move:
         jmp     send
 
 ; ------------------------------------------------------------------------
-; Sends EV_MOUSE_DOWN or EV_MOUSE_UP when the buttons change.
+; Sends EV_MOUSE_DOWN or EV_MOUSE_UP when the buttons changed, else
+; EV_MOUSE_AUTO while one stays down.
+;
+; @param X  the BUTTON_ bits held this frame
 ; ------------------------------------------------------------------------
-mouse_buttons:
-        ; Fire is the left button, up the right one (port 1's bits 4 and 0);
-        ; port 2's fire is the left button too (0 when pressed).
-        lda     #0
-        tax
-        lda     port1_lines
-        and     #%00010000
-        bne     @left
-        lda     CIA1_PRA
-        and     #%00010000
-        bne     @right
-@left:
-        ldx     #BUTTON_LEFT
-@right:
-        lda     port1_lines
-        and     #%00000001
-        beq     @compare
-        txa
-        ora     #BUTTON_RIGHT
-        tax
-@compare:
+button_events:
         cpx     buttons
         beq     auto_repeat
         lda     #AUTO_DELAY
@@ -173,8 +205,6 @@ mouse_buttons:
 @release:
         lda     #EV_MOUSE_UP
         jmp     send
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Sends EV_MOUSE_AUTO while a button stays down: after AUTO_DELAY frames,
@@ -190,120 +220,6 @@ auto_repeat:
         lda     #EV_MOUSE_AUTO
         jmp     send
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Moves the pointer with a joystick in port 2: a pixel a call at first,
-; three once it has been held JOY_FAST calls.
-; ------------------------------------------------------------------------
-joystick:
-        lda     CIA1_PRA
-        and     #%00001111
-        cmp     #%00001111
-        bne     @pushed
-        lda     #0
-        sta     joy_held
-        rts
-
-@pushed:
-        pha
-        ldx     #1
-        lda     joy_held
-        cmp     #JOY_FAST
-        bcc     @slow
-        ldx     #3
-        bne     @step
-@slow:
-        inc     joy_held
-@step:
-        stx     joy_step
-
-        ; Bits 0 to 3, 0 when pushed: up, down, left, right.
-        pla
-        pha
-        and     #%00000001
-        bne     @not_up
-        lda     joy_step
-        ldx     #0
-        jsr     subtract_y
-@not_up:
-        pla
-        pha
-        and     #%00000010
-        bne     @not_down
-        lda     #0
-        sec
-        sbc     joy_step
-        ldx     #$FF
-        jsr     subtract_y
-@not_down:
-        pla
-        pha
-        and     #%00000100
-        bne     @not_left
-        lda     #0
-        sec
-        sbc     joy_step
-        ldx     #$FF
-        jsr     add_x
-@not_left:
-        pla
-        and     #%00001000
-        bne     @done
-        lda     joy_step
-        ldx     #0
-        jsr     add_x
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Turns one paddle reading into a movement, as quellabs/c64 did: the
-; difference modulo 128, the lowest bit dropped as noise, a step of -1
-; ignored as jitter, and steps of ACCELERATE or more doubled.
-;
-; @param A  the new reading
-; @param Y  the old reading
-; @return A  the movement, signed; X its high byte ($00 or $FF);
-;            Y the new reading; Z set when there is none
-; ------------------------------------------------------------------------
-decode:
-        sta     new_pot
-        sty     @old + 1
-        sec
-@old:
-        sbc     #$FF                    ; the old reading, written above
-        and     #%01111111
-        cmp     #%01000000
-        bcs     @negative
-
-        lsr     a
-        beq     @none
-        cmp     #ACCELERATE
-        bcc     @positive
-        asl     a
-@positive:
-        ldx     #$00
-        ldy     new_pot
-        cmp     #0
-        rts
-
-@negative:
-        ora     #%10000000
-        cmp     #$FF
-        beq     @none
-        sec
-        ror     a
-        cmp     #256 - ACCELERATE + 1    ; -9 and up stay as they are
-        bcs     @negative_done
-        asl     a
-@negative_done:
-        ldx     #$FF
-        ldy     new_pot
-        cmp     #0
-        rts
-
-@none:
-        lda     #0
         rts
 
 ; ------------------------------------------------------------------------
@@ -348,14 +264,14 @@ add_x:
 ; @param X  its high byte
 ; ------------------------------------------------------------------------
 subtract_y:
-        sta     new_pot
+        sta     scratch
         cpx     #0                      ; the direction first: CPX sets the carry
         bne     @moving_down
 
         ; Up: below 0 is a borrow.
         lda     mouse_y
         sec
-        sbc     new_pot
+        sbc     scratch
         bcs     @check_bottom
         lda     #0
         beq     @store
@@ -364,7 +280,7 @@ subtract_y:
         ; Down (a negative movement subtracted): past 255 is no borrow.
         lda     mouse_y
         sec
-        sbc     new_pot
+        sbc     scratch
         bcc     @check_bottom
         lda     #HEIGHT - 1
         bne     @store
@@ -393,10 +309,10 @@ place_sprite:
         lda     mouse_x+1
         adc     #0
         and     #1
-        sta     new_pot
+        sta     scratch
         lda     VIC_SPR_XHI
         and     #%11111110
-        ora     new_pot
+        ora     scratch
         sta     VIC_SPR_XHI
         rts
 

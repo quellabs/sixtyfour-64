@@ -8,9 +8,9 @@
 ;
 ; links: demo dialog controls cluster input menu window desktop view group program draw rect dirty queue zp
 
-        .include "../src/hw.inc"
+        .include "hw.inc"
         .include "../src/charset.inc"
-        .include "../src/event.inc"
+        .include "event.inc"
         .include "../src/view.inc"
         .include "../src/controls.inc"
 

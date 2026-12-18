@@ -1,5 +1,7 @@
-# Builds SIXTYFOUR/64: assembles src, links the system with cfg/system.cfg
-# and writes build/sixtyfour64.d64 with it as the first file. -Test also
+# Builds SIXTYFOUR/64: assembles src, links the system with cfg/system.cfg,
+# links each extension in ext as an o65 file (cfg/program.cfg), and writes
+# build/sixtyfour64.d64 with the system as the first file and the
+# extensions after it, as USR files named <name>.KXT. -Test also
 # builds the programs in tests\files as o65 files (cfg/program.cfg) and
 # runs the unit tests in tests under sim65.
 #
@@ -65,10 +67,20 @@ Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\system.cfg'),
     '-Ln', (Join-Path $build 'system.lbl'),
     '-o', $prg) + $objects)
 
-# The disk: the system first, so LOAD"*",8 finds it.
+# The extensions, each as build\<name>.kxt.
+$extensions = @()
+foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
+    $obj = Join-Path $build ('ext_' + $src.BaseName + '.o')
+    $kxt = Join-Path $build ($src.BaseName.ToLower() + '.kxt')
+    Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
+    Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $kxt, $obj)
+    $extensions += '-write', $kxt, ((Split-Path -Leaf $kxt) + ',u')
+}
+
+# The disk: the system first, so LOAD"*",8 finds it, then the extensions.
 $d64 = Join-Path $build 'sixtyfour64.d64'
-Invoke-Tool $c1541 @('-format', 'sixtyfour 64,64', 'd64', $d64,
-    '-write', $prg, 'sixtyfour64') | Out-Null
+Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
+    '-write', $prg, 'sixtyfour64') + $extensions) | Out-Null
 Write-Host "built $d64 ($((Get-Item $prg).Length) bytes)"
 
 # The unit tests: each tests\test_*.s, linked with the sources its

@@ -1,15 +1,19 @@
-; The system's start (docs/plan.md, "Step 1"): it clears its variables,
-; sets up the heap, the screen, the character set, the event queue, the keyboard,
-; the mouse and the interrupts, and hands over to the test screen of the
-; step being built (demo.s).
+; The system's start (docs/plan.md, "Step 1" and "Built in and loaded"):
+; it clears its variables, sets up the heap, loads the extensions with the
+; KERNAL (the screen dark meanwhile, as the old one at $0400 holds the
+; system now), sets up the screen, the character set, the event queue,
+; the keyboard and the pointer, starts the extensions and the interrupts,
+; names the files it could not load, and hands over to the test screen
+; of the step being built (demo.s).
 
         .include "hw.inc"
         .include "memory.inc"
 
         .export system_start
 
-        .import charset_build, keyboard_init, mouse_init, irq_init
+        .import charset_build, keyboard_init, pointer_init, irq_init
         .import queue_init, demo_start, mem_init
+        .import kxt_load_all, kxt_report, ext_start_all, irq_off
         .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__
 
@@ -39,14 +43,34 @@ system_start:
         cld
         jsr     clear_bss
         jsr     heap_init
+        jsr     screen_off
+        jsr     irq_off
+        jsr     kxt_load_all
+
         jsr     screen_init
         jsr     charset_build
-
         jsr     queue_init
         jsr     keyboard_init
-        jsr     mouse_init
+        jsr     pointer_init
+        jsr     ext_start_all
         jsr     irq_init
+        jsr     screen_on
+        jsr     kxt_report
         jmp     demo_start
+
+; ------------------------------------------------------------------------
+; Turns the picture off (the border colour only), or on again.
+; ------------------------------------------------------------------------
+screen_off:
+        lda     VIC_CTRL1
+        and     #%11101111
+        sta     VIC_CTRL1
+        rts
+screen_on:
+        lda     VIC_CTRL1
+        ora     #%00010000
+        sta     VIC_CTRL1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Clears the system's variables.

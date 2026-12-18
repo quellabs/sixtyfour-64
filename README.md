@@ -17,10 +17,12 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6, 7a and 7b of [the plan](docs/plan.md). The system
-starts with BASIC and the KERNAL banked out, the screen in VIC bank 3
-with its own character set, and an interrupt that reads the 1351 mouse
-(or a joystick in port 2) and the keyboard into an event queue. Views
+**Status:** steps 1 to 6 and 7a to 7c of [the plan](docs/plan.md). The
+system loads its extensions from the boot disk with the KERNAL (the 1351
+mouse, `1351.KXT`, and a joystick in port 2, `JOY.KXT`), then runs with
+BASIC and the KERNAL banked out, the screen in VIC bank 3 with its own
+character set, and an interrupt that reads the keyboard and calls the
+extensions to move the pointer, into an event queue. Views
 write rows of cells straight into screen RAM, cut to their owners and
 against the views in front, with drop shadows; up to four dirty parts
 are drawn again. Views, groups and events work as in Turbo Vision, and
@@ -106,7 +108,11 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `sdk/` | what programs build against: the jump table, the zero page, the tag |
 | `src/irq.s` | the raster IRQ, the NMI and the vectors at `$FFFA` |
 | `src/keyboard.s` | the keyboard matrix scan (from quellabs/c64) |
-| `src/mouse.s` | the 1351 mouse and the pointer sprite (from quellabs/c64) |
+| `src/pointer.s` | the pointer: its sprite, its place, its buttons and events |
+| `src/kxt.s` | loading the `.KXT` files at start, with the KERNAL |
+| `src/ext.s` | the extensions: their list, starting them, the interrupt chain |
+| `ext/1351.s` | `1351.KXT`, the 1351 mouse (from quellabs/c64) |
+| `ext/joy.s` | `JOY.KXT`, a joystick in port 2 |
 | `src/queue.s` | the event queue |
 | `src/charset.s` | the character set: ROM letters and our own shapes |
 | `tests/` | unit tests, run under sim65; `tests/files` the programs they load |
