@@ -21,6 +21,7 @@ V_OPTIONS       = 13            ; 1: OF_ bits
 V_EVMASK        = 14            ; 1: the EV_ types it takes
 V_CURSOR        = 15            ; 2: its cursor (step 6)
 V_HELP          = 17            ; 2: help or command data
+V_GROW          = 19            ; 1: GF_ bits: how it follows its owner's size
 VIEW_SIZE       = 20            ; a class's own fields follow
 
 ; A group's fields, after the view's.
@@ -47,6 +48,15 @@ OF_FIRST_CLICK  = %00000100     ; the click that selects it is its too
 OF_PRE_PROCESS  = %00001000     ; gets focused events before the current view
 OF_POST_PROCESS = %00010000     ; and after it
 OF_GROUP        = %10000000     ; holds views: the G_ fields are valid
+
+; Grow modes (Turbo Vision's gfXxxx): which edges move with the owner's
+; right and bottom edges when it changes size.
+GF_GROW_LO_X    = %00000001
+GF_GROW_LO_Y    = %00000010
+GF_GROW_HI_X    = %00000100
+GF_GROW_HI_Y    = %00001000
+GF_GROW_ALL     = %00001111     ; keeps its place to the bottom right
+GF_GROW_SIZE    = GF_GROW_HI_X | GF_GROW_HI_Y   ; grows with it
 
 ; A group's phase while it passes on a focused event (Turbo Vision's
 ; phaseType).
@@ -91,7 +101,7 @@ CLASS_SIZE          = 12
 .endmacro
 
 ; Declares a view record with no class fields, not yet in a group.
-.macro VIEW class, xx, yy, ww, hh, state, options, evmask
+.macro VIEW class, xx, yy, ww, hh, state, options, evmask, grow
         .word   class, 0, 0, 0
         .byte   xx, yy, ww, hh, state, options
         .ifblank evmask
@@ -100,12 +110,16 @@ CLASS_SIZE          = 12
         .byte   evmask
         .endif
         .word   0, 0
+        .ifblank grow
         .byte   0
+        .else
+        .byte   grow
+        .endif
 .endmacro
 
 ; Declares a group record, empty, not yet in a group.
-.macro GROUP class, xx, yy, ww, hh, state, options, evmask
-        VIEW    class, xx, yy, ww, hh, state, options | OF_GROUP, evmask
+.macro GROUP class, xx, yy, ww, hh, state, options, evmask, grow
+        VIEW    class, xx, yy, ww, hh, state, options | OF_GROUP, evmask, grow
         .word   0, 0
         .byte   0, 0
 .endmacro

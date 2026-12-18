@@ -10,12 +10,15 @@
 
         .include "view.inc"
         .include "event.inc"
+        .include "rect.inc"
 
         .export group_class, group_handle_event, group_set_state, group_valid
-        .export link_front, unlink, insert, remove, reset_current, set_current
+        .export group_change_bounds
+        .export link_front, unlink, insert, remove, reset_current
+        .export set_current
         .export set_state_of
 
-        .importzp self, target, event
+        .importzp r0, r1, self, target, event
         .import call_method, view_draw, view_handle_event, view_set_state
         .import view_change_bounds, view_shutdown, draw_view, contains_mouse
 
@@ -24,7 +27,7 @@
 ; A plain group's class: Turbo Vision's TGroup.
 group_class:
         .word   view_draw, group_handle_event, group_set_state
-        .word   view_change_bounds, group_valid, view_shutdown
+        .word   group_change_bounds, group_valid, view_shutdown
 
         .segment "ZEROPAGE"
 
@@ -35,6 +38,10 @@ vector_tmp: .res 2              ; a neighbour, while links change
 state_bit:  .res 1              ; set_state_of's and group_set_state's
 state_on:   .res 1              ; arguments, while they are passed on
 command:    .res 1              ; group_valid's
+child_rect: .res RECT_SIZE      ; a view's new rectangle, as it grows
+grow_bits:  .res 1
+delta_x:    .res 1
+delta_y:    .res 1
 
         .segment "CODE"
 
@@ -699,4 +706,156 @@ group_valid:
 @valid:
         clc
 @refused:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives self a new place and size (TGroup::changeBounds): its views move
+; and grow with its right and bottom edges as their grow modes say.
+;
+; @param r0  the rectangle, in its owner
+; ------------------------------------------------------------------------
+group_change_bounds:
+        ; How much the width and the height change: on the stack, as a
+        ; view inside may be a group that changes too.
+        ldy     #RECT_BX
+        lda     (r0),y
+        ldy     #RECT_AX
+        sec
+        sbc     (r0),y
+        ldy     #V_W
+        sec
+        sbc     (self),y
+        pha
+        ldy     #RECT_BY
+        lda     (r0),y
+        ldy     #RECT_AY
+        sec
+        sbc     (r0),y
+        ldy     #V_H
+        sec
+        sbc     (self),y
+        pha
+        jsr     view_change_bounds
+
+        ; Moved only: the views move with it.
+        tsx
+        lda     $0101,x
+        ora     $0102,x
+        beq     @done
+        ldy     #G_FIRST
+        lda     (self),y
+        sta     target
+        iny
+        lda     (self),y
+        sta     target+1
+@view:
+        lda     target
+        ora     target+1
+        beq     @done
+        ldy     #V_NEXT + 1
+        lda     (target),y
+        pha
+        dey
+        lda     (target),y
+        pha
+        jsr     grow_view
+        pla
+        sta     target
+        pla
+        sta     target+1
+        jmp     @view
+@done:
+        pla
+        pla
+        rts
+
+; ------------------------------------------------------------------------
+; group_change_bounds for one view, target: its edges moved by the size's
+; change, as its grow mode says. The changes are on the stack: the height
+; at $0105 and the width at $0106 from the stack pointer.
+; ------------------------------------------------------------------------
+grow_view:
+        tsx
+        lda     $0106,x
+        sta     delta_x
+        lda     $0105,x
+        sta     delta_y
+        ldy     #V_GROW
+        lda     (target),y
+        sta     grow_bits
+        beq     @done
+
+        ; Its rectangle now.
+        ldy     #V_X
+        lda     (target),y
+        sta     child_rect + RECT_AX
+        ldy     #V_W
+        clc
+        adc     (target),y
+        sta     child_rect + RECT_BX
+        ldy     #V_Y
+        lda     (target),y
+        sta     child_rect + RECT_AY
+        ldy     #V_H
+        clc
+        adc     (target),y
+        sta     child_rect + RECT_BY
+
+        ; Each edge its grow mode names moves.
+        ldx     #RECT_AX
+        lda     #GF_GROW_LO_X
+        jsr     move_edge_x
+        ldx     #RECT_BX
+        lda     #GF_GROW_HI_X
+        jsr     move_edge_x
+        ldx     #RECT_AY
+        lda     #GF_GROW_LO_Y
+        jsr     move_edge_y
+        ldx     #RECT_BY
+        lda     #GF_GROW_HI_Y
+        jsr     move_edge_y
+
+        lda     #<child_rect
+        sta     r0
+        lda     #>child_rect
+        sta     r0+1
+        PUSH_SELF
+        lda     target
+        sta     self
+        lda     target+1
+        sta     self+1
+        METHOD  CLASS_CHANGE_BOUNDS
+        POP_SELF
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves an edge of child_rect by delta_x, if grow_bits has a bit.
+;
+; @param A  the bit
+; @param X  the edge's place in the rectangle
+; ------------------------------------------------------------------------
+move_edge_x:
+        and     grow_bits
+        beq     edge_done
+        lda     child_rect,x
+        clc
+        adc     delta_x
+        sta     child_rect,x
+edge_done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves an edge of child_rect by delta_y, if grow_bits has a bit.
+;
+; @param A  the bit
+; @param X  the edge's place in the rectangle
+; ------------------------------------------------------------------------
+move_edge_y:
+        and     grow_bits
+        beq     edge_done
+        lda     child_rect,x
+        clc
+        adc     delta_y
+        sta     child_rect,x
         rts

@@ -22,6 +22,7 @@ CM_DEFAULT      = 14
 CM_RECEIVED_FOCUS       = 50
 CM_RELEASED_FOCUS       = 51
 CM_COMMAND_SET_CHANGED  = 52
+CM_SELECT_WINDOW_NUM    = 55    ; info: the number; that window comes forward
 
 ; The first command free for applications.
 CM_USER         = 100

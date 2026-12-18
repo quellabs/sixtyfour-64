@@ -1,7 +1,7 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
-Status: steps 1 (the skeleton), 2 (drawing) and 3 (views, groups and
-events) built; the rest is plan.
+Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
+events) and 4 (the desktop and windows) built; the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -179,9 +179,8 @@ shapes, or too few columns.
 - **Modal views:** `execView` runs a dialog until a view ends it with a
   command.
 - **The desktop and windows:** a frame with a title, window number, close
-  box and zoom box; moving by dragging the title or with the keyboard;
-  sizing by dragging the corner; zooming; closing; the next and previous
-  window; ALT+number becomes C=+number.
+  box and zoom box; moving by dragging the title; sizing by dragging the
+  corner; zooming; closing; ALT+number becomes C=+number.
 - **Menus:** the menu bar, pull-down menu boxes, submenus one level deep,
   shortcut letters, keys shown beside items, separator lines, disabled
   items.
@@ -217,7 +216,7 @@ shapes, or too few columns.
 - **Moving a window** draws only its outline while the mouse button is
   held, as the Mac did, and moves the window when it is let go. The
   outline is the cells along the window's edge reversed, as the Mac drew
-  it in XOR; reversing them again puts them back, so nothing is saved. With the keyboard, a step moves the window at once.
+  it in XOR; reversing them again puts them back, so nothing is saved.
   The outline has no shadow; the window gets its shadow back where it is
   let go.
 - **Menus save what is under them:** a pull-down menu saves the cells it
@@ -264,12 +263,13 @@ Mac, and F2 to F8 are left to applications:
 | C=+W | close the window |
 | C=+Q | quit the active window's application |
 | C=+M | zoom |
-| C=+← | next window (the Mac's Command+\`, on the key in the same place); C=+SHIFT+← previous |
 | C=+number | window number 1 to 9 |
 | ← and SHIFT+← | next and previous control in a dialog (the C64 has no TAB key) |
 | RUN/STOP | cancel: close a menu, a dialog's Cancel |
 
-Moving and sizing a window with the keys is an item in the system menu.
+Windows are moved and sized with the mouse only, and there is no key for
+the next window: a window comes forward by a click or C=+its number
+(user's decisions in step 4).
 As ← moves between controls, an input line takes the underscore as
 SHIFT+minus, which the keyboard table maps to it.
 
@@ -738,8 +738,8 @@ Made on 2026-12-18:
 
 - The desktop and its pattern; windows with frame, title, number, close
   and zoom boxes, active and inactive frames.
-- Moving by the title (outline while dragging) and with the keys; sizing
-  by the corner and with the keys; zoom; close; next and previous window.
+- Moving by the title (outline while dragging); sizing by the corner;
+  zoom; close; a window by its number.
 
 ## Step 5: the menu bar
 
