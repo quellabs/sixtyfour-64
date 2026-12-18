@@ -10,7 +10,8 @@
 
         .import system_start
         .import __COPIER_LOAD__, __COPIER_RUN__, __COPIER_SIZE__
-        .import __CODE_LOAD__, __CODE_RUN__, __CODE_SIZE__
+        .import __JUMPTAB_LOAD__, __JUMPTAB_RUN__, __JUMPTAB_SIZE__
+        .import __CODE_SIZE__
         .import __RODATA_SIZE__, __DATA_SIZE__
         .import __HICODE_LOAD__, __HICODE_RUN__, __HICODE_SIZE__
         .import __VECTORS_LOAD__, __VECTORS_RUN__, __VECTORS_SIZE__
@@ -20,9 +21,9 @@ copy_src  = $FB
 copy_dst  = $FD
 copy_len  = $02                 ; 2 bytes: low byte, then whole pages
 
-; The first part: code, constant data and data, one block in the file and
-; one block where it runs.
-LOW_SIZE  = __CODE_SIZE__ + __RODATA_SIZE__ + __DATA_SIZE__
+; The first part: the jump table, code, constant data and data, one block
+; in the file and one block where it runs.
+LOW_SIZE  = __JUMPTAB_SIZE__ + __CODE_SIZE__ + __RODATA_SIZE__ + __DATA_SIZE__
 
         .segment "LOADADDR"
         .word   $0801
@@ -78,11 +79,11 @@ copy_system:
 
         ; The first part last: it lands below where it was loaded, which
         ; a forward copy may do, and over the start-up code at $0801.
-        lda     #<__CODE_LOAD__
-        ldx     #>__CODE_LOAD__
-        ldy     #<__CODE_RUN__
+        lda     #<__JUMPTAB_LOAD__
+        ldx     #>__JUMPTAB_LOAD__
+        ldy     #<__JUMPTAB_RUN__
         jsr     set_source
-        lda     #>__CODE_RUN__
+        lda     #>__JUMPTAB_RUN__
         ldx     #<LOW_SIZE
         ldy     #>LOW_SIZE
         jsr     copy

@@ -1,0 +1,377 @@
+; Test of the o65 loader (src/o65.s) under sim65: it loads the programs
+; in tests/files, built by build.ps1, from memory, and runs the one that
+; loads to see that its addresses were fixed.
+;
+; Exits with 0 when every check passes, or with the number of the first
+; check that failed.
+;
+; links: o65 memory zp
+
+        .include "memory.inc"
+        .include "tag.inc"
+        .include "o65.inc"
+
+        .export _main
+        .import _exit
+        .import o65_load, o65_handle, o65_text, o65_data
+        .import mem_init, mem_largest, mem_dispose_owner
+        .import mem_new_handle, mem_dispose_handle
+        .importzp r0, r1
+
+TEST_HEAP = $8003               ; an odd start: the text must still start a page
+TEST_END  = TEST_HEAP + 2048
+SMALL_END = TEST_HEAP + 120     ; too small for the sample
+OWNER     = 2
+
+        .segment "ZEROPAGE"
+
+src:    .res 2                  ; the reading routine's place in the file
+p:      .res 2                  ; for the checks
+
+        .segment "BSS"
+
+check:  .res 1
+left:   .res 2                  ; the bytes the reading routine still gives
+save_y: .res 1
+free:   .res 2                  ; mem_largest before a load that fails
+data:   .res 2                  ; o65_data of the sample
+
+        .segment "RODATA"
+
+sample: .incbin "sample.o65"
+sample_end:
+notag:  .incbin "notag.o65"
+notag_end:
+newer:  .incbin "newer.o65"
+newer_end:
+
+        .segment "DATA"
+
+; Calls the routine whose address is written into it.
+call:   jmp     $0000
+
+        .segment "CODE"
+
+; Fails unless A (low) and X (high) are the value of a variable.
+.macro EXPECT_AX_VAR var
+        inc     check
+        cmp     var
+        beq     :+
+        jmp     fail
+:       cpx     var + 1
+        beq     :+
+        jmp     fail
+:
+.endmacro
+
+; Fails unless A is the value.
+.macro EXPECT_A value
+        inc     check
+        cmp     #value
+        beq     :+
+        jmp     fail
+:
+.endmacro
+
+; Fails unless C is clear (or set).
+.macro EXPECT_CC
+        inc     check
+        bcc     :+
+        jmp     fail
+:
+.endmacro
+.macro EXPECT_CS
+        inc     check
+        bcs     :+
+        jmp     fail
+:
+.endmacro
+
+; Loads a file held from first to last (less cut bytes, cut short).
+.macro LOAD first, last, cut
+        lda     #<first
+        sta     src
+        lda     #>first
+        sta     src + 1
+        lda     #<(last - first - cut)
+        sta     left
+        lda     #>(last - first - cut)
+        sta     left + 1
+        lda     #<read_file
+        ldx     #>read_file
+        ldy     #OWNER
+        jsr     o65_load
+.endmacro
+
+; ------------------------------------------------------------------------
+; Runs the checks.
+;
+; @return A  0 (X = 0)
+; ------------------------------------------------------------------------
+_main:
+        lda     #0
+        sta     check
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+
+        jsr     sample_checks
+        jsr     refusal_checks
+        jsr     no_room_checks
+
+        lda     #0
+        tax
+        rts
+
+; ------------------------------------------------------------------------
+; The sample: where its parts went, and its addresses fixed.
+; ------------------------------------------------------------------------
+sample_checks:
+        ; 1-2: it loads, its text (the tag) starting a page.
+        LOAD    sample, sample_end, 0
+        EXPECT_CC
+        lda     o65_text
+        EXPECT_A 0
+        lda     o65_data
+        sta     data
+        lda     o65_data + 1
+        sta     data + 1
+
+        ; 3-4: its kind as written; its name's address fixed.
+        lda     o65_text
+        sta     r0
+        lda     o65_text + 1
+        sta     r0+1
+        ldy     #TAG_KIND
+        lda     (r0),y
+        EXPECT_A KIND_APPLICATION
+        ldy     #TAG_NAME
+        jsr     word_at
+        ldy     #0
+        lda     (p),y
+        EXPECT_A 'S'
+
+        ; 5: its init, through the tag, gives msg: the start of its data.
+        ldy     #TAG_START
+        jsr     run
+        EXPECT_AX_VAR data
+
+        ; 6: the address in the data points at the bss, after msg and it.
+        lda     data
+        sta     r0
+        lda     data + 1
+        sta     r0+1
+        ldy     #1
+        jsr     word_at
+        lda     data
+        clc
+        adc     #3
+        sta     free
+        lda     data + 1
+        adc     #0
+        sta     free + 1
+        lda     p
+        ldx     p + 1
+        EXPECT_AX_VAR free
+
+        ; 7: the high bytes of msg + 0 to 255, after the tag.
+        jsr     check_highs
+
+        ; 8-9: its quit counts from a cleared bss: 40 + 1; and gives the
+        ; high byte of msg + $F0.
+        lda     o65_text
+        sta     r0
+        lda     o65_text + 1
+        sta     r0+1
+        ldy     #TAG_STOP
+        jsr     run
+        stx     p
+        EXPECT_A 41
+        lda     data
+        clc
+        adc     #$F0
+        lda     data + 1
+        adc     #0
+        inc     check
+        cmp     p
+        beq     :+
+        jmp     fail
+:       rts
+
+; ------------------------------------------------------------------------
+; Files it refuses, and what it keeps of them: nothing.
+; ------------------------------------------------------------------------
+refusal_checks:
+        jsr     mem_largest
+        sta     free
+        stx     free + 1
+
+        ; 10-12: cut short: refused, and the room it took given back.
+        LOAD    sample, sample_end, 3
+        EXPECT_CS
+        EXPECT_A O65_BAD
+        jsr     mem_largest
+        EXPECT_AX_VAR free
+
+        ; 13-14: not an o65 file (the sample from its second byte on).
+        LOAD    sample + 1, sample_end, 0
+        EXPECT_CS
+        EXPECT_A O65_BAD
+
+        ; 15-16: no tag.
+        LOAD    notag, notag_end, 0
+        EXPECT_CS
+        EXPECT_A O65_NO_TAG
+
+        ; 17-19: a newer jump table, and nothing kept.
+        LOAD    newer, newer_end, 0
+        EXPECT_CS
+        EXPECT_A O65_TOO_NEW
+        jsr     mem_largest
+        EXPECT_AX_VAR free
+
+        ; 20: the sample given back with its owner's memory: all is free
+        ; but the master pointers' group.
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+        jsr     mem_largest
+        sta     free
+        stx     free + 1
+        lda     #<(2048 - GROUP_SIZE - 2 * HEADER)
+        ldx     #>(2048 - GROUP_SIZE - 2 * HEADER)
+        EXPECT_AX_VAR free
+        rts
+
+; ------------------------------------------------------------------------
+; A heap too small for the sample: refused, and nothing kept.
+; ------------------------------------------------------------------------
+no_room_checks:
+        lda     #<SMALL_END
+        ldx     #>SMALL_END
+        jsr     heap
+
+        ; 21-23: no room, and as much free as before (with the master
+        ; pointers' group, which stays once made, already there).
+        lda     #1
+        ldx     #0
+        ldy     #OWNER
+        jsr     mem_new_handle
+        jsr     mem_dispose_handle
+        jsr     mem_largest
+        sta     free
+        stx     free + 1
+        LOAD    sample, sample_end, 0
+        EXPECT_CS
+        EXPECT_A O65_NO_ROOM
+        jsr     mem_largest
+        EXPECT_AX_VAR free
+        rts
+
+; ------------------------------------------------------------------------
+; Fails unless the 256 bytes after the sample's tag are the high bytes of
+; its data + 0 to 255.
+; ------------------------------------------------------------------------
+check_highs:
+        inc     check
+        lda     o65_text
+        clc
+        adc     #TAG_APPLICATION
+        sta     p
+        lda     o65_text + 1
+        adc     #0
+        sta     p + 1
+        lda     data
+        sta     free
+        lda     data + 1
+        sta     free + 1
+        ldy     #0
+@byte:
+        lda     (p),y
+        cmp     free + 1
+        bne     @fail
+        inc     free
+        bne     @next
+        inc     free + 1
+@next:
+        iny
+        bne     @byte
+        rts
+@fail:
+        jmp     fail
+
+; ------------------------------------------------------------------------
+; Makes a heap from TEST_HEAP.
+;
+; @param A  its end, low byte (X high byte)
+; ------------------------------------------------------------------------
+heap:
+        sta     r1
+        stx     r1+1
+        lda     #<TEST_HEAP
+        sta     r0
+        lda     #>TEST_HEAP
+        sta     r0+1
+        jmp     mem_init
+
+; ------------------------------------------------------------------------
+; Points p at the word at r0 + Y.
+;
+; @param Y  where it is
+; ------------------------------------------------------------------------
+word_at:
+        lda     (r0),y
+        sta     p
+        iny
+        lda     (r0),y
+        sta     p + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Calls the routine whose address is the word at r0 + Y.
+;
+; @param Y  where it is
+; @return   what the routine gives
+; ------------------------------------------------------------------------
+run:
+        lda     (r0),y
+        sta     call + 1
+        iny
+        lda     (r0),y
+        sta     call + 2
+        jmp     call
+
+; ------------------------------------------------------------------------
+; The loader's reading routine: the next byte at src, left counting down.
+;
+; @return A  the byte; C set when there is none. Keeps X and Y.
+; ------------------------------------------------------------------------
+read_file:
+        lda     left
+        ora     left + 1
+        bne     @byte
+        sec
+        rts
+@byte:
+        lda     left
+        bne     @low
+        dec     left + 1
+@low:
+        dec     left
+        sty     save_y
+        ldy     #0
+        lda     (src),y
+        inc     src
+        bne     @done
+        inc     src + 1
+@done:
+        ldy     save_y
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Ends the program with the failed check's number.
+; ------------------------------------------------------------------------
+fail:
+        lda     check
+        ldx     #0
+        jmp     _exit

@@ -2,7 +2,8 @@
 
 Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
 events), 4 (the desktop and windows), 5 (the menu bar), 6 (dialogs and
-controls) and 7a (memory) built; the rest is plan.
+controls), 7a (memory) and 7b (the loader and the jump table) built;
+the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -407,7 +408,10 @@ REU is there.
   bytes it changes.
 - **The jump table:** applications call the system through a table at a
   fixed address (`$0400` onwards: `JMP` entries), as the KERNAL does at
-  `$FFxx`, so the system can change without breaking them.
+  `$FFxx`, so the system can change without breaking them. Its entries
+  are listed once, in `sdk/jumptab.inc`: the system makes the JMPs from
+  the list, programs the addresses. The zero page programs share (`r0`
+  to `r3`, `self`, the event) sits at fixed addresses from `$02`.
 
 ## Applications
 
@@ -428,8 +432,15 @@ desktop.
   block and handle of its number.
 - **Loading anywhere:** the free room differs from one load to the next,
   so applications are relocatable. ld65 writes them in the o65 format
-  (code with a table of the addresses in it), and the loader puts each
-  part on a page boundary and fixes the addresses as it loads.
+  (code with a table of the addresses in it, `cfg/program.cfg`), and the
+  loader (`src/o65.s`) puts the text (code and constant data, the tag
+  first) in a code handle starting a page, the data and the bss in one
+  fixed block, and fixes the addresses as it reads them. It reads a byte
+  at a time through a routine it is given, so the same loader reads from
+  memory, from the KERNAL at start and from a drive. Programs have no
+  zero page of their own and leave no references open: they reach the
+  system through the jump table, and share its zero page at fixed
+  addresses (`sdk/sixtyfour.inc`).
 - **Moving after loading,** within limits, as the Macintosh moved its
   applications' code segments while their globals stayed put. The system
   keeps an application's relocation table (in a purgeable block: if it is
@@ -559,27 +570,31 @@ version is kept.
 ### The extension file
 
 Built and relocated like an application (o65), into pages of its own
-from `$4E00`. It starts with its **tag** (the Amiga's RomTag), about 24
-bytes:
+from `$4E00`. It starts with its **tag** (the Amiga's RomTag), 25 bytes
+(`sdk/tag.inc`):
 
 | Field | Size | What |
 |---|---|---|
 | magic | 4 | `C64X` |
 | api | 1 | the version of the system's table it was built for |
-| priority | 1 | breaks ties between equal matches |
 | kind | 1 | pointer, storage, memory expansion, clock, printer, serial |
+| priority | 1 | breaks ties between equal matches |
 | version, revision | 2 | |
 | name | 2 | address of the name (`1351`) |
-| matches | 2 | address of what it is for, for storage (below); 0 for the others |
-| `probe` | 2 | is its hardware there? may be 0 |
 | `start` | 2 | take the device |
 | `stop` | 2 | let it go (not called until unloading comes) |
+| matches | 2 | address of what it is for, for storage (below); 0 for the others |
+| `probe` | 2 | is its hardware there? may be 0 |
 | `begin_io` | 2 | a request (below); 0 for one no one sends requests to |
 | `idle` | 2 | a piece of a request's work, when the system is idle; may be 0 |
 | `interrupt` | 2 | called from the IRQ each frame, or the NMI; may be 0 |
 
-Applications start with the same magic and layout, kind *application*,
-so one loader reads both.
+Applications and widgets start with the same first 15 bytes, kind
+*application* or *widget*, so one loader reads them all: an
+application's `start` and `stop` are its `init` and `quit`, followed by
+the names of the widgets it needs; a widget's by the widgets it needs
+and its class tables. The loader checks the magic and that the api is
+not newer than the system's.
 
 ### Matching
 
@@ -838,11 +853,13 @@ is tested, each needing only the ones before it.
 
 ### 7b: relocatable files and the jump table
 
-- The o65 loader: each part of a file into a block starting a page, its addresses
-  fixed as it loads.
+- The o65 loader: the text into a code handle starting a page, the data
+  and bss into a fixed block, its addresses fixed as it loads.
 - The jump table at its fixed address; the headers of extensions,
-  applications and widgets.
-- Tested in `sim65` by relocating a small o65 file held in memory.
+  applications and widgets; the zero page programs share at fixed
+  addresses; `sdk/` for building programs.
+- Tested in `sim65` by loading small o65 files held in memory, running
+  one, and refusing broken ones without keeping anything of them.
 
 ### 7c: extensions as files
 

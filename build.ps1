@@ -1,5 +1,6 @@
 # Builds SIXTYFOUR/64: assembles src, links the system with cfg/system.cfg
 # and writes build/sixtyfour64.d64 with it as the first file. -Test also
+# builds the programs in tests\files as o65 files (cfg/program.cfg) and
 # runs the unit tests in tests under sim65.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
@@ -12,6 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root  = $PSScriptRoot
 $build = Join-Path $root 'build'
+$sdk   = Join-Path $root 'sdk'
 
 # Finds a tool's folder: the first of the candidates holding the program,
 # else the folder the PATH gives.
@@ -52,7 +54,7 @@ New-Item -ItemType Directory -Force $build | Out-Null
 $objects = @()
 foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s') {
     $obj = Join-Path $build ($src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', (Join-Path $root 'src'), '-o', $obj, $src.FullName)
+    Invoke-Tool $ca65 @('-g', '-I', (Join-Path $root 'src'), '-I', $sdk, '-o', $obj, $src.FullName)
     $objects += $obj
 }
 
@@ -72,6 +74,14 @@ Write-Host "built $d64 ($((Get-Item $prg).Length) bytes)"
 # The unit tests: each tests\test_*.s, linked with the sources its
 # "; links:" line names, under sim65; a test passes when it exits with 0.
 if ($Test) {
+    # The programs the tests load, each as build\<name>.o65.
+    foreach ($src in Get-ChildItem (Join-Path $root 'tests\files') -Filter '*.s') {
+        $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
+        Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
+        Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'),
+            '-o', (Join-Path $build ($src.BaseName + '.o65')), $obj)
+    }
+
     $failed = 0
     foreach ($testFile in Get-ChildItem (Join-Path $root 'tests') -Filter 'test_*.s') {
         $name  = $testFile.BaseName
@@ -84,7 +94,9 @@ if ($Test) {
         $sources = $links.Matches[0].Groups[1].Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) |
             ForEach-Object { Join-Path $root "src\$_.s" }
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
-            '-I', (Join-Path $root 'src'), '-o', $exe, $testFile.FullName) + $sources)
+            '--asm-include-dir', (Join-Path $root 'src'), '--asm-include-dir', $sdk,
+            '--bin-include-dir', $build,
+            '-o', $exe, $testFile.FullName) + $sources)
         # At most 200 million cycles: a test that hangs (a modal loop waiting
         # for events it never gets) fails instead of running on.
         & $sim65 -x 200000000 $exe
