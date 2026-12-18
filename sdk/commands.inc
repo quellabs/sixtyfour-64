@@ -29,6 +29,9 @@ CM_RELEASED_FOCUS       = 51
 CM_COMMAND_SET_CHANGED  = 52
 CM_SELECT_WINDOW_NUM    = 55    ; info: the number; that window comes forward
 CM_IO_DONE              = 56    ; info: the request done (request.inc)
+CM_SCROLLBAR_CHANGED    = 53    ; info: the scroll bar (widget SCROLLBAR)
+CM_LIST_ITEM_SELECTED   = 54    ; info: the list box (widget LISTBOX)
+CM_LIST_ITEM_FOCUSED    = 57    ; info: the list box
 
 ; The first command free for applications.
 CM_USER         = 100

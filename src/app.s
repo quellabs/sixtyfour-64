@@ -33,7 +33,7 @@
         .include "hw.inc"
 
         .export app_start, open_window, app_quit, app_handle_event
-        .export app_window_closed, app_nmi
+        .export app_window_closed, app_nmi, load_file
 
         .importzp r0, r1, r2, r3, self, target, event, vector
         .import o65_load, o65_want, o65_text
@@ -41,6 +41,7 @@
         .import select, set_state_of, draw_view, clear_event, put_event
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, demo_run
+        .import use_list, release_list, skip_name
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
@@ -75,7 +76,8 @@ saved_y:    .res 1
 saved_r:    .res 8              ; r0 to r3, while a request is waited for
 saved_event: .res EVENT_SIZE    ; post's
 status:     .res STATUS_MAX
-cannot:     .res NAME_MAX + 32  ; the message when one cannot start
+cannot:     .res 2 * NAME_MAX + 34 ; the message when one cannot start
+load_owner: .res 1              ; load_file's
 nmi_a:      .res 1              ; app_nmi's
 nmi_x:      .res 1
 nmi_y:      .res 1
@@ -86,6 +88,8 @@ nmi_r0:     .res 2
 app_name:   .byte ",U,R"
 cannot_text: .byte KEY_RETURN, "could not be started.", 0
 CANNOT_TEXT_SIZE = * - cannot_text
+needs_text: .byte KEY_RETURN, "It needs "
+NEEDS_TEXT_SIZE = * - needs_text
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
 
@@ -108,30 +112,32 @@ app_start:
         clc
         adc     #OWNER_FIRST_APP
         sta     owner
-        jsr     make_names
+        jsr     make_message
 
         ; Read it, as an application or not at all.
-        jsr     open_file
-        bcs     @cannot
         lda     #KIND_APPLICATION
-        sta     o65_want
-        lda     #<app_byte
-        ldx     #>app_byte
         ldy     owner
-        jsr     o65_load
-        php
-        lda     #WANT_ANY
-        sta     o65_want
-        jsr     close_file
-        plp
+        jsr     load_file
         bcs     @cannot
+
+        ; The widgets it needs, all of them or it does not start.
+        lda     o65_text
+        sta     r1
+        pha
+        lda     o65_text + 1
+        sta     r1 + 1
+        pha
+        ldy     #TAG_APPLICATION
+        jsr     skip_name
+        jsr     use_list
+        bcs     @no_widget
 
         ; Its slot, the system menu, and its windows.
         ldx     slot
-        lda     o65_text
-        sta     app_tag_lo,x
-        lda     o65_text + 1
+        pla
         sta     app_tag_hi,x
+        pla
+        sta     app_tag_lo,x
         jsr     build_menu
         PUSH_SELF
         ldx     slot
@@ -146,6 +152,12 @@ app_start:
         lda     #<too_many
         ldx     #>too_many
         jmp     say_error
+@no_widget:
+        jsr     add_needs
+        pla
+        pla
+        ldy     owner
+        jsr     mem_dispose_owner
 @cannot:
         lda     #<cannot
         ldx     #>cannot
@@ -184,18 +196,43 @@ free_slot:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the name to open (the name and ",U,R") and the message for when
-; it cannot be started (the name, then cannot_text).
+; Reads a program from drive 8: an application or a widget.
+;
+; @param r1  its name, ending in 0
+; @param A   the kind it must be
+; @param Y   the owner of its memory
+; @return C  set when it could not be read; else o65_handle, o65_text and
+;            o65_data say where it went. Changes r0 to r3.
+; ------------------------------------------------------------------------
+load_file:
+        sta     o65_want
+        sty     load_owner
+        jsr     make_open_name
+        jsr     open_file
+        bcs     @done
+        lda     #<app_byte
+        ldx     #>app_byte
+        ldy     load_owner
+        jsr     o65_load
+        php
+        jsr     close_file
+        plp
+@done:
+        lda     #WANT_ANY               ; keeps C
+        sta     o65_want
+        rts
+
+; ------------------------------------------------------------------------
+; Makes the name to open: the name and ",U,R".
 ;
 ; @param r1  the name, ending in 0
 ; ------------------------------------------------------------------------
-make_names:
+make_open_name:
         ldy     #0
 @char:
         lda     (r1),y
         beq     @end
         sta     open_name,y
-        sta     cannot,y
         iny
         cpy     #NAME_MAX
         bcc     @char
@@ -211,11 +248,24 @@ make_names:
         sty     open_rq + RQ_LENGTH
         lda     #0
         sta     open_rq + RQ_LENGTH + 1
+        rts
 
-        tya
-        sec
-        sbc     #4
-        tay
+; ------------------------------------------------------------------------
+; Makes the message for when an application cannot be started: its name,
+; then cannot_text.
+;
+; @param r1  the name, ending in 0
+; ------------------------------------------------------------------------
+make_message:
+        ldy     #0
+@char:
+        lda     (r1),y
+        beq     @end
+        sta     cannot,y
+        iny
+        cpy     #NAME_MAX
+        bcc     @char
+@end:
         ldx     #0
 @text:
         lda     cannot_text,x
@@ -224,6 +274,50 @@ make_names:
         inx
         cpx     #CANNOT_TEXT_SIZE
         bcc     @text
+        rts
+
+; ------------------------------------------------------------------------
+; Adds the widget missing to the message: "It needs" and its name, after
+; the line that says it could not be started.
+;
+; @param A  the widget's name, low byte (X high byte)
+; ------------------------------------------------------------------------
+add_needs:
+        sta     r1
+        stx     r1 + 1
+        ldy     #0
+@end:
+        lda     cannot,y                ; to the message's 0
+        beq     @needs
+        iny
+        bne     @end
+@needs:
+        ldx     #0
+@text:
+        lda     needs_text,x
+        sta     cannot,y
+        iny
+        inx
+        cpx     #NEEDS_TEXT_SIZE
+        bcc     @text
+        sty     r2
+        ldy     #0
+@name:
+        lda     (r1),y
+        sty     r2 + 1
+        ldy     r2
+        sta     cannot,y
+        inc     r2
+        ldy     r2 + 1
+        iny
+        cmp     #0
+        beq     @done
+        cpy     #NAME_MAX
+        bcc     @name
+        lda     #0
+        ldy     r2
+        sta     cannot,y
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -654,6 +748,18 @@ remove_app:
         jmp     @window
 
 @memory:
+        ; Its widgets given back, while its tag is there to name them.
+        lda     owner
+        sec
+        sbc     #OWNER_FIRST_APP
+        tax
+        lda     app_tag_lo,x
+        sta     r1
+        lda     app_tag_hi,x
+        sta     r1 + 1
+        ldy     #TAG_APPLICATION
+        jsr     skip_name
+        jsr     release_list
         ldy     owner
         jsr     mem_dispose_owner
         lda     owner

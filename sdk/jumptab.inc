@@ -75,3 +75,16 @@
         J       open_window             ; A/X a window, Y the owner init got
         J       app_quit                ; Y the owner: quit, when its windows agree
         J       memo_reset              ; self a memo: new text put in
+
+        ; Widgets (widget.s).
+        J       widget_find             ; A/X a name: A/X its entries, r1 its classes
+        J       widget_use              ; A/X a name: the same, read if need be; C failed
+        J       widget_release          ; A/X a name
+
+        ; For views of programs' own: drawing, the mouse, messages.
+        J       buf_fill                ; A code, X colour, Y count: from buf_at on
+        J       buf_text                ; r0 text, A bits to add, X colour: from buf_at on
+        J       write_row               ; A column, X row, Y cells: the buffer into self
+        J       mouse_rel               ; rel_x, rel_y: the mouse in self
+        J       get_event               ; the next event, into event
+        J       send_message            ; A type, X command, r1 info: to self at once

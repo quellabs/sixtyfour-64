@@ -279,9 +279,11 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $listed += $src.BaseName.ToUpper()
 }
 
-# The applications, each on the disk as a USR file of its name, like the
-# extensions; they are started by name, not listed.
-foreach ($src in Get-ChildItem (Join-Path $root 'apps') -Filter '*.s') {
+# The applications and the widgets, each on the disk as a USR file of its
+# name, like the extensions; they are read by name, not listed.
+$programs = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s') +
+    @(Get-ChildItem (Join-Path $root 'widgets') -Filter '*.s')
+foreach ($src in $programs) {
     $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
     $app = Join-Path $build ($src.BaseName.ToLower() + '.app')
     Build-Program $src.FullName $obj $app

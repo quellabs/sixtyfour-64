@@ -294,10 +294,10 @@ system puts the screen and its character set in bank 3:
 | `$0400`–`$4DFF` | the system, first part: 18.5 KiB (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$4E00`–`$BFFF` | the heap: extensions, widgets and applications, 28.5 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
-| `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), the system's buffers |
+| `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then variables (`HIBSS`: the event queue, the applications', the widgets') |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the system, second part: 8 KiB of code, where the KERNAL ROM was, and after it variables (`HIBSS`: the event queue, the applications') |
+| `$E000`–`$FFF9` | the system, second part: 8 KiB of code, where the KERNAL ROM was |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -502,8 +502,8 @@ box built from them (which the system needs for its own questions and
 errors). The others are **widgets**: files with controls in them, loaded
 when an application needs one. To begin with: the scroll bar, the list
 viewer and list box, and the file dialog (with the list box it uses).
-Later ones, as they are wanted: a multi-line input, a history list, an
-outline, a colour picker.
+Later ones, as they are wanted: a history list, an outline, a colour
+picker. (The multi-line input became the memo, in the system, in 7e.)
 
 Which controls are in the system can change: one that turns out to be in
 nearly every application can move in, one that is seldom used can move
@@ -514,16 +514,22 @@ pointer to its class (see "Objects in machine code"), so a control works
 the same wherever its code is:
 
 - **The widget file** is built and relocated like an application (o65),
-  into pages of its own. It starts with a header: its name, the jump
-  table version it needs, its sizes, and a table of the classes in it.
-  A widget may need another (the file dialog needs the list box).
-- **Loading:** an application's header lists the widgets it uses. The
-  system loads each one when the first application that needs it starts,
-  and counts its users. An application may also ask for a widget while it
-  runs, and give it back (the file dialog, only while it is open).
+  into pages of its own. Its tag gives its class tables and its entry
+  table (a JMP each), then its name and the widgets it needs (the file
+  dialog needs the list box).
+- **Loading:** an application's tag names the widgets it uses after its
+  own name (user's decision: inline, no pointer). The system loads each
+  one when the first application that needs it starts, and counts its
+  users. An application may also ask for a widget while it runs, and
+  give it back.
+- **Reaching it:** an application asks the system where a widget is, by
+  name (`widget_find`, user's decision), and gets its entry table and
+  class tables: it puts the classes in its views and points JMPs of its
+  own at the entries, at `init`.
 - **Not loaded:** if a widget cannot be found or does not fit, the
-  application does not start, with a message saying which widget, as an
-  extension that cannot load is named.
+  application does not start, with a message saying which widget it
+  needs. (An extension that cannot load is skipped silently: the system
+  can do without it; an application cannot do without its widgets.)
 - **Unloading:** a widget's code is a block from the same allocator as
   everything else (see "One allocator for everything" under Memory),
   owned by the system: **locked** while anyone uses it, as views point
@@ -1079,11 +1085,54 @@ Built:
 - The scroll bar, list viewer and list box; then the file dialog, which
   reads directories through 7d.
 
+Built:
+
+- Tags: an application's and a widget's name the widgets they need after
+  their own name, each ending in 0, the list in another 0 (`NEEDS` in
+  `sdk/tag.inc`); a widget's tag gives `TAG_CLASSES` and `TAG_ENTRIES`.
+- `src/widget.s`: `use_list` takes an application's widgets into use
+  before its `init`, reading each from drive 8 (`app.s`'s `load_file`,
+  as o65 with `KIND_WIDGET` wanted) into the system's memory with the
+  widgets it needs, and counting users; `release_list` gives them back
+  when the application ends. In use, a widget's code is locked; after its
+  last user, purgeable; one asked for after its code was thrown away is
+  read again. Eight known at once. Jump table: `widget_find` (A/X its
+  entries, r1 its classes), `widget_use`, `widget_release`; SDK macros
+  `WIDGET_CLASS` and `WIDGET_ENTRY`.
+- For views of programs' own: the draw buffer, `buf_at`, the mouse in a
+  view and `cursor_on` at fixed addresses from `$C440` (`src/shared.s`,
+  `sdk/sixtyfour.inc`); `buf_fill`, `buf_text`, `write_row`,
+  `mouse_rel`, `get_event` and `send_message` in the jump table.
+- The system's variables moved from the top of memory to `$C440` (after
+  the pointer's sprite, free until now), so the code at `$E000` has room.
+- Double clicks: a press in the same cell within 25 frames of the last
+  has `BUTTON_DOUBLE` in its buttons (Turbo Vision's `meDoubleClick`).
+- `SCROLLBAR` (`widgets/scrollbar.s`, `sdk/scrollbar.inc`): vertical or
+  horizontal; arrows step and repeat while held, the track pages, the
+  thumb drags; changes broadcast to its owner (`CM_SCROLLBAR_CHANGED`).
+- `LISTBOX` (`widgets/listbox.s`, `sdk/listbox.inc`), needing SCROLLBAR:
+  texts from a table, the bar's value the focused item as in Turbo
+  Vision's `TListViewer`; clicks, the cursor keys, HOME, CLR and a
+  letter move the focus (`CM_LIST_ITEM_FOCUSED`), a double click or
+  SPACE selects (`CM_LIST_ITEM_SELECTED`).
+- `FILEDLG` (`widgets/filedlg.s`, `sdk/filedlg.inc`), needing LISTBOX:
+  `FD_RUN` with a title, a name and a file type; drive 8's directory
+  read into a block while it is open, the system's own files
+  (EXTENSIONS) left out; a focused file's name goes into the line.
+- The notepad uses FILEDLG for Open and Save as, in place of its own
+  name dialog.
+- Tested in VICE: the notepad starting with its three widgets; Save as
+  and Open through the file dialog; the scroll bar's arrows; a click
+  focusing an item; a double click opening a file; EXTENSIONS not
+  listed. Not yet: dragging the thumb, a list longer than its box.
+
 ### 7g: the shell
 
 - The directory window for each drive, made with the list box widget,
   and starting a program from it. The shell takes the demo's place at
   start.
+- The driver manager (user's decision, 7f): lists the drivers
+  (extensions) and writes the EXTENSIONS list the system loads at start.
 - Two example applications running at once (a notepad and a
   calculator), and the jump table documented for application writers.
 

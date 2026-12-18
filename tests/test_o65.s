@@ -23,7 +23,7 @@ TEST_HEAP = $8003               ; an odd start: the text must still start a page
 TEST_END  = TEST_HEAP + 2048
 SMALL_END = TEST_HEAP + 120     ; too small for the sample
 OWNER     = 2
-HIGHS     = TAG_APPLICATION + 7     ; the sample's table, after "SAMPLE", 0
+HIGHS     = TAG_APPLICATION + 8     ; the sample's table, after "SAMPLE", 0, 0
 
         .segment "ZEROPAGE"
 

@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: view group program draw rect dirty queue zp io ext o65 memory
+; links: view group program draw rect dirty queue zp io ext o65 memory shared
 
         .include "../src/view.inc"
         .include "event.inc"

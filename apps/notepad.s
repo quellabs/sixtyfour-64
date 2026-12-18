@@ -1,6 +1,7 @@
 ; Notepad (docs/plan.md, "Step 7e"): the example application. One window
 ; with a memo in it, and a File menu: Open, Save and Save as ask for a
-; file name in a dialog and read or write that SEQ file on drive 8;
+; file name in the file dialog (the widget FILEDLG, step 7f) and read or
+; write that SEQ file on drive 8;
 ; Quit Notepad ends it (app_quit). Before its window closes, or the
 ; system's Quit ends it, it asks whether unsaved changes should be saved.
 ;
@@ -16,6 +17,7 @@
         .include "window.inc"
         .include "menu.inc"
         .include "controls.inc"
+        .include "filedlg.inc"
 
 TEXT_SIZE       = 3072          ; the most the memo holds
 NAME_MAX        = 16            ; a file name's characters
@@ -32,7 +34,7 @@ CM_NOTEPAD_QUIT = CM_USER + 3
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, 0, "NOTEPAD"
+        APPLICATION 1, init, quit, "NOTEPAD", "FILEDLG"
 
         .segment "DATA"
 
@@ -41,11 +43,7 @@ memo:       VIEW   memo_class, 1, 1, 34, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOU
             .word  text, TEXT_SIZE, 0, 0, 0
             .byte  0, 0
 
-name_dialog: DIALOG 5, 7, 30, 8, dialog_title
-name_label: LABEL  2, 2, 5, name_text, name_input
-name_input: INPUT_LINE 8, 2, 19, NAME_MAX
-ok_button:  BUTTON 4, 5, 10, ok_text, CM_OK, BF_DEFAULT
-cancel_button: BUTTON 16, 5, 10, cancel_text, CM_CANCEL, 0
+fd_run:     jmp     $0000           ; FILEDLG's FD_RUN, found at init
 
 ; The requests: open, read, write and close a file; the drive's status.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
@@ -79,10 +77,9 @@ open_text:      .byte "Open...", 0
 save_text:      .byte "Save", 0
 save_as_text:   .byte "Save as...", 0
 quit_text:      .byte "Quit Notepad", 0
-dialog_title:   .byte " File name ", 0
-name_text:      .byte "~N~ame", 0
-ok_text:        .byte "O~K~", 0
-cancel_text:    .byte "Cancel", 0
+open_title:     .byte " Open ", 0
+save_as_title:  .byte " Save as ", 0
+dialog_name:    .byte "FILEDLG", 0
 read_suffix:    .byte ",S,R"
 write_prefix:   .byte "@0:"
 write_suffix:   .byte ",S,W"
@@ -96,6 +93,7 @@ owner:      .res 1              ; init's: the owner the system gave
 commands:   .res 32             ; the window's command set
 name:       .res NAME_MAX       ; the file's name; name_length 0: none yet
 name_length: .res 1
+chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
 command:    .res NAME_MAX + 8   ; what is opened: "@0:", the name, ",S,W"
 status:     .res STATUS_MAX
 text:       .res TEXT_SIZE
@@ -103,8 +101,8 @@ text:       .res TEXT_SIZE
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts Notepad: puts its window and its dialog together and opens the
-; window.
+; Starts Notepad: finds the file dialog, puts its window together and
+; opens it.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
@@ -125,37 +123,17 @@ init:
         lda     #0
         jsr     select_next
 
-        ; The dialog, with the name's line current.
-        jsr     setup_dialog
+        ; The file dialog's entry (the system read FILEDLG for its tag).
+        lda     #<dialog_name
+        ldx     #>dialog_name
+        jsr     widget_find
+        sta     r2
+        stx     r2 + 1
+        WIDGET_ENTRY fd_run, FD_RUN
         lda     #<window
         ldx     #>window
         ldy     owner
         jmp     open_window
-
-; ------------------------------------------------------------------------
-; Puts the dialog together in its tab order: the label, the line and the
-; buttons; the line, the first that can be selected, current.
-; ------------------------------------------------------------------------
-setup_dialog:
-        lda     #<name_dialog
-        sta     self
-        lda     #>name_dialog
-        sta     self + 1
-        jsr     window_init
-        lda     #<name_label
-        ldx     #>name_label
-        jsr     put_in_self
-        lda     #<name_input
-        ldx     #>name_input
-        jsr     put_in_self
-        lda     #<ok_button
-        ldx     #>ok_button
-        jsr     put_in_self
-        lda     #<cancel_button
-        ldx     #>cancel_button
-        jsr     put_in_self
-        lda     #0
-        jmp     select_next
 
 ; ------------------------------------------------------------------------
 ; Puts a view into self.
@@ -246,6 +224,8 @@ notepad_valid:
 ; File, Open: asks for a name and reads that file into the memo.
 ; ------------------------------------------------------------------------
 open_file:
+        lda     #<open_title
+        ldx     #>open_title
         jsr     ask_name
         bcs     @done
         ldx     #0
@@ -300,6 +280,8 @@ save_file:
 ; File, Save as: asks for a name and writes the memo to that file.
 ; ------------------------------------------------------------------------
 save_as:
+        lda     #<save_as_title
+        ldx     #>save_as_title
         jsr     ask_name
         bcs     done
         jsr     show_name
@@ -426,39 +408,44 @@ close_file:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Asks for a file name in the dialog, the current one put in first.
+; Asks for a file name in the file dialog (FILEDLG), the current one put
+; in first, with the SEQ files listed.
 ;
-; @return C  set when it was cancelled, or left empty
+; @param A  the dialog's title, low byte (X high byte)
+; @return C  set when it was cancelled
 ; ------------------------------------------------------------------------
 ask_name:
-        ldx     name_length
-        stx     name_input + IL_LEN
-        stx     name_input + IL_POS
+        pha
+        ldy     name_length
         lda     #0
-        sta     name_input + IL_FIRST
+        sta     chosen,y
 @copy:
-        dex
+        dey
         bmi     @run
-        lda     name,x
-        sta     name_input + IL_DATA,x
+        lda     name,y
+        sta     chosen,y
         jmp     @copy
 
 @run:
-        lda     #<name_dialog
-        ldx     #>name_dialog
-        jsr     dialog_run
+        lda     #<chosen
+        sta     r1
+        lda     #>chosen
+        sta     r1 + 1
+        pla
+        ldy     #FD_SEQ
+        jsr     fd_run
         cmp     #CM_OK
         bne     @no
-        ldx     name_input + IL_LEN
-        beq     @no
-        stx     name_length
+        ldx     #0
 @name:
-        dex
-        bmi     @done
-        lda     name_input + IL_DATA,x
+        lda     chosen,x
+        beq     @done
         sta     name,x
-        jmp     @name
+        inx
+        cpx     #NAME_MAX
+        bcc     @name
 @done:
+        stx     name_length
         clc
         rts
 @no:

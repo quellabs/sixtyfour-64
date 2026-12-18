@@ -23,7 +23,8 @@
         .include "view.inc"
         .include "rect.inc"
 
-        .export buf_code, buf_color, buf_at, buf_fill, buf_text
+        .export buf_fill, buf_text
+        .import buf_code, buf_color, buf_at     ; shared.s
         .export write_row, view_origin, origin_x, origin_y
         .export view_area, area_rect, paint, paint_area, full_paint_area
         .export outline, invert_outline, row_low, row_high
@@ -41,9 +42,6 @@ FRONT_MAX       = 24            ; views in front of one, at most
 
         .segment "BSS"
 
-buf_code:   .res SCREEN_COLUMNS ; the draw buffer: screen codes,
-buf_color:  .res SCREEN_COLUMNS ; and their colours
-buf_at:     .res 1              ; where buf_fill and buf_text write next
 
 paint_area: .res RECT_SIZE      ; the part being drawn
 area_rect:  .res RECT_SIZE      ; view_area's result

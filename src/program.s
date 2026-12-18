@@ -11,7 +11,8 @@
         .export enable_command, disable_command, command_enabled
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
-        .export cursor_start, cursor_stop, cursor_on
+        .export cursor_start, cursor_stop, send_message
+        .import cursor_on               ; shared.s
         .export pending                 ; for the tests
 
         .importzp r1, self, target, event, ticks
@@ -26,7 +27,6 @@ BLINK = 20                      ; frames between changes of the cursor
         .segment "BSS"
 
 cursor_view:    .res 2          ; the view whose cursor blinks, or 0
-cursor_on:      .res 1          ; 1 while the cursor is shown
 blink_from:     .res 2          ; ticks at the last change
 
 command_set:      .res COMMAND_SET_SIZE
@@ -180,6 +180,26 @@ put_event:
         bpl     @copy
         lda     #1
         sta     pending
+        rts
+
+; ------------------------------------------------------------------------
+; Sends self an event at once, as message does, for the jump table.
+;
+; @param A   the type: EV_COMMAND or EV_BROADCAST
+; @param X   the command
+; @param r1  the info; afterwards, the info the receiver left
+; @return C  set when the receiver took the event
+; ------------------------------------------------------------------------
+send_message:
+        ldy     r1
+        sty     msg_info
+        ldy     r1 + 1
+        sty     msg_info + 1
+        jsr     message
+        lda     msg_info
+        sta     r1
+        lda     msg_info + 1
+        sta     r1 + 1
         rts
 
 ; ------------------------------------------------------------------------
