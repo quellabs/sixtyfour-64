@@ -12,12 +12,17 @@
 ; It loads 6502 files with 16-bit sizes and byte-wise relocation, as
 ; ld65 writes them; with no zero page of their own and no references
 ; left open (programs reach the system through the jump table).
+;
+; An extension's icon rides in a header option of its own (O65_ICON,
+; added by build.ps1): when o65_icon holds an address, the icon is copied
+; there as it is read, for the splash screen; it is never kept.
 
         .include "memory.inc"
         .include "tag.inc"
         .include "o65.inc"
+        .include "boot.inc"
 
-        .export o65_load, o65_handle, o65_text, o65_data
+        .export o65_load, o65_handle, o65_text, o65_data, o65_icon
 
         .import mem_new_code, mem_new_block
         .import mem_dispose_handle, mem_dispose_block
@@ -143,8 +148,8 @@ read_header:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Skips the header's options: each its length (counting itself) and its
-; bytes, up to a length of 0.
+; Reads the header's options: each its length (counting itself), its type
+; and its bytes, up to a length of 0. Only an icon is kept, at o65_icon.
 ;
 ; @return C  set when the file ends (A = O65_BAD)
 ; ------------------------------------------------------------------------
@@ -153,12 +158,40 @@ skip_options:
         bcs     bad
         tax
         beq     @done
-@byte:
         dex
+        beq     skip_options
+        jsr     read_byte               ; the type
+        bcs     bad
+        dex
+        cmp     #O65_ICON
+        bne     @skip
+        lda     o65_icon + 1
+        beq     @skip
+
+        ; An icon, and somewhere to put it: its bytes, as many as fit.
+        ldy     #0
+@icon:
+        txa
         beq     skip_options
         jsr     read_byte
         bcs     bad
-        bcc     @byte
+        cpy     #ICON_SIZE
+        bcs     @over
+        jsr     store_icon
+@over:
+        iny
+        dex
+        jmp     @icon
+
+@skip:
+        txa
+        beq     skip_options
+@byte:
+        jsr     read_byte
+        bcs     bad
+        dex
+        bne     @byte
+        beq     skip_options
 @done:
         clc
         rts
@@ -612,3 +645,10 @@ give_back:
 ; ------------------------------------------------------------------------
 read_byte:
         jmp     $0000
+
+; Stores A as byte Y of the icon; o65_icon is where the icon goes, 0 (its
+; high byte) for nowhere.
+store_icon:
+        sta     $0000,y
+        rts
+o65_icon = store_icon + 1

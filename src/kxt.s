@@ -11,6 +11,12 @@
 ; A file that cannot be loaded is named on the screen afterwards, with
 ; why (kxt_report), until a key is pressed.
 ;
+; Started by the boot loader (booted), it reads each file fast when the
+; loader can (BOOT_OPEN, a 1541), and goes on with the splash screen
+; through the loader's table (boot.inc): each file's name while it loads,
+; a unit of progress for each block, its icon once it is in, and the
+; drives' units while they start again; kxt_finish fills the bar.
+;
 ; Then each device from 8 to 15 that answers is asked who it is (docs/plan.md,
 ; "Matching"): sent "UJ", a reset (on a 1541 "UI" only sets the bus's
 ; speed), it answers with its start-up message ("73,CBM DOS V2.6
@@ -23,10 +29,12 @@
         .include "event.inc"
         .include "memory.inc"
         .include "o65.inc"
+        .include "boot.inc"
 
-        .export kxt_load_all, kxt_report
+        .export kxt_load_all, kxt_report, kxt_finish
 
         .import o65_load, ext_add, queue_get, mem_new_block, drive_message
+        .import o65_icon, booted
         .importzp event, r0
 
 ; The KERNAL's routines and variables.
@@ -57,6 +65,8 @@ DRIVES          = 8
 MESSAGE_MAX     = 40
 TRIES           = 20            ; for the message after UJ, 0.1 s apart
 RESTART         = 30            ; tenths of a second a drive takes to start again
+RESTART_TICK    = RESTART / DRIVE_UNITS ; tenths of a second a unit
+SHOW_FULL       = 5             ; tenths of a second the full bar stays
 SA_COMMANDS     = $6F
 
 ; Fills in the KERNAL routine for kernal_call, keeping A.
@@ -92,6 +102,10 @@ line:       .res 1              ; kxt_report's row
 drive:      .res 1              ; identify_drives': the drive, less 8
 tries:      .res 1
 present:    .res 1              ; a bit for each drive that answered
+counting:   .res 1              ; 1: the bytes read count blocks for the splash
+is_fast:    .res 1              ; 1: the file is read through BOOT_BYTE
+counted:    .res 1              ; bytes of the block being loaded
+tick_in:    .res 1              ; pauses before the next unit
 message:    .res MESSAGE_MAX + 1
 message_len: .res 1
 
@@ -133,6 +147,7 @@ kernal_byte:
         sty     saved_y
         KERNAL  CHRIN
         sta     saved_a
+        jsr     count_byte
 
         ; The status: the end is fine (this byte still counts), anything
         ; else is an error.
@@ -157,6 +172,50 @@ kernal_byte:
         sec
         rts
 
+; ------------------------------------------------------------------------
+; Reads the next byte through the boot loader's fast loader, for the o65
+; loader.
+;
+; @return A  the byte; C set when there is none (the end, or an error:
+;            disk_error is then 1). Keeps X and Y.
+; ------------------------------------------------------------------------
+fast_byte:
+        stx     saved_x
+        sty     saved_y
+        jsr     BOOT_BYTE
+        bcs     @none
+        sta     saved_a
+        jsr     count_byte
+        ldx     saved_x
+        ldy     saved_y
+        lda     saved_a
+        clc
+        rts
+@none:
+        cmp     #0
+        beq     @end
+        sta     disk_error
+@end:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Counts a byte read: a block loaded is a unit of progress on the splash
+; screen.
+; ------------------------------------------------------------------------
+count_byte:
+        lda     counting
+        beq     @done
+        inc     counted
+        lda     counted
+        cmp     #BLOCK_BYTES
+        bne     @done
+        lda     #0
+        sta     counted
+        jsr     BOOT_TICK
+@done:
+        rts
+
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
@@ -168,6 +227,15 @@ kxt_load_all:
         lda     #0
         sta     errors
         sta     name_count
+        sta     counting
+        sta     o65_icon + 1
+        lda     booted
+        beq     @no_splash
+        lda     BOOT_ICON_DATA
+        sta     o65_icon
+        lda     BOOT_ICON_DATA + 1
+        sta     o65_icon + 1
+@no_splash:
         lda     LAST_DEVICE
         cmp     #8
         bcs     @device
@@ -176,6 +244,10 @@ kxt_load_all:
         sta     device
 
         jsr     read_directory
+        lda     booted
+        beq     @files
+        KERNAL  BOOT_SETUP              ; the directory used the drive
+@files:
         lda     #0
         sta     current
 @file:
@@ -196,6 +268,12 @@ kxt_load_all:
 ; program runs, and misses an ATN that came before, so the bus hangs.
 ; ------------------------------------------------------------------------
 identify_drives:
+        lda     booted
+        beq     @asking
+        lda     #<looking
+        ldx     #>looking
+        jsr     BOOT_NAME
+@asking:
         lda     #0
         sta     present
         sta     drive
@@ -219,8 +297,16 @@ identify_drives:
 
         lda     #RESTART
         sta     tries
+        lda     #RESTART_TICK
+        sta     tick_in
 @wait:
         jsr     pause
+        dec     tick_in
+        bne     @next
+        lda     #RESTART_TICK
+        sta     tick_in
+        jsr     splash_tick
+@next:
         dec     tries
         bne     @wait
 
@@ -429,6 +515,32 @@ keep_message:
         rts
 
 ; ------------------------------------------------------------------------
+; A unit of progress on the splash screen, if there is one.
+; ------------------------------------------------------------------------
+splash_tick:
+        lda     booted
+        beq     @done
+        jmp     BOOT_TICK
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Fills the splash screen's bar, if there is one, and leaves it a moment.
+; ------------------------------------------------------------------------
+kxt_finish:
+        lda     booted
+        beq     @done
+        jsr     BOOT_FINISH
+        lda     #SHOW_FULL
+        sta     tries
+@wait:
+        jsr     pause
+        dec     tries
+        bne     @wait
+@done:
+        rts
+
+; ------------------------------------------------------------------------
 ; Waits about a tenth of a second (interrupts are off).
 ; ------------------------------------------------------------------------
 pause:
@@ -582,30 +694,38 @@ name_offset:
 ; it could not be loaded.
 ; ------------------------------------------------------------------------
 load_file:
-        jsr     make_open_name
-        lda     open_len
-        ldx     #<open_name
-        ldy     #>open_name
-        KERNAL  SETNAM
-        lda     #CHANNEL
-        jsr     open_channel
+        jsr     show_file
+        jsr     open_file
         bcc     @load
+        lda     #0
+        sta     counting
         jsr     close_channel
         jmp     @disk
 
 @load:
         lda     #<kernal_byte
         ldx     #>kernal_byte
+        ldy     is_fast
+        beq     @reader
+        lda     #<fast_byte
+        ldx     #>fast_byte
+@reader:
         ldy     #OWNER_SYSTEM
         jsr     o65_load
         php
         pha
-        jsr     close_channel
+        lda     #0
+        sta     counting
+        jsr     close_file
         pla
         plp
         bcs     @failed
         jsr     ext_add
         bcs     @record
+        lda     booted
+        beq     @done
+        jmp     BOOT_ICON
+@done:
         rts
 
 @failed:
@@ -619,6 +739,77 @@ load_file:
         lda     current
         sta     error_name,x
         inc     errors
+        rts
+
+; ------------------------------------------------------------------------
+; Opens the file named current: fast when the boot loader can, otherwise
+; with the KERNAL.
+;
+; @return C  set when it cannot be opened
+; ------------------------------------------------------------------------
+open_file:
+        lda     #0
+        sta     is_fast
+        sta     ended
+        sta     disk_error
+        lda     booted
+        beq     @kernal
+        lda     current
+        jsr     name_offset
+        txa
+        clc
+        adc     #<names
+        pha
+        lda     #>names
+        adc     #0
+        tax
+        pla
+        KERNAL  BOOT_OPEN
+        bcs     @kernal
+        inc     is_fast
+        rts
+
+@kernal:
+        jsr     make_open_name
+        lda     open_len
+        ldx     #<open_name
+        ldy     #>open_name
+        KERNAL  SETNAM
+        lda     #CHANNEL
+        jmp     open_channel
+
+; ------------------------------------------------------------------------
+; Closes the file, as it was opened.
+; ------------------------------------------------------------------------
+close_file:
+        lda     is_fast
+        bne     @fast
+        jmp     close_channel
+@fast:
+        jmp     BOOT_CLOSE
+
+; ------------------------------------------------------------------------
+; Shows the name current on the splash screen, if there is one, and
+; counts its blocks while it loads.
+; ------------------------------------------------------------------------
+show_file:
+        lda     booted
+        beq     @done
+        sta     counting
+        lda     #0
+        sta     counted
+        lda     current
+        jsr     name_offset
+        txa
+        clc
+        adc     #<names
+        pha
+        lda     #>names
+        adc     #0
+        tax
+        pla
+        jmp     BOOT_NAME
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -821,6 +1012,7 @@ wait_key:
         .segment "RODATA"
 
 dollar: .byte   "$"
+looking: .byte  "LOOKING FOR DRIVES", 0
 bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80
 kxt:    .byte   ".KXT"
 cannot: .byte   "?CANNOT LOAD ", 0

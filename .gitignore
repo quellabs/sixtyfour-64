@@ -4,3 +4,4 @@ tools/cc65/
 *.o
 *.lst
 *.map
+tools/exomizer/

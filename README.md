@@ -17,7 +17,9 @@ It is the C64 member of the SIXTYFOUR family, next to
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
-**Status:** steps 1 to 6 and 7a to 7d of [the plan](docs/plan.md). The
+**Status:** steps 1 to 6, 7a to 7d and the boot loader of [the
+plan](docs/plan.md). A boot loader shows a splash screen (the logo, an
+icon for each part loaded, a progress bar) while it loads the system. The
 system loads its extensions from the boot disk with the KERNAL (the 1351
 mouse, `1351.KXT`, a joystick in port 2, `JOY.KXT`, and the serial bus,
 `IEC.KXT`), asks each drive who it is, then runs with
@@ -71,7 +73,13 @@ Needs PowerShell and:
   `tools\cc65` (unpack the Windows snapshot there; it is not in git), or
   in `$env:CC65_HOME`, or on the PATH;
 - [VICE](https://vice-emu.sourceforge.io/) 3.8 (`x64sc`, `c1541`): in
-  `C:\GTK3VICE-3.8-win64\bin`, or in `$env:VICE_HOME`, or on the PATH.
+  `C:\GTK3VICE-3.8-win64\bin`, or in `$env:VICE_HOME`, or on the PATH;
+- [exomizer](https://bitbucket.org/magli143/exomizer/wiki/Home) 3.1 by
+  Magnus Lind, which packs the system: its source in `tools\exomizer`
+  (`git clone https://bitbucket.org/magli143/exomizer.git tools\exomizer`,
+  then `mingw32-make` in `tools\exomizer\src`; not in git), or in
+  `$env:EXOMIZER_HOME`. The build uses `src\exomizer.exe` and the 6502
+  decruncher `exodecrs\exodecrunch.s`.
 
 ```
 .\build.ps1          # build\sixtyfour64.d64
@@ -87,6 +95,12 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 |---|---|
 | `cfg/system.cfg` | the linker file: where each part loads and runs |
 | `cfg/program.cfg` | the linker file for loaded programs (o65) |
+| `cfg/boot.cfg` | the linker file for the boot loader |
+| `boot/loader.s` | the boot loader: the splash screen, loading the system |
+| `boot/fast.s` | the fast loader: a program for a 1541, and the C64's side |
+| `pack/unpack.s`, `cfg/pack.cfg` | the packed system: unpacks itself with exomizer's decruncher |
+| `boot/logo.txt`, `boot/*.icn` | the logo and the system's and default icons; `ext/*.icn` each extension's |
+| `src/boot.inc` | the table the loader leaves the system at `$B000` |
 | `src/start.s` | the BASIC line and the copier that puts the parts in place |
 | `src/system.s` | start-up |
 | `src/demo.s` | the test screen of the step being built |

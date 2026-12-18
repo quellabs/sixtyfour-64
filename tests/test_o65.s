@@ -10,10 +10,11 @@
         .include "memory.inc"
         .include "tag.inc"
         .include "o65.inc"
+        .include "boot.inc"
 
         .export _main
         .import _exit
-        .import o65_load, o65_handle, o65_text, o65_data
+        .import o65_load, o65_handle, o65_text, o65_data, o65_icon
         .import mem_init, mem_largest, mem_dispose_owner
         .import mem_new_handle, mem_dispose_handle
         .importzp r0, r1
@@ -36,6 +37,7 @@ left:   .res 2                  ; the bytes the reading routine still gives
 save_y: .res 1
 free:   .res 2                  ; mem_largest before a load that fails
 data:   .res 2                  ; o65_data of the sample
+icon:   .res ICON_SIZE + 1      ; the sample's icon, and a byte after it
 
         .segment "RODATA"
 
@@ -119,9 +121,51 @@ _main:
         jsr     sample_checks
         jsr     refusal_checks
         jsr     no_room_checks
+        jsr     icon_checks
 
         lda     #0
         tax
+        rts
+
+; ------------------------------------------------------------------------
+; The icon (tests/files/sample.icn, a frame in colour 5): copied where
+; o65_icon says, as much as an icon is.
+; ------------------------------------------------------------------------
+icon_checks:
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+        ldx     #ICON_SIZE
+        lda     #$AA
+@fill:
+        sta     icon,x
+        dex
+        bpl     @fill
+        lda     #<icon
+        sta     o65_icon
+        lda     #>icon
+        sta     o65_icon + 1
+
+        ; It loads; then its colour, the top left corner's top row, the
+        ; middle's first row (empty), the left edge in the
+        ; character below the corner, the bottom right corner's last row,
+        ; and the byte after it untouched.
+        LOAD    sample, sample_end, 0
+        EXPECT_CC
+        lda     icon
+        EXPECT_A 5
+        lda     icon + 1
+        EXPECT_A $FF
+        lda     icon + 1 + 4 * 8
+        EXPECT_A 0
+        lda     icon + 1 + 3 * 8 + 1
+        EXPECT_A $80
+        lda     icon + ICON_SIZE - 1
+        EXPECT_A $FF
+        lda     icon + ICON_SIZE
+        EXPECT_A $AA
+        lda     #0
+        sta     o65_icon + 1
         rts
 
 ; ------------------------------------------------------------------------
