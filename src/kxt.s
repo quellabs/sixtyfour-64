@@ -1,0 +1,560 @@
+; Loading the extensions at start (docs/plan.md, "Built in and loaded"):
+; every .KXT file on the boot disk, read with the C64's own KERNAL before
+; the system has a disk extension of its own.
+;
+; The KERNAL is banked in only for each call (kernal_call) and each byte
+; read (kernal_byte), which therefore sit in the first part of the system;
+; the rest runs at $E000, under the KERNAL's ROM, with it banked out. The
+; KERNAL's zero page from $90 and its work area at $0200 to $03FF are left
+; as it had them, and interrupts are off while it is used.
+;
+; A file that cannot be loaded is named on the screen afterwards, with
+; why (kxt_report), until a key is pressed.
+
+        .include "hw.inc"
+        .include "event.inc"
+        .include "memory.inc"
+        .include "o65.inc"
+
+        .export kxt_load_all, kxt_report
+
+        .import o65_load, ext_add, queue_get
+        .importzp event, r0
+
+; The KERNAL's routines and variables.
+SETLFS          = $FFBA
+SETNAM          = $FFBD
+OPEN            = $FFC0
+CLOSE           = $FFC3
+CHKIN           = $FFC6
+CLRCHN          = $FFCC
+CHRIN           = $FFCF
+STATUS          = $90           ; the last serial operation's status
+STATUS_EOF      = $40           ; the byte just read was the last
+LAST_DEVICE     = $BA           ; the device the system was loaded from
+BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
+
+CHANNEL         = 2             ; the logical file the loader uses
+NAMES_MAX       = 8             ; .KXT files it loads
+NAME_MAX        = 16            ; a name's characters on a 1541
+NAME_SIZE       = NAME_MAX + 1
+QUOTE           = $22
+
+; Fills in the KERNAL routine for kernal_call, keeping A.
+.macro KERNAL routine
+        pha
+        lda     #<routine
+        sta     kernal_jsr + 1
+        lda     #>routine
+        sta     kernal_jsr + 2
+        pla
+        jsr     kernal_call
+.endmacro
+
+        .segment "BSS"
+
+device:     .res 1
+names:      .res NAMES_MAX * NAME_SIZE  ; the .KXT files, each ending in 0
+name_count: .res 1
+name_at:    .res 1              ; reading a directory line: where in names
+quotes:     .res 1              ; the quotes seen on the line
+open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
+open_len:   .res 1
+ended:      .res 1              ; 1 once the last byte was read
+disk_error: .res 1              ; 1 when the drive gave an error
+saved_a:    .res 1
+saved_x:    .res 1
+saved_y:    .res 1
+current:    .res 1              ; the name being loaded
+errors:     .res 1              ; files that could not be loaded
+error_name: .res NAMES_MAX      ; each one's name, by number
+error_code: .res NAMES_MAX      ; and why: O65_ or LOAD_
+line:       .res 1              ; kxt_report's row
+
+        .segment "DATA"
+
+; ------------------------------------------------------------------------
+; Calls the KERNAL routine written into it with the KERNAL banked in,
+; and banks it out again.
+;
+; @return  what the routine gives in A, X, Y and C
+; ------------------------------------------------------------------------
+kernal_call:
+        pha
+        lda     #BANK_KERNAL
+        sta     CPU_PORT
+        pla
+kernal_jsr:
+        jsr     $0000
+        php
+        pha
+        lda     #BANK_IO
+        sta     CPU_PORT
+        pla
+        plp
+        rts
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Reads the next byte from CHANNEL, for the o65 loader and the directory.
+;
+; @return A  the byte; C set when there is none (the end, or an error:
+;            disk_error is then 1). Keeps X and Y.
+; ------------------------------------------------------------------------
+kernal_byte:
+        lda     ended
+        bne     @none
+        stx     saved_x
+        sty     saved_y
+        KERNAL  CHRIN
+        sta     saved_a
+
+        ; The status: the end is fine (this byte still counts), anything
+        ; else is an error.
+        lda     STATUS                  ; zero page: no banking needed
+        and     #STATUS_EOF
+        beq     @more
+        inc     ended
+@more:
+        ldx     saved_x
+        ldy     saved_y
+        lda     STATUS
+        and     #<~STATUS_EOF
+        bne     @error
+        lda     saved_a
+        clc
+        rts
+@error:
+        lda     #1
+        sta     disk_error
+        sta     ended
+@none:
+        sec
+        rts
+
+        .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Loads every .KXT file on the boot disk into the list of extensions
+; (ext_add); those that cannot be loaded are kept for kxt_report.
+; Interrupts must be off.
+; ------------------------------------------------------------------------
+kxt_load_all:
+        lda     #0
+        sta     errors
+        sta     name_count
+        lda     LAST_DEVICE
+        cmp     #8
+        bcs     @device
+        lda     #8
+@device:
+        sta     device
+
+        jsr     read_directory
+        lda     #0
+        sta     current
+@file:
+        lda     current
+        cmp     name_count
+        bcs     @done
+        jsr     load_file
+        inc     current
+        bne     @file
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the directory ("$", as LOAD"$",8 gives it: a BASIC listing) and
+; keeps the names that end in .KXT.
+; ------------------------------------------------------------------------
+read_directory:
+        lda     #1
+        ldx     #<dollar
+        ldy     #>dollar
+        KERNAL  SETNAM
+        lda     #0
+        jsr     open_channel
+        bcs     @close
+
+        ; The load address, then line by line.
+        jsr     kernal_byte
+        jsr     kernal_byte
+@line:
+        jsr     kernal_byte             ; the link to the next line
+        bcs     @close
+        jsr     kernal_byte
+        bcs     @close
+        jsr     kernal_byte             ; the blocks
+        jsr     kernal_byte
+        bcs     @close
+        jsr     read_line
+        bcc     @line
+@close:
+        jmp     close_channel
+
+; ------------------------------------------------------------------------
+; Reads the rest of a directory line, to its 0, and keeps the name in its
+; quotes when it ends in .KXT.
+;
+; @return C  set when the directory ended
+; ------------------------------------------------------------------------
+read_line:
+        lda     #0
+        sta     quotes
+        lda     name_count
+        cmp     #NAMES_MAX
+        bcs     @skip_all
+        jsr     name_slot
+        stx     name_at
+@byte:
+        jsr     kernal_byte
+        bcs     @done
+        cmp     #0
+        beq     @end
+        cmp     #QUOTE
+        beq     @quote
+        ldx     quotes
+        cpx     #1
+        bne     @byte
+        ldx     name_at
+        sta     names,x
+        inc     name_at
+        jmp     @byte
+@quote:
+        inc     quotes
+        jmp     @byte
+
+@end:
+        jsr     keep_name
+        clc
+@done:
+        rts
+
+@skip_all:
+        jsr     kernal_byte
+        bcs     @done
+        cmp     #0
+        bne     @skip_all
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Ends the name read on the line, and keeps it when it ends in .KXT.
+; ------------------------------------------------------------------------
+keep_name:
+        lda     quotes
+        cmp     #2
+        bcc     @drop
+        ldx     name_at
+        lda     #0
+        sta     names,x
+
+        ; At least one character, then ".KXT".
+        jsr     name_slot
+        stx     saved_x
+        lda     name_at
+        sec
+        sbc     saved_x
+        cmp     #5
+        bcc     @drop
+        ldx     name_at
+        ldy     #3
+@char:
+        dex
+        lda     names,x
+        cmp     kxt,y
+        bne     @drop
+        dey
+        bpl     @char
+        inc     name_count
+@drop:
+        rts
+
+; ------------------------------------------------------------------------
+; The offset in names of the name number name_count.
+;
+; @return X  the offset
+; ------------------------------------------------------------------------
+name_slot:
+        lda     name_count
+        ; fall through
+
+; ------------------------------------------------------------------------
+; The offset in names of a name.
+;
+; @param A  its number
+; @return X  the offset
+; ------------------------------------------------------------------------
+name_offset:
+        tax
+        lda     #0
+@add:
+        dex
+        bmi     @done
+        clc
+        adc     #NAME_SIZE
+        bne     @add
+@done:
+        tax
+        rts
+
+; ------------------------------------------------------------------------
+; Loads the file named current into the list of extensions, or keeps why
+; it could not be loaded.
+; ------------------------------------------------------------------------
+load_file:
+        jsr     make_open_name
+        lda     open_len
+        ldx     #<open_name
+        ldy     #>open_name
+        KERNAL  SETNAM
+        lda     #CHANNEL
+        jsr     open_channel
+        bcc     @load
+        jsr     close_channel
+        jmp     @disk
+
+@load:
+        lda     #<kernal_byte
+        ldx     #>kernal_byte
+        ldy     #OWNER_SYSTEM
+        jsr     o65_load
+        php
+        pha
+        jsr     close_channel
+        pla
+        plp
+        bcs     @failed
+        jsr     ext_add
+        bcs     @record
+        rts
+
+@failed:
+        ldx     disk_error
+        beq     @record
+@disk:
+        lda     #LOAD_DISK
+@record:
+        ldx     errors
+        sta     error_code,x
+        lda     current
+        sta     error_name,x
+        inc     errors
+        rts
+
+; ------------------------------------------------------------------------
+; Writes the name current and ",U" (a USR file) into open_name.
+; ------------------------------------------------------------------------
+make_open_name:
+        lda     current
+        jsr     name_offset
+        ldy     #0
+@char:
+        lda     names,x
+        beq     @type
+        sta     open_name,y
+        inx
+        iny
+        bne     @char
+@type:
+        lda     #','
+        sta     open_name,y
+        iny
+        lda     #'U'
+        sta     open_name,y
+        iny
+        sty     open_len
+        rts
+
+; ------------------------------------------------------------------------
+; Opens CHANNEL on the device with the name set, and reads from it.
+;
+; @param A  the secondary address
+; @return C  set when it cannot be opened
+; ------------------------------------------------------------------------
+open_channel:
+        tay
+        lda     #0
+        sta     ended
+        sta     disk_error
+        lda     #CHANNEL
+        ldx     device
+        KERNAL  SETLFS
+        KERNAL  OPEN
+        bcs     @done
+        ldx     #CHANNEL
+        KERNAL  CHKIN
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Closes CHANNEL and sets input back to the keyboard.
+; ------------------------------------------------------------------------
+close_channel:
+        KERNAL  CLRCHN
+        lda     #CHANNEL
+        KERNAL  CLOSE
+        rts
+
+; ------------------------------------------------------------------------
+; Names the files that could not be loaded on the screen, with why, and
+; waits for a key or a click. Does nothing when all were loaded. The
+; interrupt must be running.
+; ------------------------------------------------------------------------
+kxt_report:
+        lda     errors
+        beq     @done
+        jsr     clear_screen
+
+        lda     #0
+        sta     line
+        sta     current
+@error:
+        jsr     report_one
+        inc     current
+        lda     current
+        cmp     errors
+        bcc     @error
+        inc     line
+        lda     #<press
+        ldx     #>press
+        jsr     print
+        jmp     wait_key
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Writes "?CANNOT LOAD <name>: <why>" for error number current.
+; ------------------------------------------------------------------------
+report_one:
+        lda     #<cannot
+        ldx     #>cannot
+        jsr     print
+        ldx     current
+        lda     error_name,x
+        jsr     name_offset
+        txa
+        clc
+        adc     #<names
+        pha
+        lda     #>names
+        adc     #0
+        tax
+        pla
+        jsr     print_more
+        lda     #<colon
+        ldx     #>colon
+        jsr     print_more
+        ldx     current
+        ldy     error_code,x
+        lda     why_low - 1,y
+        ldx     why_high - 1,y
+        jsr     print_more
+        inc     line
+        rts
+
+; ------------------------------------------------------------------------
+; Clears the screen: spaces in white.
+; ------------------------------------------------------------------------
+clear_screen:
+        ldx     #0
+@cell:
+        lda     #' '
+        sta     SCREEN,x
+        sta     SCREEN + $100,x
+        sta     SCREEN + $200,x
+        sta     SCREEN + $2E8,x
+        lda     #COLOR_WHITE
+        sta     COLOR_RAM,x
+        sta     COLOR_RAM + $100,x
+        sta     COLOR_RAM + $200,x
+        sta     COLOR_RAM + $2E8,x
+        inx
+        bne     @cell
+        rts
+
+; ------------------------------------------------------------------------
+; Writes a text at the start of row line (print), or on after the last
+; one (print_more). The character set is indexed by ASCII.
+;
+; @param A  the text, ending in 0, low byte (X high byte)
+; ------------------------------------------------------------------------
+print:
+        pha
+        lda     #0
+        sta     r0
+        lda     line
+        asl
+        asl
+        asl
+        sta     saved_y                 ; line * 8, then * 40 = * 32 + * 8
+        lda     #0
+        sta     r0 + 1
+        lda     line
+        ldy     #5
+@times_32:
+        asl
+        rol     r0 + 1
+        dey
+        bne     @times_32
+        clc
+        adc     saved_y
+        sta     r0
+        bcc     @screen
+        inc     r0 + 1
+@screen:
+        lda     r0 + 1
+        clc
+        adc     #>SCREEN
+        sta     r0 + 1
+        pla
+        ; fall through
+print_more:
+        sta     @text + 1
+        stx     @text + 2
+        ldx     #0
+@char:
+@text:
+        lda     $FFFF,x
+        beq     @done
+        ldy     #0
+        sta     (r0),y
+        inc     r0
+        bne     @next
+        inc     r0 + 1
+@next:
+        inx
+        bne     @char
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Waits for a key or a mouse button.
+; ------------------------------------------------------------------------
+wait_key:
+        jsr     queue_get
+        bcs     wait_key
+        lda     event + EVENT_TYPE
+        and     #EV_KEY_DOWN | EV_MOUSE_DOWN
+        beq     wait_key
+        rts
+
+        .segment "RODATA"
+
+dollar: .byte   "$"
+kxt:    .byte   ".KXT"
+cannot: .byte   "?CANNOT LOAD ", 0
+colon:  .byte   ": ", 0
+press:  .byte   "PRESS A KEY", 0
+why_1:  .byte   "BAD FILE", 0
+why_2:  .byte   "NO ROOM", 0
+why_3:  .byte   "NO TAG", 0
+why_4:  .byte   "TOO NEW", 0
+why_5:  .byte   "NOT AN EXTENSION", 0
+why_6:  .byte   "TOO MANY", 0
+why_7:  .byte   "DISK ERROR", 0
+why_low:
+        .byte   <why_1, <why_2, <why_3, <why_4, <why_5, <why_6, <why_7
+why_high:
+        .byte   >why_1, >why_2, >why_3, >why_4, >why_5, >why_6, >why_7

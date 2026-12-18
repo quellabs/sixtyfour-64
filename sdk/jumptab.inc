@@ -18,3 +18,9 @@
         J       mem_unpurgeable         ; A/X handle
         J       mem_compact
         J       mem_largest             ; A/X the largest free block
+
+        ; The pointer (src/pointer.s), for pointer extensions' interrupt
+        ; routines: they use no zero page and keep nothing but the pointer.
+        J       pointer_move            ; A across, Y down, signed
+        J       pointer_buttons         ; A the BUTTON_ bits a device holds
+        J       pointer_port1           ; A control port 1's lines, 1 = active

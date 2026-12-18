@@ -1,11 +1,12 @@
-; Unit test of the 1351 mouse's arithmetic (src/mouse.s), run under sim65:
+; Unit test of the pointer's arithmetic (src/pointer.s) and the 1351's
+; (ext/1351.s), run under sim65:
 ; decoding paddle readings into movements, and keeping the pointer on the
 ; screen.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: mouse keyboard queue zp
+; links: pointer keyboard queue zp ../ext/1351
 
         .export _main
         .import decode, add_x, subtract_y, mouse_x, mouse_y

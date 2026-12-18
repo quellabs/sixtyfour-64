@@ -5,7 +5,7 @@
 ;
 ; links: queue zp
 
-        .include "../src/event.inc"
+        .include "event.inc"
 
         .export _main
         .import _exit

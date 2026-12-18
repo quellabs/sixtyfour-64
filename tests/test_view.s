@@ -9,7 +9,7 @@
 ; links: view group program draw rect dirty queue zp
 
         .include "../src/view.inc"
-        .include "../src/event.inc"
+        .include "event.inc"
         .include "../src/commands.inc"
 
         .export _main
