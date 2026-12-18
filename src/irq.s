@@ -2,9 +2,14 @@
 ; banked out, the 6510 takes its vectors from the RAM at $FFFA, which are
 ; the system's own.
 ;
-; The IRQ comes from the VIC-II's raster, once a frame, below the text
-; area. The NMI (the RESTORE key, CIA 2) does nothing yet: RUN/STOP+
-; RESTORE comes with applications (step 7).
+; The IRQ comes from the VIC-II's raster, twice a frame: below the text
+; area for the whole round (mouse, keyboard, buttons), and half a frame
+; later for the mouse alone. The 1351 gives its position modulo 64, so a
+; mouse moved more than 31 steps between two readings seems to move the
+; other way; reading twice a frame halves the steps (src/mouse.s).
+;
+; The NMI (the RESTORE key, CIA 2) does nothing yet: RUN/STOP+RESTORE
+; comes with applications (step 7).
 
         .include "hw.inc"
 
@@ -12,11 +17,13 @@
 
         .import mouse_move, mouse_buttons, keyboard_scan
 
-IRQ_LINE = 251                  ; the first line below the text area
+FRAME_LINE = 251                ; the first line below the text area
+MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
         .segment "BSS"
 
 ticks:  .res 2                  ; frames since start
+phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 
         .segment "CODE"
 
@@ -31,7 +38,7 @@ irq_init:
         lda     CIA1_ICR                ; reading clears what was pending
         lda     CIA2_ICR
 
-        lda     #IRQ_LINE
+        lda     #FRAME_LINE
         sta     VIC_RASTER
         lda     VIC_CTRL1
         and     #%01111111              ; bit 8 of the line
@@ -43,14 +50,16 @@ irq_init:
         lda     #0
         sta     ticks
         sta     ticks+1
+        sta     phase
         cli
         rts
 
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; The IRQ: the mouse's paddle lines first, while port 1 is still picked,
-; then the keyboard, then the mouse buttons the scan read.
+; The IRQ. At FRAME_LINE: the mouse's paddle lines first, while port 1 is
+; still picked, then the keyboard, then the mouse buttons the scan read.
+; At MOUSE_LINE: the mouse alone. Each sets the line of the other.
 ; ------------------------------------------------------------------------
 irq:
         pha
@@ -62,6 +71,22 @@ irq:
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
 
+        lda     phase
+        beq     @frame
+
+        ; Half way: the mouse only.
+        lda     #0
+        sta     phase
+        lda     #FRAME_LINE
+        sta     VIC_RASTER
+        jsr     mouse_move
+        jmp     @done
+
+@frame:
+        lda     #1
+        sta     phase
+        lda     #MOUSE_LINE
+        sta     VIC_RASTER
         jsr     mouse_move
         jsr     keyboard_scan
         jsr     mouse_buttons

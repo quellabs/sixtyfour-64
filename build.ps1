@@ -69,17 +69,22 @@ Invoke-Tool $c1541 @('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $prg, 'sixtyfour64') | Out-Null
 Write-Host "built $d64 ($((Get-Item $prg).Length) bytes)"
 
-# The unit tests: each tests\test_*.s with the sources it needs, under
-# sim65; a test passes when it exits with 0.
+# The unit tests: each tests\test_*.s, linked with the sources its
+# "; links:" line names, under sim65; a test passes when it exits with 0.
 if ($Test) {
     $failed = 0
     foreach ($testFile in Get-ChildItem (Join-Path $root 'tests') -Filter 'test_*.s') {
-        $name = $testFile.BaseName
-        $exe  = Join-Path $build $name
-        $under = $name.Substring(5)
-        Invoke-Tool $cl65 @('-t', 'sim6502', '-I', (Join-Path $root 'src'),
-            '-o', $exe, $testFile.FullName,
-            (Join-Path $root "src\$under.s"), (Join-Path $root 'src\zp.s'))
+        $name  = $testFile.BaseName
+        $exe   = Join-Path $build $name
+        $links = Select-String -Path $testFile.FullName -Pattern '^; links:(.*)$' |
+            Select-Object -First 1
+        if (-not $links) {
+            throw "$name has no '; links:' line"
+        }
+        $sources = $links.Matches[0].Groups[1].Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) |
+            ForEach-Object { Join-Path $root "src\$_.s" }
+        Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
+            '-I', (Join-Path $root 'src'), '-o', $exe, $testFile.FullName) + $sources)
         & $sim65 $exe
         if ($LASTEXITCODE -eq 0) {
             Write-Host "pass $name"

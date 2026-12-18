@@ -14,6 +14,7 @@
         .include "event.inc"
 
         .export mouse_init, mouse_move, mouse_buttons
+        .export decode, add_x, subtract_y, mouse_x, mouse_y   ; for the tests
 
         .import queue_put, irq_event, port1_lines
 
@@ -194,7 +195,7 @@ decode:
         beq     @none
         sec
         ror     a
-        cmp     #256 - ACCELERATE
+        cmp     #256 - ACCELERATE + 1    ; -9 and up stay as they are
         bcs     @negative_done
         asl     a
 @negative_done:
@@ -250,19 +251,22 @@ add_x:
 ; ------------------------------------------------------------------------
 subtract_y:
         sta     new_pot
-        lda     mouse_y
-        sec
-        sbc     new_pot
-        cpx     #0
+        cpx     #0                      ; the direction first: CPX sets the carry
         bne     @moving_down
 
         ; Up: below 0 is a borrow.
+        lda     mouse_y
+        sec
+        sbc     new_pot
         bcs     @check_bottom
         lda     #0
         beq     @store
 
 @moving_down:
-        ; Down (a negative movement subtracted): past 255 is a carry out.
+        ; Down (a negative movement subtracted): past 255 is no borrow.
+        lda     mouse_y
+        sec
+        sbc     new_pot
         bcc     @check_bottom
         lda     #HEIGHT - 1
         bne     @store
