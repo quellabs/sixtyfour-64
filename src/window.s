@@ -16,12 +16,14 @@
         .include "window.inc"
 
         .export window_class, frame_class, window_init
+        .export window_handle_event, window_set_state, for_self
 
         .importzp r0, r1, self, target, event
         .import call_method, view_draw, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
         .import group_handle_event, group_set_state, group_change_bounds
         .import group_valid, insert, remove, select, clear_event, draw_view
+        .import select_next
         .import get_event, put_event, queue_get, redraw, dirty_count
         .import load_commands, save_commands, redraw_menu_bar
         .import buf_at, buf_fill, buf_code, buf_color, write_row
@@ -79,9 +81,10 @@ window_init:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; A window's events (TWindow::handleEvent): its views' first; then the
-; commands for it (cmClose and cmZoom, with it or 0 as the info),
-; and the broadcast that names its number.
+; A window's events (TWindow::handleEvent): its views' first; then ←
+; and SHIFT+← go to the next and the previous control (Turbo Vision's
+; Tab), the commands for it (cmClose and cmZoom, with it or 0 as the
+; info) are done, and the broadcast that names its number selects it.
 ; ------------------------------------------------------------------------
 window_handle_event:
         ldy     #V_STATE
@@ -93,6 +96,8 @@ window_handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_COMMAND
         beq     @command
+        cmp     #EV_KEY_DOWN
+        beq     @key
         cmp     #EV_BROADCAST
         bne     @done
         lda     event + EVENT_COMMAND
@@ -115,6 +120,17 @@ window_handle_event:
         cmp     #CM_ZOOM
         beq     @zoom
         rts
+@key:
+        lda     event + EVENT_CODE
+        cmp     #KEY_ARROW
+        bne     @done
+        lda     event + EVENT_MODS
+        and     #MOD_CBM
+        bne     @done
+        lda     event + EVENT_MODS
+        and     #MOD_SHIFT
+        jsr     select_next
+        jmp     clear_event
 @close:
         jsr     clear_event
         jmp     close

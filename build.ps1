@@ -85,7 +85,9 @@ if ($Test) {
             ForEach-Object { Join-Path $root "src\$_.s" }
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
             '-I', (Join-Path $root 'src'), '-o', $exe, $testFile.FullName) + $sources)
-        & $sim65 $exe
+        # At most 200 million cycles: a test that hangs (a modal loop waiting
+        # for events it never gets) fails instead of running on.
+        & $sim65 -x 200000000 $exe
         if ($LASTEXITCODE -eq 0) {
             Write-Host "pass $name"
         } else {
