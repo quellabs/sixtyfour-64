@@ -1121,6 +1121,11 @@ Built:
   (EXTENSIONS) left out; a focused file's name goes into the line.
 - The notepad uses FILEDLG for Open and Save as, in place of its own
   name dialog.
+- The memo may have a vertical scroll bar (`M_BAR`), as Turbo Vision's
+  editor: the first line shown its value, the lines less the rows its
+  highest; moved by hand, it scrolls the text and the cursor stays. The
+  notepad has one along its window's right edge. The memo's cursor is
+  now drawn over the character under it, so it blinks on text too.
 - Tested in VICE: the notepad starting with its three widgets; Save as
   and Open through the file dialog; the scroll bar's arrows; a click
   focusing an item; a double click opening a file; EXTENSIONS not

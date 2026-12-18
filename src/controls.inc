@@ -37,7 +37,8 @@ M_CURSOR        = VIEW_SIZE + 6 ; 2: the cursor, 0 to M_LENGTH
 M_TOP           = VIEW_SIZE + 8 ; 2: the first line shown, as an offset
 M_LEFT          = VIEW_SIZE + 10 ; 1: the first column shown
 M_CHANGED       = VIEW_SIZE + 11 ; 1: not 0 once the text was changed
-MEMO_SIZE       = VIEW_SIZE + 12
+M_BAR           = VIEW_SIZE + 12 ; 2: its vertical scroll bar (SCROLLBAR), or 0
+MEMO_SIZE       = VIEW_SIZE + 14
 
 ; Check boxes and radio buttons (TCluster): one item a row.
 CL_VALUE        = VIEW_SIZE     ; 1: a bit an item (check boxes), or the item
