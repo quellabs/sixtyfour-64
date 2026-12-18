@@ -1,5 +1,5 @@
 # Builds SIXTYFOUR/64 and starts it in VICE (x64sc), with a 1351 mouse in
-# control port 1. In VICE, ALT+Q (or the mouse menu) grabs the PC's mouse
+# control port 1. In VICE, ALT+M (or the mouse menu) grabs the PC's mouse
 # for the 1351 and lets it go again.
 
 param(

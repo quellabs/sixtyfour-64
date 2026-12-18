@@ -39,7 +39,7 @@ Needs PowerShell and:
 .\run.ps1            # build and start it in VICE, a 1351 mouse in port 1
 ```
 
-In VICE, ALT+Q grabs the PC's mouse for the 1351 and lets it go.
+In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 
 ## Layout
 
