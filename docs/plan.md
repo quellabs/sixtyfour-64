@@ -575,11 +575,18 @@ version is kept.
 
 ### The boot loader
 
-The first file on the disk is the boot loader (`boot/loader.s`), so
-`LOAD"*",8` and `RUN` start it (decided with the user: a character
+The boot loader comes in two stages (decided with the user: a character
 screen, an icon parade, the KERNAL for loading, the logo the user's art).
-It moves itself to `$B000`, under BASIC's ROM, and shows the splash
-screen in the system's VIC bank:
+The first file on the disk is the first stage (`boot/stage1.s`), so
+`LOAD"*",8` and `RUN` start it; it is small (5 blocks), as the KERNAL
+loads it slowly. Right after RUN it shows the splash's colours, the name
+and a dot for each step, so something is seen to happen at once (the
+user's wish); it puts the fast loader at the end of `$B000`-`$BFFF`,
+writes its program into the drive and loads the second stage, `LOADER`
+(`boot/loader.s`), at `$B000`, under BASIC's ROM. That reads the
+directory (the units, and the `.KXT` files' names, which it hands the
+system through its table, `BOOT_KXTS`, so the system reads the directory
+no more) and shows the splash screen in the system's VIC bank:
 
 - the logo (`boot/logo.txt`, ANSI Shadow lettering 71 characters wide),
   each pair of its characters one character of the C64's, so it fits in

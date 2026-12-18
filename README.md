@@ -96,7 +96,8 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `cfg/system.cfg` | the linker file: where each part loads and runs |
 | `cfg/program.cfg` | the linker file for loaded programs (o65) |
 | `cfg/boot.cfg` | the linker file for the boot loader |
-| `boot/loader.s` | the boot loader: the splash screen, loading the system |
+| `boot/stage1.s` | the boot loader's first stage: readies the fast loader, loads the second |
+| `boot/loader.s` | the second stage (LOADER): the splash screen, loading the system |
 | `boot/fast.s` | the fast loader: a program for a 1541, and the C64's side |
 | `pack/unpack.s`, `cfg/pack.cfg` | the packed system: unpacks itself with exomizer's decruncher |
 | `boot/logo.txt`, `boot/*.icn` | the logo and the system's and default icons; `ext/*.icn` each extension's |

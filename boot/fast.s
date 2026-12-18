@@ -10,7 +10,13 @@
 ; while a byte goes out), so it is ready when the block after passes
 ; under the head, 10 sectors on; it sends each block as a count
 ; (1 to 254 bytes; 0 after the last block, 255 after an error) and the
-; bytes, then goes back to the DOS.
+; bytes, then goes back to the DOS. Asked for "$", it sends the
+; directory's blocks (the loader takes the extensions' names from them).
+;
+; The first stage (boot/stage1.s) holds this file and writes the drive
+; program into the drive (from DRIVE, which only it holds); the rest
+; (FASTCODE, FASTDATA, FASTBSS) stays at the end of the loader's memory,
+; for the loader and the system.
 ;
 ; A byte goes in one handshake, two bits at a time on CLK and DATA (the
 ; way of Michael Steil's fastboot1541, github.com/mist64/fastboot1541;
@@ -32,9 +38,9 @@
         .include "boot.inc"
 
         .export fast_setup, fast_open, fast_byte, fast_block, fast_close
-        .export F_BUF
-        .import device
+        .export F_BUF, device
         .importzp ptr
+        .import show_progress
 
 ; The KERNAL's serial routines.
 LISTEN          = $FFB1
@@ -105,8 +111,9 @@ DOS_TEXT_SIZE   = 4
     .endif
 .endmacro
 
-        .segment "BSS"
+        .segment "FASTBSS"
 
+device:     .res 1              ; the boot drive
 fast:       .res 1              ; 1 when the drive holds the program
 f_ready:    .res 1              ; CIA2_PRA with DATA let go
 f_busy:     .res 1              ; and pulled
@@ -119,12 +126,12 @@ f_name:     .res NAME_SIZE      ; the name for the drive
 sent:       .res 2              ; upload's: bytes of the program sent
 timeout:    .res 3
 
-        .segment "CODE"
+        .segment "FASTCODE"
 
 ; ------------------------------------------------------------------------
 ; Finds out whether the boot drive runs a 1541's DOS, and if so writes
-; the program into it (table, again after the KERNAL has used the drive,
-; whose buffers the program sits in). The KERNAL must be banked in.
+; the program into it (only the first stage, which holds it). The
+; KERNAL must be banked in.
 ; ------------------------------------------------------------------------
 fast_setup:
         lda     #0
@@ -176,7 +183,8 @@ ask_version:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the drive program into the drive, CHUNK bytes to an M-W.
+; Writes the drive program into the drive, CHUNK bytes to an M-W, a
+; dot of progress for each (boot/stage1.s).
 ; ------------------------------------------------------------------------
 upload:
         lda     #<drive_image
@@ -187,6 +195,7 @@ upload:
         sta     sent
         sta     sent + 1
 @chunk:
+        jsr     show_progress
         lda     sent
         clc
         adc     #<D_CODE
@@ -553,7 +562,7 @@ fix:
         eor     #0                      ; the other bits read, undone
         rts
 
-        .segment "RODATA"
+        .segment "FASTDATA"
 
 memory_read:
         .byte   "M-R", <DOS_TEXT, >DOS_TEXT, DOS_TEXT_SIZE
@@ -564,22 +573,29 @@ MEMORY_EXECUTE_SIZE = * - memory_execute
 dos_text:
         .byte   "154", '1' | $80
 
+        .segment "DRIVE"
+
 ; ------------------------------------------------------------------------
 ; The drive program, run at D_CODE.
 ; ------------------------------------------------------------------------
 drive_image:
         .org    D_CODE
 
-; Holds CLK (busy), finds the file d_name and sends it.
+; Holds CLK (busy), finds the file d_name and sends it; "$" is the
+; directory itself, from its first block.
 d_start:
         cli                             ; the DOS reads in its interrupt
         lda     #D_CLK_OUT
         sta     D_PORT
+        lda     #DIR_TRACK
+        ldx     #DIR_SECTOR
+        ldy     d_name
+        cpy     #'$'
+        bne     @block
+        jmp     d_file
 
         ; The directory's blocks, each with 8 entries: the type (bit 7
         ; set: a closed file), the first block, the name.
-        lda     #DIR_TRACK
-        ldx     #DIR_SECTOR
 @block:
         jsr     d_read
         bcs     d_failed

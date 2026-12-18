@@ -25,9 +25,11 @@ BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when there
                                   ; is none, A then 0 at the end, 1 after an
                                   ; error. Keeps X and Y.
 BOOT_CLOSE      = BOOT_TABLE + 22 ; jmp: ends reading it, read to the end or not
-BOOT_SETUP      = BOOT_TABLE + 25 ; jmp: writes the fast loader's program into
-                                  ; the drive again (after the KERNAL used
-                                  ; it). The KERNAL must be banked in.
+BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the .KXT files' names are: their
+                                  ; count, then BOOT_KXT_MAX names of
+                                  ; BOOT_KXT_SIZE bytes, each ending in 0
+BOOT_KXT_MAX    = 8
+BOOT_KXT_SIZE   = 17
 
 ; Where the loader starts the system: after the BASIC line of src/start.s
 ; (10 SYS 2061).

@@ -2,9 +2,9 @@
 # the boot loader in boot with cfg/boot.cfg (its logo and icons made from
 # boot/logo.txt and boot/*.icn), links each extension in ext as an o65
 # file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
-# writes build/sixtyfour64.d64: the boot loader first, so LOAD"*",8 finds
-# it, then the system as SYSTEM, then the extensions as USR files named
-# <name>.KXT. -Test also builds the programs in tests\files as o65 files
+# writes build/sixtyfour64.d64: the boot loader's first stage first, so
+# LOAD"*",8 finds it, then its second as LOADER, the system (packed) as
+# SYSTEM, then the extensions as USR files named <name>.KXT. -Test also builds the programs in tests\files as o65 files
 # (cfg/program.cfg) and runs the unit tests in tests under sim65.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
@@ -215,11 +215,19 @@ foreach ($src in Get-ChildItem $bootDir -Filter '*.s') {
         '-o', $obj, $src.FullName)
     $bootObjects += $obj
 }
+# Both stages in one link (cfg/boot.cfg), which writes loader.prg where
+# ld65 runs.
 $boot = Join-Path $build 'boot.prg'
-Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\boot.cfg'),
-    '-m', (Join-Path $build 'boot.map'),
-    '-Ln', (Join-Path $build 'boot.lbl'),
-    '-o', $boot) + $bootObjects)
+$loader = Join-Path $build 'loader.prg'
+Push-Location $build
+try {
+    Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\boot.cfg'),
+        '-m', (Join-Path $build 'boot.map'),
+        '-Ln', (Join-Path $build 'boot.lbl'),
+        '-o', $boot) + $bootObjects)
+} finally {
+    Pop-Location
+}
 
 # Links an o65 program, with its icon when there is an .icn of its name
 # beside its source.
@@ -241,14 +249,16 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $extensions += '-write', $kxt, ((Split-Path -Leaf $kxt) + ',u')
 }
 
-# The disk: the boot loader first, so LOAD"*",8 finds it, then the system
-# and the extensions.
+# The disk: the boot loader's first stage first, so LOAD"*",8 finds it,
+# then its second, the system and the extensions.
 $d64 = Join-Path $build 'sixtyfour64.d64'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $boot, 'sixtyfour/64',
+    '-write', $loader, 'loader',
     '-write', $packed, 'system') + $extensions) | Out-Null
 Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
-    "$((Get-Item $packed).Length), boot loader $((Get-Item $boot).Length))")
+    "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
+    "$((Get-Item $loader).Length))")
 
 # The unit tests: each tests\test_*.s, linked with the sources its
 # "; links:" line names, under sim65; a test passes when it exits with 0.

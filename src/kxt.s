@@ -55,9 +55,9 @@ LAST_DEVICE     = $BA           ; the device the system was loaded from
 BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
 
 CHANNEL         = 2             ; the logical file the loader uses
-NAMES_MAX       = 8             ; .KXT files it loads
+NAMES_MAX       = BOOT_KXT_MAX  ; .KXT files it loads
 NAME_MAX        = 16            ; a name's characters on a 1541
-NAME_SIZE       = NAME_MAX + 1
+NAME_SIZE       = BOOT_KXT_SIZE
 QUOTE           = $22
 COMMANDS        = 15            ; the logical file and channel of a drive's commands
 DRIVE_FIRST     = 8
@@ -83,8 +83,8 @@ SA_COMMANDS     = $6F
         .segment "BSS"
 
 device:     .res 1
-names:      .res NAMES_MAX * NAME_SIZE  ; the .KXT files, each ending in 0
-name_count: .res 1
+name_count: .res 1              ; as the loader's list (BOOT_KXTS): the count,
+names:      .res NAMES_MAX * NAME_SIZE  ; then the .KXT files, each ending in 0
 name_at:    .res 1              ; reading a directory line: where in names
 quotes:     .res 1              ; the quotes seen on the line
 open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
@@ -243,11 +243,7 @@ kxt_load_all:
 @device:
         sta     device
 
-        jsr     read_directory
-        lda     booted
-        beq     @files
-        KERNAL  BOOT_SETUP              ; the directory used the drive
-@files:
+        jsr     find_names
         lda     #0
         sta     current
 @file:
@@ -552,6 +548,28 @@ pause:
         bne     @inner
         dey
         bne     @outer
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the .KXT files' names: from the boot loader, which read the
+; directory already, or from the directory.
+; ------------------------------------------------------------------------
+find_names:
+        lda     booted
+        bne     @loader
+        jmp     read_directory
+@loader:
+        lda     BOOT_KXTS
+        sta     @name + 1
+        lda     BOOT_KXTS + 1
+        sta     @name + 2
+        ldx     #0
+@name:
+        lda     $FFFF,x
+        sta     name_count,x
+        inx
+        cpx     #1 + NAMES_MAX * NAME_SIZE
+        bne     @name
         rts
 
 ; ------------------------------------------------------------------------

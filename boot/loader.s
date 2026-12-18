@@ -1,14 +1,15 @@
-; The boot loader (docs/plan.md, "The boot loader"): the first file on the
-; disk, which LOAD"*",8 and RUN start. It shows the splash screen (the
-; logo, a row of icons for what is loaded, the name of what is loading
-; and a progress bar), loads the system and starts it: fast from a 1541
-; (boot/fast.s), otherwise with the KERNAL, byte by byte. The system then loads its extensions, calling the
-; loader's table at $B000 (src/boot.inc) to go on showing them.
+; The boot loader (docs/plan.md, "The boot loader"): its second stage,
+; LOADER, which the first (boot/stage1.s) loads at $B000, under BASIC's
+; ROM, out of the way of the system, and starts at main. It shows the
+; splash screen (the logo, a row of icons for what is loaded, the name of
+; what is loading and a progress bar), reads the directory for the units
+; and the extensions' names, loads the system and starts it: fast from a
+; 1541 (boot/fast.s), otherwise with the KERNAL, byte by byte. The system
+; then loads its extensions, calling the loader's table at $B000
+; (src/boot.inc) to go on showing them.
 ;
-; The loader copies itself from $0801 to $B000, under BASIC's ROM, which
-; it banks out, so the system can load over $0801. The screen is the
-; system's: VIC bank 3, the screen at $C000, the characters at $C800,
-; here a set of the loader's own: text from the ROM, the logo's pairs of
+; The screen is the system's: VIC bank 3, the screen at $C000, the
+; characters at $C800, here a set of the loader's own: text from the ROM, the logo's pairs of
 ; half-width characters, the bar's and the icons'.
 ;
 ; The progress bar counts units: a block of each file to load (from the
@@ -16,12 +17,10 @@
 
         .include "boot.inc"
 
-        .import __TABLE_LOAD__, __TABLE_RUN__
-        .import __TABLE_SIZE__, __CODE_SIZE__, __RODATA_SIZE__, __DATA_SIZE__
-        .import fast_setup, fast_open, fast_byte, fast_block, fast_close
-        .import F_BUF
-        .export device
-        .exportzp ptr
+        .import fast_open, fast_byte, fast_block, fast_close
+        .import F_BUF, device
+        .export main
+        .exportzp ptr, cptr
 
 ; The machine.
 CPU_PORT        = $01
@@ -59,6 +58,13 @@ CHANNEL         = 2
 QUOTE           = $22
 NAME_MAX        = 16
 
+; A directory entry, as the drive keeps it (its block less the link).
+ENTRY_SIZE      = 32            ; one after the other in a block
+ENTRY_USED      = 30            ; the bytes of the last in a block
+ENTRY_NAME      = 3             ; 16 bytes, padded with NAME_PAD
+ENTRY_BLOCKS    = 28            ; 2 bytes
+NAME_PAD        = $A0
+
 ; The character set: text as ASCII from $20 to $5F, then the bar's, the
 ; logo's and the icons'.
 BAR_EMPTY       = $60           ; and on to $68: 0 to 8 pixels filled
@@ -83,54 +89,13 @@ BAR_COL         = 4
 BAR_CELLS       = 32
 BAR_PIXELS      = 255           ; the pixels the units are spread over
 
-; The image copied to $B000: the table, code, constant data and data.
-RUN_SIZE = __TABLE_SIZE__ + __CODE_SIZE__ + __RODATA_SIZE__ + __DATA_SIZE__
-
         .segment "ZEROPAGE"
 
 ptr:    .res 2                  ; a cell on the screen
 cptr:   .res 2                  ; and its colour
 
-        .segment "LOADADDR"
-        .word   $0801
-
-; 10 SYS 2061
-        .segment "STARTUP"
-        .word   @next_line
-        .word   10
-        .byte   $9E, "2061", 0
-@next_line:
-        .word   0
-
-; ------------------------------------------------------------------------
-; Copies the loader to $B000 (writes go to the RAM under BASIC's ROM),
-; banks BASIC out and runs it.
-; ------------------------------------------------------------------------
-start:
-        sei
-        lda     #<__TABLE_LOAD__
-        sta     ptr
-        lda     #>__TABLE_LOAD__
-        sta     ptr+1
-        lda     #<__TABLE_RUN__
-        sta     cptr
-        lda     #>__TABLE_RUN__
-        sta     cptr+1
-        ldx     #>(RUN_SIZE + 255)
-        ldy     #0
-@copy:
-        lda     (ptr),y
-        sta     (cptr),y
-        iny
-        bne     @copy
-        inc     ptr+1
-        inc     cptr+1
-        dex
-        bne     @copy
-        lda     #BANK_LOADER
-        sta     CPU_PORT
-        cli
-        jmp     main
+        .segment "LOADADDR2"
+        .word   BOOT_TABLE
 
 ; ------------------------------------------------------------------------
 ; The table the system calls (src/boot.inc).
@@ -146,7 +111,7 @@ table_data:     .word   icon
 table_open:     jmp     fast_open
 table_byte:     jmp     fast_byte
 table_close:    jmp     fast_close
-table_setup:    jmp     fast_setup
+table_kxts:     .word   kxt_list
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -156,7 +121,7 @@ table_setup:    jmp     fast_setup
         .assert table_open = BOOT_OPEN, error, "BOOT_OPEN moved"
         .assert table_byte = BOOT_BYTE, error, "BOOT_BYTE moved"
         .assert table_close = BOOT_CLOSE, error, "BOOT_CLOSE moved"
-        .assert table_setup = BOOT_SETUP, error, "BOOT_SETUP moved"
+        .assert table_kxts = BOOT_KXTS, error, "BOOT_KXTS moved"
 
         .segment "BSS"
 
@@ -165,7 +130,6 @@ icons:      .res 1              ; icons drawn
 total:      .res 2              ; the units of the whole start
 acc:        .res 2              ; tick's: units not yet a pixel, times BAR_PIXELS
 pixels:     .res 1              ; the bar's filled pixels
-device:     .res 1
 ended:      .res 1              ; get_byte's: 1 after the last byte
 failed:     .res 1              ; and 1 after an error
 counted:    .res 1              ; bytes of the block being loaded
@@ -179,6 +143,11 @@ row:        .res 1              ; for drawing
 column:     .res 1
 code:       .res 1
 logo_at:    .res 1
+left:       .res 1              ; count_units': bytes of the block not yet read
+at:         .res 1              ; and where its next entry is in F_BUF
+kxt_list:                       ; the .KXT files' names (table)
+kxt_count:  .res 1
+kxt_names:  .res BOOT_KXT_MAX * BOOT_KXT_SIZE
 
         .segment "CODE"
 
@@ -194,16 +163,9 @@ main:
         sta     acc
         sta     acc + 1
         sta     pixels
-        lda     LAST_DEVICE
-        cmp     #8
-        bcs     @device
-        lda     #8
-@device:
-        sta     device
 
         jsr     screen_setup
         jsr     count_units
-        jsr     fast_setup
         lda     #<system_name
         ldx     #>system_name
         jsr     show_name
@@ -600,14 +562,93 @@ finish:
         rts
 
 ; ------------------------------------------------------------------------
-; Counts the units: the blocks of SYSTEM and of each .KXT file, from the
-; directory, and the drives'.
+; Counts the units (the blocks of SYSTEM and of each .KXT file, and the
+; drives') and keeps the .KXT files' names for the system: from the
+; directory's own blocks, fast from a 1541, otherwise from the listing
+; the KERNAL gives.
 ; ------------------------------------------------------------------------
 count_units:
         lda     #DRIVE_UNITS
         sta     total
         lda     #0
         sta     total + 1
+        sta     kxt_count
+        lda     #<dollar
+        ldx     #>dollar
+        jsr     fast_open
+        bcs     count_listing
+
+        ; Block by block, 8 entries of 32 bytes in each (the last 30).
+@block:
+        jsr     fast_block
+        bcs     @end
+        cmp     #0
+        beq     @end
+        sta     left
+        stx     at
+@entry:
+        lda     left
+        cmp     #ENTRY_USED
+        bcc     @block
+        ldx     at
+        jsr     read_entry
+        bcs     @skip
+        jsr     note_file
+@skip:
+        lda     at
+        clc
+        adc     #ENTRY_SIZE
+        sta     at
+        lda     left
+        sec
+        sbc     #ENTRY_SIZE
+        sta     left
+        bcs     @entry
+        bcc     @block
+@end:
+        jmp     fast_close
+
+; ------------------------------------------------------------------------
+; Takes a directory entry's name and blocks.
+;
+; @param X  where it is in F_BUF
+; @return C  set when it is no file
+; ------------------------------------------------------------------------
+read_entry:
+        lda     F_BUF,x                 ; the type: bit 7 a closed file
+        bpl     @none
+        and     #%00000111
+        beq     @none
+        lda     F_BUF + ENTRY_BLOCKS,x
+        sta     blocks
+        lda     F_BUF + ENTRY_BLOCKS + 1,x
+        sta     blocks + 1
+        ldy     #0
+@char:
+        lda     F_BUF + ENTRY_NAME,x
+        cmp     #NAME_PAD
+        beq     @end
+        sta     name,y
+        inx
+        iny
+        cpy     #NAME_MAX
+        bne     @char
+@end:
+        lda     #0
+        sta     name,y
+        sty     name_len
+        clc
+        rts
+@none:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Counts the units and keeps the names as count_units, from the listing
+; LOAD"$" gives: the load address, then line by line the link (0 after
+; the last), the blocks, the text.
+; ------------------------------------------------------------------------
+count_listing:
         lda     #1
         ldx     #<dollar
         ldy     #>dollar
@@ -615,9 +656,6 @@ count_units:
         lda     #0
         jsr     open_file
         bcs     @close
-
-        ; The load address, then line by line: the link (0 after the
-        ; last), the blocks, the text.
         jsr     get_byte
         jsr     get_byte
 @line:
@@ -635,8 +673,22 @@ count_units:
         bcs     @close
         jsr     read_name
         bcs     @close
-        jsr     counts
-        bcc     @line
+        jsr     note_file
+        jmp     @line
+@close:
+        jmp     close_file
+
+; ------------------------------------------------------------------------
+; Counts the file read (name, blocks) when the start loads it: SYSTEM,
+; or a .KXT file, whose name is kept.
+; ------------------------------------------------------------------------
+note_file:
+        jsr     is_system
+        bcs     @count
+        jsr     is_kxt
+        bcc     @done
+        jsr     keep_kxt
+@count:
         lda     total
         clc
         adc     blocks
@@ -644,9 +696,38 @@ count_units:
         lda     total + 1
         adc     blocks + 1
         sta     total + 1
-        jmp     @line
-@close:
-        jmp     close_file
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Keeps the name read in kxt_list, while there is room.
+; ------------------------------------------------------------------------
+keep_kxt:
+        lda     kxt_count
+        cmp     #BOOT_KXT_MAX
+        bcs     @done
+        tax
+        lda     #0
+@place:
+        dex
+        bmi     @copy
+        clc
+        adc     #BOOT_KXT_SIZE
+        jmp     @place
+@copy:
+        tax
+        ldy     #0
+@char:
+        lda     name,y
+        sta     kxt_names,x
+        beq     @kept
+        inx
+        iny
+        bne     @char
+@kept:
+        inc     kxt_count
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Reads the rest of a directory line, to its 0, keeping the name in its
@@ -686,24 +767,31 @@ read_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the name read is one the start loads: SYSTEM, or one
-; ending in .KXT.
+; Tells whether the name read is SYSTEM.
 ;
 ; @return C  set when it is
 ; ------------------------------------------------------------------------
-counts:
+is_system:
         ldx     #0
-@system:
+@char:
         lda     name,x
         cmp     system_name,x
-        bne     @kxt
+        bne     @no
         inx
         cmp     #0
-        bne     @system
+        bne     @char
         sec
         rts
+@no:
+        clc
+        rts
 
-@kxt:
+; ------------------------------------------------------------------------
+; Tells whether the name read ends in .KXT.
+;
+; @return C  set when it does
+; ------------------------------------------------------------------------
+is_kxt:
         lda     name_len
         cmp     #5
         bcc     @no
@@ -976,5 +1064,5 @@ default_icon:   .incbin "default.icon"
 system_name:    .byte   "SYSTEM", 0
 SYSTEM_LENGTH = * - system_name - 1
 cannot:         .byte   "?CANNOT LOAD SYSTEM", 0
-dollar:         .byte   "$"
+dollar:         .byte   "$", 0
 kxt:            .byte   ".KXT"
