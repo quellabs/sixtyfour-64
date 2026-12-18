@@ -1,16 +1,13 @@
 ; The desktop and the program (docs/plan.md, "Step 4"), as Turbo Vision's
 ; TDeskTop, TBackground and TProgram: the desktop holds the windows in
-; front of its pattern and brings the next or previous one forward; the
+; front of its pattern and brings the one at the back forward; the
 ; program turns the system's keys into commands (docs/plan.md, "The menu
 ; bar"):
 ;
 ;   C=+W            cmClose, the active window
 ;   C=+M            cmZoom
 ;   C=+<-           cmNext: the window at the back comes forward
-;   C=+SHIFT+<-     cmPrev: the active window goes to the back
 ;   C=+1 to C=+9    the window with that number comes forward
-;   C=+R            cmResize: move and size with the keys (until the
-;                   system menu has it, step 5)
 
         .include "hw.inc"
         .include "charset.inc"
@@ -24,8 +21,7 @@
         .import view_draw, view_handle_event, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
         .import group_handle_event, group_set_state, group_change_bounds
-        .import group_valid, unlink, link_before, reset_current
-        .import select, clear_event, draw_view
+        .import group_valid, select, clear_event
         .import buf_at, buf_fill, write_row
 
         .segment "RODATA"
@@ -42,9 +38,9 @@ background_class:
 
 ; The C= keys and their commands.
 key_codes:
-        .byte   'w', 'm', 'r'
+        .byte   'w', 'm'
 key_commands:
-        .byte   CM_CLOSE, CM_ZOOM, CM_RESIZE
+        .byte   CM_CLOSE, CM_ZOOM
 KEYS = * - key_commands
 
         .segment "BSS"
@@ -106,12 +102,6 @@ key_to_command:
         jmp     to_command
 
 @arrow:
-        lda     event + EVENT_MODS
-        and     #MOD_SHIFT
-        beq     @next
-        lda     #CM_PREV
-        jmp     to_command
-@next:
         lda     #CM_NEXT
         ; fall through
 
@@ -131,8 +121,7 @@ to_command:
 
 ; ------------------------------------------------------------------------
 ; The desktop's events: its views' first; then cmNext brings the window
-; at the back forward, and cmPrev sends the active one to the back
-; (TDeskTop::handleEvent).
+; at the back forward (TDeskTop::handleEvent).
 ; ------------------------------------------------------------------------
 desktop_handle_event:
         jsr     group_handle_event
@@ -141,12 +130,7 @@ desktop_handle_event:
         bne     @done
         lda     event + EVENT_COMMAND
         cmp     #CM_NEXT
-        beq     @next
-        cmp     #CM_PREV
         bne     @done
-        jsr     clear_event
-        jmp     send_back
-@next:
         jsr     clear_event
         jmp     bring_last
 @done:
@@ -188,57 +172,6 @@ bring_last:
         sta     self+1
         jsr     select
         POP_SELF
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Puts self's current view at the back of the windows, just in front of
-; the view at the very back (the background), and makes the frontmost
-; window current.
-; ------------------------------------------------------------------------
-send_back:
-        ; The view at the back.
-        jsr     first_to_target
-@last:
-        ldy     #V_NEXT
-        lda     (target),y
-        iny
-        ora     (target),y
-        beq     @found
-        jsr     next_to_target
-        jmp     @last
-@found:
-        lda     target
-        sta     r1
-        lda     target+1
-        sta     r1+1
-
-        ; The current view, if it is not that one.
-        ldy     #G_CURRENT
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
-        ora     target
-        beq     @done
-        lda     target
-        cmp     r1
-        bne     @move
-        lda     target+1
-        cmp     r1+1
-        beq     @done
-@move:
-        jsr     unlink
-        jsr     link_before
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        jsr     draw_view
-        POP_SELF
-        jmp     reset_current
 @done:
         rts
 

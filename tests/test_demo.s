@@ -100,8 +100,7 @@ _main:
         rts
 
 ; ------------------------------------------------------------------------
-; Closing, zooming, choosing by number, sending to the back, sizing with
-; the mouse and moving with the keys.
+; Closing, zooming, choosing by number and sizing with the mouse.
 ; ------------------------------------------------------------------------
 window_checks:
         ; 12-14: window three's close box (5,15: it is at 4,15) closes it; window
@@ -127,14 +126,9 @@ window_checks:
         jsr     run_events
         EXPECT_CELL 4, 3, CH_DTOPLEFT
 
-        ; 19-20: C=+SHIFT+<- sends it to the back; two is active.
-        QUEUE   EV_KEY_DOWN, KEY_ARROW, MOD_CBM | MOD_SHIFT, 0
-        jsr     run_events
-        EXPECT_CELL 14, 7, CH_DTOPLEFT
-        EXPECT_CELL 4, 3, CH_TOPLEFT
-
-        ; 21-23: its bottom right corner (35,16) dragged to (30,14) sizes
-        ; it; its line grows with it, here smaller.
+        ; 19-21: window two's bottom right corner (35,16) dragged to
+        ; (30,14) brings it forward and sizes it; its line grows with it,
+        ; here smaller.
         QUEUE   EV_MOUSE_DOWN, 35, 16, BUTTON_LEFT
         QUEUE   EV_MOUSE_MOVE, 30, 14, BUTTON_LEFT
         QUEUE   EV_MOUSE_UP, 30, 14, 0
@@ -143,17 +137,6 @@ window_checks:
         EXPECT_CELL 35, 16, CH_DESKTOP
         EXPECT_CELL 29, 9, ' '
 
-        ; 24-25: C=+R, then the right key and RETURN, moves it a cell;
-        ; C=+R, C=+right and RUN/STOP leaves it as it was.
-        QUEUE   EV_KEY_DOWN, 'r', MOD_CBM, 0
-        QUEUE   EV_KEY_DOWN, KEY_RIGHT, 0, 0
-        QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
-        QUEUE   EV_KEY_DOWN, 'r', MOD_CBM, 0
-        QUEUE   EV_KEY_DOWN, KEY_RIGHT, MOD_CBM, 0
-        QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
-        jsr     run_events
-        EXPECT_CELL 15, 7, CH_DTOPLEFT
-        EXPECT_CELL 31, 14, CH_DBOTTOMRIGHT
         rts
 
 ; Ends the program with the failed check's number, from however deep.

@@ -5,9 +5,7 @@
 ; window's frame is double and white, with a close box at its top left and
 ; a zoom box at its top right. With the mouse: the close and zoom boxes,
 ; the title to move the window and the bottom right corner to size it,
-; both as an outline while the button is held (as on the Mac). With the
-; keys (cmResize): the cursor keys move it, C= with them sizes it, RETURN
-; keeps it so and RUN/STOP puts it back.
+; both as an outline while the button is held (as on the Mac).
 
         .include "hw.inc"
         .include "charset.inc"
@@ -51,8 +49,7 @@ start_x:     .res 1             ; the window's place when dragging began
 start_y:     .res 1
 min_y:       .res 1             ; the highest row the title may go to
 new_rect:    .res RECT_SIZE     ; a rectangle to give the window
-saved_rect:  .res RECT_SIZE     ; its rectangle when keyboard sizing began
-step_x:      .res 1             ; a cursor key's step
+step_x:      .res 1             ; how far the outline moved
 step_y:      .res 1
 rows:        .res 1             ; the row the frame is drawing
 side_code:   .res 1             ; a frame's side, and its colour
@@ -82,7 +79,7 @@ window_init:
 
 ; ------------------------------------------------------------------------
 ; A window's events (TWindow::handleEvent): its views' first; then the
-; commands for it (cmClose, cmZoom, cmResize, with it or 0 as the info),
+; commands for it (cmClose and cmZoom, with it or 0 as the info),
 ; and the broadcast that names its number.
 ; ------------------------------------------------------------------------
 window_handle_event:
@@ -116,10 +113,7 @@ window_handle_event:
         beq     @close
         cmp     #CM_ZOOM
         beq     @zoom
-        cmp     #CM_RESIZE
-        bne     @done
-        jsr     clear_event
-        jmp     key_drag
+        rts
 @close:
         jsr     clear_event
         jmp     close
@@ -318,167 +312,6 @@ bounds_to_new:
         lda     #>new_rect
         sta     r0+1
         METHOD  CLASS_CHANGE_BOUNDS
-        rts
-
-; ------------------------------------------------------------------------
-; Moves and sizes self with the keys (cmResize, TView::dragView with the
-; keyboard): the cursor keys move it a cell, with C= they size it;
-; RETURN keeps it so, RUN/STOP puts it back. It is drawn at each step.
-; ------------------------------------------------------------------------
-key_drag:
-        jsr     rect_to_new
-        ldx     #RECT_SIZE - 1
-@save:
-        lda     new_rect,x
-        sta     saved_rect,x
-        dex
-        bpl     @save
-
-@event:
-        jsr     get_event
-        lda     event + EVENT_TYPE
-        cmp     #EV_KEY_DOWN
-        bne     @event
-        lda     event + EVENT_CODE
-        cmp     #KEY_RETURN
-        beq     @done
-        cmp     #KEY_STOP
-        beq     @cancel
-        jsr     key_step
-        bcs     @event
-        jsr     key_move_or_size
-        jmp     @event
-
-@cancel:
-        ldx     #RECT_SIZE - 1
-@restore:
-        lda     saved_rect,x
-        sta     new_rect,x
-        dex
-        bpl     @restore
-        jmp     bounds_to_new
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Turns a cursor key into a step.
-;
-; @param A   the key's code
-; @return C  set when it is not a cursor key; else step_x and step_y
-; ------------------------------------------------------------------------
-key_step:
-        ldx     #0
-        ldy     #0
-        cmp     #KEY_LEFT
-        bne     :+
-        dex
-:       cmp     #KEY_RIGHT
-        bne     :+
-        inx
-:       cmp     #KEY_UP
-        bne     :+
-        dey
-:       cmp     #KEY_DOWN
-        bne     :+
-        iny
-:       stx     step_x
-        sty     step_y
-        txa
-        bne     @step
-        tya
-        bne     @step
-        sec
-        rts
-@step:
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Takes a step: with C= the bottom right corner moves (WF_GROW), not
-; below the smallest size nor past the owner's; else the whole window
-; (WF_MOVE), its title row kept in the owner.
-; ------------------------------------------------------------------------
-key_move_or_size:
-        jsr     rect_to_new
-        lda     event + EVENT_MODS
-        and     #MOD_CBM
-        bne     key_size
-        jmp     key_move
-
-; ------------------------------------------------------------------------
-; Sizes self by a step, if it may be sized, not below the smallest size
-; nor past its owner's.
-; ------------------------------------------------------------------------
-key_size:
-        ldy     #W_FLAGS
-        lda     (self),y
-        and     #WF_GROW
-        beq     @done
-        jsr     owner_size
-        stx     r1                      ; the owner's size, for the limits
-        sty     r1+1
-        ldy     #V_W
-        lda     (self),y
-        clc
-        adc     step_x
-        cmp     #WINDOW_MIN_W
-        bcc     @done
-        cmp     r1
-        beq     :+
-        bcs     @done
-:       ldy     #V_H
-        lda     (self),y
-        clc
-        adc     step_y
-        cmp     #WINDOW_MIN_H
-        bcc     @done
-        cmp     r1+1
-        beq     :+
-        bcs     @done
-:       lda     new_rect + RECT_BX
-        clc
-        adc     step_x
-        sta     new_rect + RECT_BX
-        lda     new_rect + RECT_BY
-        clc
-        adc     step_y
-        sta     new_rect + RECT_BY
-        jmp     bounds_to_new
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Moves self by a step, if it may be moved, its title row kept in its
-; owner.
-; ------------------------------------------------------------------------
-key_move:
-        ldy     #W_FLAGS
-        lda     (self),y
-        and     #WF_MOVE
-        beq     @done
-        jsr     owner_size
-        sty     r1
-        ldy     #V_Y
-        lda     (self),y
-        clc
-        adc     step_y
-        bmi     @done                   ; above the owner
-        cmp     r1
-        bcs     @done                   ; below it
-        ldx     #RECT_AX
-        lda     step_x
-        jsr     add_to_new
-        ldx     #RECT_BX
-        lda     step_x
-        jsr     add_to_new
-        ldx     #RECT_AY
-        lda     step_y
-        jsr     add_to_new
-        ldx     #RECT_BY
-        lda     step_y
-        jsr     add_to_new
-        jmp     bounds_to_new
-@done:
         rts
 
 ; ------------------------------------------------------------------------
