@@ -18,6 +18,7 @@
         .include "menu.inc"
         .include "controls.inc"
         .include "filedlg.inc"
+        .include "scrollbar.inc"
 
 TEXT_SIZE       = 3072          ; the most the memo holds
 NAME_MAX        = 16            ; a file name's characters
@@ -34,14 +35,17 @@ CM_NOTEPAD_QUIT = CM_USER + 3
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, "NOTEPAD", "FILEDLG"
+        APPLICATION 1, init, quit, "NOTEPAD", "FILEDLG", "SCROLLBAR"
 
         .segment "DATA"
 
 window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 4, WF_ALL, file_list, commands
-memo:       VIEW   memo_class, 1, 1, 34, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN, GF_GROW_SIZE
+memo:       VIEW   memo_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST, GF_GROW_SIZE
             .word  text, TEXT_SIZE, 0, 0, 0
             .byte  0, 0
+            .word  bar
+bar:        SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
+bar_name:   .byte "SCROLLBAR", 0
 
 fd_run:     jmp     $0000           ; FILEDLG's FD_RUN, found at init
 
@@ -117,8 +121,15 @@ init:
         lda     #>window
         sta     self + 1
         jsr     window_init
+        lda     #<bar_name
+        ldx     #>bar_name
+        jsr     widget_find
+        WIDGET_CLASS bar + V_CLASS, SCROLLBAR_CLASS
         lda     #<memo
         ldx     #>memo
+        jsr     put_in_self
+        lda     #<bar
+        ldx     #>bar
         jsr     put_in_self
         lda     #0
         jsr     select_next

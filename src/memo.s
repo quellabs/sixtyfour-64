@@ -12,6 +12,12 @@
 ; it saved the text. After putting new text in, the program calls
 ; memo_reset.
 ;
+; It may have a vertical scroll bar (M_BAR, a view of the widget
+; SCROLLBAR, which the program then needs), as Turbo Vision's editor:
+; its value is the first line shown, its highest the lines less the rows
+; shown. The memo sets it after each change; moved by the user, it moves
+; the lines shown, and the cursor stays where it was.
+;
 ; The record's fields are copied into the variables below while a key is
 ; worked on, and back after.
 
@@ -23,12 +29,15 @@
 
         .export draw_memo, memo_handle_event, memo_set_state, memo_reset
 
-        .importzp r0, self, event
+        .importzp r0, r1, self, event
         .import view_handle_event, focus_set_state, clear_event, draw_view
+        .import widget_find
         .import cursor_start, cursor_stop, cursor_on, mouse_rel, rel_x, rel_y
         .import buf_code, buf_at, buf_fill, write_row
 
 RETURN          = KEY_RETURN
+CM_SCROLLBAR_CHANGED = 53       ; commands.inc's
+SB_VALUE        = VIEW_SIZE     ; scrollbar.inc's
 
         .segment "HIBSS"
 
@@ -40,6 +49,7 @@ cursor:     .res 2
 top:        .res 2
 left:       .res 1
 changed:    .res 1
+bar:        .res 2
 FIELDS = * - text
 
 pos:        .res 2              ; an offset in the text, being worked on
@@ -50,6 +60,9 @@ height:     .res 1
 row:        .res 1              ; draw_memo's
 state_bit:  .res 1              ; memo_set_state's
 state_on:   .res 1
+lines:      .res 2              ; set_bar's: RETURNs counted
+span:       .res 2              ; bytes still to count
+bar_set:    .res 3              ; JMP to SCROLLBAR's SB_SET, as found
 
         .segment "HICODE"
 
@@ -65,7 +78,179 @@ memo_reset:
         iny
         cpy     #M_CHANGED + 1
         bne     @clear
+        jsr     load_fields
+        jsr     set_bar
         jmp     draw_view
+
+; ------------------------------------------------------------------------
+; Sets the scroll bar, if the memo has one: its value the first line
+; shown, its highest the lines less the rows shown (or 0), a page the
+; rows less one. The lines are counted in one pass: up to the first shown,
+; then on to the end.
+; ------------------------------------------------------------------------
+set_bar:
+        lda     bar + 1
+        bne     @has
+        rts
+@has:
+        ; Found each time: SCROLLBAR may be read again elsewhere after its
+        ; last user, so its address is not kept.
+        lda     #<bar_name
+        ldx     #>bar_name
+        jsr     widget_find
+        bcc     @known
+        rts
+@known:
+        sta     bar_set + 1
+        stx     bar_set + 2
+        lda     #$4C                    ; JMP
+        sta     bar_set
+        lda     text
+        sta     r0
+        lda     text + 1
+        sta     r0 + 1
+        lda     #0
+        sta     lines
+        sta     lines + 1
+        lda     top
+        sta     span
+        lda     top + 1
+        sta     span + 1
+        jsr     count_lines
+        lda     lines + 1               ; the first line shown, kept
+        pha
+        lda     lines
+        pha
+        lda     length
+        sec
+        sbc     top
+        sta     span
+        lda     length + 1
+        sbc     top + 1
+        sta     span + 1
+        jsr     count_lines
+
+        ; The highest: the lines (RETURNs and one) less the rows.
+        lda     lines
+        sec
+        adc     #0
+        sta     r1
+        lda     lines + 1
+        adc     #0
+        sta     r1 + 1
+        lda     r1
+        sec
+        sbc     height
+        sta     r1
+        bcs     @call
+        dec     r1 + 1
+        bpl     @call
+        lda     #0
+        sta     r1
+        sta     r1 + 1
+@call:
+        lda     self + 1
+        pha
+        lda     self
+        pha
+        lda     bar
+        sta     self
+        lda     bar + 1
+        sta     self + 1
+        ldy     height
+        dey
+        tsx
+        lda     $0103,x                 ; the first line shown
+        pha
+        lda     $0104,x
+        tax
+        pla
+        jsr     bar_set
+        pla
+        sta     self
+        pla
+        sta     self + 1
+        pla
+        pla
+        rts
+
+; ------------------------------------------------------------------------
+; Counts the RETURNs in span bytes from r0 on, into lines; r0 is left
+; after them.
+; ------------------------------------------------------------------------
+count_lines:
+        ldy     #0
+@byte:
+        lda     span
+        ora     span + 1
+        beq     @done
+        lda     (r0),y
+        cmp     #RETURN
+        bne     @next
+        inc     lines
+        bne     @next
+        inc     lines + 1
+@next:
+        inc     r0
+        bne     @count
+        inc     r0 + 1
+@count:
+        lda     span
+        bne     @low
+        dec     span + 1
+@low:
+        dec     span
+        jmp     @byte
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; The scroll bar moved: the first line shown becomes the one it says.
+; ------------------------------------------------------------------------
+bar_moved:
+        lda     event + EVENT_INFO
+        cmp     bar
+        bne     @done
+        lda     event + EVENT_INFO + 1
+        cmp     bar + 1
+        bne     @done
+        sta     r1 + 1
+        lda     event + EVENT_INFO
+        sta     r1
+        ldy     #SB_VALUE
+        lda     (r1),y
+        sta     lines
+        iny
+        lda     (r1),y
+        sta     lines + 1
+
+        ; Line by line from the start to it.
+        lda     #0
+        sta     pos
+        sta     pos + 1
+@line:
+        lda     lines
+        ora     lines + 1
+        beq     @there
+        jsr     next_line
+        lda     lines
+        bne     @low
+        dec     lines + 1
+@low:
+        dec     lines
+        jmp     @line
+@there:
+        lda     pos
+        sta     top
+        lda     pos + 1
+        sta     top + 1
+        jsr     store_fields
+        jmp     draw_view
+@done:
+        rts
+
+bar_name:
+        .byte   "SCROLLBAR", 0
 
 ; ------------------------------------------------------------------------
 ; Shows or hides the cursor with the focus, as the input line does.
@@ -268,28 +453,35 @@ pos_to_cursor:
 ; ------------------------------------------------------------------------
 memo_handle_event:
         jsr     view_handle_event
+        jsr     load_fields
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_DOWN
         beq     @click
+        cmp     #EV_BROADCAST
+        beq     @broadcast
         cmp     #EV_KEY_DOWN
         bne     @done
         lda     event + EVENT_MODS
         and     #MOD_CBM
         bne     @done
-        jsr     load_fields
         jsr     edit_key
         bcc     @done
         jmp     @changed
 
 @click:
-        jsr     load_fields
         jsr     click
 @changed:
         jsr     into_sight
         jsr     store_fields
+        jsr     set_bar
         jsr     cursor_start            ; shown steadily while typing
         jsr     draw_view
         jmp     clear_event
+@broadcast:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_SCROLLBAR_CHANGED
+        bne     @done
+        jmp     bar_moved
 @done:
         rts
 
@@ -673,19 +865,22 @@ draw_line:
         lda     #0
         sta     column
 @char:
-        jsr     put_cursor
+        ; The character first, then the cursor over it.
         jsr     pos_at_end
         bcs     @last
         jsr     char_at
         cmp     #RETURN
         beq     @return
         jsr     put_char
+        jsr     put_cursor
         inc     column
         jsr     pos_next
         jmp     @char
 @return:
+        jsr     put_cursor
         jmp     pos_next
 @last:
+        jsr     put_cursor
         lda     #$FF                    ; no line after the last
         sta     pos + 1
 @done:
