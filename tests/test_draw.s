@@ -13,6 +13,7 @@
         .include "../src/charset.inc"
 
         .export _main
+        .import _exit
         .importzp r0, r1, self
         .import buf_at, buf_fill, write_row, paint, full_paint_area, paint_area
         .import rect_intersect, rect_union, rect_empty
@@ -26,10 +27,18 @@ FILL_COLOR = V_HELP + 1
 
         .segment "DATA"
 
-root:   VIEW    0,    0, 0,     0,     0, 0, 40, 25, SF_VISIBLE, OF_GROUP
+; A view record with its links given, so that no group code is needed.
+.macro LINKED class, owner, next, prev, xx, yy, ww, hh, state, options
+        .word   class, owner, next, prev
+        .byte   xx, yy, ww, hh, state, options, 0
+        .word   0, 0
+        .byte   0
+.endmacro
+
+root:   LINKED  0,    0, 0,     0,     0, 0, 40, 25, SF_VISIBLE, OF_GROUP
         .word   front
-front:  VIEW    class, root, back, 0,  2, 1, 4,  2,  SF_VISIBLE | SF_SHADOW, 0
-back:   VIEW    class, root, 0, front, 0, 0, 10, 5,  SF_VISIBLE, 0
+front:  LINKED  class, root, back, 0,  2, 1, 4,  2,  SF_VISIBLE | SF_SHADOW, 0
+back:   LINKED  class, root, 0, front, 0, 0, 10, 5,  SF_VISIBLE, 0
 
 rect_a: .byte   0, 0, 0, 0
 rect_b: .byte   0, 0, 0, 0
@@ -162,10 +171,11 @@ _main:
         tax
         rts
 
+; Ends the program with the failed check's number, from however deep.
 fail:
         lda     check
         ldx     #0
-        rts
+        jmp     _exit
 
 ; ------------------------------------------------------------------------
 ; Checks intersecting and joining rectangles with negative corners.

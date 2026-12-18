@@ -1,6 +1,7 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
-Status: steps 1 (the skeleton) and 2 (drawing) built; the rest is plan.
+Status: steps 1 (the skeleton), 2 (drawing) and 3 (views, groups and
+events) built; the rest is plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -214,9 +215,9 @@ shapes, or too few columns.
   row against the views in front (`TView::writeView`): no buffer, no
   drawing over a cell twice, so no flicker. The C64 version does that.
 - **Moving a window** draws only its outline while the mouse button is
-  held, as the Mac did, and moves the window when it is let go. The cells
-  under the outline are saved first and put back (a frame's border is
-  2 × (w + h) cells). With the keyboard, a step moves the window at once.
+  held, as the Mac did, and moves the window when it is let go. The
+  outline is the cells along the window's edge reversed, as the Mac drew
+  it in XOR; reversing them again puts them back, so nothing is saved. With the keyboard, a step moves the window at once.
   The outline has no shadow; the window gets its shadow back where it is
   let go.
 - **Menus save what is under them:** a pull-down menu saves the cells it

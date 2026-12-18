@@ -9,6 +9,10 @@
 ;
 ; Each frame: mouse_move before the keyboard scan, while port 1's paddle
 ; lines are still picked; mouse_buttons after it.
+;
+; A joystick in control port 2 moves the same pointer, and its fire button
+; is the left button (docs/plan.md, "Step 3"). A button held down sends
+; EV_MOUSE_AUTO again and again, as Turbo Vision's evMouseAuto.
 
         .include "hw.inc"
         .include "event.inc"
@@ -23,6 +27,9 @@ HEIGHT          = 200
 SPRITE_X0       = 24            ; the screen's top left in sprite coordinates
 SPRITE_Y0       = 50
 ACCELERATE      = 10            ; steps from this size on count double
+AUTO_DELAY      = 20            ; frames before a held button repeats
+AUTO_RATE       = 3             ; frames between repeats
+JOY_FAST        = 24            ; calls a joystick is held before it speeds up
 
         .segment "BSS"
 
@@ -34,6 +41,9 @@ new_pot:     .res 1             ; scratch for decode
 column:      .res 1             ; the cell the pointer is in
 cell_row:    .res 1
 buttons:     .res 1             ; BUTTON_ bits held
+auto_wait:   .res 1             ; frames until the next EV_MOUSE_AUTO
+joy_held:    .res 1             ; calls the joystick has been pushed
+joy_step:    .res 1             ; pixels it moves the pointer a call
 
         .segment "RODATA"
 
@@ -100,6 +110,7 @@ mouse_move:
         sty     old_pot_y
         jsr     subtract_y
 @no_y:
+        jsr     joystick
         jsr     place_sprite
 
         ; A move to another cell is an event; one within a cell is not.
@@ -122,15 +133,20 @@ mouse_move:
         jmp     send
 
 ; ------------------------------------------------------------------------
-; Sends EV_BUTTON_DOWN or EV_BUTTON_UP when the buttons change.
+; Sends EV_MOUSE_DOWN or EV_MOUSE_UP when the buttons change.
 ; ------------------------------------------------------------------------
 mouse_buttons:
-        ; Fire is the left button, up the right one (port 1's bits 4 and 0).
+        ; Fire is the left button, up the right one (port 1's bits 4 and 0);
+        ; port 2's fire is the left button too (0 when pressed).
         lda     #0
         tax
         lda     port1_lines
         and     #%00010000
-        beq     @right
+        bne     @left
+        lda     CIA1_PRA
+        and     #%00010000
+        bne     @right
+@left:
         ldx     #BUTTON_LEFT
 @right:
         lda     port1_lines
@@ -141,7 +157,9 @@ mouse_buttons:
         tax
 @compare:
         cpx     buttons
-        beq     @done
+        beq     auto_repeat
+        lda     #AUTO_DELAY
+        sta     auto_wait
 
         ; A button down now that was not before is a press; otherwise
         ; one was let go.
@@ -150,11 +168,91 @@ mouse_buttons:
         stx     buttons
         and     buttons
         beq     @release
-        lda     #EV_BUTTON_DOWN
+        lda     #EV_MOUSE_DOWN
         jmp     send
 @release:
-        lda     #EV_BUTTON_UP
+        lda     #EV_MOUSE_UP
         jmp     send
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sends EV_MOUSE_AUTO while a button stays down: after AUTO_DELAY frames,
+; then every AUTO_RATE frames.
+; ------------------------------------------------------------------------
+auto_repeat:
+        lda     buttons
+        beq     @done
+        dec     auto_wait
+        bne     @done
+        lda     #AUTO_RATE
+        sta     auto_wait
+        lda     #EV_MOUSE_AUTO
+        jmp     send
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the pointer with a joystick in port 2: a pixel a call at first,
+; three once it has been held JOY_FAST calls.
+; ------------------------------------------------------------------------
+joystick:
+        lda     CIA1_PRA
+        and     #%00001111
+        cmp     #%00001111
+        bne     @pushed
+        lda     #0
+        sta     joy_held
+        rts
+
+@pushed:
+        pha
+        ldx     #1
+        lda     joy_held
+        cmp     #JOY_FAST
+        bcc     @slow
+        ldx     #3
+        bne     @step
+@slow:
+        inc     joy_held
+@step:
+        stx     joy_step
+
+        ; Bits 0 to 3, 0 when pushed: up, down, left, right.
+        pla
+        pha
+        and     #%00000001
+        bne     @not_up
+        lda     joy_step
+        ldx     #0
+        jsr     subtract_y
+@not_up:
+        pla
+        pha
+        and     #%00000010
+        bne     @not_down
+        lda     #0
+        sec
+        sbc     joy_step
+        ldx     #$FF
+        jsr     subtract_y
+@not_down:
+        pla
+        pha
+        and     #%00000100
+        bne     @not_left
+        lda     #0
+        sec
+        sbc     joy_step
+        ldx     #$FF
+        jsr     add_x
+@not_left:
+        pla
+        and     #%00001000
+        bne     @done
+        lda     joy_step
+        ldx     #0
+        jsr     add_x
 @done:
         rts
 

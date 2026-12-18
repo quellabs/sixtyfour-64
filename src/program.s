@@ -1,0 +1,480 @@
+; Events between views (docs/plan.md, "Step 3"), as Turbo Vision's
+; TProgram and TGroup::execView: getting the next event (and drawing what
+; is waiting while there is none), putting one back, sending a message to
+; a view, the command set, and running a view modally until it ends.
+
+        .include "view.inc"
+        .include "event.inc"
+        .include "commands.inc"
+
+        .export get_event, put_event, message, message_owner, msg_info
+        .export enable_command, disable_command, command_enabled
+        .export enable_all_commands, command_set
+        .export execute, end_modal, exec_view
+        .export pending                 ; for the tests
+
+        .importzp self, target, event
+        .import queue_get, redraw, dirty_count, call_method
+        .import insert, remove, set_current, set_state_of
+
+COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
+
+        .segment "BSS"
+
+command_set:      .res COMMAND_SET_SIZE
+commands_changed: .res 1        ; not 0 once the set changed
+pending:          .res 1        ; not 0 when put_event left one
+pending_event:    .res EVENT_SIZE
+msg_info:         .res 2        ; message's info, both ways
+msg_type:         .res 1
+msg_command:      .res 1
+handled:          .res 1
+result:           .res 1        ; exec_view's
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Waits for the next event and puts it in event (TProgram::getEvent):
+; first one put back with put_event, then the queue's. While there is
+; none, a change of the command set is broadcast (cmCommandSetChanged)
+; and the parts of the screen waiting are drawn.
+; ------------------------------------------------------------------------
+get_event:
+        lda     pending
+        beq     @queue
+        lda     #0
+        sta     pending
+        ldx     #EVENT_SIZE - 1
+@copy:
+        lda     pending_event,x
+        sta     event,x
+        dex
+        bpl     @copy
+        rts
+
+@queue:
+        jsr     queue_get
+        bcc     @done
+        lda     commands_changed
+        beq     @idle
+        lda     #0
+        sta     commands_changed
+        sta     event + EVENT_INFO
+        sta     event + EVENT_INFO + 1
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_COMMAND_SET_CHANGED
+        sta     event + EVENT_COMMAND
+        rts
+
+@idle:
+        lda     dirty_count
+        beq     get_event
+        PUSH_SELF
+        jsr     redraw
+        POP_SELF
+        jmp     get_event
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Makes the event in event the next one get_event gives (putEvent).
+; ------------------------------------------------------------------------
+put_event:
+        ldx     #EVENT_SIZE - 1
+@copy:
+        lda     event,x
+        sta     pending_event,x
+        dex
+        bpl     @copy
+        lda     #1
+        sta     pending
+        rts
+
+; ------------------------------------------------------------------------
+; Sends self an event at once, through its handle_event (message()). The
+; event being worked on is kept. Nothing happens when self is 0.
+;
+; @param A         the type: EV_COMMAND or EV_BROADCAST
+; @param X         the command
+; @param msg_info  the info; afterwards, the info the receiver left
+; @return C        set when the receiver took the event
+; ------------------------------------------------------------------------
+message:
+        sta     msg_type
+        stx     msg_command
+        lda     self
+        ora     self+1
+        bne     @send
+        clc
+        rts
+
+@send:
+        ldx     #EVENT_SIZE - 1
+@save:
+        lda     event,x
+        pha
+        dex
+        bpl     @save
+
+        lda     msg_type
+        sta     event + EVENT_TYPE
+        lda     msg_command
+        sta     event + EVENT_COMMAND
+        lda     msg_info
+        sta     event + EVENT_INFO
+        lda     msg_info + 1
+        sta     event + EVENT_INFO + 1
+        METHOD  CLASS_HANDLE_EVENT
+
+        ; Taken when it was cleared.
+        lda     event + EVENT_INFO
+        sta     msg_info
+        lda     event + EVENT_INFO + 1
+        sta     msg_info + 1
+        lda     event + EVENT_TYPE
+        sta     handled
+
+        ldx     #0
+@restore:
+        pla
+        sta     event,x
+        inx
+        cpx     #EVENT_SIZE
+        bne     @restore
+        lda     handled
+        beq     @taken
+        clc
+        rts
+@taken:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Broadcasts a command to self's owner, with self as the info: how a view
+; tells its owner it got or lost the focus.
+;
+; @param A  the command
+; ------------------------------------------------------------------------
+message_owner:
+        tax
+        lda     self
+        sta     msg_info
+        lda     self+1
+        sta     msg_info + 1
+        PUSH_SELF
+        ldy     #V_OWNER
+        lda     (self),y
+        pha
+        iny
+        lda     (self),y
+        sta     self+1
+        pla
+        sta     self
+        lda     #EV_BROADCAST
+        jsr     message
+        POP_SELF
+        rts
+
+; ------------------------------------------------------------------------
+; Splits a command into its byte in command_set and its bit there.
+;
+; @param A  the command
+; @return X  the byte
+; @return A  the bit
+; ------------------------------------------------------------------------
+command_bit:
+        pha
+        lsr     a
+        lsr     a
+        lsr     a
+        tax
+        pla
+        and     #7
+        tay
+        lda     #1
+@shift:
+        dey
+        bmi     @done
+        asl     a
+        bne     @shift
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Enables a command, and notes the change.
+;
+; @param A  the command
+; ------------------------------------------------------------------------
+enable_command:
+        jsr     command_bit
+        pha
+        ora     command_set,x
+        jmp     store_bits
+
+; ------------------------------------------------------------------------
+; Disables a command, and notes the change.
+;
+; @param A  the command
+; ------------------------------------------------------------------------
+disable_command:
+        jsr     command_bit
+        eor     #$FF
+        pha
+        and     command_set,x
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Stores a byte of command_set, noting when it changed. The stack holds a
+; byte to drop.
+;
+; @param A  the new byte
+; @param X  its place
+; ------------------------------------------------------------------------
+store_bits:
+        cmp     command_set,x
+        beq     @same
+        sta     command_set,x
+        lda     #1
+        sta     commands_changed
+@same:
+        pla
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether a command is enabled (commandEnabled).
+;
+; @param A  the command
+; @return C  set when it is
+; ------------------------------------------------------------------------
+command_enabled:
+        jsr     command_bit
+        and     command_set,x
+        cmp     #1
+        rts
+
+; ------------------------------------------------------------------------
+; Enables every command.
+; ------------------------------------------------------------------------
+enable_all_commands:
+        lda     #$FF
+        ldx     #COMMAND_SET_SIZE - 1
+@byte:
+        sta     command_set,x
+        dex
+        bpl     @byte
+        lda     #1
+        sta     commands_changed
+        rts
+
+; ------------------------------------------------------------------------
+; Runs the modal group self (TGroup::execute): gives it event after event
+; until a view ends it (end_modal) with a command it agrees to.
+;
+; @return A  that command
+; ------------------------------------------------------------------------
+execute:
+        lda     #0
+        ldy     #G_END
+        sta     (self),y
+@event:
+        jsr     get_event
+        METHOD  CLASS_HANDLE_EVENT
+        ldy     #G_END
+        lda     (self),y
+        beq     @event
+
+        METHOD  CLASS_VALID
+        bcs     execute
+        ldy     #G_END
+        lda     (self),y
+        rts
+
+; ------------------------------------------------------------------------
+; Ends the modal view that self is in (endModal): the first of self and
+; its owners that runs modally.
+;
+; @param A  the command it ends with; not 0
+; ------------------------------------------------------------------------
+end_modal:
+        tax
+        lda     self
+        sta     target
+        lda     self+1
+        sta     target+1
+
+@view:
+        lda     target
+        ora     target+1
+        beq     @done
+        ldy     #V_STATE
+        lda     (target),y
+        and     #SF_MODAL
+        bne     @found
+        ldy     #V_OWNER
+        lda     (target),y
+        pha
+        iny
+        lda     (target),y
+        sta     target+1
+        pla
+        sta     target
+        jmp     @view
+@found:
+        txa
+        ldy     #G_END
+        sta     (target),y
+@done:
+        rts
+
+; Where exec_view keeps what it puts back, from the stack pointer after
+; it saved them (TSX): the command set at the bottom.
+F_CURRENT       = $0101 + COMMAND_SET_SIZE
+F_OWNER         = F_CURRENT + 2
+F_OPTIONS       = F_OWNER + 2
+F_VIEW          = F_OPTIONS + 1
+
+; Points target at one of exec_view's saved pointers.
+.macro LOAD_TARGET place
+        tsx
+        lda     place,x
+        sta     target
+        lda     place + 1,x
+        sta     target+1
+.endmacro
+
+; ------------------------------------------------------------------------
+; Runs the view target modally in the group self (TGroup::execView): it
+; becomes the current view and gets every event until it ends. A view in
+; no group is put in self meanwhile. The current view, the command set
+; and target's options are as before afterwards.
+;
+; @return A  the command it ended with
+; ------------------------------------------------------------------------
+exec_view:
+        jsr     save_frame
+
+        ; Modal, and current; not selectable meanwhile.
+        ldy     #V_OPTIONS
+        lda     (target),y
+        and     #$FF ^ OF_SELECTABLE
+        sta     (target),y
+        lda     #SF_MODAL
+        ldx     #1
+        jsr     set_state_of
+        lda     #SELECT_ENTER
+        jsr     set_current
+        tsx
+        lda     F_OWNER + 1,x
+        bne     @run
+        jsr     insert
+
+@run:
+        LOAD_TARGET F_VIEW
+        PUSH_SELF
+        lda     target
+        sta     self
+        lda     target+1
+        sta     self+1
+        jsr     execute
+        sta     result
+        POP_SELF
+
+        ; Out of self again, if it was put in.
+        LOAD_TARGET F_VIEW
+        tsx
+        lda     F_OWNER + 1,x
+        bne     @back
+        jsr     remove
+@back:
+        jsr     restore_frame
+        lda     result
+        rts
+
+; ------------------------------------------------------------------------
+; exec_view's start: saves the view, its options and owner, self's current
+; view and the command set on the stack, under the return address.
+; ------------------------------------------------------------------------
+save_frame:
+        ; The return address, from under what is saved.
+        pla
+        sta     return_low
+        pla
+        sta     return_high
+
+        lda     target+1
+        pha
+        lda     target
+        pha
+        ldy     #V_OPTIONS
+        lda     (target),y
+        pha
+        ldy     #V_OWNER + 1
+        lda     (target),y
+        pha
+        dey
+        lda     (target),y
+        pha
+        ldy     #G_CURRENT + 1
+        lda     (self),y
+        pha
+        dey
+        lda     (self),y
+        pha
+        ldx     #0
+@set:
+        lda     command_set,x
+        pha
+        inx
+        cpx     #COMMAND_SET_SIZE
+        bne     @set
+
+        lda     return_high
+        pha
+        lda     return_low
+        pha
+        rts
+
+; ------------------------------------------------------------------------
+; exec_view's end: the old current view back, the view no longer modal,
+; its options and the command set back, and the stack as it was.
+; ------------------------------------------------------------------------
+restore_frame:
+        pla
+        sta     return_low
+        pla
+        sta     return_high
+
+        LOAD_TARGET F_CURRENT
+        lda     #SELECT_LEAVE
+        jsr     set_current
+        LOAD_TARGET F_VIEW
+        lda     #SF_MODAL
+        ldx     #0
+        jsr     set_state_of
+        tsx
+        lda     F_OPTIONS,x
+        ldy     #V_OPTIONS
+        sta     (target),y
+
+        ldx     #COMMAND_SET_SIZE - 1
+@set:
+        pla
+        sta     command_set,x
+        dex
+        bpl     @set
+        lda     #1
+        sta     commands_changed
+        .repeat 7
+        pla
+        .endrepeat
+
+        lda     return_high
+        pha
+        lda     return_low
+        pha
+        rts
+
+        .segment "BSS"
+return_low:  .res 1
+return_high: .res 1
