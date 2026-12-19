@@ -20,7 +20,7 @@
 
         .import charset_build, keyboard_init, devices_init, irq_init
         .import mem_init, error_halt, reset, video_kernel
-        .import kxt_load_all, kxt_finish, ext_start_all, irq_off
+        .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import kxt_identify, main_load, main_run
         .import mem_grow
         .importzp r0, r1, r2
@@ -52,7 +52,7 @@ system_start:
         bcs     @no_loader
         jsr     find_drive
         jsr     heap_init
-        jsr     irq_off
+        jsr     irq_boot                ; the splash goes on moving
         jsr     kxt_load_all
         jsr     main_load
         jsr     kxt_identify
@@ -109,6 +109,9 @@ boot_check:
         lda     BOOT_NAME
         cmp     #$4C                    ; JMP
         bne     @not
+        lda     BOOT_FRAME
+        cmp     #$4C
+        bne     @not
         clc
         rts
 @not:
@@ -117,26 +120,28 @@ boot_check:
 
 ; ------------------------------------------------------------------------
 ; Makes the memory from the kernel's first part to $BFFF the heap of the
-; one allocator: only up to the boot loader's table until boot_end.
+; one allocator: only up to the boot loader's splash (BOOT_LOW: its table,
+; or memory below it the splash uses) until boot_end.
 ; ------------------------------------------------------------------------
 heap_init:
         lda     #<HEAP_START
         sta     r0
         lda     #>HEAP_START
         sta     r0+1
-        lda     #<BOOT_TABLE
+        lda     BOOT_LOW
         sta     r1
-        lda     #>BOOT_TABLE
+        lda     BOOT_LOW + 1
         sta     r1+1
         jmp     mem_init
 
 ; ------------------------------------------------------------------------
-; Ends the boot loader's part: the bar full, its table gone (so a system
-; started later on its own does not take it for there), and its memory
-; the heap's.
+; Ends the boot loader's part: the bar full, its interrupt off, its table
+; gone (so a system started later on its own does not take it for
+; there), and its memory the heap's.
 ; ------------------------------------------------------------------------
 boot_end:
         jsr     kxt_finish
+        jsr     irq_off
         lda     #0
         sta     BOOT_MAGIC
         lda     #<BOOT_END

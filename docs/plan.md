@@ -1926,12 +1926,66 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     sprite moving with the devices' movement; the desktop's pointer
     holds sprite 0 and moves as before.
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
-  `ext_find` (by kind), and a SID extension (decision 4).
+  `ext_find` (by kind), and a SID extension (decision 4). Skipped for
+  now (the user, 2026-12-19).
 - **10e: the boot loader in two.** The mechanism and the splash apart
   (*The kernel on its own*); the build takes a splash per product,
   today's for the desktop; the table's field for room a splash takes
   below `$B000`. A second splash, plain (a title and a bar), proves the
   split.
+
+  Built 2026-12-19:
+  - The mechanism stays in `boot/`: `stage1.s`, `fast.s` and
+    `loader.s`, which reads the directory and `EXTENSIONS`, loads
+    `SYSTEM`, keeps the progress (the units spread over 0 to 255) and
+    the table at `$B000`. A splash is a folder in `boot/` with a
+    `splash.s` (and a `logo.txt` and `*.icn`, which the build turns into
+    data, when it has them). It exports what the mechanism calls:
+    `splash_early` and `splash_step` (in the first stage, segment
+    `SPLASH1`: right after RUN, and a step done; the KERNAL's screen
+    stays for its messages), `splash_screen` (the loader's first call),
+    `splash_name` (what is loading), `splash_error` (`SYSTEM` could not
+    be loaded), `splash_progress` (A 0 to 255), `splash_system`
+    (`SYSTEM` loaded), `splash_frame` (once a frame, in the interrupt),
+    `splash_icon`, `splash_finish`,
+    `splash_icon_data` (the icon the system puts there for
+    `splash_icon`), and `SPLASH_LOW`. The table's showing entries point
+    at the splash's routines; `BOOT_TICK` stays the mechanism's, which
+    calls `splash_progress`.
+  - A splash may move: `BOOT_FRAME` (`$B000` + 31) is called once a
+    frame the whole boot long, in the interrupt, using no zero page.
+    The loader turns the KERNAL's timer interrupt off and sets a raster
+    interrupt at line 251 (`BOOT_FRAME_LINE`) through `$0314`, which
+    also serves the kernel's KERNAL calls; the kernel keeps it on
+    (`irq_boot`: while `booting`, its IRQ only calls `BOOT_FRAME`) and
+    turns it off in `boot_end`, before the loader's memory goes to the
+    heap. `error_halt` turns interrupts off, so a failure stops it.
+  - `SPLASH_LOW` is the table's new field, `BOOT_LOW` (`$B000` + 29):
+    the lowest address the splash uses below the table, `BOOT_TABLE`
+    when none. `SYSTEM` must end below it, and the kernel's heap ends
+    there until the boot is done (`heap_init`), then grows to `$BFFF`
+    as before. Both splashes use none; a splash with a picture would
+    read it there with the table's `BOOT_OPEN`, `BOOT_BYTE` and
+    `BOOT_CLOSE` (not built: no splash needs it yet).
+  - `boot/desktop/`: today's splash, moved (the logo, the icons, the
+    bar), unchanged to see (its `splash_frame` does nothing).
+    `boot/plain/`: black, the main program's name (`MAIN_NAME`,
+    build/main.inc) in large letters (the ROM's, four times their size,
+    made of quarter blocks; a name of more than 9 letters at its own
+    size), and a wait icon: a ring of eight dots, one bright with a
+    fading trail, turned a dot each 4 frames by `splash_frame` (colour
+    RAM only). No names of what is loading, no bar, no icons (the
+    user's wish: the point is not to have a bar); only the loader's
+    failure is written, and the icon then stands still, dim.
+  - `build.ps1 -Splash <name>` chooses it; when not given, the main
+    program's own folder (`boot/desktop` for `DESKTOP`), else `plain`:
+    `HELLO` has the plain one.
+  - Checked in VICE: the desktop's boot as before (the first stage's
+    dots, the logo, the bar, the desktop); `HELLO`'s with the plain
+    splash, the icon turning through the loader's part and the kernel's
+    until `HELLO` shows; a disk without `SYSTEM`: the failure written,
+    the icon standing. The boot loader is 1,382 + 2,402 bytes with the
+    desktop's splash, 1,379 + 1,661 with the plain one.
 - **10f: the demo** (wanted, not required). A `KIND_PROGRAM` using only the kernel: a frame
   loop, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame

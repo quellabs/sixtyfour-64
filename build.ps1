@@ -1,6 +1,7 @@
 # Builds SIXTYFOUR/64: assembles src (each folder in it), links the system with cfg/system.cfg,
-# the boot loader in boot with cfg/boot.cfg (its logo and icons made from
-# boot/logo.txt and boot/*.icn), links each extension in ext as an o65
+# the boot loader in boot with cfg/boot.cfg and a splash (boot/<splash>:
+# its splash.s, and its logo and icons made from its logo.txt and *.icn,
+# when it has them), links each extension in ext as an o65
 # file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
 # writes build/sixtyfour64.d64: the boot loader's first stage first, so
 # LOAD"*",8 finds it, then its second as LOADER, the system (packed) as
@@ -9,7 +10,9 @@
 # the programs in tests\files as o65 files (cfg/program.cfg) and runs the
 # unit tests in tests under sim65. -Main names the main program the
 # kernel starts (decision 1 of step 10): DESKTOP, or one of the programs
-# in programs (all are written to the disk).
+# in programs (all are written to the disk). -Splash names the boot
+# loader's splash, a folder in boot: when not given, the main program's
+# own (boot/<main>), else plain (boot/plain).
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
@@ -18,7 +21,8 @@
 
 param(
     [switch]$Test,
-    [string]$Main = 'DESKTOP'
+    [string]$Main = 'DESKTOP',
+    [string]$Splash = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -233,16 +237,31 @@ Invoke-Tool $ca65 @('-D', 'DECRUNCH_FORWARDS=1', '-D', 'INLINE_GET_BITS=1', '-o'
 Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg/pack.cfg'), '-o', $packed,
     (Join-Path $build 'unpack.o'), (Join-Path $build 'exodecrunch.o'))
 
-# The boot loader, with its logo and icons.
+# The boot loader's mechanism and the splash, with the splash's logo and
+# icons.
 $bootDir = Join-Path $root 'boot'
-Write-Logo (Join-Path $bootDir 'logo.txt') (Join-Path $build 'logo_chars.bin') `
-    (Join-Path $build 'logo_screen.bin')
-Write-Icon (Join-Path $bootDir 'system.icn') (Join-Path $build 'system.icon')
-Write-Icon (Join-Path $bootDir 'default.icn') (Join-Path $build 'default.icon')
+if (-not $Splash) {
+    $Splash = $Main.ToLower()
+    if (-not (Test-Path (Join-Path $bootDir $Splash))) {
+        $Splash = 'plain'
+    }
+}
+$splashDir = Join-Path $bootDir $Splash.ToLower()
+if (-not (Test-Path (Join-Path $splashDir 'splash.s'))) {
+    throw "no splash $($Splash): it is a folder in boot with a splash.s"
+}
+$logo = Join-Path $splashDir 'logo.txt'
+if (Test-Path $logo) {
+    Write-Logo $logo (Join-Path $build 'logo_chars.bin') (Join-Path $build 'logo_screen.bin')
+}
+foreach ($icn in Get-ChildItem $splashDir -Filter '*.icn') {
+    Write-Icon $icn.FullName (Join-Path $build ($icn.BaseName + '.icon'))
+}
 $bootObjects = @()
-foreach ($src in Get-ChildItem $bootDir -Filter '*.s') {
+$bootSources = @(Get-ChildItem $bootDir -Filter '*.s') + @(Get-Item (Join-Path $splashDir 'splash.s'))
+foreach ($src in $bootSources) {
     $obj = Join-Path $build ('boot_' + $src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Join-Path $root 'ext'),
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Join-Path $root 'ext'), '-I', $build,
         '--bin-include-dir', $build, '-o', $obj, $src.FullName)
     $bootObjects += $obj
 }

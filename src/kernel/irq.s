@@ -20,10 +20,11 @@
 ; first: the 6510 keeps it on in an interrupt, and rti brings back the
 ; caller's.
 
+        .include "boot.inc"
         .include "hw.inc"
         .include "tag.inc"
 
-        .export irq_init, irq_off
+        .export irq_init, irq_off, irq_boot
         .importzp ticks
 
         .import ext_interrupt, input_frame, keyboard_scan, hooks_run
@@ -36,6 +37,7 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
         .segment "BSS"
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
+booting: .res 1                 ; 1 until boot_end: the splash's frame only
 nmi_keys: .res 1                ; the NMI's: the keyboard's row with RUN/STOP
 brk_at: .res 2                  ; brk_found's: where the BRK was
 
@@ -49,6 +51,8 @@ brk_at: .res 2                  ; brk_found's: where the BRK was
 ; ------------------------------------------------------------------------
 irq_off:
         sei
+        lda     #0
+        sta     booting
         lda     #%01111111
         sta     CIA1_ICR
         sta     CIA2_ICR
@@ -58,6 +62,23 @@ irq_off:
         sta     VIC_IRQ_ENABLE
         lda     #%00001111
         sta     VIC_IRQ                 ; and the VIC-II's
+        rts
+
+; ------------------------------------------------------------------------
+; Keeps the boot loader's raster interrupt going while the system starts,
+; the others off: each frame the IRQ calls the splash (BOOT_FRAME) and
+; does nothing else, until irq_off (boot_end).
+; ------------------------------------------------------------------------
+irq_boot:
+        sei
+        lda     #%01111111
+        sta     CIA1_ICR
+        sta     CIA2_ICR
+        lda     CIA1_ICR                ; reading clears what was pending
+        lda     CIA2_ICR
+        lda     #1
+        sta     booting
+        cli
         rts
 
 ; ------------------------------------------------------------------------
@@ -110,7 +131,12 @@ irq:
 @raster:
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
+        lda     booting
+        beq     @system
+        jsr     BOOT_FRAME              ; the splash's, while the boot goes on
+        jmp     @done
 
+@system:
         lda     phase
         beq     @frame
 
