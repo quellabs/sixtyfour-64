@@ -230,7 +230,7 @@ entry_call:
         jmp     call
 
 ; ------------------------------------------------------------------------
-; The stub of app.s's load_file: loads the file of the name from the
+; The stub of file.s's load_file: loads the file of the name from the
 ; table, if there is one, as the kind asked for; counts each call.
 ;
 ; @param r1  its name

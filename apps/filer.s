@@ -10,8 +10,9 @@
 ; the focused file: through the drive's DOS commands (R, S, C), or,
 ; copying to another drive, reading it and writing it a block at a time;
 ; a DOS error is shown as the drive gives it. The Drives menu opens the
-; other drives' windows, those that answered at start. Applications are
-; read from drive 8 (app.s), so only drive 8's window starts them.
+; other drives' windows, those that answered at start. An application
+; starts from the drive its window shows (app.s's app_start), and finds
+; the widgets it needs there or on the system drive.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -27,7 +28,6 @@
 
 WINDOWS         = 4             ; drives 8 to 11
 FIRST_DRIVE     = 8
-APP_DRIVE       = 8             ; where applications are started from
 
 ; Its own commands.
 CM_OPEN         = CM_USER       ; start the focused application
@@ -540,20 +540,21 @@ filer_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts the file focused in window index's list, if it is a USR file on
-; the drive applications are read from (app_start says so if it is not
-; an application). Keeps self.
+; Starts the file focused in window index's list, if it is a USR file,
+; from that window's drive (app_start says so if it is not an
+; application). Keeps self.
 ; ------------------------------------------------------------------------
 start_focused:
-        lda     index
-        cmp     #APP_DRIVE - FIRST_DRIVE
-        bne     @done
         jsr     focused_file
         bcs     @done
         lda     type
         cmp     #DIR_USR
         bne     @done
         PUSH_SELF
+        lda     index
+        clc
+        adc     #FIRST_DRIVE
+        tay
         lda     file
         ldx     file + 1
         jsr     app_start

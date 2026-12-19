@@ -11,7 +11,7 @@ on the desktop.
 
 ## The file
 
-An application is an o65 file of type USR on drive 8, with no suffix:
+An application is an o65 file of type USR on any drive, with no suffix:
 `CALCULATOR`, `NOTEPAD`. The system loads it wherever there is room and
 fixes its addresses (relocation), so it is written as ordinary ca65
 source with no fixed address.
@@ -59,10 +59,12 @@ names a library and two widgets; `APPLICATION 1, init, quit, "CALCULATOR"` none.
 ## Starting and ending
 
 The filer starts an application when its file is double-clicked (or
-chosen with SPACE or File, Open) in drive 8's window; a program may
-start one by name with `app_start`, or with `app_open`, which passes it
+chosen with SPACE or File, Open) in a drive's window, from that drive; a
+program may start one by name with `app_start` (Y the drive it is on),
+or with `app_open`, which reads it from the system drive and passes it
 an argument (the shell passes FILER a drive). The system loads the file
-and the libraries its tag names, then calls `init` with the application's
+and the libraries its tag names (from the application's own drive first,
+then from the system drive), then calls `init` with the application's
 **owner** in A: a number that marks everything it has. X holds
 `app_open`'s argument, or 0.
 
@@ -244,6 +246,12 @@ with `mem_dispose_block` or `mem_dispose_handle`.
 
 ## Drives
 
+The **system drive** is the drive the system was booted from: the main
+program, the shell, the extensions and the shared libraries are there.
+Its device number is the byte at `SYSTEM_DRIVE` (`$04FF`, `tag.inc`);
+a program passes it where a call takes a drive (`ldy SYSTEM_DRIVE`,
+`jsr app_start`).
+
 Drives are reached through **requests** (`sdk/request.inc`): a record
 naming the device (8 to 11), the unit (the channel: 2 to 14 for files,
 15 the command channel), the command (`IO_OPEN`, `IO_READ`, `IO_WRITE`,
@@ -278,7 +286,10 @@ does, and given back when the last one ends, as a Windows DLL. A
 **widget** is a library that also gives view classes: the controls most
 applications do without (`SCROLLBAR`, `LISTBOX`, `FILEDLG`). A plain
 library gives only entries: `DIRECTORY` reads a drive's directory for
-the file dialog, the filer and the extension manager.
+the file dialog, the filer and the extension manager. A library is
+looked for on the drive of the program that needs it, then on the
+system drive, where the shared ones are; so an application may bring
+libraries of its own on its disk.
 
 A program names what it needs in its tag, libraries and widgets alike.
 `lib_find` (A/X the name) gives A/X its entry table and r1 its class
@@ -385,11 +396,11 @@ afresh without the desktop's entries): an older file is refused.
 | `dos_status` | A a drive | r1 its status as text; C an error |
 | `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
 | **Programs and libraries** (also `widget_find`, ...) | | |
-| `load_file` | r1 a name, A a kind, Y an owner | A/X its tag; C failed |
+| `load_file` | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed |
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
 | `lib_use` | A/X the name: read if need be | the same; C failed |
 | `lib_release` | A/X the name | |
-| `use_list` | r1 a list of names | each taken into use; C failed, A/X which |
+| `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
 | **Events** | | |
@@ -449,7 +460,7 @@ afresh without the desktop's entries): an older file is refused.
 | **Applications and the shell** | | |
 | `open_window` | A/X the window, Y the owner | |
 | `app_quit` | Y the owner | ends it, when its windows agree |
-| `app_start` | A/X a name | starts that application; C failed |
-| `app_open` | A/X a name, Y an argument | started (init's X), or told with `CM_APP_OPEN` |
+| `app_start` | A/X a name, Y the drive it is on | starts that application; C failed |
+| `app_open` | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |
 | `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
 | `desk_add` | `target` a view | put on the desktop, in front of what is there |

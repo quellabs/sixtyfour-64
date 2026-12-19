@@ -113,6 +113,7 @@ table_open:     jmp     fast_open
 table_byte:     jmp     fast_byte
 table_close:    jmp     fast_close
 table_kxts:     .word   kxt_list
+table_device:   .word   device
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -123,6 +124,7 @@ table_kxts:     .word   kxt_list
         .assert table_byte = BOOT_BYTE, error, "BOOT_BYTE moved"
         .assert table_close = BOOT_CLOSE, error, "BOOT_CLOSE moved"
         .assert table_kxts = BOOT_KXTS, error, "BOOT_KXTS moved"
+        .assert table_device = BOOT_DEVICE, error, "BOOT_DEVICE moved"
 
         .segment "BSS"
 

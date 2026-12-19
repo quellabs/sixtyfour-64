@@ -25,6 +25,12 @@ MAIN_ROOM_SIZE  = $0300
 MAIN_NMI        = MAIN_ROOM
 MAIN_BRK        = MAIN_ROOM + 3
 
+; The system drive: the device number of the drive the system was booted
+; from (the boot loader's, or the KERNAL's last one when started without
+; it), where the main program, the shell and the shared libraries are.
+; A byte at a fixed place, after the kernel's jump table.
+SYSTEM_DRIVE    = $04FF
+
 ; The zero page the main program has, as it likes (the desktop: self,
 ; target and vector): $0A to $0F and $16 to $1F. The kernel's is $02 to
 ; $09 (r0 to r3) and $10 to $15 (event, ticks).

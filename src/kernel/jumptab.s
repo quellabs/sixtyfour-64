@@ -24,9 +24,10 @@ JUMP_TABLE      = $0400
 table:
         .assert table = JUMP_TABLE, error, "the jump table must start at $0400"
         .include "kernel.inc"
-        .assert * - table <= MAIN_ROOM - JUMP_TABLE, error, "the kernel's jump table is full"
+        .assert * - table <= SYSTEM_DRIVE - JUMP_TABLE, error, "the kernel's jump table is full"
 
-        .res    MAIN_ROOM - JUMP_TABLE - (* - table)
+        .res    SYSTEM_DRIVE - JUMP_TABLE - (* - table)
+        .byte   8                       ; SYSTEM_DRIVE, set at start (system.s)
         jmp     nmi_ignore              ; MAIN_NMI
         jmp     system_crash            ; MAIN_BRK
         .res    MAIN_ROOM + MAIN_ROOM_SIZE - JUMP_TABLE - (* - table)

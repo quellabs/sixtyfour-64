@@ -30,6 +30,9 @@ BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the extensions' names are, as
                                   ; the list file EXTENSIONS gives them:
                                   ; their count, then BOOT_KXT_MAX names
                                   ; of BOOT_KXT_SIZE bytes, each ending in 0
+BOOT_DEVICE     = BOOT_TABLE + 27 ; 2: where the boot drive's number is (the
+                                  ; drive it reads from: the kernel's
+                                  ; SYSTEM_DRIVE)
 BOOT_KXT_MAX    = 8
 BOOT_KXT_SIZE   = 17
 

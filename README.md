@@ -38,7 +38,7 @@ The desktop itself (Turbo Vision and the desk) is the kernel's main
 program, `DESKTOP`, read at start, with a jump table of its own at
 `$0500`; a game could be the main program instead. Drives are reached through requests (`begin_io`,
 `do_io`) that `IEC` works off in pieces while the desktop goes on.
-Applications are files of their own, loaded from drive 8 when started:
+Applications are files of their own, loaded from their drive when started:
 their windows join the desktop, the system menu lists them, and Quit or
 RUN/STOP+RESTORE ends them. Controls most applications do without are
 widgets, files read when an application needs them and shared: the
@@ -53,7 +53,7 @@ Drives menu opens the others). A double click on an application (or
 SPACE, or File's Open) starts it. File's Rename, Delete and Copy work on
 the file chosen in the list; Copy can copy to another drive. The
 shell's Special menu starts the extension manager (`EXTMANAGER`): it
-lists the extensions on drive 8, a check box on each line; check those
+lists the extensions on the system drive (the one booted from), a check box on each line; check those
 the system should load (click the box, or SPACE) and Save; the change
 takes effect at the next start. The other applications:
 

@@ -1,6 +1,6 @@
 ; The extension manager (docs/plan.md, "Step 7g"): which extensions the
 ; system loads at start. Started from the shell's Special menu. It finds
-; the extensions on drive 8 (the USR files whose tag is an extension's:
+; the extensions on the system drive (the USR files whose tag is an extension's:
 ; read from each file's first header option, O65_TAG, as the system
 ; does), shows them in a list, a check box on each line, checked when the
 ; list EXTENSIONS names them, and Save writes the list again. The changes
@@ -36,7 +36,6 @@ TEXT_SIZE       = TEXT_AT + NAME_SIZE
 LIST_W          = 22            ; the list's columns, its bar after them
 LIST_H          = 8
 
-DEVICE          = 8
 UNIT            = 2             ; the channel files go through
 COMMAND_MAX     = 40
 LIST_MAX        = EXTENSIONS_MAX * NAME_SIZE ; at most that many checked
@@ -64,10 +63,10 @@ save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
 cancel:     BUTTON 16, 16, 10, cancel_text, CM_CLOSE, 0
 
 ; The requests; their unit, name and length are filled in each time.
-open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
-read_rq:    REQUEST DEVICE, UNIT, IO_READ, 0, 0, 0
-write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, 0, 0, 0
-close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
+open_rq:    REQUEST 8, UNIT, IO_OPEN, command, 0, 0
+read_rq:    REQUEST 8, UNIT, IO_READ, 0, 0, 0
+write_rq:   REQUEST 8, UNIT, IO_WRITE, 0, 0, 0
+close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST, found at init
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found when read
@@ -140,6 +139,13 @@ command_len: .res 1
 ; ------------------------------------------------------------------------
 init:
         sta     owner
+
+        ; The extensions are the system drive's.
+        lda     SYSTEM_DRIVE
+        sta     open_rq + RQ_DEVICE
+        sta     read_rq + RQ_DEVICE
+        sta     write_rq + RQ_DEVICE
+        sta     close_rq + RQ_DEVICE
         jsr     find_widgets
         lda     #0
         sta     count
@@ -463,7 +469,7 @@ set_unit:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads drive 8's directory with DIRECTORY: the names of the USR files go
+; Reads the system drive's directory with DIRECTORY: the names of the USR files go
 ; into names, up to FOUND_MAX; the directory's block is given back.
 ; ------------------------------------------------------------------------
 read_directory:
@@ -475,7 +481,7 @@ read_directory:
         sta     r2
         stx     r2 + 1
         LIB_ENTRY dir_read, DIR_READ
-        lda     #DEVICE
+        lda     SYSTEM_DRIVE
         ldx     owner
         ldy     #DIR_USR
         jsr     dir_read
@@ -986,7 +992,7 @@ close_unit:
 send_command:
         sta     r1
         stx     r1 + 1
-        lda     #DEVICE
+        lda     SYSTEM_DRIVE
         jsr     dos_command
         jmp     status_seen
 
@@ -997,7 +1003,7 @@ send_command:
 ; @return C  set when it was an error
 ; ------------------------------------------------------------------------
 check_status:
-        lda     #DEVICE
+        lda     SYSTEM_DRIVE
         jsr     dos_status
 status_seen:
         bcc     @done
