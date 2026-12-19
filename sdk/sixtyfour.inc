@@ -9,7 +9,7 @@
 JUMP_TABLE      = $0400
 CLASS_TABLE     = $0340
 
-; The system's zero page, at fixed addresses (src/zp.s checks them).
+; The system's zero page, at fixed addresses (src/kernel/zp.s checks them).
 ; A program may use r0 to r3 inside a handler; they are not kept between
 ; events, nor across calls into the system.
 r0              = $02
@@ -23,7 +23,7 @@ event           = $10
 ticks           = $14
 
 ; The variables programs share with the system, at fixed addresses
-; (src/shared.s checks them): the draw buffer a view fills before
+; (src/kernel/shared.s checks them): the draw buffer a view fills before
 ; write_row, and where the mouse is in self after mouse_rel.
 buf_code        = $C440         ; 40 screen codes
 buf_color       = $C468         ; 40 colours

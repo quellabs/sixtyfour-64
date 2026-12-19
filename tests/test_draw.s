@@ -1,16 +1,16 @@
-; Unit test of drawing (src/draw.s, src/rect.s) and the dirty parts
-; (src/dirty.s), run under sim65, where screen RAM ($C000) and colour RAM
+; Unit test of drawing (src/tv/draw.s, src/tv/rect.s) and the dirty parts
+; (src/tv/dirty.s), run under sim65, where screen RAM ($C000) and colour RAM
 ; ($D800) are plain memory to read back.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: draw rect dirty zp shared
+; links: draw rect math dirty zp shared
 
         .include "hw.inc"
-        .include "../src/view.inc"
-        .include "../src/rect.inc"
-        .include "../src/charset.inc"
+        .include "view.inc"
+        .include "rect.inc"
+        .include "charset.inc"
 
         .export _main
         .import _exit

@@ -33,7 +33,7 @@ BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the extensions' names are, as
 BOOT_KXT_MAX    = 8
 BOOT_KXT_SIZE   = 17
 
-; Where the loader starts the system: after the BASIC line of src/start.s
+; Where the loader starts the system: after the BASIC line of src/kernel/start.s
 ; (10 SYS 2061).
 SYSTEM_START    = 2061
 

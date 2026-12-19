@@ -321,7 +321,7 @@ the RAM even while the ROM is in), sets the vectors and banks the ROMs
 out.
 
 The area from `$4E00` is one heap of blocks, as the first Macintosh's
-(built in step 7a, `src/memory.s`). Each block has a header of 6 bytes:
+(built in step 7a, `src/kernel/memory.s`). Each block has a header of 6 bytes:
 its size, its kind (free, fixed or a handle's), whether it is locked,
 purgeable or never moved, its owner (the system, an extension or an
 application), and for a handle where its master pointer is. There is no
@@ -435,7 +435,7 @@ desktop.
 - **Loading anywhere:** the free room differs from one load to the next,
   so applications are relocatable. ld65 writes them in the o65 format
   (code with a table of the addresses in it, `cfg/program.cfg`), and the
-  loader (`src/o65.s`) puts the text (code and constant data, the tag
+  loader (`src/io/o65.s`) puts the text (code and constant data, the tag
   first) in a code handle starting a page, the data and the bss in one
   fixed block, and fixes the addresses as it reads them. It reads a byte
   at a time through a routine it is given, so the same loader reads from
@@ -559,7 +559,7 @@ C64 has no use for, change.
 As Kickstart kept its ROM modules, the system keeps what must work when
 loading fails: the keyboard (needed for RUN/STOP+RESTORE, and Turbo
 Vision works by keyboard alone), the VIC-II screen (the only one there
-is) and the error page (`src/error.s`). Everything else is an extension.
+is) and the error page (`src/kernel/error.s`). Everything else is an extension.
 
 **No suffixes** (decided with the user): a C64 has no file suffixes but
 the types its DOS gives (PRG, SEQ, USR), and a suffix costs four of a
@@ -580,7 +580,7 @@ tags, when asked), lets the user choose, and writes the list, as GEOS
 had its input and printer drivers chosen once and remembered.
 
 The system loads the extensions at start with the C64's own KERNAL
-(`src/kxt.s`): those the boot disk's list names (or, later, those in an
+(`src/io/kxt.s`): those the boot disk's list names (or, later, those in an
 `EXTENSIONS` folder on a drive with folders, CMD, SD2IEC), through the
 KERNAL's `OPEN` and
 `CHRIN` straight into the o65 loader. So no disk extension is needed to
@@ -627,7 +627,7 @@ screen in the system's VIC bank:
 
 It loads `SYSTEM` with the KERNAL byte by byte and starts it. The system
 goes on with the splash through the loader's table at `$B000`
-(`src/boot.inc`) while it loads the extensions and asks the drives who
+(`src/include/boot.inc`) while it loads the extensions and asks the drives who
 they are; the heap stays below `$B000` until then. Then it fills the
 bar, clears the table's magic and gives `$B000`-`$BFFF` to the heap
 (`mem_grow`). Started on its own, the system works as before.
@@ -970,7 +970,7 @@ is tested, each needing only the ones before it.
   the interrupt chain.
 - The pointer extensions taken out of the system into files: `1351.KXT`
   (`ext/1351.s`) and `JOY.KXT` (`ext/joy.s`). The pointer itself stays
-  in the system (`src/pointer.s`): the extensions report movement and
+  in the system (`src/kernel/pointer.s`): the extensions report movement and
   buttons through the jump table (`pointer_move`, `pointer_buttons`,
   `pointer_port1`) from their interrupt routines, which get the round
   in A (0 for the frame's, 1 for the half-way one) and use no zero page.
@@ -996,14 +996,14 @@ is tested, each needing only the ones before it.
 
 Built:
 
-- `src/io.s`: `begin_io` hands a request to the extension that took its
+- `src/io/io.s`: `begin_io` hands a request to the extension that took its
   device (`IO_NO_DEVICE` when none did), `do_io` waits for one while
   running the extensions' `idle` routines, `io_reply` marks one done.
   Replies naming a view wait in a list; `get_event`, when there is no
   event, delivers the oldest as a `CM_IO_DONE` broadcast with the request
   as its info, then gives the extensions their `idle` turn.
-- `src/kxt.s` asks drives 8 to 15 for their start-up message, as
-  "Matching" says; `src/ext.s` gives each drive its storage extension by
+- `src/io/kxt.s` asks drives 8 to 15 for their start-up message, as
+  "Matching" says; `src/io/ext.s` gives each drive its storage extension by
   that rule and gives back those no drive took.
 - `IEC.KXT` (`ext/iec.s`, for any drive) works off one request at a time,
   eight bytes a piece. Reading never stops the machine between bytes:
@@ -1040,7 +1040,7 @@ Built:
   routines of views, groups, windows, dialogs, commands and the cursor in
   the jump table: an application builds its windows and its own classes
   on the system's.
-- `src/app.s`: `app_start` reads an application from drive 8 through
+- `src/desk/app.s`: `app_start` reads an application from drive 8 through
   requests, as o65 with `KIND_APPLICATION` wanted, into memory of an
   owner of its own (16 and on, six at once), and calls its `init` with
   that owner; `open_window` (jump table) marks a window with it
@@ -1056,7 +1056,7 @@ Built:
   an application's window active, it starts the stack again, takes modal
   dialogs off, ends the application without asking, draws the screen
   and goes on with the event loop.
-- `src/memo.s`: the memo (`TMemo`), text of several lines in a block the
+- `src/tv/memo.s`: the memo (`TMemo`), text of several lines in a block the
   program gives, lines ended by RETURN: typing, DEL, RETURN, the cursor
   keys, HOME, CLR, a click places the cursor; it scrolls to keep the
   cursor in sight, grows with its window, and notes changes
@@ -1090,7 +1090,7 @@ Built:
 - Tags: an application's and a widget's name the widgets they need after
   their own name, each ending in 0, the list in another 0 (`NEEDS` in
   `sdk/tag.inc`); a widget's tag gives `TAG_CLASSES` and `TAG_ENTRIES`.
-- `src/widget.s`: `use_list` takes an application's widgets into use
+- `src/desk/widget.s`: `use_list` takes an application's widgets into use
   before its `init`, reading each from drive 8 (`app.s`'s `load_file`,
   as o65 with `KIND_WIDGET` wanted) into the system's memory with the
   widgets it needs, and counting users; `release_list` gives them back
@@ -1100,7 +1100,7 @@ Built:
   entries, r1 its classes), `widget_use`, `widget_release`; SDK macros
   `WIDGET_CLASS` and `WIDGET_ENTRY`.
 - For views of programs' own: the draw buffer, `buf_at`, the mouse in a
-  view and `cursor_on` at fixed addresses from `$C440` (`src/shared.s`,
+  view and `cursor_on` at fixed addresses from `$C440` (`src/kernel/shared.s`,
   `sdk/sixtyfour.inc`); `buf_fill`, `buf_text`, `write_row`,
   `mouse_rel`, `get_event` and `send_message` in the jump table.
 - The system's variables moved from the top of memory to `$C440` (after
@@ -1136,10 +1136,95 @@ Built:
 - The directory window for each drive, made with the list box widget,
   and starting a program from it. The shell takes the demo's place at
   start.
-- The driver manager (user's decision, 7f): lists the drivers
-  (extensions) and writes the EXTENSIONS list the system loads at start.
+- The extension manager (user's decision, 7f; called the driver manager
+  at first): lists the extensions and writes the EXTENSIONS list the
+  system loads at start.
 - Two example applications running at once (a notepad and a
   calculator), and the jump table documented for application writers.
+
+Built:
+
+- The desk (`src/desk/desk.s`): the program, menu bar, desktop and
+  background the shell runs on, painted as soon as the boot loader is
+  done; the system menu's About. The demo and its directory window
+  moved to `tests/`, where `test_demo` still uses them.
+- `SHELL` (`apps/shell.s`), an application the system starts and that
+  never ends (`ask_to_end` and `end_app` pass over the desk's owner). At
+  first it held the drive windows itself; the user found it loaded too
+  much at start, so it keeps small (some 800 bytes, no widgets): an
+  icon on the desktop for each drive that answered at start, down the
+  right edge, put there with `desk_add`. A click picks an icon (shown
+  reversed), a double click opens the drive in FILER (`app_open`); the
+  Special menu starts EXTMANAGER.
+- The icons are a 2 by 2 floppy in the character set (`CH_DRIVE_TL` to
+  `CH_DRIVE_BR`): every printable ASCII code is typeable and the upper
+  128 codes are the reversed copies shadows need, so the user chose to
+  give up code 31 (free), 127 (DEL, never typed) and the default button's
+  » « (now `>` `<`).
+- `FILER` (`apps/filer.s`), as Windows Explorer: one application holding
+  every drive's window. `app_open` (A/X a name, Y an argument) starts an
+  application with the argument in X at `init`, or, when it runs
+  already, broadcasts `CM_APP_OPEN` (info: its owner, the argument) to
+  the desktop's windows; FILER opens or brings forward that drive's
+  window. It ends when its last window closes. A window a drive (8 to
+  11), its directory in a list box, read with FILEDLG's new `FD_READ` (A the drive, Y the files listed, X the owner:
+  a block of names, each with its type's letter after its 0, and a
+  table of them); Drives opens the others, or says a drive did not
+  answer at start. A double click, SPACE or File's
+  Open starts an application (a USR file on drive 8); other files do
+  nothing. File's Rename, Delete (after asking) and Copy work on the
+  focused file with the drive's DOS commands (`R0:`, `S0:`, `C0:`), or,
+  copying to another drive, a block of 254 bytes at a time; the drive's
+  error is shown as it gives it, and the directory read again.
+- The shell's menus are the desk's (`desk_menus`): shown while the
+  active window has none, their commands come to its handler when no
+  window took them. Jump table: `app_start`, `desk_menus`, `drive_known`,
+  `app_open`, `desk_add`.
+- FILER and its three widgets (34 blocks) are read through IEC, without
+  the fast loader: its first start takes some 35 s. Loading through the
+  fast loader after boot (saved for later) would help.
+- Widgets, checked with their dependencies (FILEDLG needs LISTBOX, which
+  needs SCROLLBAR): counted users confirmed in VICE (2/2/1 with the
+  shell's widgets, 3/2/2 with the notepad too, back after it quit).
+  Fixed: a dependency that could not be read was given back twice; a
+  widget given back once too often wrapped its count; a widget needing
+  itself through others is refused (it would never be freed); a slot
+  whose code was purged is taken first, so its data block goes too.
+  FILEDLG and LISTBOX found their widgets once and kept the addresses,
+  which go stale when a widget waits unused in memory while one it needs
+  is purged and read elsewhere: they find them on each call now
+  (documented in `src/desk/widget.s` and applications.md).
+- The boot loader loads the shell with the extensions (`kxt_load`, the
+  fast loader), so it counts in the progress bar; `LOADER` grew to
+  `$0B00` and `RESIDENT` moved to `$BB00`.
+- Drives are reset and asked who they are one at a time: resetting them
+  all first hung the bus with two drives (a 1541 holds DATA while it
+  starts again).
+- `EXTMANAGER` (`apps/extmanager.s`), from the shell's Special menu:
+  the USR files on drive 8 whose tag is an extension's (read from the
+  first header option, as the system does), as check boxes, checked as
+  EXTENSIONS names them. Save writes `EXTENSIONS.TMP` first, then
+  scratches the list and renames the new one into its place; it refuses
+  a list without a storage extension. Changes take effect at the next
+  start.
+- `CALCULATOR` (`apps/calculator.s`): whole numbers from -2^31 to
+  2^31 - 1; a keypad of buttons that cannot be selected (so every key
+  comes to the window) and the keyboard; Error on overflow and division
+  by 0.
+- Arithmetic in the kernel (`src/kernel/math.s`): `mul8`, `mul32`,
+  `div32` in the jump table, used by rectangles, the scroll bar and the
+  calculator; `tests/test_math.s`.
+- The sources in folders: `src/kernel`, `src/io`, `src/tv`, `src/desk`,
+  `src/include`; the include files programs use moved to `sdk/`. A
+  test's `; links:` names a source wherever in `src` it is.
+- [Writing applications](applications.md): the file, the tag, starting
+  and ending, views and classes, events and commands, menus, dialogs,
+  memory, drives, widgets, arithmetic, and every jump table entry.
+- Tested in VICE: the drive icons, picking one, FILER from an icon and a
+  second drive's window in the same FILER, starting NOTEPAD and
+  CALCULATOR, the missing-drive message, Rename, Delete, Copy on one
+  drive and to drive 9, a DOS error, the extension manager reading and
+  saving the list, the calculator's keys and errors.
 
 ### 7h: moving code
 

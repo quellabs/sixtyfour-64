@@ -1,14 +1,14 @@
-; Unit test of views, groups and events (src/view.s, src/group.s,
-; src/program.s), run under sim65: the order of views, the current view
+; Unit test of views, groups and events (src/tv/view.s, src/tv/group.s,
+; src/tv/program.s), run under sim65: the order of views, the current view
 ; and the focus, how events are passed on, the command set, and running a
 ; view modally.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: view group program draw rect dirty queue zp io ext o65 memory shared
+; links: view group program draw rect math dirty queue zp io ext o65 memory shared
 
-        .include "../src/view.inc"
+        .include "view.inc"
         .include "event.inc"
         .include "commands.inc"
 

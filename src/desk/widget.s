@@ -16,6 +16,20 @@
 ; code is locked while it has any, as views point at its classes, and
 ; purgeable after, so it stays until the room is wanted; one asked for
 ; after its code was thrown away is read again.
+;
+; So a widget may wait in memory, unused, and be taken into use again with
+; its variables as the last user left them, not as its file has them; and
+; a widget it needs may meanwhile have been thrown away and read again at
+; another address. A widget therefore sets up its variables on each call,
+; and finds the widgets it uses (widget_find) each time, never keeping
+; their addresses between users.
+;
+; Widgets needing widgets make a tree: each needed one counts the one
+; needing it as a user, taken (and read) before it and given back after
+; it, depth first. A widget that would need itself through others is
+; refused (taking marks those whose own widgets are being taken), or the
+; two would hold each other for ever. Each level of the tree takes some
+; 12 bytes of stack while it is read.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -38,6 +52,7 @@ handle_hi:  .res WIDGETS_MAX
 data_lo:    .res WIDGETS_MAX
 data_hi:    .res WIDGETS_MAX
 users:      .res WIDGETS_MAX
+taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
 name:       .res 2              ; the name looked for
 list_name:  .res 2              ; release_before's
@@ -80,6 +95,9 @@ tables:
         clc
 done:
         rts
+done_failed:
+        sec
+        rts
 
 ; ------------------------------------------------------------------------
 ; Takes a widget into use, reading it first if it is not in memory (jump
@@ -94,7 +112,10 @@ widget_use:
         bcs     @read
 
         ; In memory: one user more; the first locks it again and takes
-        ; the widgets it needs.
+        ; the widgets it needs. One asked for while its own are being
+        ; taken needs itself through them: a cycle, refused.
+        lda     taking,x
+        bne     done_failed
         lda     users,x
         inc     users,x
         cmp     #0
@@ -136,14 +157,18 @@ widget_use:
 ; @return as widget_use
 ; ------------------------------------------------------------------------
 needs:
+        lda     #1
+        sta     taking,x
         txa
         pha
         jsr     tag_list
         jsr     use_list
         pla
         tax
+        lda     #0
+        sta     taking,x
         bcc     @have
-        jsr     let_go
+        jsr     drop                    ; use_list gave back those it took
         sec
         rts
 @have:
@@ -158,10 +183,13 @@ needs:
 ; ------------------------------------------------------------------------
 widget_release:
         jsr     find
-        bcs     done
+        bcs     @done
+        lda     users,x
+        beq     @done                   ; given back once too often
         dec     users,x
-        bne     done
-        ; fall through
+        beq     let_go
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Lets the widget in slot X go: purgeable, its widgets given back.
@@ -175,6 +203,14 @@ let_go:
         jsr     release_list
         pla
         tax
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Makes the code of the widget in slot X purgeable, with no users.
+; ------------------------------------------------------------------------
+drop:
+        lda     #0
+        sta     users,x
         jsr     slot_handle
         jsr     mem_unlock
         lda     handle
@@ -436,13 +472,23 @@ slot_tag:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds a slot for a widget to read: an empty one, or one whose code was
-; thrown away (what is left of it given back), or one no one uses (given
-; back now).
+; Finds a slot for a widget to read: first one whose code was thrown
+; away, so that its data block (never purgeable) is given back at last;
+; then an empty one; then one no one uses (given back now).
 ;
 ; @return X  the slot; C set when every one is in use
 ; ------------------------------------------------------------------------
 free_slot:
+        ldx     #WIDGETS_MAX - 1
+@thrown:
+        lda     handle_hi,x
+        beq     @next
+        jsr     slot_tag
+        bcs     @take
+@next:
+        dex
+        bpl     @thrown
+
         ldx     #WIDGETS_MAX - 1
 @empty:
         lda     handle_hi,x
@@ -450,11 +496,8 @@ free_slot:
         dex
         bpl     @empty
 
-        ; None empty: one thrown away, or unused.
         ldx     #WIDGETS_MAX - 1
 @slot:
-        jsr     slot_tag
-        bcs     @take
         lda     users,x
         beq     @take
         dex

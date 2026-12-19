@@ -1,4 +1,4 @@
-# Builds SIXTYFOUR/64: assembles src, links the system with cfg/system.cfg,
+# Builds SIXTYFOUR/64: assembles src (each folder in it), links the system with cfg/system.cfg,
 # the boot loader in boot with cfg/boot.cfg (its logo and icons made from
 # boot/logo.txt and boot/*.icn), links each extension in ext as an o65
 # file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
@@ -22,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 $root  = $PSScriptRoot
 $build = Join-Path $root 'build'
 $sdk   = Join-Path $root 'sdk'
+$include = Join-Path $root 'src\include'   # the system's own include files
 
 # Finds a tool's folder: the first of the candidates holding the program,
 # else the folder the PATH gives.
@@ -179,9 +180,14 @@ New-Item -ItemType Directory -Force $build | Out-Null
 
 # Assemble every source.
 $objects = @()
-foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s') {
+$sources = @{}                  # each source of the system by its name, for the tests
+foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
+    if ($sources.ContainsKey($src.BaseName)) {
+        throw "two sources are named $($src.BaseName): their objects would clash"
+    }
+    $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', (Join-Path $root 'src'), '-I', $sdk, '-o', $obj, $src.FullName)
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-o', $obj, $src.FullName)
     $objects += $obj
 }
 
@@ -200,7 +206,7 @@ Invoke-Tool $exomizer @('level', '-f', '-q', $prg, '-o', $exo)
 if (0x0801 + (Get-Item $prg).Length - 2 -gt 0xB000 - (Get-Item $exo).Length) {
     throw "the system is too large to unpack below its packed bytes"
 }
-Invoke-Tool $ca65 @('-I', (Join-Path $root 'src'), '--bin-include-dir', $build,
+Invoke-Tool $ca65 @('-I', $include, '-I', $sdk, '--bin-include-dir', $build,
     '-o', (Join-Path $build 'unpack.o'), (Join-Path $root 'pack/unpack.s'))
 Invoke-Tool $ca65 @('-D', 'DECRUNCH_FORWARDS=1', '-D', 'INLINE_GET_BITS=1', '-o', (Join-Path $build 'exodecrunch.o'),
     $exodecrunch)
@@ -216,7 +222,7 @@ Write-Icon (Join-Path $bootDir 'default.icn') (Join-Path $build 'default.icon')
 $bootObjects = @()
 foreach ($src in Get-ChildItem $bootDir -Filter '*.s') {
     $obj = Join-Path $build ('boot_' + $src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', (Join-Path $root 'src'), '--bin-include-dir', $build,
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '--bin-include-dir', $build,
         '-o', $obj, $src.FullName)
     $bootObjects += $obj
 }
@@ -258,7 +264,7 @@ function Add-TagOption([string]$o65) {
 # Links an o65 program, with its icon when there is an .icn of its name
 # beside its source, and a copy of its tag first.
 function Build-Program([string]$src, [string]$obj, [string]$out) {
-    Invoke-Tool $ca65 @('-I', $sdk, '-I', (Join-Path $root 'src'), '-o', $obj, $src)
+    Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
     $icon = [IO.Path]::ChangeExtension($src, '.icn')
     if (Test-Path $icon) {
@@ -327,12 +333,22 @@ if ($Test) {
         if (-not $links) {
             throw "$name has no '; links:' line"
         }
-        $sources = $links.Matches[0].Groups[1].Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) |
-            ForEach-Object { Join-Path $root "src\$_.s" }
+        # A name is a source of the system's, wherever in src it is; a path
+        # (with a /) is one elsewhere, from src.
+        $linked = $links.Matches[0].Groups[1].Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) |
+            ForEach-Object {
+                if ($_.Contains('/')) {
+                    Join-Path $root "src\$_.s"
+                } elseif ($sources.ContainsKey($_)) {
+                    $sources[$_]
+                } else {
+                    throw "$name links $_, which is no source in src"
+                }
+            }
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
-            '--asm-include-dir', (Join-Path $root 'src'), '--asm-include-dir', $sdk,
+            '--asm-include-dir', $include, '--asm-include-dir', $sdk,
             '--bin-include-dir', $build,
-            '-o', $exe, $testFile.FullName) + $sources)
+            '-o', $exe, $testFile.FullName) + $linked)
         # At most 200 million cycles: a test that hangs (a modal loop waiting
         # for events it never gets) fails instead of running on.
         & $sim65 -x 200000000 $exe

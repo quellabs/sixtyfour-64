@@ -2,8 +2,8 @@
 ; it clears its variables, sets up the heap, loads the extensions with the
 ; KERNAL, sets up the screen, the character set, the event queue,
 ; the keyboard and the pointer, starts the extensions and the interrupts,
-; names the files it could not load, and hands over to the test screen
-; of the step being built (demo.s).
+; names the files it could not load, and hands over to the desk, which
+; starts the shell (desk.s).
 ;
 ; Started by the boot loader (docs/plan.md, "The boot loader"), its splash
 ; screen stays while the extensions load, and the heap stays below the
@@ -17,8 +17,10 @@
         .export system_start, booted
 
         .import charset_build, keyboard_init, pointer_init, irq_init
-        .import queue_init, demo_start, mem_init
+        .import queue_init, desk_start, mem_init
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off
+        .import kxt_identify, kxt_load, app_load, start_load
+        .import shell_name, shell_read
         .import mem_grow
         .importzp r0, r1
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
@@ -59,6 +61,8 @@ system_start:
         jsr     screen_off
 @load:
         jsr     kxt_load_all
+        jsr     load_shell
+        jsr     kxt_identify
         jsr     boot_end
 
         jsr     screen_off
@@ -70,9 +74,31 @@ system_start:
         jsr     ext_start_all
         jsr     irq_init
         jsr     screen_on
-        jmp     demo_start
+        jmp     desk_start
 
         .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Reads the shell and its widgets with the extensions (kxt.s), so that the
+; boot loader reads them fast with its splash screen still on; desk.s
+; starts it.
+; ------------------------------------------------------------------------
+load_shell:
+        lda     #$4C                    ; JMP kxt_load
+        sta     start_load
+        lda     #<kxt_load
+        sta     start_load + 1
+        lda     #>kxt_load
+        sta     start_load + 2
+        lda     #<shell_name
+        ldx     #>shell_name
+        jsr     app_load
+        lda     #0
+        sta     start_load + 2          ; requests from now on
+        rol     a
+        eor     #1
+        sta     shell_read
+        rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether the boot loader started the system: its table is there.

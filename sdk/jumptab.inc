@@ -6,7 +6,7 @@
 ; Whoever includes this defines J: the system as a JMP to the routine,
 ; an application (sixtyfour.inc) as the routine's address in the table.
 
-        ; The allocator (src/memory.s); each changes r0 to r3.
+        ; The allocator (src/kernel/memory.s); each changes r0 to r3.
         J       mem_new_block           ; A/X size, Y owner: A/X data, C no room
         J       mem_dispose_block       ; A/X data
         J       mem_new_handle          ; A/X size, Y owner: A/X handle, C no room
@@ -19,13 +19,13 @@
         J       mem_compact
         J       mem_largest             ; A/X the largest free block
 
-        ; The pointer (src/pointer.s), for pointer extensions' interrupt
+        ; The pointer (src/kernel/pointer.s), for pointer extensions' interrupt
         ; routines: they use no zero page and keep nothing but the pointer.
         J       pointer_move            ; A across, Y down, signed
         J       pointer_buttons         ; A the BUTTON_ bits a device holds
         J       pointer_port1           ; A control port 1's lines, 1 = active
 
-        ; Requests (src/io.s, request.inc).
+        ; Requests (src/io/io.s, request.inc).
         J       begin_io                ; A/X the request
         J       do_io                   ; A/X the request: A its RQ_ERROR
         J       io_reply                ; A/X the request (for extensions)
@@ -88,3 +88,18 @@
         J       mouse_rel               ; rel_x, rel_y: the mouse in self
         J       get_event               ; the next event, into event
         J       send_message            ; A type, X command, r1 info: to self at once
+
+        ; The shell's (step 7g).
+        J       app_start               ; A/X a name: starts that application; C failed
+        J       desk_menus              ; A/X menu list, r1 handler, Y owner: the desk's
+        J       drive_known             ; A a device: C clear when a drive answered
+
+        ; Arithmetic (math.s): whole numbers, unsigned.
+        J       mul8                    ; A times X: A/X the product
+        J       mul32                   ; r0r1 times r2r3: r0r1; C too large
+        J       div32                   ; r0r1 by r2r3: r0r1, r2r3 the rest; C by 0
+
+        ; Starting applications with something to open (app.s), and the
+        ; shell's views on the desktop (desk.s).
+        J       app_open                ; A/X a name, Y an argument: started, or told
+        J       desk_add                ; target a view: on the desktop, behind windows

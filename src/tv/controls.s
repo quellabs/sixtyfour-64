@@ -4,7 +4,7 @@
 ;
 ; The colours: text light blue, shortcut letters and what has the focus
 ; white, what cannot be used grey. A button is a reversed bar with a
-; shadow; the default one has » and « at its ends. Pressed, it sinks into
+; shadow; the default one has > and < at its ends. Pressed, it sinks into
 ; its shadow, as Turbo Vision's: one cell right and down, without it.
 
         .include "hw.inc"
@@ -411,7 +411,7 @@ select_link:
 
 ; ------------------------------------------------------------------------
 ; Draws a button: a reversed bar, white when it has the focus, grey when
-; its command is disabled, with » and « at the ends of the default one,
+; its command is disabled, with > and < at the ends of the default one,
 ; and its title in the middle.
 ; ------------------------------------------------------------------------
 draw_button:
@@ -430,10 +430,10 @@ draw_button:
         lda     (self),y
         and     #BF_DEFAULT
         beq     @title
-        lda     #CH_DEFAULT_L | REVERSED
+        lda     #'>' | REVERSED
         sta     buf_code
         ldx     mark_end
-        lda     #CH_DEFAULT_R | REVERSED
+        lda     #'<' | REVERSED
         sta     buf_code - 1,x
 
 @title:

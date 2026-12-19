@@ -66,8 +66,9 @@ own_shapes:
         .byte   CH_ZOOM,         $18,$3C,$7E,$18,$18,$18,$18,$00
         .byte   CH_UNZOOM,       $18,$3C,$7E,$18,$18,$7E,$3C,$18
         .byte   CH_DESKTOP,      $88,$00,$22,$00,$88,$00,$22,$00
-        .byte   CH_DEFAULT_L,    $00,$CC,$66,$33,$66,$CC,$00,$00
-        .byte   CH_DEFAULT_R,    $00,$33,$66,$CC,$66,$33,$00,$00
+        .byte   CH_DRIVE_TL,     $FF,$9F,$9F,$9F,$9F,$80,$80,$BF   ; a floppy
+        .byte   CH_DRIVE_TR,     $FC,$CA,$C9,$C9,$F9,$01,$01,$FD
+        .byte   CH_DRIVE_BL,     $A0,$A0,$A0,$A0,$A0,$A0,$FF,$00
         .byte   CH_CBM,          $38,$6F,$CE,$C0,$CE,$6F,$38,$00
         .byte   '\',             $00,$60,$30,$18,$0C,$06,$00,$00
         .byte   '^',             $00,$18,$3C,$66,$00,$00,$00,$00
@@ -77,7 +78,7 @@ own_shapes:
         .byte   '|',             $18,$18,$18,$18,$18,$18,$18,$00
         .byte   '}',             $70,$18,$18,$0E,$18,$18,$70,$00
         .byte   '~',             $00,$00,$3B,$6E,$00,$00,$00,$00
-        .byte   127,             $00,$10,$30,$7F,$30,$10,$00,$00
+        .byte   CH_DRIVE_BR,     $05,$05,$05,$05,$05,$05,$FF,$00
         .byte   NONE
 
         .segment "CODE"

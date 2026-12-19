@@ -5,9 +5,10 @@
 ; The dialog is put together the first time it runs, and kept while the
 ; widget is in memory. Each run reads drive 8's directory ("$", as LOAD
 ; gives it: a line of BASIC a file) into a block of its own, ends each
-; name where its closing quote was, and lists the names of the type asked
-; for, but for the system's own (EXTENSIONS); the block is given back when
-; the dialog closes.
+; name where its closing quote was (its type's first letter after that),
+; and lists the names of the type asked for, but for the system's own
+; (EXTENSIONS); the block is given back when the dialog closes. FD_READ
+; does the reading for others.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -34,6 +35,7 @@ at_zp           = r3            ; at, for (at_zp),y
 
 entries:
         jmp     run
+        jmp     read
 
         .segment "RODATA"
 
@@ -74,7 +76,7 @@ open_rq:    REQUEST DEVICE, 0, IO_OPEN, dollar, 1, 0
 read_rq:    REQUEST DEVICE, 0, IO_READ, 0, LISTING_SIZE, 0
 close_rq:   REQUEST DEVICE, 0, IO_CLOSE, 0, 0, 0
 
-new_list:   jmp     $0000               ; LISTBOX's LB_NEW_LIST, once found
+new_list:   jmp     $0000               ; LISTBOX's LB_NEW_LIST, found each run
 
         .segment "BSS"
 
@@ -87,6 +89,7 @@ count:      .res 1              ; how many names
 at:         .res 2              ; parse's: where in the listing
 ends:       .res 2              ; and its end
 result:     .res 1
+owner:      .res 1              ; whose the block is
 
         .segment "CODE"
 
@@ -108,6 +111,8 @@ run:
         jsr     put_together
         bcs     @cancel
         jsr     name_to_line
+        lda     #DEVICE
+        ldx     #OWNER_SYSTEM
         jsr     read_directory
         jsr     show_files
 
@@ -130,14 +135,14 @@ run:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the dialog together the first time: the list's and the bar's
-; classes from their widgets, its views put in, the name's line current.
+; Puts the dialog together: the list's and the bar's classes from their
+; widgets each time (they may have been read again elsewhere while this
+; widget waited unused in memory); its views put in the first time, the
+; name's line current.
 ;
 ; @return C  set when the list box is not there
 ; ------------------------------------------------------------------------
 put_together:
-        lda     ready
-        bne     @ready
         lda     #<bar_name
         ldx     #>bar_name
         jsr     widget_find
@@ -151,6 +156,8 @@ put_together:
         stx     r2 + 1
         WIDGET_CLASS files + V_CLASS, LISTBOX_CLASS
         WIDGET_ENTRY new_list, LB_NEW_LIST
+        lda     ready
+        bne     @ready
 
         lda     #<dialog
         sta     self
@@ -233,19 +240,52 @@ line_to_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads drive 8's directory into a block of its own; nothing listed when
-; there is no room or the drive does not answer.
+; FD_READ: reads a drive's directory for a program, as sdk/filedlg.inc
+; says.
+; ------------------------------------------------------------------------
+read:
+        sty     filter
+        ldy     #0
+        sty     count
+        sty     block + 1
+        jsr     read_directory
+        lda     block + 1
+        beq     @none
+        lda     table
+        sta     r1
+        lda     table + 1
+        sta     r1 + 1
+        ldy     count
+        lda     block
+        ldx     block + 1
+        clc
+        rts
+@none:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a drive's directory into a block; nothing listed when there is no
+; room (block stays 0) or the drive does not answer.
+;
+; @param A  the drive
+; @param X  the block's owner
 ; ------------------------------------------------------------------------
 read_directory:
+        sta     open_rq + RQ_DEVICE
+        sta     read_rq + RQ_DEVICE
+        sta     close_rq + RQ_DEVICE
+        stx     owner
         lda     #<BLOCK_SIZE
         ldx     #>BLOCK_SIZE
-        ldy     #OWNER_SYSTEM
+        ldy     owner
         jsr     mem_new_block
         bcs     @done
         sta     block
         stx     block + 1
         sta     read_rq + RQ_DATA
         stx     read_rq + RQ_DATA + 1
+        jsr     table_at
 
         lda     #<open_rq
         ldx     #>open_rq
@@ -279,13 +319,6 @@ read_directory:
 parse:
         lda     block
         clc
-        adc     #<LISTING_SIZE
-        sta     table
-        lda     block + 1
-        adc     #>LISTING_SIZE
-        sta     table + 1
-        lda     block
-        clc
         adc     read_rq + RQ_ACTUAL
         sta     ends
         lda     block + 1
@@ -309,6 +342,19 @@ parse:
         jsr     file_name
         jmp     @line
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points table after the listing's room in the block.
+; ------------------------------------------------------------------------
+table_at:
+        lda     block
+        clc
+        adc     #<LISTING_SIZE
+        sta     table
+        lda     block + 1
+        adc     #>LISTING_SIZE
+        sta     table + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -353,10 +399,10 @@ file_name:
         cmp     #'"'
         bne     @name
         lda     #0
-        ldy     #0
         jsr     put_before_at
 
-        ; The type: its first letter after the spaces (and a splat's *).
+        ; The type: its first letter after the spaces (and a splat's *),
+        ; kept after the name's end.
 @type:
         jsr     find_char
         bcs     @done
@@ -364,6 +410,8 @@ file_name:
         bcc     @type
         cmp     #'*'
         beq     @type
+        ldy     #1
+        sta     (r0),y                  ; r0: the name's end, put_before_at's
         jsr     wanted
         bne     @skip
         jsr     add_name
@@ -444,7 +492,7 @@ add_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes A at the byte just before at.
+; Writes A at the byte just before at, and points r0 at it.
 ; ------------------------------------------------------------------------
 put_before_at:
         pha

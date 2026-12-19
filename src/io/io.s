@@ -10,7 +10,7 @@
         .include "commands.inc"
         .include "view.inc"
 
-        .export begin_io, do_io, io_reply, io_deliver
+        .export begin_io, do_io, io_reply, io_deliver, drive_known
 
         .import device_ext, ext_tag, ext_idle, message, msg_info
         .importzp r0, r1, self
@@ -31,6 +31,24 @@ last:       .res 2              ; and the newest
 call_begin: jmp     $0000
 
         .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Tells whether a drive answered at start and an extension took it (jump
+; table): the shell's windows are for those.
+;
+; @param A  the device
+; @return C  clear when it did
+; ------------------------------------------------------------------------
+drive_known:
+        sec
+        sbc     #DRIVE_FIRST
+        cmp     #DRIVES
+        bcs     @done
+        tax
+        lda     device_ext,x
+        cmp     #$FF                    ; none: C set
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Hands a request to the extension that took its device (jump table). It

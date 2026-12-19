@@ -29,7 +29,7 @@ IL_POS          = VIEW_SIZE + 2 ; 1: the cursor, 0 to IL_LEN
 IL_FIRST        = VIEW_SIZE + 3 ; 1: the first character shown
 IL_DATA         = VIEW_SIZE + 4 ; IL_MAX: the characters
 
-; Memo (TMemo, src/memo.s): text of several lines, lines ended by RETURN.
+; Memo (TMemo, src/tv/memo.s): text of several lines, lines ended by RETURN.
 M_TEXT          = VIEW_SIZE     ; 2: the text, the program's block
 M_SIZE          = VIEW_SIZE + 2 ; 2: its size: the most bytes it holds
 M_LENGTH        = VIEW_SIZE + 4 ; 2: how many it holds

@@ -1,0 +1,379 @@
+# Writing applications
+
+How to write an application for SIXTYFOUR/64: what a file needs, how it
+starts and ends, how its windows, controls, menus and commands work, how
+it reaches drives, and every jump table entry it may call. The examples
+are the applications in `apps/`: `calculator.s` is the shortest whole
+one; `notepad.s` reads and writes files; `extmanager.s` reads tags and
+writes a list; `filer.s` uses widgets and the drive's DOS commands;
+`shell.s` draws views of its own on the desktop.
+
+## The file
+
+An application is an o65 file of type USR on drive 8, with no suffix:
+`CALCULATOR`, `NOTEPAD`. The system loads it wherever there is room and
+fixes its addresses (relocation), so it is written as ordinary ca65
+source with no fixed address.
+
+Put the source in `apps/`: `build.ps1` assembles every `apps/*.s` with
+the SDK (`sdk/`) on the include path, links it with `cfg/program.cfg`
+and writes it to the disk under its file name in lower case (the C64
+shows it in capitals). An `.icn` beside it, of the same name, becomes
+its icon.
+
+The segments are `TAG` (first, always), `CODE`, `RODATA`, `DATA` and
+`BSS`. A program has no zero page of its own: it shares the system's
+(below). `BSS` is cleared when the file is loaded; `DATA` holds its
+initial values, and as an application is loaded again each time it
+starts, these are fresh every time.
+
+```asm
+        .include "sixtyfour.inc"        ; the jump table, the zero page, the tag
+        .include "event.inc"            ; events, keys
+        .include "commands.inc"         ; command numbers
+        .include "view.inc"             ; views, groups, classes
+        .include "window.inc"           ; windows
+        .include "controls.inc"         ; buttons, labels, input lines, ...
+
+        .segment "TAG"
+        APPLICATION 1, init, quit, "CALCULATOR"
+```
+
+## The tag
+
+The tag is the first thing in the file's code. It says what kind of file
+it is, which version of the jump table it needs, and for an application:
+
+| Field | What |
+|---|---|
+| version | the application's own version, a byte |
+| `init` | called once it is loaded, with its owner in A |
+| `quit` | called when it ends, before its windows go and its memory is given back |
+| name | its name, as the system menu lists it |
+| widgets | up to four widgets it needs: read before `init` (see Widgets) |
+
+`APPLICATION 1, init, quit, "SHELL", "FILEDLG", "LISTBOX", "SCROLLBAR"`
+names three widgets; `APPLICATION 1, init, quit, "CALCULATOR"` none.
+
+## Starting and ending
+
+The filer starts an application when its file is double-clicked (or
+chosen with SPACE or File, Open) in drive 8's window; a program may
+start one by name with `app_start`, or with `app_open`, which passes it
+an argument (the shell passes FILER a drive). The system loads the file
+and the widgets its tag names, then calls `init` with the application's
+**owner** in A: a number that marks everything it has. X holds
+`app_open`'s argument, or 0.
+
+`app_open` on an application that runs already starts no second copy:
+it broadcasts `CM_APP_OPEN` to the desktop's windows, with the
+application's owner in the info's first byte and the argument in its
+second. Its window handler checks the owner and opens what was asked
+(FILER opens or brings forward the drive's window). Keep it: windows are
+opened with it, and memory taken with it.
+
+`init` makes the application's windows and opens them with
+`open_window` (A/X the window, Y the owner). It must return: the event
+loop is the system's, and the application lives in its windows' event
+handlers from then on.
+
+An application ends:
+
+- when its last window closes (its close box, C=+W, or a button with
+  `CM_CLOSE`);
+- when it calls `app_quit` (Y its owner): its windows are asked first
+  (`valid` with `CM_QUIT`), so one with unsaved changes can ask the user;
+- from the system menu's Quit (the same);
+- with RUN/STOP+RESTORE, at once, without asking: for one that hangs.
+
+Each way, the ending waits until none of its code is running; then
+`quit` is called, its windows are taken off the desktop and all its
+memory is given back, by owner. `quit` needs to give back nothing the
+owner holds; it has only to let go of what the system cannot know
+about.
+
+## The zero page and registers
+
+The system's zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`):
+
+| Name | Address | What |
+|---|---|---|
+| `r0` to `r3` | `$02` to `$09` | scratch, two bytes each; arguments of some calls |
+| `self` | `$0A` | the view being worked on |
+| `target` | `$0C` | another view: the one inserted, removed, ... |
+| `vector` | `$0E` | the system's, for calls through a pointer |
+| `event` | `$10` | the event being handled, four bytes |
+| `ticks` | `$14` | counts frames |
+
+`r0` to `r3` may be used inside a handler, but are not kept between
+events, nor across calls into the system: a value needed after a call
+is kept in the program's own memory. A, X and Y are not kept by calls
+either, unless the call says so. `self` is kept by the view routines,
+unless they say otherwise; `PUSH_SELF` and `POP_SELF` save it around
+work on another view.
+
+## Views, windows and classes
+
+The user interface is Turbo Vision's: views in groups, a window being a
+group with a frame. A view is a record (`sdk/view.inc`): its class, its
+owner, its links, its place and size in its owner, its state, options
+and the events it takes; a control's or window's own fields follow. The
+macros declare them in `DATA`:
+
+```asm
+window:     WINDOW_OF calc_class, 9, 4, 20, 13, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+display:    STATIC_TEXT 2, 2, 15, 1, shown
+key7:       BUTTON 2, 4, 3, t7, CM_KEY + 7, 0
+```
+
+`WINDOW_OF` takes the class, the place and size (on the desktop), the
+title, the number C=+number brings forward (1 to 9, or 0), the `WF_`
+flags (move, size, zoom, close), the menu list (0 for the desk's) and
+the command set (0 to leave the one in force). Places of the views in
+a window are counted from its top left corner, frame included.
+
+A window is put together before it is opened: `self` the window,
+`window_init` puts its frame in; then each view, in tab order, goes in
+with `insert` (`target` the view); `select_next` (A 0) makes the first
+one that can be selected current. Then `open_window`.
+
+A class is a table of six routines (`CLASS_DRAW`, `CLASS_HANDLE_EVENT`,
+`CLASS_SET_STATE`, `CLASS_CHANGE_BOUNDS`, `CLASS_VALID`,
+`CLASS_SHUTDOWN`). The system's classes (`sdk/classes.inc`) are used as
+they are: `button_class`, `static_text_class`, `input_line_class` and so
+on; the macros fill them in. An application's own class builds on the
+system's routines, which the jump table has for this, replacing those it
+needs to:
+
+```asm
+calc_class:
+        .word   view_draw, calc_handle_event, window_set_state
+        .word   group_change_bounds, group_valid, view_shutdown
+```
+
+Its handler calls the window's first, then looks at what is left:
+
+```asm
+calc_handle_event:
+        jsr     window_handle_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_COMMAND
+        bne     @done
+        ...                             ; a command of its own
+        jsr     clear_event             ; taken
+@done:
+        rts
+```
+
+`CLASS_VALID` is asked with a command (A) before a window closes
+(`CM_CLOSE`) or the application quits (`CM_QUIT`); C set refuses.
+`CLASS_SHUTDOWN` comes before the view goes away: the notepad and the
+shell give their blocks back there.
+
+## Events and commands
+
+`event` holds the event being handled: `EVENT_TYPE` one `EV_` bit, then
+for keys the code (`EVENT_CODE`, a character or `KEY_`), the modifiers
+(`EVENT_MODS`: `MOD_SHIFT`, `MOD_CBM`, ...); for the mouse the cell; for
+commands and broadcasts the command (`EVENT_COMMAND`) and its info
+(`EVENT_INFO`, two bytes). A handler that takes an event clears it with
+`clear_event`, so nothing else acts on it.
+
+Buttons and menu items send **commands**. The system's are below 100
+(`sdk/commands.inc`: `CM_OK`, `CM_CANCEL`, `CM_CLOSE`, ...); an
+application's own start at `CM_USER` (100). A command goes to the
+active window and down to its current view; what nobody took goes up to
+the window's own handler. A window's command set (`W_COMMANDS`, 32
+bytes, a bit for each command) says which are enabled while it is
+active: `enable_command`, `disable_command`, `command_enabled`. A
+disabled command's buttons and menu items are grey.
+
+## Menus
+
+The menu bar shows the active window's menus (`W_MENU`), or the desk's
+(the shell's File, Drives and Special) when the window has none. A menu
+list is a count and the menus; a menu its title, a count, and its items
+(`sdk/menu.inc`):
+
+```asm
+menu_list:  .byte 1
+            .word file_menu
+file_menu:  .word file_title
+            .byte 3
+            ITEM  CM_OPEN, 'o', open_text        ; C=+O
+            SEPARATOR
+            ITEM  CM_NOTEPAD_QUIT, 'q', quit_text
+```
+
+An item sends its command as a button does; its letter is its shortcut
+with C=.
+
+## Dialogs and message boxes
+
+A dialog (`DIALOG`) is a window run modally: `dialog_run` (A/X the
+dialog, put together as a window) returns the command it ended with
+(`CM_OK`, `CM_CANCEL`, ...). In it, RETURN presses the default button
+(`BF_DEFAULT`), RUN/STOP cancels, ← moves to the next control.
+`message_box` shows a text (r1; RETURN starts a new line) with the
+buttons and kind A says (`MB_OK`, `MB_YES_NO`, ... with `MB_ERROR`,
+`MB_CONFIRMATION`, ...) and returns the command chosen.
+
+## Drawing views of its own
+
+A view of the application's own class draws itself in `CLASS_DRAW` a row
+at a time: it fills the draw buffer (`buf_code`, `buf_color`, from
+`buf_at` on) with `buf_fill` and `buf_text`, then `write_row` (A the
+column, X the row, Y the cells) puts it in `self`, cut against the views
+in front. `draw_view` asks for `self` to be drawn again; the drawing
+happens when the system next draws what changed. `mouse_rel` gives the
+mouse's cell in `self` (`rel_x`, `rel_y`).
+
+## Memory
+
+`mem_new_block` (A/X the size, Y the owner) gives a block that stays
+where it is; `mem_new_handle` one the system may move while it is not
+locked (`mem_lock`, `mem_unlock`), and may throw away while it is
+purgeable. Take memory with the application's owner: it is all given
+back when the application ends. Give back what is no longer needed
+with `mem_dispose_block` or `mem_dispose_handle`.
+
+## Drives
+
+Drives are reached through **requests** (`sdk/request.inc`): a record
+naming the device (8 to 11), the unit (the channel: 2 to 14 for files,
+15 the command channel), the command (`IO_OPEN`, `IO_READ`, `IO_WRITE`,
+`IO_CLOSE`), the data and its length:
+
+```asm
+open_rq:    REQUEST 8, 2, IO_OPEN, name, NAME_LEN, 0   ; "NOTES,S,R"
+read_rq:    REQUEST 8, 2, IO_READ, text, TEXT_SIZE, 0
+```
+
+`do_io` (A/X the request) does it and returns A its result: `IO_OK`,
+`IO_END` (the end of the file: not a failure), or an error; `RQ_ACTUAL`
+says how much was read or written. `begin_io` starts it and returns at
+once; the request's reply view gets `CM_IO_DONE` when it is done, while
+the desktop goes on.
+
+A DOS command (scratch `S0:name`, rename `R0:new=old`, copy) is an
+`IO_WRITE` to unit 15; the drive's status line (`00, OK,00,00`) is an
+`IO_READ` from it. `drive_known` (A the device) says whether a drive
+answered when the system started.
+
+## Widgets
+
+Controls most applications do without are widgets: files of their own
+(`SCROLLBAR`, `LISTBOX`, `FILEDLG`), read when an application whose tag
+names them starts, shared, and given back when the last one using them
+ends. `widget_find` (A/X the name) gives A/X its entries and r1 its
+class tables; `WIDGET_CLASS` puts one of its classes in a view's class
+field, `WIDGET_ENTRY` an entry into a JMP of the application's. How each
+is used is in its include file: `sdk/scrollbar.inc`, `sdk/listbox.inc`,
+`sdk/filedlg.inc`.
+
+Widgets are counted: each application (and each widget) that needs one
+is a user. While it has users its code is locked in memory; after the
+last it stays, purgeable, until the room is wanted, and is read again
+when asked for after it was thrown away. Two rules follow for whoever
+writes a widget:
+
+- A widget taken into use again may still be in memory, with its
+  variables as its last user left them, not as its file has them: it
+  sets up what it needs on each call.
+- A widget it uses may have been thrown away and read again at another
+  address meanwhile: it finds it with `widget_find` each time, and keeps
+  no address of another widget's between calls.
+
+What belongs to one list or one scroll bar lives in its view's record,
+so the same code serves every application's views at once.
+
+## Arithmetic
+
+`mul8` multiplies two bytes (A, X) into A/X. `mul32` and `div32` work on
+32-bit numbers in the zero page, low byte first: the first in `r0` and
+`r1` (`$02` to `$05`), the second in `r2` and `r3` (`$06` to `$09`).
+`mul32` leaves the product's low 32 bits in `r0`/`r1`, with C set when it
+did not fit; `div32` the quotient in `r0`/`r1` and the remainder in
+`r2`/`r3`, with C set (and nothing changed) when dividing by 0. All are
+unsigned; the calculator shows how to add signs.
+
+## The jump table
+
+Programs call the system through the jump table at `$0400`: a JMP for
+each routine, in the order `sdk/jumptab.inc` gives. `sixtyfour.inc`
+names each entry's address after its routine, so a call is
+`jsr open_window`. Entries are only added at the end, raising
+`API_VERSION`; a file built for an older table keeps working.
+
+"Keeps self" is the rule for the view routines; where a routine takes
+`self`, set it first.
+
+| Entry | Takes | Gives |
+|---|---|---|
+| **Memory** (each changes r0 to r3) | | |
+| `mem_new_block` | A/X size, Y owner | A/X the block; C no room |
+| `mem_dispose_block` | A/X the block | |
+| `mem_new_handle` | A/X size, Y owner | A/X the handle; C no room |
+| `mem_dispose_handle` | A/X the handle | |
+| `mem_reallocate` | A/X new size, r1 the handle | C no room |
+| `mem_lock`, `mem_unlock` | A/X the handle | |
+| `mem_purgeable`, `mem_unpurgeable` | A/X the handle | |
+| `mem_compact` | | |
+| `mem_largest` | | A/X the largest free block |
+| **Pointer** (for pointer extensions) | | |
+| `pointer_move` | A across, Y down, signed | |
+| `pointer_buttons` | A the `BUTTON_` bits a device holds | |
+| `pointer_port1` | | A control port 1's lines |
+| **Requests** | | |
+| `begin_io` | A/X the request | |
+| `do_io` | A/X the request | A its result |
+| `io_reply` | A/X the request (for extensions) | |
+| **Views and groups** | | |
+| `call_method` | Y a `CLASS_` entry, A and X its arguments | as the method gives |
+| `insert` | `target` the view, `self` the group | |
+| `remove` | `target` the view, `self` the group | |
+| `select` | `self`: made current in its owner | |
+| `select_next` | A 0 forwards, else backwards | |
+| `draw_view` | `self` drawn again (changes r0) | |
+| `clear_event` | | the event taken |
+| `put_event` | | `event` the next one again |
+| `view_draw` ... `group_valid` | the system's class routines, for classes of programs' own | |
+| **Windows and dialogs** | | |
+| `window_init` | `self` the window: its frame put in | |
+| `window_handle_event`, `window_set_state` | window class routines | |
+| `dialog_run` | A/X the dialog | A the command it ended with |
+| `message_box` | r1 the text, A `MB_` bits | A the command |
+| `end_modal` | A the command `self`'s modal view ends with | |
+| `exec_view` | `target` run modally in `self` | A its command |
+| **Commands** | | |
+| `enable_command`, `disable_command` | A the command | |
+| `command_enabled` | A the command | C set when it is |
+| `enable_all_commands` | | |
+| `save_commands` | r1 where to (32 bytes) | |
+| `load_commands` | r1 the set (32 bytes) | |
+| `cursor_start`, `cursor_stop` | `self`'s blinking cursor | |
+| **Applications** | | |
+| `open_window` | A/X the window, Y the owner | |
+| `app_quit` | Y the owner | ends it, when its windows agree |
+| `memo_reset` | `self` a memo: new text put in | |
+| **Widgets** | | |
+| `widget_find` | A/X the name | A/X its entries, r1 its classes |
+| `widget_use` | A/X the name: read if need be | the same; C failed |
+| `widget_release` | A/X the name | |
+| **Views of programs' own** | | |
+| `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
+| `buf_text` | r0 text, A bits to add, X colour | |
+| `write_row` | A column, X row, Y cells | the buffer into `self` |
+| `mouse_rel` | | `rel_x`, `rel_y`: the mouse in `self` |
+| `get_event` | | the next event, in `event` |
+| `send_message` | A type, X command, r1 info | sent to `self` at once |
+| **The shell's** | | |
+| `app_start` | A/X a name | starts that application; C failed |
+| `app_open` | A/X a name, Y an argument | started (init's X), or told with `CM_APP_OPEN` |
+| `desk_add` | `target` a view | put on the desktop, in front of what is there |
+| `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
+| `drive_known` | A a device | C clear when a drive answered at start |
+| **Arithmetic** | | |
+| `mul8` | A times X | A/X the product |
+| `mul32` | r0/r1 times r2/r3 | r0/r1; C too large |
+| `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |

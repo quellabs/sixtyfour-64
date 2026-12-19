@@ -6,7 +6,7 @@
 ; and the extensions' names, loads the system and starts it: fast from a
 ; 1541 (boot/fast.s), otherwise with the KERNAL, byte by byte. The system
 ; then loads its extensions, calling the loader's table at $B000
-; (src/boot.inc) to go on showing them.
+; (src/include/boot.inc) to go on showing them.
 ;
 ; The screen is the system's: VIC bank 3, the screen at $C000, the
 ; characters at $C800, here a set of the loader's own: text from the ROM, the logo's pairs of
@@ -99,7 +99,7 @@ cptr:   .res 2                  ; and its colour
         .word   BOOT_TABLE
 
 ; ------------------------------------------------------------------------
-; The table the system calls (src/boot.inc).
+; The table the system calls (src/include/boot.inc).
 ; ------------------------------------------------------------------------
         .segment "TABLE"
 
@@ -566,7 +566,7 @@ finish:
         rts
 
 ; ------------------------------------------------------------------------
-; Counts the units (the blocks of SYSTEM and of each extension listed,
+; Counts the units (the blocks of SYSTEM, SHELL and each extension listed,
 ; and the drives'): from the
 ; directory's own blocks, fast from a 1541, otherwise from the listing
 ; the KERNAL gives.
@@ -769,7 +769,8 @@ read_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the name read is SYSTEM.
+; Tells whether the name read is SYSTEM or SHELL, which the system reads
+; at start with the extensions (src/kernel/system.s).
 ;
 ; @return C  set when it is
 ; ------------------------------------------------------------------------
@@ -778,10 +779,21 @@ is_system:
 @char:
         lda     name,x
         cmp     system_name,x
-        bne     @no
+        bne     @shell
         inx
         cmp     #0
         bne     @char
+        sec
+        rts
+@shell:
+        ldx     #0
+@shell_char:
+        lda     name,x
+        cmp     shell_name,x
+        bne     @no
+        inx
+        cmp     #0
+        bne     @shell_char
         sec
         rts
 @no:
@@ -1138,6 +1150,7 @@ default_icon:   .incbin "default.icon"
 
 system_name:    .byte   "SYSTEM", 0
 SYSTEM_LENGTH = * - system_name - 1
+shell_name:     .byte   "SHELL", 0
 cannot:         .byte   "?CANNOT LOAD SYSTEM", 0
 dollar:         .byte   "$", 0
 list_name:      .byte   "EXTENSIONS", 0

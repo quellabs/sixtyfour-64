@@ -1,4 +1,4 @@
-; Unit test of the event queue (src/queue.s), run under sim65.
+; Unit test of the event queue (src/kernel/queue.s), run under sim65.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
