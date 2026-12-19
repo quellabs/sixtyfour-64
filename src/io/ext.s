@@ -24,7 +24,7 @@
         .export ext_idle, device_ext, drive_message
         .export chain                   ; for the tests
 
-        .import o65_handle, o65_text, o65_data
+        .import o65_handle, o65_text, o65_data, o65_give_back
         .import mem_dispose_handle, mem_dispose_block
         .importzp r0, r1, r2
 
@@ -105,7 +105,7 @@ ext_add:
         lda     #LOAD_TOO_MANY
 @refuse:
         pha
-        jsr     give_back_loaded
+        jsr     o65_give_back
         pla
         sec
         rts
@@ -128,7 +128,7 @@ keep_higher:
         bcc     @newer
 
         ; The one there is as new: the loaded one goes.
-        jsr     give_back_loaded
+        jsr     o65_give_back
         clc
         rts
 
@@ -201,17 +201,6 @@ find_same:
 @none:
         clc
         rts
-
-; ------------------------------------------------------------------------
-; Gives back the file o65_load just loaded.
-; ------------------------------------------------------------------------
-give_back_loaded:
-        lda     o65_handle
-        ldx     o65_handle + 1
-        jsr     mem_dispose_handle
-        lda     o65_data
-        ldx     o65_data + 1
-        jmp     mem_dispose_block
 
 ; ------------------------------------------------------------------------
 ; Gives back the extension in slot; the slot stays, empty.

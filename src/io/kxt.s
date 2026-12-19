@@ -74,15 +74,28 @@ RESTART_TICK    = RESTART / DRIVE_UNITS ; tenths of a second a unit
 SHOW_FULL       = 5             ; tenths of a second the full bar stays
 SA_COMMANDS     = $6F
 
-; Fills in the KERNAL routine for kernal_call, keeping A.
+; Calls a KERNAL routine through kernal_call, keeping A. The KERNAL's
+; table is at $FFxx, the high byte kernal_jsr keeps, so only the low byte
+; is written; a routine elsewhere (the boot loader's) gets both, and the
+; $FF back after, its results kept.
 .macro KERNAL routine
         pha
         lda     #<routine
         sta     kernal_jsr + 1
+    .if >(routine) <> $FF
         lda     #>routine
         sta     kernal_jsr + 2
+    .endif
         pla
         jsr     kernal_call
+    .if >(routine) <> $FF
+        php
+        pha
+        lda     #$FF
+        sta     kernal_jsr + 2
+        pla
+        plp
+    .endif
 .endmacro
 
         .segment "BSS"
@@ -127,7 +140,7 @@ kernal_call:
         sta     CPU_PORT
         pla
 kernal_jsr:
-        jsr     $0000
+        jsr     $FF00                   ; the high byte stays $FF
         php
         pha
         lda     #BANK_IO

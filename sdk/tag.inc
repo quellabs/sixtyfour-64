@@ -8,7 +8,7 @@
 ; they need, each name ending in 0 and the list in another 0. Write it
 ; with the EXTENSION, APPLICATION or WIDGET macro.
 
-API_VERSION     = 2             ; the jump table's version this system has
+API_VERSION     = 3             ; the jump table's version this system has
 
 ; The part every file has.
 TAG_MAGIC       = 0             ; 2: "64"
