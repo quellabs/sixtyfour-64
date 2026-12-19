@@ -52,6 +52,7 @@ $O65_ICON = 0x10
 $O65_TAG = 0x11
 $O65_PACKED = 0x12
 $KIND_PACKED = 0x80
+$KIND_NO_ICON = 0x40
 $TAG_COMMON = 5
 
 # Reads an icon (src/boot.inc): a line "colour <n>", then 24 lines of 24
@@ -282,8 +283,9 @@ try {
 # Copies the first bytes of an o65 file's tag (the start of its text:
 # "64", the jump table's version, the kind, the version) into its header,
 # as the first option: O65_TAG. So the system tells a file's kind from
-# its first 33 bytes, without reading on to the text. A file without a
-# tag is left as it is.
+# its first 33 bytes, without reading on to the text. KIND_NO_ICON in the
+# tag's kind goes into the copy only: the tag in memory never has it. A
+# file without a tag is left as it is.
 function Add-TagOption([string]$o65) {
     $data = [IO.File]::ReadAllBytes($o65)
     $text = 26
@@ -295,6 +297,7 @@ function Add-TagOption([string]$o65) {
         return
     }
     $tag = $data[$text..($text + $TAG_COMMON - 1)]
+    $data[$text + 3] = $data[$text + 3] -band (-bnot $KIND_NO_ICON -band 0xFF)  # TAG_KIND
     $option = [byte[]](@([byte](2 + $TAG_COMMON), [byte]$O65_TAG) + $tag)
     $result = [byte[]]($data[0..25] + $option + $data[26..($data.Length - 1)])
     [IO.File]::WriteAllBytes($o65, $result)
@@ -356,10 +359,12 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
 
 # The main program DESKTOP (src/desk/main.s): the desktop's objects with
 # the kernel's jump table (src/desk/kernel.s), as an o65 file, packed, on
-# the disk as a USR file like the programs.
+# the disk as a USR file like the programs; its icon (src/desk/main.icn)
+# for the splash screen.
 $desktop = Join-Path $build 'desktop.o65'
 Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
     '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
+Add-IconOption $desktop (Join-Path $root 'src\desk\main.icn')
 Add-TagOption $desktop
 Pack-O65 $desktop
 $extensions += '-write', $desktop, 'desktop,u'

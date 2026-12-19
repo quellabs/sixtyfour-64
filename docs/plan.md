@@ -2020,6 +2020,16 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   extension manager and the file dialog set it around their reads and
   writes. Checked in VICE: the hourglass while the filer and Notepad
   load and the filer reads the directory, the arrow after.
+  Then a file can ask for no icon on the splash screen: `NO_ICON = 1`
+  before its tag makes `TAG` add `KIND_NO_ICON` (bit 6) to its kind;
+  the build moves the bit into the header's copy of the tag only (the
+  tag in memory never has it, as `KIND_PACKED`), the loader leaves it
+  out when it checks the kind, and the kernel skips `BOOT_ICON` for it
+  (`o65_no_icon`). EVENTS has it. Checked in VICE: JOY and EVENTS
+  hidden in turn, both still loaded. DESKTOP and SHELL got icons of their
+  own instead of the default chip: two overlapping windows
+  (`src/desk/main.icn`, which the build adds to DESKTOP's header) and a
+  folder (`apps/shell.icn`).
 
 ## Risks
 
