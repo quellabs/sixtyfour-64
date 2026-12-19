@@ -171,6 +171,7 @@ desk_command:
         jsr     clear_event
         lda     #<manager_name
         ldx     #>manager_name
+        ldy     SYSTEM_DRIVE
         jmp     app_start
 @done:
         rts

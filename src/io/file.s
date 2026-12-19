@@ -1,7 +1,10 @@
-; Reading programs from drive 8 (docs/plan.md, "Applications" and "The
-; kernel on its own"): the main program, applications and libraries alike,
-; through requests, or at start through the boot loader (start_load,
-; kxt.s's kxt_load), which reads them fast with its splash screen still on.
+; Reading programs (docs/plan.md, "Applications" and "The kernel on its
+; own"): the main program, applications and libraries alike, from the
+; drive the caller names, through requests: whatever kind of drive the
+; extension that took the device drives. At start they come through the
+; boot loader instead (start_load, kxt.s's kxt_load), from the system
+; drive (SYSTEM_DRIVE, the drive the system was booted from), which it
+; reads fast with its splash screen still on.
 
         .include "request.inc"
         .include "o65.inc"
@@ -11,7 +14,6 @@
         .importzp r0, r1
         .import o65_load, o65_want, o65_text, do_io, dos_status
 
-DEVICE          = 8             ; where programs are read from
 UNIT            = 2             ; the channel they are read through
 CHUNK           = 64            ; bytes read at a time
 NAME_MAX        = 16
@@ -21,9 +23,9 @@ NAME_MAX        = 16
 start_load: jmp     $0000       ; kxt_load while the system starts, or 0
 
 ; The requests: open the file, read it, close it.
-open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, open_name, 0, 0
-read_rq:    REQUEST DEVICE, UNIT, IO_READ, chunk, CHUNK, 0
-close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
+open_rq:    REQUEST 8, UNIT, IO_OPEN, open_name, 0, 0
+read_rq:    REQUEST 8, UNIT, IO_READ, chunk, CHUNK, 0
+close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
         .segment "HIBSS"
 
@@ -36,6 +38,7 @@ saved_x:    .res 1
 saved_y:    .res 1
 saved_r:    .res 8              ; r0 to r3, while a request is waited for
 load_owner: .res 1
+device:     .res 1              ; the drive read from
 
         .segment "RODATA"
 
@@ -44,17 +47,20 @@ suffix:     .byte ",U,R"
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Reads a program from drive 8: the main program, an application or a
-; library (jump table).
+; Reads a program from a drive: the main program, an application or a
+; library (jump table). At start, while the boot loader reads, it comes
+; from the system drive whatever X says.
 ;
 ; @param r1  its name, ending in 0
 ; @param A   the kind it must be
+; @param X   the drive (its device number; SYSTEM_DRIVE has the system's)
 ; @param Y   the owner of its memory
 ; @return C  set when it could not be read; else A/X its text, which
 ;            starts with its tag (o65_handle and o65_data say where the
 ;            rest went). Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_file:
+        stx     device
         ldx     start_load + 2          ; at start: through the boot loader
         beq     @requests
         jsr     start_load
@@ -62,6 +68,10 @@ load_file:
 @requests:
         sta     o65_want
         sty     load_owner
+        lda     device
+        sta     open_rq + RQ_DEVICE
+        sta     read_rq + RQ_DEVICE
+        sta     close_rq + RQ_DEVICE
         jsr     make_open_name
         jsr     open_file
         bcs     @done
@@ -136,7 +146,7 @@ open_file:
 
         ; The drive's status says whether it was found.
 @status:
-        lda     #DEVICE
+        lda     device
         jsr     dos_status
         bcs     @close
         rts

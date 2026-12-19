@@ -3,7 +3,9 @@
 ; and RUN/STOP+RESTORE.
 ;
 ; An application is a USR file whose tag says KIND_APPLICATION. app_start
-; reads it from the drive through requests, into memory of an owner of
+; reads it from the drive it is on (the filer's, the shell's: the system
+; drive) through requests, with the widgets it needs (from its own drive
+; first, then the system drive), into memory of an owner of
 ; its own (OWNER_FIRST_APP and on), and calls its init with that owner in
 ; A: it makes its windows and puts them on the desktop with open_window,
 ; which marks each with the owner (W_OWNER).
@@ -63,6 +65,7 @@ app_tag_hi: .res APPS_MAX
 slot:       .res 1              ; app_start's
 owner:      .res 1              ; the application being started or ended
 argument:   .res 1              ; init gets it in X: app_open's, or 0
+app_drive:  .res 1              ; the drive the application is read from
 saved_y:    .res 1
 saved_event: .res EVENT_SIZE    ; post's
 cannot:     .res 2 * NAME_MAX + 34 ; the message when one cannot start
@@ -87,16 +90,19 @@ too_many:   .byte "Too many applications are", KEY_RETURN
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Starts the application in the file named, from drive 8: loads it and
+; Starts the application in the file named, from a drive: loads it and
 ; calls its init. Says so in a message box when it cannot. Keeps self.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
+; @param Y  the drive it is on (SYSTEM_DRIVE: the system's)
 ; @return C  set when it could not be started
 ; ------------------------------------------------------------------------
 app_start:
+        sty     app_drive
         ldy     #0
         sty     argument
 start_it:
+        ldy     app_drive
         jsr     app_load
         bcs     @error
         jmp     app_run
@@ -107,8 +113,8 @@ start_it:
 ; Has the application named open something (jump table): one that runs
 ; already gets CM_APP_OPEN, broadcast to the desktop's windows (info: its
 ; owner, then the argument; it brings the window forward itself); one
-; that does not is started, its init getting the argument in X. Keeps
-; self.
+; that does not is started from the system drive, its init getting the
+; argument in X. Keeps self.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the argument: what to open, as the application understands
@@ -120,6 +126,8 @@ app_open:
         stx     r1 + 1
         jsr     running
         bcc     @tell
+        lda     SYSTEM_DRIVE
+        sta     app_drive
         lda     r1
         ldx     r1 + 1
         jmp     start_it
@@ -185,9 +193,11 @@ running:
 ; the boot loader can read it fast.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
+; @param Y  the drive it is on
 ; @return C  set when it cannot be started: A/X then the message saying so
 ; ------------------------------------------------------------------------
 app_load:
+        sty     app_drive
         sta     r1
         stx     r1 + 1
         jsr     free_slot
@@ -201,6 +211,7 @@ app_load:
 
         ; Read it, as an application or not at all.
         lda     #KIND_APPLICATION
+        ldx     app_drive
         ldy     owner
         jsr     load_file
         bcs     @cannot
@@ -213,6 +224,7 @@ app_load:
         pha
         ldy     #TAG_APPLICATION
         jsr     skip_name
+        ldx     app_drive
         jsr     use_list
         bcs     @no_widget
 
@@ -975,6 +987,7 @@ end_owner:
         jsr     redraw
         lda     #<shell_name
         ldx     #>shell_name
+        ldy     SYSTEM_DRIVE
         jsr     app_start
 @run:
         jmp     desk_run

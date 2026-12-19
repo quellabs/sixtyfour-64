@@ -35,6 +35,8 @@ HEAP_START      = (__BSS_RUN__ + __BSS_SIZE__ + $FF) & $FF00
 booted:     .res 1              ; 1: started by the boot loader
 main_tag:   .res 2              ; the main program's tag, or 0
 
+LAST_DEVICE     = $BA           ; the KERNAL's: the device it used last
+
         .segment "DATA"
 
 main_call:  jmp     $0000       ; to an entry of the main program's tag
@@ -57,6 +59,7 @@ system_start:
         cld
         jsr     clear_bss
         jsr     boot_check
+        jsr     find_drive
         jsr     heap_init
         jsr     irq_off
         lda     booted
@@ -113,6 +116,7 @@ load_main:
         lda     #>main_name
         sta     r1 + 1
         lda     #KIND_PROGRAM
+        ldx     SYSTEM_DRIVE
         ldy     #OWNER_SYSTEM
         jsr     load_file
         bcs     @done
@@ -122,6 +126,7 @@ load_main:
         jsr     tag_to_r1
         ldy     #TAG_PROGRAM
         jsr     skip_name
+        ldx     SYSTEM_DRIVE
         jsr     use_list
         bcs     @failed
         ldy     #TAG_BOOT
@@ -205,6 +210,29 @@ tag_to_r1:
         sta     r1
         lda     main_tag + 1
         sta     r1 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Keeps the system drive in SYSTEM_DRIVE: the boot loader's (its table
+; says where it keeps it), or the KERNAL's last device when the system
+; was loaded without it; 8 when that is no drive (tape, or nothing yet).
+; ------------------------------------------------------------------------
+find_drive:
+        lda     LAST_DEVICE
+        ldx     booted
+        beq     @check
+        lda     BOOT_DEVICE
+        sta     r0
+        lda     BOOT_DEVICE + 1
+        sta     r0 + 1
+        ldy     #0
+        lda     (r0),y
+@check:
+        cmp     #8
+        bcs     @drive
+        lda     #8
+@drive:
+        sta     SYSTEM_DRIVE
         rts
 
 ; ------------------------------------------------------------------------

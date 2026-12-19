@@ -18,6 +18,7 @@
         .include "menu.inc"
         .include "commands.inc"
         .include "controls.inc"
+        .include "tag.inc"
 
         .export desk_boot, desk_start, desk_setup, desk_put, desk_run
         .export desk_program, desk_handle_event, shell_name, desk_add
@@ -64,6 +65,7 @@ shell_read: .byte 0             ; 1 when desk_boot read the shell
 desk_boot:
         lda     #<shell_name
         ldx     #>shell_name
+        ldy     SYSTEM_DRIVE
         jsr     app_load
         lda     #0
         rol     a
@@ -81,7 +83,7 @@ desk_start:
         jsr     desk_put
 
         ; Drawn at once: the splash screen's cells are still in screen
-        ; memory, and the shell first reads drive 8's directory.
+        ; memory, and the shell first reads the system drive's directory.
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop
@@ -92,6 +94,7 @@ desk_start:
 @again:
         lda     #<shell_name
         ldx     #>shell_name
+        ldy     SYSTEM_DRIVE
         jsr     app_start
         ; fall through
 

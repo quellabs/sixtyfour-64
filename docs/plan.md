@@ -1698,6 +1698,22 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     `$06C0` (`src/desk/shared.s`).
   - `API_VERSION` 4 and `API_OLDEST` 4: the loader refuses a file built
     for an older table (`O65_TOO_OLD`), as it refuses a newer one.
+  - Drives (the user's point, after the split): programs are read from
+    the drive the caller names, not from drive 8. The system drive is
+    the one booted from: the boot loader takes it from the KERNAL's last
+    device (`$BA`) as before, and now hands it on in its table
+    (`BOOT_DEVICE`); the kernel keeps it at `SYSTEM_DRIVE` (`$04FF`,
+    after its jump table), or takes `$BA` itself when started without
+    the boot loader. `load_file` takes the drive in X; `use_list` the
+    drive to look on first (a library is looked for on its program's
+    drive, then on the system drive); `app_start` the application's
+    drive in Y (the filer gives its window's; `app_open` and the shell
+    the system drive). `DESKTOP`, the shell and the extension manager's
+    `EXTENSIONS` are the system drive's. Checked in VICE: a boot from
+    drive 9 (the shell, the filer and the calculator from there), and
+    `NOTEPAD` started from a drive 9 that has no libraries (they came
+    from the system drive). Documents (the notepad's file dialog) are
+    still drive 8's: choosing a drive there is the dialog's to do.
 - **10b: the build's main program.** The build names it (decision 1);
   the kernel started with a main program that is not the desktop; back
   to the build's main program (or a reset without one) when `run`

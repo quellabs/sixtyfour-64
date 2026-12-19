@@ -13,8 +13,13 @@
 ; lib_find, and may take one while it runs with lib_use and give it
 ; back with lib_release (jump table).
 ;
-; A widget is read from drive 8 (file.s's load_file) into memory of the
-; system's, the first time one asks for it, and counts its users: its
+; A widget is read (file.s's load_file) into memory of the system's, the
+; first time one asks for it: from the drive of the program whose list
+; names it (use_list's X: an application's own, so it may bring widgets
+; of its own), then from the system drive (SYSTEM_DRIVE), where the
+; shared ones are. Widgets a widget needs are looked for the same way.
+; One taken with lib_use outside a list comes from the system drive. It is
+; read and counts its users: its
 ; code is locked while it has any, as views point at its classes, and
 ; purgeable after, so it stays until the room is wanted; one asked for
 ; after its code was thrown away is read again.
@@ -56,6 +61,8 @@ data_hi:    .res WIDGETS_MAX
 users:      .res WIDGETS_MAX
 taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
+look_first: .res 1              ; use_list's drive to look on first, or 0
+keep_a:     .res 1              ; use_list's A, while it puts look_first back
 name:       .res 2              ; the name looked for
 list_name:  .res 2              ; release_before's
 handle:     .res 2              ; hold's and drop's
@@ -129,14 +136,17 @@ lib_use:
         jsr     free_slot
         bcs     done
         stx     slot
-        lda     name
-        sta     r1
-        lda     name + 1
-        sta     r1 + 1
-        lda     #KIND_LIBRARY           ; or a widget
-        ldy     #OWNER_SYSTEM
-        jsr     load_file
+        ldx     look_first
+        beq     @system
+        cpx     SYSTEM_DRIVE
+        beq     @system
+        jsr     read_from
+        bcc     @read_it
+@system:
+        ldx     SYSTEM_DRIVE
+        jsr     read_from
         bcs     done
+@read_it:
         ldx     slot
         lda     o65_handle
         sta     handle_lo,x
@@ -164,6 +174,7 @@ needs:
         txa
         pha
         jsr     tag_list
+        ldx     look_first
         jsr     use_list
         pla
         tax
@@ -246,13 +257,56 @@ slot_handle:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes each widget of a list into use; when one cannot be, those before
-; it are given back.
+; Reads the widget named in name from a drive.
+;
+; @param X  the drive
+; @return C  set when it could not be read
+; ------------------------------------------------------------------------
+read_from:
+        lda     name
+        sta     r1
+        lda     name + 1
+        sta     r1 + 1
+        lda     #KIND_LIBRARY           ; or a widget
+        ldy     #OWNER_SYSTEM
+        jmp     load_file
+
+; ------------------------------------------------------------------------
+; Takes each widget of a list into use (jump table); when one cannot be,
+; those before it are given back. Each is looked for on the drive X says
+; first, then on the system drive.
 ;
 ; @param r1  the list: names ending in 0, the list in another 0
+; @param X   the drive to look on first: the program's own (0: only the
+;            system drive)
 ; @return C  set when one could not be read; A/X then its name
 ; ------------------------------------------------------------------------
 use_list:
+        lda     look_first
+        pha
+        stx     look_first
+        jsr     take_list
+
+        ; look_first as it was, A, X and C kept.
+        php
+        sta     keep_a
+        pla
+        tay
+        pla
+        sta     look_first
+        tya
+        pha
+        lda     keep_a
+        plp
+        rts
+
+; ------------------------------------------------------------------------
+; Takes each widget of a list into use, as use_list says.
+;
+; @param r1  the list
+; @return as use_list
+; ------------------------------------------------------------------------
+take_list:
         lda     r1 + 1                  ; the list's start, under the rest
         pha
         lda     r1
