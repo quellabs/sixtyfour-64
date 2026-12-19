@@ -217,7 +217,9 @@ dialog, put together as a window) returns the command it ended with
 (`BF_DEFAULT`), RUN/STOP cancels, ← moves to the next control.
 `message_box` shows a text (r1; RETURN starts a new line) with the
 buttons and kind A says (`MB_OK`, `MB_YES_NO`, ... with `MB_ERROR`,
-`MB_CONFIRMATION`, ...) and returns the command chosen.
+`MB_CONFIRMATION`, ...) and returns the command chosen. `error_box`
+(A/X the text) is the common case: OK, as an error, and C set, so a
+routine can end on a failure with `jmp error_box`.
 
 ## Drawing views of its own
 
@@ -258,8 +260,13 @@ the desktop goes on.
 
 A DOS command (scratch `S0:name`, rename `R0:new=old`, copy) is an
 `IO_WRITE` to unit 15; the drive's status line (`00, OK,00,00`) is an
-`IO_READ` from it. `drive_known` (A the device) says whether a drive
-answered when the system started.
+`IO_READ` from it. The system does both: `dos_command` (A the drive, r1
+the command, Y its length) sends one and reads the status; `dos_status`
+(A the drive) reads it alone. Both leave r1 at the status as text,
+ending in 0, and C set when it is an error (20 and up) or the drive did
+not answer; `jsr dos_status` then `lda r1`/`ldx r1 + 1`/`jmp error_box`
+shows it as the drive gives it. `drive_known` (A the device) says
+whether a drive answered when the system started.
 
 ## Widgets
 
@@ -267,7 +274,9 @@ Controls most applications do without are widgets: files of their own
 (`SCROLLBAR`, `LISTBOX`, `FILEDLG`), read when an application whose tag
 names them starts, shared, and given back when the last one using them
 ends. `widget_find` (A/X the name) gives A/X its entries and r1 its
-class tables; `WIDGET_CLASS` puts one of its classes in a view's class
+class tables. The tag already holds the names: `NEEDS` labels them
+`need_1` to `need_4` in order, so `list_name = need_2` names the second
+without a copy; `WIDGET_CLASS` puts one of its classes in a view's class
 field, `WIDGET_ENTRY` an entry into a JMP of the application's. How each
 is used is in its include file: `sdk/scrollbar.inc`, `sdk/listbox.inc`,
 `sdk/filedlg.inc`.
@@ -378,3 +387,12 @@ names each entry's address after its routine, so a call is
 | `mul8` | A times X | A/X the product |
 | `mul32` | r0/r1 times r2/r3 | r0/r1; C too large |
 | `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
+| **API_VERSION 2** | | |
+| `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
+| `upper` | A a character | A in capitals, if a letter |
+| `text_length` | r1 a text ending in 0 | A its length; keeps X |
+| `dos_status` | A a drive | r1 its status as text; C an error |
+| `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
+| `error_box` | A/X a text | shown with OK as an error; C set |
+| `draw_view_of` | A/X a view | drawn again; `self` kept, `target` changed |
+| `target_call` | A/X a routine | called with `self` = `target`; `self` kept |

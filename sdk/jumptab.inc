@@ -103,3 +103,13 @@
         ; shell's views on the desktop (desk.s).
         J       app_open                ; A/X a name, Y an argument: started, or told
         J       desk_add                ; target a view: on the desktop, behind windows
+
+        ; API_VERSION 2: what nearly every program needs, once in the system.
+        J       message_owner           ; A a command: broadcast to self's owner, self the info
+        J       upper                   ; A a character: in capitals if a letter
+        J       text_length             ; r1 a text ending in 0: A its length; keeps X
+        J       dos_status              ; A a drive: r1 its status as text; C an error
+        J       dos_command             ; A a drive, r1 the command, Y its length: as dos_status
+        J       error_box               ; A/X a text: shown with OK as an error; C set
+        J       draw_view_of            ; A/X a view: drawn again; self kept, target changed
+        J       target_call             ; A/X a routine: called with self target; self kept

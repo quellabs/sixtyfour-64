@@ -43,7 +43,7 @@ fd_class:
         .word   view_draw, fd_handle_event, window_set_state
         .word   group_change_bounds, group_valid, view_shutdown
 
-list_name:      .byte "LISTBOX", 0
+list_name       = need_1        ; the tag's
 bar_name:       .byte "SCROLLBAR", 0
 name_text:      .byte "~N~ame", 0
 files_text:     .byte "~F~iles", 0
@@ -636,11 +636,6 @@ focused_to_line:
         sta     name
         pla
         sta     name + 1
-        PUSH_SELF
         lda     #<name_input
-        sta     self
-        lda     #>name_input
-        sta     self + 1
-        jsr     draw_view
-        POP_SELF
-        rts
+        ldx     #>name_input
+        jmp     draw_view_of

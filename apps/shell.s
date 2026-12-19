@@ -149,19 +149,10 @@ add_icon:
         lda     target + 1
         pha
         jsr     desk_add
-        PUSH_SELF
-        tsx
-        lda     $0103,x                 ; target, as pushed
-        sta     self + 1
-        lda     $0104,x
-        sta     self
-        jsr     draw_view
-        POP_SELF
         pla
-        sta     target + 1
+        tax
         pla
-        sta     target
-        rts
+        jmp     draw_view_of            ; target the icon again
 
 ; ------------------------------------------------------------------------
 ; Ends the shell: never, but by RUN/STOP+RESTORE, which gives its memory

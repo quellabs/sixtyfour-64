@@ -645,14 +645,9 @@ show_error:
 ; Draws the display again.
 ; ------------------------------------------------------------------------
 draw_display:
-        PUSH_SELF
         lda     #<display
-        sta     self
-        lda     #>display
-        sta     self + 1
-        jsr     draw_view
-        POP_SELF
-        rts
+        ldx     #>display
+        jmp     draw_view_of
 
 ; ------------------------------------------------------------------------
 ; Fills the display's text with spaces.

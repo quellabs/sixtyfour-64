@@ -17,7 +17,7 @@
         .export draw_static_text, draw_label, label_handle_event
         .export draw_button, button_handle_event
         .export put_marked, marked_length, key_matches, owner_phase
-        .export field_to_r1
+        .export field_to_r1, upper
         .export mouse_rel
         .import rel_x, rel_y            ; shared.s
         .export mark_ink, mark_hot, mark_bits, mark_end, focus_set_state

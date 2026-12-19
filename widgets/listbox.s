@@ -21,8 +21,7 @@
 classes:
         .word   draw_list, list_handle_event, list_set_state
         .word   view_change_bounds, view_valid, view_shutdown
-bar_name:
-        .byte   "SCROLLBAR", 0
+bar_name        = need_1        ; the tag's
 
         .segment "CODE"
 
@@ -408,22 +407,6 @@ find_letter:
 @none:
         sec
         rts
-
-; ------------------------------------------------------------------------
-; Gives a letter in upper case; other codes as they are.
-;
-; @param A  the code
-; @return A  it, upper case
-; ------------------------------------------------------------------------
-upper:
-        cmp     #'a'
-        bcc     @done
-        cmp     #'z' + 1
-        bcs     @done
-        and     #$DF
-@done:
-        rts
-
 ; ------------------------------------------------------------------------
 ; Focuses the item want (the last when past it), scrolls it into sight,
 ; draws the list, moves the bar and tells the owner.
@@ -454,8 +437,8 @@ focus_item:
         jsr     store_fields
         jsr     draw_view
         jsr     set_bar
-        ldx     #CM_LIST_ITEM_FOCUSED
-        jmp     tell_owner
+        lda     #CM_LIST_ITEM_FOCUSED
+        jmp     message_owner
 @done:
         rts
 
@@ -515,8 +498,8 @@ select_item:
         lda     count
         ora     count + 1
         beq     @done
-        ldx     #CM_LIST_ITEM_SELECTED
-        jmp     tell_owner
+        lda     #CM_LIST_ITEM_SELECTED
+        jmp     message_owner
 @done:
         rts
 
@@ -573,34 +556,6 @@ set_bar:
         sta     self + 1
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Broadcasts a command to the list's owner, with the list as the info.
-;
-; @param X  the command
-; ------------------------------------------------------------------------
-tell_owner:
-        lda     self
-        sta     r1
-        lda     self + 1
-        sta     r1 + 1
-        pha
-        lda     self
-        pha
-        ldy     #V_OWNER
-        lda     (r1),y
-        sta     self
-        iny
-        lda     (r1),y
-        sta     self + 1
-        lda     #EV_BROADCAST
-        jsr     send_message
-        pla
-        sta     self
-        pla
-        sta     self + 1
-        rts
-
 ; ------------------------------------------------------------------------
 ; Draws the list again when it gets or loses the focus, which changes the
 ; focused item's colour.

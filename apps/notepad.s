@@ -24,8 +24,6 @@ TEXT_SIZE       = 3072          ; the most the memo holds
 NAME_MAX        = 16            ; a file name's characters
 DEVICE          = 8
 UNIT            = 2             ; the channel files go through
-UNIT_STATUS     = 15            ; the drive's command channel
-STATUS_MAX      = 40
 
 ; Its own commands.
 CM_OPEN         = CM_USER
@@ -45,16 +43,15 @@ memo:       VIEW   memo_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOU
             .byte  0, 0
             .word  bar
 bar:        SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
-bar_name:   .byte "SCROLLBAR", 0
+bar_name    = need_2           ; the tag's names
 
 fd_run:     jmp     $0000           ; FILEDLG's FD_RUN, found at init
 
-; The requests: open, read, write and close a file; the drive's status.
+; The requests: open, read, write and close a file.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST DEVICE, UNIT, IO_READ, text, TEXT_SIZE, 0
 write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, text, 0, 0
 close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
-status_rq:  REQUEST DEVICE, UNIT_STATUS, IO_READ, status, STATUS_MAX, 0
 
 ; The window's title: the file's name, or Untitled.
 title:      .byte " Untitled", 0
@@ -83,7 +80,7 @@ save_as_text:   .byte "Save as...", 0
 quit_text:      .byte "Quit Notepad", 0
 open_title:     .byte " Open ", 0
 save_as_title:  .byte " Save as ", 0
-dialog_name:    .byte "FILEDLG", 0
+dialog_name     = need_1
 read_suffix:    .byte ",S,R"
 write_prefix:   .byte "@0:"
 write_suffix:   .byte ",S,W"
@@ -99,7 +96,6 @@ name:       .res NAME_MAX       ; the file's name; name_length 0: none yet
 name_length: .res 1
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
 command:    .res NAME_MAX + 8   ; what is opened: "@0:", the name, ",S,W"
-status:     .res STATUS_MAX
 text:       .res TEXT_SIZE
 
         .segment "CODE"
@@ -274,7 +270,7 @@ open_file:
 @failed:
         lda     #<not_read
         ldx     #>not_read
-        jmp     say_error
+        jmp     error_box
 @done:
         rts
 
@@ -333,7 +329,8 @@ write_file:
         jsr     close_file
         pla
         bne     @failed
-        jsr     drive_ok
+        lda     #DEVICE
+        jsr     dos_status
         bcs     @failed
         lda     #0
         sta     memo + M_CHANGED
@@ -341,7 +338,7 @@ write_file:
 @failed:
         lda     #<not_written
         ldx     #>not_written
-        jmp     say_error
+        jmp     error_box
 done:
         rts
 
@@ -379,37 +376,14 @@ open_command:
         jsr     do_io
         cmp     #IO_OK
         bne     @failed
-        jsr     drive_ok
+        lda     #DEVICE
+        jsr     dos_status
         bcc     @done
         jsr     close_file
 @failed:
         sec
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Reads the drive's status: all is well when it starts "00".
-;
-; @return C  set when it is not
-; ------------------------------------------------------------------------
-drive_ok:
-        lda     #<status_rq
-        ldx     #>status_rq
-        jsr     do_io
-        cmp     #IO_END + 1
-        bcs     @no
-        lda     status
-        cmp     #'0'
-        bne     @no
-        lda     status + 1
-        cmp     #'0'
-        bne     @no
-        clc
-        rts
-@no:
-        sec
-        rts
-
 ; ------------------------------------------------------------------------
 ; Closes the file.
 ; ------------------------------------------------------------------------
@@ -480,35 +454,18 @@ show_name:
 @end:
         lda     #0
         sta     title + 1,x
-        PUSH_SELF
         lda     #<window
-        sta     self
-        lda     #>window
-        sta     self + 1
-        jsr     draw_view
-        POP_SELF
-        rts
+        ldx     #>window
+        jmp     draw_view_of
 
 ; ------------------------------------------------------------------------
 ; Starts the memo on the text read.
 ; ------------------------------------------------------------------------
 reset_memo:
-        PUSH_SELF
         lda     #<memo
-        sta     self
+        sta     target
         lda     #>memo
-        sta     self + 1
-        jsr     memo_reset
-        POP_SELF
-        rts
-
-; ------------------------------------------------------------------------
-; Shows an error in a message box.
-;
-; @param A  the text, low byte (X high byte)
-; ------------------------------------------------------------------------
-say_error:
-        sta     r1
-        stx     r1 + 1
-        lda     #MB_OK | MB_ERROR
-        jmp     message_box
+        sta     target + 1
+        lda     #<memo_reset
+        ldx     #>memo_reset
+        jmp     target_call
