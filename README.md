@@ -108,6 +108,7 @@ Needs PowerShell and:
 .\build.ps1 -Main HELLO   # a disk whose kernel starts programs\hello.s, not DESKTOP
 .\run.ps1            # build and start it in VICE, a 1351 mouse in port 1
 .\run.ps1 -Main HELLO     # the same with HELLO; -NoBuild starts the disk as it is
+.\build.ps1 -Splash plain # the boot loader's splash: the main program's own, else plain
 ```
 
 In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
@@ -116,7 +117,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 
 | Path | What |
 |---|---|
-| `boot/` | the boot loader: `stage1.s` readies the fast loader (`fast.s`) and loads `loader.s`, the splash screen that loads the system and the shell; the logo and icons |
+| `boot/` | the boot loader: `stage1.s` readies the fast loader (`fast.s`) and loads `loader.s`, which loads the system; what it shows is a splash the build chooses (`-Splash`): `desktop/` (the logo, the icons, the bar) or `plain/` (the main program's name, large, and a wait icon that turns) |
 | `pack/unpack.s` | the packed system: unpacks itself with exomizer's decruncher |
 | `cfg/` | the linker files: `system.cfg` the kernel, `desktop.cfg` the main programs (`DESKTOP`, `programs/`), `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
 | `src/kernel/` | the kernel: start-up (`start.s`, `system.s`), the main program (`mainprog.s`: reads it, runs it, starts it again when it ends), the kernel's jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), frames and frame hooks (`frame.s`), the screen's mode and the sprites (`video.s`), the keyboard's state (`keyboard.s`), the pointing devices' state (`devices.s`), the character set, arithmetic (`math.s`), the error page, the zero page |

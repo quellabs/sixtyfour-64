@@ -7,33 +7,25 @@
 ; at $B000 with it, or with the KERNAL from any other drive; then starts
 ; it.
 ;
-; Right after RUN it shows that the start is under way: the splash's
-; colours, the name, and a dot for each step (a piece of the drive
-; program written in, a block of LOADER loaded), until LOADER shows the
-; splash screen itself.
+; Right after RUN the splash shows that the start is under way
+; (splash_early), and each step (splash_step: a piece of the drive
+; program written in, a block of LOADER loaded), until LOADER has it
+; show its splash screen.
 
         .include "boot.inc"
 
         .import fast_setup, fast_open, fast_byte, fast_block, fast_close
         .import F_BUF, device
         .import main
-        .export show_progress
+        .import splash_early, splash_step
         .import __FASTCODE_LOAD__, __FASTCODE_RUN__
         .import __FASTCODE_SIZE__, __FASTDATA_SIZE__
 
 ; The machine.
 CPU_PORT        = $01
 BANK_LOADER     = $36           ; RAM at $A000, I/O, the KERNAL
-VIC_BORDER      = $D020
-VIC_PAPER       = $D021
-COLOR_BLUE      = 6
-COLOR_LIGHTBLUE = 14
 
-; CHROUT's control codes.
-CLEAR_SCREEN    = 147
 RETURN          = 13
-WHITE           = 5
-LIGHT_BLUE      = 154
 
 ; The KERNAL's routines and variables.
 SETLFS          = $FFBA
@@ -63,13 +55,7 @@ RESIDENT_SIZE   = __FASTCODE_SIZE__ + __FASTDATA_SIZE__
 ; starts it; when it cannot, says so and goes back to BASIC.
 ; ------------------------------------------------------------------------
 start:
-        lda     #COLOR_LIGHTBLUE        ; the splash's colours, at once
-        sta     VIC_BORDER
-        lda     #COLOR_BLUE
-        sta     VIC_PAPER
-        ldx     #<title
-        ldy     #>title
-        jsr     print
+        jsr     splash_early
         sei
         jsr     place
         lda     #BANK_LOADER
@@ -109,13 +95,6 @@ print:
         bne     @char
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Shows a step of the start done: a dot after the others.
-; ------------------------------------------------------------------------
-show_progress:
-        lda     #'.'
-        jmp     CHROUT
 
 ; ------------------------------------------------------------------------
 ; Copies the fast loader's resident part to its place.
@@ -160,7 +139,7 @@ load_loader:
         sta     ptr+1
         bcs     @close
 @block:
-        jsr     show_progress
+        jsr     splash_step
         jsr     fast_block
         bcs     @close
         cmp     #0
@@ -207,20 +186,3 @@ load_loader:
 loader_name:    .byte   "LOADER", 0
 LOADER_LENGTH = * - loader_name - 1
 cannot:         .byte   RETURN, RETURN, "?CANNOT LOAD LOADER", RETURN, 0
-
-; The screen cleared, the name in the middle of row 9, and the dots
-; starting below it.
-TITLE_INDENT = 14
-title:
-        .byte   CLEAR_SCREEN, WHITE
-        .repeat 9
-        .byte   RETURN
-        .endrepeat
-        .repeat TITLE_INDENT
-        .byte   ' '
-        .endrepeat
-        .byte   "SIXTYFOUR/64", RETURN, RETURN, LIGHT_BLUE
-        .repeat TITLE_INDENT
-        .byte   ' '
-        .endrepeat
-        .byte   0

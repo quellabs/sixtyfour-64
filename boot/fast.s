@@ -49,7 +49,7 @@
         .export fast_setup, fast_open, fast_byte, fast_block, fast_close
         .export F_BUF, device
         .importzp ptr
-        .import show_progress
+        .import splash_step
 
 ; The KERNAL's serial routines.
 LISTEN          = $FFB1
@@ -164,7 +164,7 @@ upload:
         sta     sent
         sta     sent + 1
 @chunk:
-        jsr     show_progress
+        jsr     splash_step
         lda     sent
         clc
         adc     #<D_CODE

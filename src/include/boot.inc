@@ -5,7 +5,8 @@
 ; magic and gives the loader's memory to the heap.
 ;
 ; Each routine may be called with the KERNAL banked in or out (BASIC out,
-; I/O in), and uses only the zero page bytes $FB to $FE.
+; I/O in), and uses only the zero page bytes $FB to $FE; BOOT_FRAME, which
+; comes in the interrupt between the others, none.
 
 BOOT_TABLE      = $B000
 BOOT_END        = $C000         ; the end of the loader's memory
@@ -33,6 +34,15 @@ BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the extensions' names are, as
 BOOT_DEVICE     = BOOT_TABLE + 27 ; 2: where the boot drive's number is (the
                                   ; drive it reads from: the kernel's
                                   ; SYSTEM_DRIVE)
+BOOT_LOW        = BOOT_TABLE + 29 ; 2: the lowest address the splash uses
+                                  ; below the table (BOOT_TABLE when none):
+                                  ; the system's heap ends there until the
+                                  ; boot is done
+BOOT_FRAME      = BOOT_TABLE + 31 ; jmp: once a frame while the boot goes on,
+                                  ; in the interrupt (the loader's, then the
+                                  ; kernel's until boot_end): for a splash
+                                  ; that moves. Uses no zero page.
+BOOT_FRAME_LINE = 251             ; the raster line it comes at
 BOOT_KXT_MAX    = 8
 BOOT_KXT_SIZE   = 17
 

@@ -1,45 +1,43 @@
 ; The boot loader (docs/plan.md, "The boot loader"): its second stage,
 ; LOADER, which the first (boot/stage1.s) loads at $B000, under BASIC's
-; ROM, out of the way of the system, and starts at main. It shows the
-; splash screen (the logo, a row of icons for what is loaded, the name of
-; what is loading and a progress bar), reads the directory for the units
-; and the extensions' names, loads the system and starts it: fast from a
-; 1541 (boot/fast.s), otherwise with the KERNAL, byte by byte. The system
-; then loads its extensions, calling the loader's table at $B000
-; (src/include/boot.inc) to go on showing them.
+; ROM, out of the way of the system, and starts at main. It is the
+; mechanism, the same in every build: it reads the directory for the
+; units and the list file EXTENSIONS for the extensions' names, loads the
+; system and starts it: fast from a 1541 (boot/fast.s), otherwise with
+; the KERNAL, byte by byte. The system then loads its extensions,
+; calling the loader's table at $B000 (src/include/boot.inc).
 ;
-; The screen is the system's: VIC bank 3, the screen at $C000, the
-; characters at $C800, here a set of the loader's own: text from the ROM, the logo's pairs of
-; half-width characters, the bar's and the icons'.
+; What is shown meanwhile is the splash's, which the build chooses
+; (boot/<splash>/splash.s, docs/plan.md "The kernel on its own"): the
+; loader calls splash_screen first, splash_name for what is loading
+; (splash_error when SYSTEM cannot be loaded),
+; splash_progress as the units go by, splash_system once the system is
+; in, and the table hands splash_name, splash_icon and splash_finish to
+; the system. The splash keeps below its memory no system: SPLASH_LOW,
+; the table's BOOT_LOW.
 ;
-; The progress bar counts units: a block of each file to load (from the
-; directory) and the drives' asking (DRIVE_UNITS).
+; The progress counts units: a block of each file to load (from the
+; directory) and the drives' asking (DRIVE_UNITS), spread over 0 to 255
+; (BAR_PIXELS) for the splash.
 
         .include "boot.inc"
 
         .import fast_open, fast_byte, fast_block, fast_close
         .import F_BUF, device
+        .import splash_screen, splash_name, splash_progress, splash_icon
+        .import splash_system, splash_finish, splash_icon_data, SPLASH_LOW
+        .import splash_frame, splash_error
         .export main
         .exportzp ptr, cptr
 
 ; The machine.
-CPU_PORT        = $01
-BANK_LOADER     = $36           ; RAM at $A000, I/O, the KERNAL
-BANK_CHARS      = $32           ; RAM at $A000, the character ROM, the KERNAL
-CHARROM         = $D000
-SCREEN          = $C000
-CHARSET         = $C800
-COLOR_RAM       = $D800
 VIC_CTRL1       = $D011
-VIC_MEMPTR      = $D018
-VIC_BORDER      = $D020
-VIC_PAPER       = $D021
-CIA2_PRA        = $DD00
-CIA2_DDRA       = $DD02
-COLOR_WHITE     = 1
-COLOR_CYAN      = 3
-COLOR_BLUE      = 6
-COLOR_LIGHTBLUE = 14
+VIC_RASTER      = $D012
+VIC_IRQ         = $D019
+VIC_IRQ_ENABLE  = $D01A
+CIA1_ICR        = $DC0D
+CINV            = $0314         ; the KERNAL's IRQ goes on through it
+IRQ_RETURN      = $EA81         ; the KERNAL's: Y, X, A back, RTI
 
 ; The KERNAL's routines and variables.
 SETLFS          = $FFBA
@@ -66,34 +64,12 @@ ENTRY_NAME      = 3             ; 16 bytes, padded with NAME_PAD
 ENTRY_BLOCKS    = 28            ; 2 bytes
 NAME_PAD        = $A0
 
-; The character set: text as ASCII from $20 to $5F, then the bar's, the
-; logo's and the icons'.
-BAR_EMPTY       = $60           ; and on to $68: 0 to 8 pixels filled
-BAR_LEFT        = $69
-BAR_RIGHT       = $6A
-LOGO_FIRST      = $80           ; up to 32 (build.ps1)
-ICON_FIRST      = $A0           ; 9 for each icon
-
-; The screen.
-LOGO_ROW        = 4
-LOGO_COL        = 2
-LOGO_ROWS       = 6
-LOGO_COLS       = 36
-ICON_ROW        = 14
-ICON_COL        = BAR_COL       ; and every 4 columns on, as far as the bar
-ICONS_MAX       = BAR_CELLS / 4
-TEXT_ROW        = 19
-TEXT_COL        = 4
-TEXT_MAX        = 32
-BAR_ROW         = 21
-BAR_COL         = 4
-BAR_CELLS       = 32
-BAR_PIXELS      = 255           ; the pixels the units are spread over
+BAR_PIXELS      = 255           ; the steps the units are spread over
 
         .segment "ZEROPAGE"
 
-ptr:    .res 2                  ; a cell on the screen
-cptr:   .res 2                  ; and its colour
+ptr:    .res 2                  ; for the loader and the splash alike
+cptr:   .res 2
 
         .segment "LOADADDR2"
         .word   BOOT_TABLE
@@ -104,16 +80,18 @@ cptr:   .res 2                  ; and its colour
         .segment "TABLE"
 
         .byte   "64"
-table_name:     jmp     show_name
+table_name:     jmp     splash_name
 table_tick:     jmp     tick
-table_icon:     jmp     show_icon
-table_finish:   jmp     finish
-table_data:     .word   icon
+table_icon:     jmp     splash_icon
+table_finish:   jmp     splash_finish
+table_data:     .word   splash_icon_data
 table_open:     jmp     fast_open
 table_byte:     jmp     fast_byte
 table_close:    jmp     fast_close
 table_kxts:     .word   kxt_list
 table_device:   .word   device
+table_low:      .word   SPLASH_LOW
+table_frame:    jmp     splash_frame
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -125,14 +103,14 @@ table_device:   .word   device
         .assert table_close = BOOT_CLOSE, error, "BOOT_CLOSE moved"
         .assert table_kxts = BOOT_KXTS, error, "BOOT_KXTS moved"
         .assert table_device = BOOT_DEVICE, error, "BOOT_DEVICE moved"
+        .assert table_low = BOOT_LOW, error, "BOOT_LOW moved"
+        .assert table_frame = BOOT_FRAME, error, "BOOT_FRAME moved"
 
         .segment "BSS"
 
-icon:       .res ICON_SIZE      ; the icon to draw next
-icons:      .res 1              ; icons drawn
 total:      .res 2              ; the units of the whole start
 acc:        .res 2              ; tick's: units not yet a pixel, times BAR_PIXELS
-pixels:     .res 1              ; the bar's filled pixels
+pixels:     .res 1              ; the progress, 0 to BAR_PIXELS
 ended:      .res 1              ; get_byte's: 1 after the last byte
 failed:     .res 1              ; and 1 after an error
 counted:    .res 1              ; bytes of the block being loaded
@@ -142,10 +120,6 @@ blocks:     .res 2              ; a directory line's
 quotes:     .res 1
 name:       .res NAME_MAX + 1   ; a directory line's name, ending in 0
 name_len:   .res 1
-row:        .res 1              ; for drawing
-column:     .res 1
-code:       .res 1
-logo_at:    .res 1
 left:       .res 1              ; count_units': bytes of the block not yet read
 at:         .res 1              ; and where its next entry is in F_BUF
 list_at:    .res 1              ; is_listed's: the entry, where and which
@@ -157,345 +131,74 @@ kxt_names:  .res BOOT_KXT_MAX * BOOT_KXT_SIZE
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Shows the splash screen, counts the units, loads the system and starts
+; Has the splash shown, counts the units, loads the system and starts
 ; it; when it cannot, says so and stops.
 ; ------------------------------------------------------------------------
 main:
         lda     #1
         sta     BLNSW                   ; the old screen is the system's now
         lda     #0
-        sta     icons
         sta     acc
         sta     acc + 1
         sta     pixels
 
-        jsr     screen_setup
+        jsr     splash_screen
+        jsr     frames_on
         jsr     read_list
         jsr     count_units
         lda     #<system_name
         ldx     #>system_name
-        jsr     show_name
+        jsr     splash_name
         jsr     load_system
         bcs     @failed
-
-        ; Its icon, then the system.
-        ldx     #ICON_SIZE - 1
-@icon:
-        lda     system_icon,x
-        sta     icon,x
-        dex
-        bpl     @icon
-        jsr     show_icon
+        jsr     splash_system
         jmp     SYSTEM_START
 
 @failed:
         lda     #<cannot
         ldx     #>cannot
-        jsr     show_name
+        jsr     splash_error
 @stop:
         jmp     @stop
 
 ; ------------------------------------------------------------------------
-; Points the VIC-II at bank 3 and the loader's characters, sets the
-; colours, and draws the logo and the empty bar; the picture is off
-; meanwhile.
+; Calls the splash once a frame from here on (splash_frame): a raster
+; interrupt at BOOT_FRAME_LINE, through the KERNAL's IRQ, whose timer
+; interrupt goes off. The system keeps it going until its boot ends.
 ; ------------------------------------------------------------------------
-screen_setup:
-        lda     VIC_CTRL1
-        and     #%11101111
-        sta     VIC_CTRL1
-        lda     CIA2_DDRA
-        ora     #%00000011
-        sta     CIA2_DDRA
-        lda     CIA2_PRA
-        and     #%11111100              ; bank 3 is %00
-        sta     CIA2_PRA
-        lda     #%00000010              ; screen at $0000, characters at $0800
-        sta     VIC_MEMPTR
-        lda     #COLOR_LIGHTBLUE
-        sta     VIC_BORDER
-        lda     #COLOR_BLUE
-        sta     VIC_PAPER
-
-        jsr     build_charset
-        jsr     clear_screen
-        jsr     draw_logo
-        jsr     draw_frame
-        lda     VIC_CTRL1
-        ora     #%00010000
-        sta     VIC_CTRL1
-        rts
-
-; ------------------------------------------------------------------------
-; Builds the character set: all clear, the ROM's upper case letters,
-; digits and signs at their ASCII codes, the bar's and the logo's.
-; ------------------------------------------------------------------------
-build_charset:
-        lda     #<CHARSET
-        sta     ptr
-        lda     #>CHARSET
-        sta     ptr+1
-        ldx     #8
-        ldy     #0
-        tya
-@clear:
-        sta     (ptr),y
-        iny
-        bne     @clear
-        inc     ptr+1
-        dex
-        bne     @clear
-
-        ; The ROM's screen codes 0 to 31 (@, A to Z...) go to ASCII $40,
-        ; 32 to 63 (space, digits, signs) stay. The I/O is out meanwhile.
+frames_on:
         sei
-        lda     #BANK_CHARS
-        sta     CPU_PORT
-        ldx     #0
-@rom:
-        lda     CHARROM,x
-        sta     CHARSET + $40 * 8,x
-        lda     CHARROM + $100,x
-        sta     CHARSET + $20 * 8,x
-        inx
-        bne     @rom
-        lda     #BANK_LOADER
-        sta     CPU_PORT
+        lda     #%01111111
+        sta     CIA1_ICR
+        lda     CIA1_ICR                ; reading clears what was pending
+        lda     #<frame_irq
+        sta     CINV
+        lda     #>frame_irq
+        sta     CINV + 1
+        lda     #BOOT_FRAME_LINE
+        sta     VIC_RASTER
+        lda     VIC_CTRL1
+        and     #%01111111              ; bit 8 of the line
+        sta     VIC_CTRL1
+        lda     #%00000001
+        sta     VIC_IRQ_ENABLE
+        sta     VIC_IRQ
         cli
-
-        ldx     #0
-@bar:
-        lda     bar_chars,x
-        sta     CHARSET + BAR_EMPTY * 8,x
-        inx
-        cpx     #BAR_CHARS_SIZE
-        bne     @bar
-        ldx     #0
-@logo:
-        lda     logo_chars,x
-        sta     CHARSET + LOGO_FIRST * 8,x
-        inx
-        bne     @logo
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the screen: spaces in light blue.
+; The interrupt while the KERNAL is in (the loader's, and the system's
+; KERNAL calls): the splash's frame.
 ; ------------------------------------------------------------------------
-clear_screen:
-        ldx     #0
-@cell:
-        lda     #' '
-        sta     SCREEN,x
-        sta     SCREEN + $100,x
-        sta     SCREEN + $200,x
-        sta     SCREEN + $2E8,x
-        lda     #COLOR_LIGHTBLUE
-        sta     COLOR_RAM,x
-        sta     COLOR_RAM + $100,x
-        sta     COLOR_RAM + $200,x
-        sta     COLOR_RAM + $2E8,x
-        inx
-        bne     @cell
-        rts
+frame_irq:
+        lda     #%00000001
+        sta     VIC_IRQ                 ; acknowledge the raster interrupt
+        jsr     splash_frame
+        jmp     IRQ_RETURN
 
 ; ------------------------------------------------------------------------
-; Draws the logo, each row in its colour.
-; ------------------------------------------------------------------------
-draw_logo:
-        lda     #0
-        sta     row
-        sta     logo_at
-@row:
-        lda     row
-        clc
-        adc     #LOGO_ROW
-        ldx     #LOGO_COL
-        jsr     locate
-        ldy     #0
-@cell:
-        ldx     logo_at
-        lda     logo_screen,x
-        sta     (ptr),y
-        ldx     row
-        lda     logo_colours,x
-        sta     (cptr),y
-        inc     logo_at
-        iny
-        cpy     #LOGO_COLS
-        bne     @cell
-        inc     row
-        lda     row
-        cmp     #LOGO_ROWS
-        bne     @row
-        rts
-
-; ------------------------------------------------------------------------
-; Draws the empty bar between its ends, in white.
-; ------------------------------------------------------------------------
-draw_frame:
-        lda     #BAR_ROW
-        ldx     #BAR_COL - 1
-        jsr     locate
-        ldy     #0
-        lda     #BAR_LEFT
-@cell:
-        sta     (ptr),y
-        lda     #COLOR_WHITE
-        sta     (cptr),y
-        lda     #BAR_EMPTY
-        iny
-        cpy     #BAR_CELLS + 1
-        bne     @cell
-        lda     #BAR_RIGHT
-        sta     (ptr),y
-        lda     #COLOR_WHITE
-        sta     (cptr),y
-        rts
-
-; ------------------------------------------------------------------------
-; Points ptr at a cell of the screen and cptr at its colour.
-;
-; @param A  the row
-; @param X  the column
-; ------------------------------------------------------------------------
-locate:
-        tay
-        txa
-        clc
-        adc     row_low,y
-        sta     ptr
-        sta     cptr
-        lda     row_high,y
-        adc     #0
-        tax
-        clc
-        adc     #>SCREEN
-        sta     ptr+1
-        txa
-        clc
-        adc     #>COLOR_RAM
-        sta     cptr+1
-        rts
-
-; ------------------------------------------------------------------------
-; Shows what is loading, and sets the icon back to the default (table).
-;
-; @param A  the text, ending in 0, low byte (X high byte)
-; ------------------------------------------------------------------------
-show_name:
-        sta     @text + 1
-        stx     @text + 2
-        lda     #TEXT_ROW
-        ldx     #TEXT_COL
-        jsr     locate
-        ldy     #0
-@char:
-@text:
-        lda     $FFFF,y
-        beq     @pad
-        cmp     #' '
-        bcc     @odd
-        cmp     #$60
-        bcc     @put
-@odd:
-        lda     #'?'
-@put:
-        sta     (ptr),y
-        iny
-        cpy     #TEXT_MAX
-        bne     @char
-        beq     @default
-@pad:
-        lda     #' '
-        sta     (ptr),y
-        iny
-        cpy     #TEXT_MAX
-        bne     @pad
-
-@default:
-        ldx     #ICON_SIZE - 1
-@icon:
-        lda     default_icon,x
-        sta     icon,x
-        dex
-        bpl     @icon
-        rts
-
-; ------------------------------------------------------------------------
-; Draws icon in the next place of the row (table): its characters into
-; the set, then its cells.
-; ------------------------------------------------------------------------
-show_icon:
-        lda     icons
-        cmp     #ICONS_MAX
-        bcs     @done
-
-        ; Its characters: ICON_FIRST + icons * 9 on.
-        lda     #<(CHARSET + ICON_FIRST * 8)
-        sta     ptr
-        lda     #>(CHARSET + ICON_FIRST * 8)
-        sta     ptr+1
-        ldx     icons
-@place:
-        dex
-        bmi     @copy
-        lda     ptr
-        clc
-        adc     #9 * 8
-        sta     ptr
-        bcc     @place
-        inc     ptr+1
-        bcs     @place
-@copy:
-        ldy     #9 * 8 - 1
-@byte:
-        lda     icon + 1,y
-        sta     (ptr),y
-        dey
-        bpl     @byte
-
-        ; Its cells: three rows of three.
-        lda     icons
-        asl
-        asl
-        asl
-        clc
-        adc     icons
-        adc     #ICON_FIRST
-        sta     code
-        lda     icons
-        asl
-        asl
-        adc     #ICON_COL
-        sta     column
-        lda     #0
-        sta     row
-@row:
-        lda     row
-        clc
-        adc     #ICON_ROW
-        ldx     column
-        jsr     locate
-        ldy     #0
-@cell:
-        lda     code
-        sta     (ptr),y
-        inc     code
-        lda     icon
-        sta     (cptr),y
-        iny
-        cpy     #3
-        bne     @cell
-        inc     row
-        lda     row
-        cmp     #3
-        bne     @row
-        inc     icons
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; One unit done (table): the bar grows by BAR_PIXELS / total pixels.
+; One unit done (table): the progress grows by BAR_PIXELS / total, and
+; the splash shows it.
 ; ------------------------------------------------------------------------
 tick:
         lda     acc
@@ -510,7 +213,7 @@ tick:
         cmp     total
         lda     acc + 1
         sbc     total + 1
-        bcc     draw_bar
+        bcc     @show
         lda     acc
         sbc     total
         sta     acc
@@ -522,50 +225,9 @@ tick:
         bcs     @step
         inc     pixels
         bne     @step
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Draws the bar's filled cells up to pixels.
-; ------------------------------------------------------------------------
-draw_bar:
-        lda     #BAR_ROW
-        ldx     #BAR_COL
-        jsr     locate
+@show:
         lda     pixels
-        lsr
-        lsr
-        lsr
-        sta     code                    ; the full cells
-        ldy     #0
-@full:
-        cpy     code
-        beq     @part
-        lda     #BAR_EMPTY + 8
-        sta     (ptr),y
-        iny
-        bne     @full
-@part:
-        lda     pixels
-        and     #%00000111
-        clc
-        adc     #BAR_EMPTY
-        sta     (ptr),y
-        rts
-
-; ------------------------------------------------------------------------
-; Fills the bar (table).
-; ------------------------------------------------------------------------
-finish:
-        lda     #BAR_ROW
-        ldx     #BAR_COL
-        jsr     locate
-        ldy     #BAR_CELLS - 1
-        lda     #BAR_EMPTY + 8
-@cell:
-        sta     (ptr),y
-        dey
-        bpl     @cell
-        rts
+        jmp     splash_progress
 
 ; ------------------------------------------------------------------------
 ; Counts the units (the blocks of SYSTEM, SHELL and each extension listed,
@@ -901,7 +563,7 @@ list_name_read:
 
 ; ------------------------------------------------------------------------
 ; Loads SYSTEM at the address its first two bytes give, a unit for each
-; block. It must end below the loader.
+; block. It must end below the splash's memory (SPLASH_LOW).
 ;
 ; @return C  set when it could not be loaded
 ; ------------------------------------------------------------------------
@@ -930,7 +592,7 @@ load_system:
         bne     @count
         inc     @store + 2
         lda     @store + 2
-        cmp     #>BOOT_TABLE
+        cmp     #>SPLASH_LOW
         bcs     @failed
 @count:
         inc     counted
@@ -981,7 +643,7 @@ load_blocks:
         cpy     counted
         bne     @copy
 
-        ; On past it, below the loader.
+        ; On past it, below the splash's memory.
         tya
         clc
         adc     dest
@@ -990,7 +652,7 @@ load_blocks:
         inc     dest + 1
 @below:
         lda     dest + 1
-        cmp     #>BOOT_TABLE
+        cmp     #>SPLASH_LOW
         bcs     @failed
         jsr     tick
         jmp     @block
@@ -1116,39 +778,6 @@ get_byte:
         rts
 
         .segment "RODATA"
-
-; The start of each row of the screen.
-row_low:
-        .repeat 25, n
-        .byte   <(n * 40)
-        .endrepeat
-row_high:
-        .repeat 25, n
-        .byte   >(n * 40)
-        .endrepeat
-
-; The bar's characters: a line at the top and the bottom, 0 to 8 pixels
-; filled between; then its two ends.
-bar_chars:
-        .repeat 9, n
-        .byte   $FF, 0, <($FF00 >> n), <($FF00 >> n), <($FF00 >> n)
-        .byte   <($FF00 >> n), 0, $FF
-        .endrepeat
-        .byte   $01, $01, $01, $01, $01, $01, $01, $01
-        .byte   $80, $80, $80, $80, $80, $80, $80, $80
-BAR_CHARS_SIZE = * - bar_chars
-
-; The logo (made by build.ps1 from boot/logo.txt): its characters, 32
-; of them, and its screen, LOGO_ROWS rows of LOGO_COLS codes; and each
-; row's colour.
-logo_chars:     .incbin "logo_chars.bin"
-logo_screen:    .incbin "logo_screen.bin"
-logo_colours:   .byte   COLOR_WHITE, COLOR_WHITE, COLOR_CYAN
-                .byte   COLOR_CYAN, COLOR_LIGHTBLUE, COLOR_LIGHTBLUE
-
-; The icons (made by build.ps1 from boot/*.icn).
-system_icon:    .incbin "system.icon"
-default_icon:   .incbin "default.icon"
 
 system_name:    .byte   "SYSTEM", 0
 SYSTEM_LENGTH = * - system_name - 1
