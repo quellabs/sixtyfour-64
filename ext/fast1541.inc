@@ -1,0 +1,49 @@
+; The fast loader, as boot/fast.s tells it (docs/plan.md, "The boot
+; loader"): the 1541's memory and ports, what the program in
+; ext/fastdrive.inc uses, and the C64's side's timing. Shared by the boot
+; loader and the serial bus extension (ext/iec.s).
+
+; The drive.
+D_CODE          = $0500         ; buffers 2 and 3
+D_BUF           = $0300         ; buffer 0: the block being sent
+D_AHEAD         = $0400         ; buffer 1: the next, read meanwhile
+D_JOB           = $00           ; buffer 0's job, then its result; 1's after
+D_TRACK         = $06           ; buffer 0's track and sector; 1's after
+D_SECTOR        = $07
+D_PORT          = $1800         ; VIA 1, port B
+D_DATA_IN       = %00000001     ; 1: DATA pulled
+D_DATA_OUT      = %00000010     ; 1: DATA pulled
+D_CLK_OUT       = %00001000     ; 1: CLK pulled
+                                ; bit 7 reads ATN: 1 when pulled
+D_DISK_ID       = $12           ; 2: the ID the jobs expect
+D_HEADER_ID     = $16           ; 2: the ID of the header last read
+JOB_READ        = $80
+JOB_SEEK        = $B0           ; reads a header of the track
+JOB_ERRORS      = 2             ; results from here on are errors
+DIR_TRACK       = 18
+DIR_SECTOR      = 1
+ENTRY_SIZE      = 32
+NAME_SIZE       = 16
+NAME_PAD        = $A0
+CHUNK           = 32            ; the bytes an M-W command carries
+
+; The DOS's version, as its ROM has it at $E5C4 ("1541", the last
+; character's bit 7 set).
+DOS_TEXT        = $E5C4
+DOS_TEXT_SIZE   = 4
+
+; ------------------------------------------------------------------------
+; Waits n cycles (at least 2).
+; ------------------------------------------------------------------------
+.macro DELAY n
+    .if n .mod 2 = 1
+        bit     $00
+        .repeat (n - 3) / 2
+        nop
+        .endrepeat
+    .else
+        .repeat n / 2
+        nop
+        .endrepeat
+    .endif
+.endmacro

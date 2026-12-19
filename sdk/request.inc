@@ -18,9 +18,17 @@
 ;
 ; Unit 15 is the drive's command channel: a drive command is an IO_WRITE
 ; to it, its status an IO_READ from it; it needs no IO_OPEN.
+;
+; UNIT_FAST, added to an IO_OPEN's unit, asks for a file to be read fast
+; where the drive allows (one that runs a 1541's DOS): it is read from its
+; start, through IO_READs on the unit, and closed, nothing else asked of
+; any drive meanwhile (another request stops it: its reads fail). The
+; drive's status is not to be asked about it; a file that is not there
+; gives IO_NO_FILE. The extension takes UNIT_FAST away when it opens the
+; file the usual way instead.
 
 RQ_DEVICE       = 0             ; 1: the device, 8 to 15 for drives
-RQ_UNIT         = 1             ; 1: which part of it
+RQ_UNIT         = 1             ; 1: which part of it (and UNIT_FAST)
 RQ_COMMAND      = 2             ; 1: IO_
 RQ_ERROR        = 3             ; 1: set by the extension
 RQ_POSITION     = 4             ; 4: as the command says (unused by drives)
@@ -31,6 +39,8 @@ RQ_DONE         = 14            ; 1: 1 once replied to
 RQ_REPLY        = 15            ; 2: the view to tell when done, or 0
 RQ_NEXT         = 17            ; 2: the system's and the extension's link
 RQ_SIZE         = 19
+
+UNIT_FAST       = $40           ; IO_OPEN: read fast if the drive can
 
 ; Commands.
 IO_OPEN         = 1
@@ -44,6 +54,7 @@ IO_END          = 1             ; the end of the file: not a failure
 IO_NO_DEVICE    = 2             ; no device there, or no extension for it
 IO_TIMEOUT      = 3             ; the device did not answer in time
 IO_BAD_COMMAND  = 4
+IO_NO_FILE      = 5             ; a file opened with UNIT_FAST is not there
 
 ; Declares a request.
 .macro REQUEST device, unit, command, data, length, reply
