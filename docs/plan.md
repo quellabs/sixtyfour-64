@@ -974,12 +974,11 @@ of the programs that run on it.
   writes its own addresses into them. The class tables at `$0340` are
   filled the same way. New entries go to the kernel or to the desktop by
   what they are, and each part's are marked in `sdk/jumptab.inc`.
-- **The first program.** The kernel starts whatever the disk names:
-  the shell, which needs `DESKTOP`, or a program of a new kind,
-  `KIND_PROGRAM`, which runs on the kernel alone. Its tag has one
-  routine, `run`, called once everything is loaded, which does not
-  return; it ends the machine's session, as a game does. How the disk
-  names it is a step 0 decision (below).
+- **The first program.** The kernel starts the program its build names
+  (decision 1): the shell, which needs `DESKTOP`, or a program of a new
+  kind, `KIND_PROGRAM`, which runs on the kernel alone. Its tag has one
+  routine, `run`, called once everything is loaded; if it returns, the
+  desktop starts (decision 3).
 - **Frames, not only events.** A game runs once a frame. The kernel's
   raster interrupt gives programs three things:
   - a counter of frames (`ticks`, which is there) and `frame_wait`,
@@ -1011,7 +1010,8 @@ of the programs that run on it.
 - **Sound** is the extensions' (`KIND_SOUND`): a SID, two SIDs, or a
   later sound cartridge, matched as drives are, with its player called
   each frame by the interrupt chain extensions already have. Programs
-  play music and effects through it; the kernel itself makes no sound.
+  play music and effects through the extension's own entries, found
+  by its kind (decision 4); the kernel itself makes no sound.
 - **Drawing stays out of the kernel.** The kernel owns the hardware
   (modes, banks, raster list, sprites, sound devices); what is drawn
   with it (tiles, isometric rooms, a text window, a scroller) is
@@ -1028,23 +1028,29 @@ in a smooth scroll of the whole screen, which costs more time than a
 frame has. A sea of screens, the next read while the player is on this
 one, fits.
 
-**Step 0 decisions (open):**
+**Step 0 decisions (user, 2026-12-19):**
 
-1. How the disk names the first program: a SEQ file `START` with its
-   name (as `EXTENSIONS` lists the extensions), or the first program of
-   kind `KIND_PROGRAM` on the disk, or always `SHELL` unless a key is
-   held at start.
-2. Whether `DESKTOP` is one library or several (views and groups; menus;
-   dialogs and controls; the shell's applications), so a game could use
-   a message box without the windows. One is simpler; several cost a
-   jump table per part.
-3. Whether a `KIND_PROGRAM` may end, and to what: the machine's reset,
-   or the shell (the desktop then read).
-4. What sound offers programs: requests (as drives have), or entries of
-   the sound extension's own, found as a library's are.
-5. The first program to prove it: a small demo of the frame loop, a
-   raster split, a sprite moved by the joystick and a sound, before any
-   game.
+1. **The first program is the kernel's build.** A game is built with
+   the kernel, so the build names the program the kernel starts: the
+   shell in the desktop's build, the game in the game's. Nothing on the
+   disk names it.
+2. **The desktop as it is now.** `DESKTOP` holds what is used most
+   (views, windows, menus, dialogs, buttons and the controls the system
+   has today) and stays in memory while the desktop runs; the rest are
+   widgets and libraries, read when needed and purgeable after, as now.
+3. **A program that ends goes back to the desktop.** A `KIND_PROGRAM`
+   need not offer a way to end; one that does returns from `run`, and
+   the kernel starts the shell (reading `DESKTOP`). On a disk without
+   the shell, a game's, the kernel resets the machine instead.
+4. **Sound is a KERNAL extension** (`KIND_SOUND`), not a library:
+   loaded at start from `EXTENSIONS` and matched to the hardware (a SID,
+   two SIDs, a sound cartridge) as drives are. Programs reach it
+   through its own entry table, named in its tag, not through requests.
+   They ask the kernel for the sound extension by its kind (`ext_find`,
+   A the kind: A/X its entries), not by its name: which one took the
+   hardware depends on the machine.
+5. **The demo** (a frame loop, a raster split, a sprite moved by the
+   joystick, a sound) is wanted, but not required for the step.
 
 ## Tools and tests
 
@@ -1589,8 +1595,8 @@ libraries step; the `cld` in the interrupt handlers it needed is in.
 
 ## Step 10: the kernel on its own
 
-As *The kernel on its own* above; planned 2026-12-19, not built. Step 0
-decisions first.
+As *The kernel on its own* above; planned 2026-12-19, not built; step 0
+decided.
 
 - **10a: the split.** The jump table marked kernel or desktop; the
   desktop's entries and class tables pointed at "needs the desktop"
@@ -1600,14 +1606,16 @@ decisions first.
   small low part, the heap from there on. Everything that runs now runs
   the same, checked in VICE (the shell, the filer, the notepad, the
   extension manager, the calculator, crashes and the error page).
-- **10b: the first program.** The disk names it (decision 1);
+- **10b: the first program.** The build names it (decision 1);
   `KIND_PROGRAM` and its `run`; the kernel started without `DESKTOP`
-  when the first program does not need it.
+  when the first program does not need it; back to the shell (or a
+  reset without one) when `run` returns.
 - **10c: frames and the screen.** `frame_wait`, the raster list (the
   kernel's own calls in it), `key_down`, `video_mode`, `mem_reserve`,
   `sprite_take` and `pointer_hide`.
-- **10d: sound.** `KIND_SOUND` and a SID extension, as decision 4 says.
-- **10e: the demo.** A `KIND_PROGRAM` using only the kernel: a frame
+- **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
+  `ext_find` (by kind), and a SID extension (decision 4).
+- **10e: the demo** (wanted, not required). A `KIND_PROGRAM` using only the kernel: a frame
   loop, a raster split, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame
   leaves it.
