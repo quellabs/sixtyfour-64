@@ -370,6 +370,23 @@ use no zero page the main loop uses. A main program's hooks, and its
 libraries', are taken out when it ends. A program gets no raster line
 of its own: no splits (docs/plan.md, "No raster splits").
 
+## Input and events
+
+The kernel keeps the input's state, read by the interrupt each frame:
+which keys are down (`key_down`, or all of them with `key_matrix`), what
+a key gives with the modifiers held (`key_char`), and how far the
+pointing devices moved and which buttons they hold (`input_read`). A
+game reads that state in its loop.
+
+Events are the `EVENTS` library's (`sdk/events.inc`): its queue, filled
+from a frame hook with keys going down and up and a held key's repeat.
+A main program that wants events names `EVENTS` in its tag, points JMPs
+of its own at the entries it calls (`LIB_ENTRY`), and calls `EV_START`
+once; `EV_GET` then gives the oldest event, and `EV_PUT` adds one, from
+the main loop or a frame hook. The desktop does this (`src/desk/evlink.s`)
+and adds the mouse events itself, from its pointer: applications get
+their events from the desktop as before.
+
 ## The jump tables
 
 Programs call the system through two jump tables, each a JMP for every
@@ -387,8 +404,8 @@ them (docs/plan.md, "The kernel on its own"):
 `sixtyfour.inc` names each entry's address after its routine, so a call
 is `jsr open_window` either way. Entries are only added at the end of a
 table, raising `API_VERSION`; a file built for an older table keeps
-working, back to `API_OLDEST` (4, when the kernel's table was numbered
-afresh without the desktop's entries): an older file is refused.
+working, back to `API_OLDEST` (6, when `queue_get` left the kernel's
+table for the `EVENTS` library): an older file is refused.
 
 "Keeps self" is the rule for the view routines; where a routine takes
 `self`, set it first.
@@ -409,8 +426,8 @@ afresh without the desktop's entries): an older file is refused.
 | `mem_largest` | | A/X the largest free block |
 | `mem_dispose_owner` | Y an owner | all its blocks and handles given back |
 | `mem_owner_of` | A/X an address | A its block's owner; C in none |
-| **Pointer** (for pointer extensions) | | |
-| `pointer_move` | A across, Y down, signed | |
+| **Pointing devices** (for pointer extensions: they report, the kernel keeps it) | | |
+| `pointer_move` | A across, Y down, signed | added to the movement `input_read` gives |
 | `pointer_buttons` | A the `BUTTON_` bits a device holds | |
 | `pointer_port1` | | A control port 1's lines |
 | **Requests and drives** | | |
@@ -431,8 +448,6 @@ afresh without the desktop's entries): an older file is refused.
 | `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
-| **Events** | | |
-| `queue_get` | | the oldest key or mouse event, in `event`; C none |
 | **The error page** | | |
 | `error_page` | A/X a text | shown until a key |
 | `error_halt` | A/X a text | shown, and the machine stopped |
@@ -445,6 +460,11 @@ afresh without the desktop's entries): an older file is refused.
 | `frame_wait` | | returns at the next frame |
 | `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (8 hooks) |
 | `frame_unhook` | A/X a routine | |
+| **Input** (from `API_VERSION` 6; events are the `EVENTS` library's) | | |
+| `key_down` | A a key (row * 8 + column) | Z clear when it is down |
+| `key_char` | A a key, X the `MOD_` bits | A its code; Z `KEY_NONE` |
+| `key_matrix` | | A/X the 8 rows (1 = down), then the `MOD_` bits |
+| `input_read` | | A across, Y down (signed, since the last call), X the `BUTTON_` bits |
 
 **The desktop's** (`$0500`); its first two entries, `app_nmi` and
 `app_brk`, are the kernel's to call (RUN/STOP+RESTORE, a BRK):

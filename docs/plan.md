@@ -1844,6 +1844,47 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     Checked in VICE: `HELLO` changes one character from a hook and one
     after `frame_wait`, both once a frame, and after it is started
     again still once (its old hook gone); the desktop as before.
+
+  Built 2026-12-19, part 2 (input and events):
+  - The kernel keeps the input's state only. `keyboard.s` scans the
+    matrix and the modifiers; `key_down`, `key_char` (the tables stay
+    in the kernel, so a game can type too) and `key_matrix` (the 8
+    rows, then the `MOD_` bits, for one who reads it all each frame).
+    `devices.s` (the pointer's half that stayed): the drivers report
+    through `pointer_move` and `pointer_buttons` as before, the
+    movement adds up (kept to -128..127) until `input_read`, the
+    buttons are taken each frame (`input_frame`). The error page waits
+    on that state (nothing held, then something). `queue.s` and
+    `pointer.s` left the kernel: it is 668 bytes smaller (10,947 bytes).
+  - `EVENTS` (`libraries/events.s`, `sdk/events.inc`): the ring of 63,
+    `EV_START`, `EV_STOP`, `EV_GET`, `EV_PEEK`, `EV_PUT` (A/X an
+    event's 4 bytes; its head moves with interrupts off, so from the
+    main loop and a hook alike), `EV_FLUSH`. Its frame hook makes key
+    events of `key_matrix`, as the kernel did. One change from the
+    plan: the mouse events (cells, presses, double clicks, repeat) are
+    made by the desktop's pointer, not by `EVENTS`, as they need the
+    pointer's place: the pointer puts them in with `EV_PUT` (the "other
+    sources" the plan names). A game with a mouse reads `input_read`.
+  - `DESKTOP` names `EVENTS` in its tag; `desk_start` links it
+    (`src/desk/evlink.s` points the JMPs in `evstubs.s` at its entries)
+    and starts it, then the pointer (`src/desk/pointer.s`, moved from
+    the kernel), a frame hook in both rounds that reads `input_read`.
+    Turbo Vision calls `queue_get` as before. The main program's
+    restart turns the sprites off (`screen_reset`).
+  - The kernel's table: `queue_get` out; `key_down`, `key_char`,
+    `key_matrix`, `input_read` in, entries 42 to 45 (the frames' moved
+    up one, to 39 to 41); `API_VERSION` and `API_OLDEST` 6.
+  - `HELLO` takes no `EVENTS`: it reads `key_matrix` and ends when a key
+    goes down after none was held.
+  - Unit tests: `test_events` (a key down and up, a modifier alone,
+    SHIFT, the repeat's timing, with the kernel's `key_char`),
+    `test_queue` on the library, `test_ext` on the devices' state;
+    `test_view`, `test_demo`, `test_mouse` link the library. Checked in
+    VICE: two hooks (`EVENTS`, the pointer); the pointer moves when the
+    devices' movement is written; the desktop through `EVENTS`' queue
+    (the filer, the calculator); `HELLO` without a pointer. Not in
+    VICE: real keys (the test script cannot press them; `test_events`
+    covers the hook).
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   `ext_find` (by kind), and a SID extension (decision 4).
 - **10e: the boot loader in two.** The mechanism and the splash apart

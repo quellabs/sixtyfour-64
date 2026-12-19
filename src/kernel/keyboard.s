@@ -1,7 +1,11 @@
 ; The keyboard (docs/plan.md, "Step 1"), built from quellabs/c64's
-; keyboard_driver: the same table-driven scan of the 8 by 8 matrix, now
-; with several keys at once, key-up events, auto-repeat, C= and CTRL as
-; modifiers, and ASCII codes.
+; keyboard_driver: the same table-driven scan of the 8 by 8 matrix, with
+; several keys at once, C= and CTRL as modifiers, and ASCII codes.
+;
+; Since step 10c it keeps the keyboard's state only (docs/plan.md, "Events,
+; a library"): which keys are down (key_down, key_matrix) and what a key
+; gives (key_char). Events (keys going down and up, repeat) are made of
+; that state by the EVENTS library, for the programs that want them.
 ;
 ; Called from the interrupt each frame, after the mouse has read the
 ; paddle lines (mouse.s). A key's number is row * 8 + column, the row
@@ -12,8 +16,7 @@
         .include "event.inc"
 
         .export keyboard_init, keyboard_scan, port1_lines
-
-        .import queue_put, irq_event
+        .export key_down, key_char, key_matrix, key_any
 
 ; Keys that are modifiers: their numbers in the matrix.
 KEYNUM_LSHIFT   = 1*8 + 7
@@ -21,21 +24,12 @@ KEYNUM_RSHIFT   = 6*8 + 4
 KEYNUM_CTRL     = 7*8 + 2
 KEYNUM_CBM      = 7*8 + 5
 
-REPEAT_DELAY    = 24            ; frames before a held key repeats (PAL: 0.5 s)
-REPEAT_RATE     = 3             ; frames between repeats
-NO_KEY          = $FF
-
         .segment "BSS"
 
-matrix:      .res 8             ; this frame's keys, 1 = down
-previous:    .res 8             ; last frame's
+matrix:      .res 8             ; this frame's keys, 1 = down; key_matrix
+modifiers:   .res 1             ; gives both: MOD_ bits held now
 port1_lines: .res 1             ; control port 1's lines, 1 = active (the mouse buttons)
 port1_idle:  .res 1             ; the same, 1 = not in use
-modifiers:   .res 1             ; MOD_ bits held now
-repeat_key:  .res 1             ; the key that repeats, or NO_KEY
-repeat_wait: .res 1             ; frames until it repeats
-changed:     .res 1             ; scratch: the bits of a row that changed
-row:         .res 1             ; scratch: the row being compared
 
         .segment "RODATA"
 
@@ -90,38 +84,18 @@ keyboard_init:
         ldx     #7
 @clear:
         sta     matrix,x
-        sta     previous,x
         dex
         bpl     @clear
         sta     modifiers
-        lda     #NO_KEY
-        sta     repeat_key
         rts
 
 ; ------------------------------------------------------------------------
-; Scans the matrix, sends an event for each key that went down or up, and
-; repeats a held key. Leaves port 1's paddle lines picked for the mouse.
+; Scans the matrix and the modifiers, from the interrupt each frame.
+; Leaves port 1's paddle lines picked for the mouse.
 ; ------------------------------------------------------------------------
 keyboard_scan:
         jsr     read_matrix
-        jsr     read_modifiers
-
-        ; Compare each row with last frame's.
-        ldx     #7
-@row:
-        stx     row
-        lda     matrix,x
-        eor     previous,x
-        beq     @same
-        jsr     row_changed
-        ldx     row
-@same:
-        lda     matrix,x
-        sta     previous,x
-        dex
-        bpl     @row
-
-        jmp     auto_repeat
+        jmp     read_modifiers
 
 ; ------------------------------------------------------------------------
 ; Reads all 8 rows into matrix, 1 for a key that is down.
@@ -192,123 +166,67 @@ read_modifiers:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends an event for each column of a row that went down or up.
+; Tells whether a key is down (jump table), as the last scan found it.
 ;
-; @param A  the row's changed bits
-; @param X  the row
-; ------------------------------------------------------------------------
-row_changed:
-        sta     changed
-        ldy     #7
-@column:
-        lda     changed
-        and     column_bit,y
-        beq     @next
-
-        ; The key's number: row * 8 + column.
-        lda     row
-        asl     a
-        asl     a
-        asl     a
-        sty     irq_event + EVENT_KEY
-        ora     irq_event + EVENT_KEY
-        sta     irq_event + EVENT_KEY
-
-        ; Down or up, by its bit in this frame's matrix.
-        ldx     row
-        lda     matrix,x
-        and     column_bit,y
-        beq     @up
-        jsr     key_down
-        jmp     @next
-@up:
-        jsr     key_up
-@next:
-        dey
-        bpl     @column
-        rts
-
-; ------------------------------------------------------------------------
-; Sends a key-down event for the key in irq_event, and makes it the one
-; that repeats. Modifiers on their own send nothing.
+; @param A  the key: its number in the matrix, row * 8 + column
+; @return Z  clear when it is down (A not 0)
 ; ------------------------------------------------------------------------
 key_down:
-        jsr     translate
-        beq     @done
-        lda     #EV_KEY_DOWN
-        sta     irq_event + EVENT_TYPE
-        tya
         pha
-        jsr     queue_put
+        and     #7
+        tax
         pla
+        lsr     a
+        lsr     a
+        lsr     a
         tay
-
-        lda     irq_event + EVENT_KEY
-        sta     repeat_key
-        lda     #REPEAT_DELAY
-        sta     repeat_wait
-@done:
+        lda     matrix,y
+        and     column_bit,x
         rts
 
 ; ------------------------------------------------------------------------
-; Sends a key-up event for the key in irq_event, and stops it repeating.
-; ------------------------------------------------------------------------
-key_up:
-        lda     irq_event + EVENT_KEY
-        cmp     repeat_key
-        bne     @send
-        lda     #NO_KEY
-        sta     repeat_key
-@send:
-        jsr     translate
-        beq     @done
-        lda     #EV_KEY_UP
-        sta     irq_event + EVENT_TYPE
-        tya
-        pha
-        jsr     queue_put
-        pla
-        tay
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Fills in the code and modifiers of the key in irq_event.
+; Tells what a key gives with modifiers held (jump table): its ASCII
+; code or KEY_ code, from the tables above. Uses no zero page.
 ;
-; @return Z  set when the key is a modifier on its own (KEY_NONE)
+; @param A  the key's number
+; @param X  the MOD_ bits: MOD_SHIFT picks the shifted code
+; @return A  the code; Z set when it is KEY_NONE (a modifier on its own)
 ; ------------------------------------------------------------------------
-translate:
-        ldx     irq_event + EVENT_KEY
-        lda     modifiers
-        sta     irq_event + EVENT_MODS
+key_char:
+        tay
+        txa
         and     #MOD_SHIFT
         bne     @shifted
-        lda     keys_normal,x
-        jmp     @store
+        lda     keys_normal,y
+        rts
 @shifted:
-        lda     keys_shifted,x
-@store:
-        sta     irq_event + EVENT_CODE
+        lda     keys_shifted,y
         rts
 
 ; ------------------------------------------------------------------------
-; Sends the held key again: after REPEAT_DELAY frames, then every
-; REPEAT_RATE frames, while it stays down.
+; Gives where the keyboard's state is (jump table), for a program that
+; reads it all each frame (EVENTS): the 8 rows of the matrix (a bit for
+; each column, 1 = down; the key row * 8 + column), then the MOD_ bits.
+; The interrupt writes them; read, never write.
+;
+; @return A  the address, low byte (X high byte)
 ; ------------------------------------------------------------------------
-auto_repeat:
-        lda     repeat_key
-        cmp     #NO_KEY
-        beq     @done
-        dec     repeat_wait
-        bne     @done
+key_matrix:
+        lda     #<matrix
+        ldx     #>matrix
+        rts
 
-        lda     #REPEAT_RATE
-        sta     repeat_wait
-        lda     repeat_key
-        sta     irq_event + EVENT_KEY
-        jsr     translate
-        lda     #EV_KEY_DOWN
-        sta     irq_event + EVENT_TYPE
-        jsr     queue_put
-@done:
+; ------------------------------------------------------------------------
+; Tells whether any key is down.
+;
+; @return Z  clear when one is
+; ------------------------------------------------------------------------
+key_any:
+        lda     #0
+        ldx     #7
+@row:
+        ora     matrix,x
+        dex
+        bpl     @row
+        tax
         rts

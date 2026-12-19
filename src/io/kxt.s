@@ -40,9 +40,9 @@
         .export kxt_load_all, kxt_finish, kxt_load
         .export kxt_identify
 
-        .import o65_load, o65_want, ext_add, queue_get, mem_new_block, drive_message
+        .import o65_load, o65_want, ext_add, mem_new_block, drive_message
         .import o65_icon
-        .importzp event, r0, r1
+        .importzp r0, r1
 
 ; The KERNAL's routines and variables.
 LISTEN          = $FFB1

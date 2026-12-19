@@ -25,8 +25,9 @@ extensions the boot disk's list (`EXTENSIONS`) names (the 1351 mouse,
 have no suffix, the kind is in the file) and the shell. The system asks
 each drive who it is, then runs with BASIC and the KERNAL banked out,
 the screen in VIC bank 3 with its own character set, and an interrupt
-that reads the keyboard and calls the extensions to move the pointer,
-into an event queue. Views write rows of cells straight into screen
+that reads the keyboard and calls the extensions, which report the
+mouse or joystick; the `EVENTS` library and the desktop's pointer make
+events of that in an event queue. Views write rows of cells straight into screen
 RAM, cut to their owners and against the views in front, with drop
 shadows; up to four dirty parts are drawn again. Views, groups and
 events work as in Turbo Vision, and so do the desktop, its windows, the
@@ -117,14 +118,14 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `boot/` | the boot loader: `stage1.s` readies the fast loader (`fast.s`) and loads `loader.s`, the splash screen that loads the system and the shell; the logo and icons |
 | `pack/unpack.s` | the packed system: unpacks itself with exomizer's decruncher |
 | `cfg/` | the linker files: `system.cfg` the kernel, `desktop.cfg` the main programs (`DESKTOP`, `programs/`), `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
-| `src/kernel/` | the kernel: start-up (`start.s`, `system.s`), the main program (`mainprog.s`: reads it, runs it, starts it again when it ends), the kernel's jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), frames and frame hooks (`frame.s`), the event queue, keyboard and pointer, the character set, arithmetic (`math.s`), the error page, the zero page |
+| `src/kernel/` | the kernel: start-up (`start.s`, `system.s`), the main program (`mainprog.s`: reads it, runs it, starts it again when it ends), the kernel's jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), frames and frame hooks (`frame.s`), the keyboard's state (`keyboard.s`), the pointing devices' state (`devices.s`), the character set, arithmetic (`math.s`), the error page, the zero page |
 | `src/io/` | input and output: requests (`io.s`), a drive's DOS (`dos.s`), the extensions and their chains (`ext.s`), loading them at start (`kxt.s`), reading programs (`file.s`), libraries and widgets (`library.s`), the o65 loader (`o65.s`), which unpacks packed files with exomizer's decruncher (`decrunch.s`) |
 | `src/tv/` | Turbo Vision, part of `DESKTOP`: rectangles, drawing and the dirty parts, views, groups, the program, windows, the desktop, menus, dialogs, the controls, the memo |
-| `src/desk/` | the rest of `DESKTOP`: its tag and room with the desktop's jump table and class tables (`main.s`), the desk the shell runs on (`desk.s`), applications (`app.s`), its zero page and draw buffer, the kernel's table as it sees it (`kernel.s`) |
+| `src/desk/` | the rest of `DESKTOP`: its tag and room with the desktop's jump table and class tables (`main.s`), the desk the shell runs on (`desk.s`), applications (`app.s`), the pointer (`pointer.s`), its link to `EVENTS` (`evlink.s`, `evstubs.s`), its zero page and draw buffer, the kernel's table as it sees it (`kernel.s`) |
 | `src/include/` | the system's own include files: the boot table, the o65 header, rectangles |
 | `sdk/` | what programs build against: the jump tables (`kernel.inc`, `desktop.inc`), the zero page, the tag, the records of views, windows, menus and controls, the commands, requests, libraries and widgets |
 | `ext/` | the extensions: `1351` the 1351 mouse, `JOY` a joystick in port 2, `IEC` the serial bus, for any drive |
-| `libraries/` | the libraries: `DIRECTORY`, the directory reader (packed on the disk) |
+| `libraries/` | the libraries: `DIRECTORY`, the directory reader; `EVENTS`, the event queue (packed on the disk) |
 | `widgets/` | the widgets, libraries with view classes: `SCROLLBAR`, `LISTBOX`, `FILEDLG` (packed on the disk) |
 | `programs/` | main programs other than the desktop, which `-Main` picks: `HELLO`, a test |
 | `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `EXTMANAGER`, `CALCULATOR` (packed on the disk) |

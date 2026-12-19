@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: view group program draw rect math dirty queue zp io ext o65 decrunch memory shared deskzp
+; links: view group program draw rect math dirty ../libraries/events zp io ext o65 decrunch memory shared deskzp
 
         .include "view.inc"
         .include "event.inc"
@@ -22,7 +22,7 @@
         .import insert, remove, make_first, end_modal, exec_view, message
         .import enable_command, disable_command, command_enabled
         .import enable_all_commands, msg_info, queue_init, queue_put
-        .import irq_event, full_paint_area, move_to
+        .import full_paint_area, move_to
 
 ID = V_HELP                     ; a logging view's number
 
@@ -329,18 +329,26 @@ move_checks:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a key in the queue, as the interrupt would.
+; Puts a key in the queue, as EVENTS' frame hook would.
 ;
 ; @param A  its code
 ; ------------------------------------------------------------------------
 queue_key:
-        sta     irq_event + EVENT_CODE
+        sta     key_event + EVENT_CODE
         lda     #EV_KEY_DOWN
-        sta     irq_event + EVENT_TYPE
+        sta     key_event + EVENT_TYPE
         lda     #0
-        sta     irq_event + EVENT_MODS
-        sta     irq_event + EVENT_KEY
+        sta     key_event + EVENT_MODS
+        sta     key_event + EVENT_KEY
+        lda     #<key_event
+        ldx     #>key_event
         jmp     queue_put
+
+        .segment "BSS"
+
+key_event: .res EVENT_SIZE
+
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Gives root an event, with the log emptied first.

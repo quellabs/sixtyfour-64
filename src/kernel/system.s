@@ -2,7 +2,7 @@
 ; "The kernel on its own"): it clears its variables, sets up the heap,
 ; loads the extensions and the build's main program (mainprog.s: the
 ; desktop, or a game) through the boot loader, sets up the screen, the
-; character set, the event queue, the keyboard and the pointer, starts
+; character set, the keyboard and the pointing devices' state, starts
 ; the extensions and the interrupts, and runs the main program.
 ;
 ; It is always started by the boot loader (docs/plan.md, "The boot
@@ -18,8 +18,8 @@
 
         .export system_start, screen_reset
 
-        .import charset_build, keyboard_init, pointer_init, irq_init
-        .import queue_init, mem_init, error_halt, reset
+        .import charset_build, keyboard_init, devices_init, irq_init
+        .import mem_init, error_halt, reset
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off
         .import kxt_identify, main_load, main_run
         .import mem_grow
@@ -61,9 +61,8 @@ system_start:
         jsr     screen_off
         jsr     screen_init
         jsr     charset_build
-        jsr     queue_init
         jsr     keyboard_init
-        jsr     pointer_init
+        jsr     devices_init
         jsr     ext_start_all
         jsr     irq_init
         jsr     screen_on
@@ -150,17 +149,14 @@ boot_end:
 
 ; ------------------------------------------------------------------------
 ; Sets the screen up again for the next main program (mainprog.s), as at
-; start: bank 3, the theme's colours, the character set; and an empty
-; event queue.
+; start: bank 3, the theme's colours, the character set, no sprites.
 ; ------------------------------------------------------------------------
 screen_reset:
         jsr     screen_off
         jsr     screen_init
         jsr     charset_build
-        php
-        sei
-        jsr     queue_init
-        plp
+        lda     #0
+        sta     VIC_SPR_ENABLE
         jmp     screen_on
 
 ; ------------------------------------------------------------------------
