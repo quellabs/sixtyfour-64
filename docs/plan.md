@@ -724,7 +724,10 @@ goes on with the splash through the loader's table at `$B000`
 (`src/include/boot.inc`) while it loads the extensions and asks the drives who
 they are; the heap stays below `$B000` until then. Then it fills the
 bar, clears the table's magic and gives `$B000`-`$BFFF` to the heap
-(`mem_grow`). Started on its own, the system works as before.
+(`mem_grow`). The kernel needs the boot loader (since step 10a's drives,
+the user's decision): it takes the extensions' list and the system
+drive from it, and loaded on its own (`LOAD"SYSTEM"`, `RUN`) it only
+says so on the error page and stops.
 
 Loading through the KERNAL's serial routines is slow: about 400 bytes a
 second, a minute for the system and the extensions on a 1541. So a drive
@@ -1701,10 +1704,13 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - Drives (the user's point, after the split): programs are read from
     the drive the caller names, not from drive 8. The system drive is
     the one booted from: the boot loader takes it from the KERNAL's last
-    device (`$BA`) as before, and now hands it on in its table
-    (`BOOT_DEVICE`); the kernel keeps it at `SYSTEM_DRIVE` (`$04FF`,
-    after its jump table), or takes `$BA` itself when started without
-    the boot loader. `load_file` takes the drive in X; `use_list` the
+    device (`$BA`) as before, 8 when that is none: the one place that
+    decides. It hands it on in its table (`BOOT_DEVICE`), and the kernel
+    copies it to `SYSTEM_DRIVE` (`$04FF`, after its jump table) as it
+    is; everything after takes it as it is. The kernel no longer starts
+    without the boot loader (the user's decision): the extensions'
+    KERNAL path for that (reading `EXTENSIONS` itself, its own `$BA`)
+    is gone; loaded on its own, it says to load `SIXTYFOUR/64`. `load_file` takes the drive in X; `use_list` the
     drive to look on first (a library is looked for on its program's
     drive, then on the system drive); `app_start` the application's
     drive in Y (the filer gives its window's; `app_open` and the shell

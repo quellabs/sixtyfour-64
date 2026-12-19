@@ -26,8 +26,9 @@ MAIN_NMI        = MAIN_ROOM
 MAIN_BRK        = MAIN_ROOM + 3
 
 ; The system drive: the device number of the drive the system was booted
-; from (the boot loader's, or the KERNAL's last one when started without
-; it), where the main program, the shell and the shared libraries are.
+; from, as the boot loader found it (the KERNAL's last device, or 8 when
+; that was none), where the main program, the shell and the shared
+; libraries are. Always a drive: programs take it as it is.
 ; A byte at a fixed place, after the kernel's jump table.
 SYSTEM_DRIVE    = $04FF
 

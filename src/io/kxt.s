@@ -1,6 +1,6 @@
 ; Loading the extensions at start (docs/plan.md, "Built in and loaded"):
 ; those the boot disk's list names (the SEQ file EXTENSIONS, a name a
-; line), read with the C64's own KERNAL before the system has a disk
+; line, which the boot loader read), read before the system has a disk
 ; extension of its own. Files have no suffix, and the disk is not
 ; searched: a listed file whose tag (its copy at the start of the file)
 ; says it is no extension is left after its first block, without a word.
@@ -15,8 +15,9 @@
 ; An extension that cannot be loaded (not on the disk, not an extension,
 ; no room) is left out: the system starts without it.
 ;
-; Started by the boot loader (booted), it reads each file fast when the
-; loader can (BOOT_OPEN, a 1541), and goes on with the splash screen
+; The kernel is always started by the boot loader (system.s). Each file
+; is read fast when the loader can (BOOT_OPEN, a 1541), otherwise with
+; the C64's own KERNAL; the splash screen goes on
 ; through the loader's table (boot.inc): each file's name while it loads,
 ; a unit of progress for each block, its icon once it is in, and the
 ; drives' units while they start again; kxt_finish fills the bar.
@@ -34,12 +35,13 @@
         .include "memory.inc"
         .include "o65.inc"
         .include "boot.inc"
+        .include "tag.inc"
 
         .export kxt_load_all, kxt_finish, kxt_load
         .export kxt_identify
 
         .import o65_load, o65_want, ext_add, queue_get, mem_new_block, drive_message
-        .import o65_icon, booted
+        .import o65_icon
         .importzp event, r0, r1
 
 ; The KERNAL's routines and variables.
@@ -56,14 +58,12 @@ CLRCHN          = $FFCC
 CHRIN           = $FFCF
 STATUS          = $90           ; the last serial operation's status
 STATUS_EOF      = $40           ; the byte just read was the last
-LAST_DEVICE     = $BA           ; the device the system was loaded from
 BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
 
 CHANNEL         = 2             ; the logical file the loader uses
 NAMES_MAX       = BOOT_KXT_MAX  ; extensions it loads
 NAME_MAX        = 16            ; a name's characters on a 1541
 NAME_SIZE       = BOOT_KXT_SIZE
-RETURN          = 13
 COMMANDS        = 15            ; the logical file and channel of a drive's commands
 DRIVE_FIRST     = 8
 DRIVES          = 8
@@ -103,7 +103,6 @@ SA_COMMANDS     = $6F
 device:     .res 1
 name_count: .res 1              ; as the loader's list (BOOT_KXTS): the count,
 names:      .res NAMES_MAX * NAME_SIZE  ; then the extensions, each ending in 0
-name_at:    .res 1              ; reading the list: where in names
 open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
 open_len:   .res 1
 ended:      .res 1              ; 1 once the last byte was read
@@ -246,19 +245,11 @@ kxt_load_all:
         lda     #0
         sta     name_count
         sta     counting
-        sta     o65_icon + 1
-        lda     booted
-        beq     @no_splash
         lda     BOOT_ICON_DATA
         sta     o65_icon
         lda     BOOT_ICON_DATA + 1
         sta     o65_icon + 1
-@no_splash:
-        lda     LAST_DEVICE
-        cmp     #8
-        bcs     @device
-        lda     #8
-@device:
+        lda     SYSTEM_DRIVE
         sta     device
 
         jsr     find_names
@@ -287,12 +278,9 @@ kxt_load_all:
 ; ------------------------------------------------------------------------
 kxt_identify:
 identify_drives:
-        lda     booted
-        beq     @asking
         lda     #<looking
         ldx     #>looking
         jsr     BOOT_NAME
-@asking:
         lda     #0
         sta     present
         sta     drive
@@ -535,21 +523,15 @@ keep_message:
         rts
 
 ; ------------------------------------------------------------------------
-; A unit of progress on the splash screen, if there is one.
+; A unit of progress on the splash screen.
 ; ------------------------------------------------------------------------
 splash_tick:
-        lda     booted
-        beq     @done
         jmp     BOOT_TICK
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
-; Fills the splash screen's bar, if there is one, and leaves it a moment.
+; Fills the splash screen's bar, and leaves it a moment.
 ; ------------------------------------------------------------------------
 kxt_finish:
-        lda     booted
-        beq     @done
         jsr     BOOT_FINISH
         lda     #SHOW_FULL
         sta     tries
@@ -557,7 +539,6 @@ kxt_finish:
         jsr     pause
         dec     tries
         bne     @wait
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -575,14 +556,9 @@ pause:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the extensions' names: from the boot loader, which read the list
-; already, or from the list.
+; Finds the extensions' names: from the boot loader, which read the list.
 ; ------------------------------------------------------------------------
 find_names:
-        lda     booted
-        bne     @loader
-        jmp     read_list
-@loader:
         lda     BOOT_KXTS
         sta     @name + 1
         lda     BOOT_KXTS + 1
@@ -595,77 +571,6 @@ find_names:
         cpx     #1 + NAMES_MAX * NAME_SIZE
         bne     @name
         rts
-
-; ------------------------------------------------------------------------
-; Reads the list of extensions (EXTENSIONS: a name a line, each ending
-; in RETURN) with the KERNAL, into names. With no list there are none.
-; ------------------------------------------------------------------------
-read_list:
-        lda     #LIST_OPEN_LENGTH
-        ldx     #<list_open
-        ldy     #>list_open
-        KERNAL  SETNAM
-        lda     #CHANNEL
-        jsr     open_channel
-        bcs     @close
-        jsr     name_slot
-        stx     name_at
-@byte:
-        jsr     kernal_byte
-        bcs     @end
-        cmp     #RETURN
-        beq     @line
-        sta     saved_a
-        lda     name_count              ; the list is full: the rest is
-        cmp     #NAMES_MAX              ; left out
-        bcs     @byte
-        jsr     name_slot
-        txa
-        clc
-        adc     #NAME_MAX
-        cmp     name_at
-        beq     @byte                   ; too long: the rest is left out
-        ldx     name_at
-        lda     saved_a
-        sta     names,x
-        inc     name_at
-        jmp     @byte
-@line:
-        jsr     keep_name
-        jmp     @byte
-@end:
-        jsr     keep_name
-@close:
-        jmp     close_channel
-
-; ------------------------------------------------------------------------
-; Ends the name read from the list and keeps it (an empty line is none),
-; while there is room.
-; ------------------------------------------------------------------------
-keep_name:
-        lda     name_count
-        cmp     #NAMES_MAX
-        bcs     @done
-        jsr     name_slot
-        cpx     name_at
-        beq     @done
-        ldx     name_at
-        lda     #0
-        sta     names,x
-        inc     name_count
-        jsr     name_slot
-        stx     name_at
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; The offset in names of the name number name_count.
-;
-; @return X  the offset
-; ------------------------------------------------------------------------
-name_slot:
-        lda     name_count
-        ; fall through
 
 ; ------------------------------------------------------------------------
 ; The offset in names of a name.
@@ -712,8 +617,6 @@ load_file:
         bcs     @done                   ; left out
         jsr     ext_add
         bcs     @done
-        lda     booted
-        beq     @done
         jmp     BOOT_ICON
 @done:
         rts
@@ -782,8 +685,6 @@ kxt_load:
         sta     o65_want
         plp
         bcs     @done
-        lda     booted
-        beq     @done
         jsr     BOOT_ICON
         clc
 @done:
@@ -820,8 +721,6 @@ open_file:
         sta     is_fast
         sta     ended
         sta     disk_error
-        lda     booted
-        beq     @kernal
         lda     #<file_name
         ldx     #>file_name
         KERNAL  BOOT_OPEN
@@ -856,20 +755,17 @@ close_file:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the name current on the splash screen, if there is one, and
-; counts its blocks while it loads.
+; Shows the name current on the splash screen, and counts its blocks
+; while it loads.
 ; ------------------------------------------------------------------------
 show_file:
-        lda     booted
-        beq     @done
+        lda     #1
         sta     counting
         lda     #0
         sta     counted
         lda     #<file_name
         ldx     #>file_name
         jmp     BOOT_NAME
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Writes the name current and ",U" (a USR file) into open_name.
@@ -924,7 +820,5 @@ close_channel:
 
         .segment "RODATA"
 
-list_open: .byte "EXTENSIONS,S"
-LIST_OPEN_LENGTH = * - list_open
 looking: .byte  "LOOKING FOR DRIVES", 0
 bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80

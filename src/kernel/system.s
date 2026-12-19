@@ -6,17 +6,18 @@
 ; character set, the event queue, the keyboard and the pointer, starts
 ; the extensions and the interrupts, and calls the main program's run.
 ;
-; Started by the boot loader (docs/plan.md, "The boot loader"), its splash
-; screen stays while the extensions load, and the heap stays below the
-; loader until then. Started on its own, the screen is dark meanwhile, as
-; the old one at $0400 holds the system now.
+; It is always started by the boot loader (docs/plan.md, "The boot
+; loader"), which loads the extensions with it: its splash screen stays
+; while they load, and the heap stays below the loader until then. The
+; system drive is the loader's (SYSTEM_DRIVE). Loaded on its own (LOAD
+; "SYSTEM" and RUN), it says so and stops.
 
         .include "hw.inc"
         .include "memory.inc"
         .include "boot.inc"
         .include "tag.inc"
 
-        .export system_start, booted
+        .export system_start
 
         .import charset_build, keyboard_init, pointer_init, irq_init
         .import queue_init, mem_init, error_halt, reset
@@ -32,10 +33,7 @@ HEAP_START      = (__BSS_RUN__ + __BSS_SIZE__ + $FF) & $FF00
 
         .segment "BSS"
 
-booted:     .res 1              ; 1: started by the boot loader
 main_tag:   .res 2              ; the main program's tag, or 0
-
-LAST_DEVICE     = $BA           ; the KERNAL's: the device it used last
 
         .segment "DATA"
 
@@ -46,6 +44,8 @@ main_call:  jmp     $0000       ; to an entry of the main program's tag
 main_name:  .byte "DESKTOP", 0  ; the build's main program (decision 1)
 no_main:    .byte "The main program DESKTOP", 13
             .byte "could not be read.", 0
+no_loader:  .byte "SYSTEM is started by the boot", 13
+            .byte "loader: load SIXTYFOUR/64 and RUN it.", 0
 
         .segment "CODE"
 
@@ -59,13 +59,10 @@ system_start:
         cld
         jsr     clear_bss
         jsr     boot_check
+        bcs     @no_loader
         jsr     find_drive
         jsr     heap_init
         jsr     irq_off
-        lda     booted
-        bne     @load
-        jsr     screen_off
-@load:
         jsr     kxt_load_all
         jsr     load_main
         jsr     kxt_identify
@@ -91,6 +88,15 @@ system_start:
 @no_main:
         lda     #<no_main
         ldx     #>no_main
+        jmp     error_halt
+
+        ; Loaded without the boot loader: no extensions, no drive.
+@no_loader:
+        jsr     screen_init
+        jsr     charset_build
+        jsr     screen_on
+        lda     #<no_loader
+        ldx     #>no_loader
         jmp     error_halt
 
         .segment "HICODE"
@@ -213,62 +219,53 @@ tag_to_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps the system drive in SYSTEM_DRIVE: the boot loader's (its table
-; says where it keeps it), or the KERNAL's last device when the system
-; was loaded without it; 8 when that is no drive (tape, or nothing yet).
+; Keeps the system drive in SYSTEM_DRIVE: the boot loader's, as its table
+; says where it keeps it. The loader made it a drive (8 when the KERNAL
+; had none), so it is taken as it is.
 ; ------------------------------------------------------------------------
 find_drive:
-        lda     LAST_DEVICE
-        ldx     booted
-        beq     @check
         lda     BOOT_DEVICE
         sta     r0
         lda     BOOT_DEVICE + 1
         sta     r0 + 1
         ldy     #0
         lda     (r0),y
-@check:
-        cmp     #8
-        bcs     @drive
-        lda     #8
-@drive:
         sta     SYSTEM_DRIVE
         rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether the boot loader started the system: its table is there.
+;
+; @return C  set when it is not
 ; ------------------------------------------------------------------------
 boot_check:
         lda     BOOT_MAGIC
         cmp     #'6'
-        bne     @done
+        bne     @not
         lda     BOOT_MAGIC + 1
         cmp     #'4'
-        bne     @done
+        bne     @not
         lda     BOOT_NAME
         cmp     #$4C                    ; JMP
-        bne     @done
-        inc     booted
-@done:
+        bne     @not
+        clc
+        rts
+@not:
+        sec
         rts
 
 ; ------------------------------------------------------------------------
 ; Makes the memory from the kernel's first part to $BFFF the heap of the
-; one allocator; started by the boot loader, only up to its table, until
-; boot_end.
+; one allocator: only up to the boot loader's table until boot_end.
 ; ------------------------------------------------------------------------
 heap_init:
         lda     #<HEAP_START
         sta     r0
         lda     #>HEAP_START
         sta     r0+1
-        lda     #<HEAP_END
+        lda     #<BOOT_TABLE
         sta     r1
-        lda     #>HEAP_END
-        ldx     booted
-        beq     @end
         lda     #>BOOT_TABLE
-@end:
         sta     r1+1
         jmp     mem_init
 
@@ -278,8 +275,6 @@ heap_init:
 ; the heap's.
 ; ------------------------------------------------------------------------
 boot_end:
-        lda     booted
-        beq     @done
         jsr     kxt_finish
         lda     #0
         sta     BOOT_MAGIC
@@ -288,8 +283,6 @@ boot_end:
         lda     #>BOOT_END
         sta     r1+1
         jmp     mem_grow
-@done:
-        rts
 
         .segment "CODE"
 
