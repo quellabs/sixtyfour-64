@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/demo desk classes app dos widget memo dialog controls cluster input menu window desktop view group program draw rect math dirty queue zp io ext o65 memory error ../tests/directory shared
+; links: ../tests/demo desk classes app dos library memo dialog controls cluster input menu window desktop view group program draw rect math dirty queue zp io ext o65 decrunch memory error ../tests/directory shared
 
         .include "hw.inc"
         .include "charset.inc"

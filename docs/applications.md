@@ -6,7 +6,7 @@ it reaches drives, and every jump table entry it may call. The examples
 are the applications in `apps/`: `calculator.s` is the shortest whole
 one; `notepad.s` reads and writes files; `extmanager.s` reads the
 directory and tags, shows a list box and writes a list; `filer.s` uses
-widgets and the drive's DOS commands; `shell.s` draws views of its own
+libraries and widgets and the drive's DOS commands; `shell.s` draws views of its own
 on the desktop.
 
 ## The file
@@ -51,10 +51,10 @@ it is, which version of the jump table it needs, and for an application:
 | `init` | called once it is loaded, with its owner in A |
 | `quit` | called when it ends, before its windows go and its memory is given back |
 | name | its name, as the system menu lists it |
-| widgets | up to four widgets it needs: read before `init` (see Widgets) |
+| libraries | up to four libraries or widgets it needs: read before `init` (see Libraries and widgets) |
 
-`APPLICATION 1, init, quit, "SHELL", "FILEDLG", "LISTBOX", "SCROLLBAR"`
-names three widgets; `APPLICATION 1, init, quit, "CALCULATOR"` none.
+`APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"`
+names a library and two widgets; `APPLICATION 1, init, quit, "CALCULATOR"` none.
 
 ## Starting and ending
 
@@ -62,7 +62,7 @@ The filer starts an application when its file is double-clicked (or
 chosen with SPACE or File, Open) in drive 8's window; a program may
 start one by name with `app_start`, or with `app_open`, which passes it
 an argument (the shell passes FILER a drive). The system loads the file
-and the widgets its tag names, then calls `init` with the application's
+and the libraries its tag names, then calls `init` with the application's
 **owner** in A: a number that marks everything it has. X holds
 `app_open`'s argument, or 0.
 
@@ -268,34 +268,56 @@ not answer; `jsr dos_status` then `lda r1`/`ldx r1 + 1`/`jmp error_box`
 shows it as the drive gives it. `drive_known` (A the device) says
 whether a drive answered when the system started.
 
-## Widgets
+## Libraries and widgets
 
-Controls most applications do without are widgets: files of their own
-(`SCROLLBAR`, `LISTBOX`, `FILEDLG`), read when an application whose tag
-names them starts, shared, and given back when the last one using them
-ends. `widget_find` (A/X the name) gives A/X its entries and r1 its
-class tables. The tag already holds the names: `NEEDS` labels them
-`need_1` to `need_4` in order, so `list_name = need_2` names the second
-without a copy; `WIDGET_CLASS` puts one of its classes in a view's class
-field, `WIDGET_ENTRY` an entry into a JMP of the application's. How each
-is used is in its include file: `sdk/scrollbar.inc`, `sdk/listbox.inc`,
-`sdk/filedlg.inc`.
+A **library** is code programs share, in a file of its own: read when
+the first program whose tag names it starts, shared by every one that
+does, and given back when the last one ends, as a Windows DLL. A
+**widget** is a library that also gives view classes: the controls most
+applications do without (`SCROLLBAR`, `LISTBOX`, `FILEDLG`). A plain
+library gives only entries: `DIRECTORY` reads a drive's directory for
+the file dialog, the filer and the extension manager.
 
-Widgets are counted: each application (and each widget) that needs one
-is a user. While it has users its code is locked in memory; after the
-last it stays, purgeable, until the room is wanted, and is read again
-when asked for after it was thrown away. Two rules follow for whoever
-writes a widget:
+A program names what it needs in its tag, libraries and widgets alike.
+`lib_find` (A/X the name) gives A/X its entry table and r1 its class
+tables (0 for a plain library). The tag already holds the names: `NEEDS`
+labels them `need_1` to `need_4` in order, so `dir_name = need_1` names
+the first without a copy. `LIB_ENTRY` points a JMP of the program's at
+an entry; `WIDGET_CLASS` puts one of a widget's classes in a view's
+class field. How each is used is in its include file:
+`sdk/directory.inc`, `sdk/scrollbar.inc`, `sdk/listbox.inc`,
+`sdk/filedlg.inc`. A program may also take one while it runs with
+`lib_use` and give it back with `lib_release`. `widget_find`,
+`widget_use`, `widget_release` and `WIDGET_ENTRY` are the same under
+their older names.
 
-- A widget taken into use again may still be in memory, with its
+Libraries are counted: each program (and each library) that needs one is
+a user. While it has users its code is locked in memory; after the last
+it stays, purgeable, until the room is wanted, and is read again when
+asked for after it was thrown away. Its data is one block for every
+caller, not one each. Two rules follow for whoever writes a library:
+
+- A library taken into use again may still be in memory, with its
   variables as its last user left them, not as its file has them: it
-  sets up what it needs on each call.
-- A widget it uses may have been thrown away and read again at another
-  address meanwhile: it finds it with `widget_find` each time, and keeps
-  no address of another widget's between calls.
+  sets up what it needs on each call, and keeps nothing of a caller's
+  between calls (a list's state lives in its view's record).
+- A library it uses may have been thrown away and read again at another
+  address meanwhile: it finds it with `lib_find` each time, and keeps no
+  address of another library's between calls.
 
-What belongs to one list or one scroll bar lives in its view's record,
-so the same code serves every application's views at once.
+A library's tag is written with `LIBRARY version, entries, name, needs`,
+a widget's with `WIDGET version, classes, entries, name, needs`; their
+kinds are `KIND_LIBRARY` (18) and `KIND_WIDGET` (17), and where a library
+is asked for, both are taken.
+
+**Packed files.** The build packs applications, libraries and widgets
+(not extensions) with exomizer, all after the header, so each is a third
+smaller on the disk and is read that much faster. Bit 7 of the kind in the file's header (`KIND_PACKED`)
+says a file is packed, and the header option `O65_PACKED` its size
+unpacked. The system unpacks it as it is read, with exomizer's
+decruncher (the routine the system itself is unpacked with at start),
+into a block it gives back once the file is loaded. A program does
+nothing for it; the tag in memory never has the bit.
 
 ## Arithmetic
 
@@ -366,10 +388,10 @@ names each entry's address after its routine, so a call is
 | `open_window` | A/X the window, Y the owner | |
 | `app_quit` | Y the owner | ends it, when its windows agree |
 | `memo_reset` | `self` a memo: new text put in | |
-| **Widgets** | | |
-| `widget_find` | A/X the name | A/X its entries, r1 its classes |
-| `widget_use` | A/X the name: read if need be | the same; C failed |
-| `widget_release` | A/X the name | |
+| **Libraries and widgets** (also `widget_find`, ...) | | |
+| `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
+| `lib_use` | A/X the name: read if need be | the same; C failed |
+| `lib_release` | A/X the name | |
 | **Views of programs' own** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |

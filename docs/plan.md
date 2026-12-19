@@ -494,8 +494,8 @@ desktop.
 
 ## Libraries
 
-(Planned 2026-12-19, not built; user's decision: libraries, of which a
-widget is one kind.)
+(Planned and built 2026-12-19; user's decision: libraries, of which a
+widget is one kind; packed files the user's idea.)
 
 A **library** is code that programs share, loaded when the first one
 needs it, as a Windows DLL. Widgets (below) are already built this way:
@@ -537,6 +537,28 @@ library that also gives view classes.
     library is `KIND_LIBRARY` (18), a widget keeps `KIND_WIDGET` (17),
     and where a library is asked for, both are taken. Widget files
     built before work as they are.
+  - **Packed** (the user's idea; applications too, user 2026-12-19,
+    extensions not): one bit of the kind, bit 7
+    (`KIND_PACKED`), in the copy of the tag in the file's header, says
+    the file is packed; the system unpacks it with the routine the
+    system is unpacked with at start (exomizer's decruncher).
+- **How packing works:** the build packs all after the header (text,
+  data, relocation tables) with exomizer's `level -f`, leaves off the
+  address the stream starts with, and adds the size unpacked as a
+  header option (`O65_PACKED`). The loader, once it has taken the
+  parts' room, unpacks the stream as it reads it (the decruncher reads
+  through the caller's reading routine) into a block of that size,
+  reads the file on from there, and gives the block back. The packed
+  bytes never sit in memory; only the unpacked file does, for a moment.
+  Packing all saves 35-45% of a library (the text alone only some 22%:
+  the relocation tables pack well); FILEDLG went from 7 blocks to 5
+  (4 once DIRECTORY was out of it), LISTBOX from 6 to 4, SCROLLBAR from
+  5 to 4. Each file still costs about 1.2 s to find, so a library split
+  off pays only where it is loaded without the one it left: the filer
+  reads 11 blocks in 3 files instead of 18 in 3; the file dialog 15 in 4
+  instead of 18 in 3, about the same time. The decruncher costs the
+  system 453 bytes (156 of them its table), the loading around it about
+  230.
 
 ## Widgets
 
@@ -1383,20 +1405,33 @@ Done after 7h was moved (user's choice, 2026-12-19).
   meanwhile. A reader of the drive's own (*The boot loader*) is the next
   gain. IEC.KXT grew from 1.6 to 3.3 KB on disk.
 
-### Libraries (planned)
+### Libraries (built)
 
-As *Libraries* above; not built yet.
+As *Libraries* above; built 2026-12-19.
 
 - `KIND_LIBRARY` and the `LIBRARY` tag macro (`sdk/tag.inc`); the
-  loader and `widget.s` (to be `library.s`) take both kinds; the `lib_`
-  names beside the `widget_` ones in `sdk/jumptab.inc`.
-- `DIRECTORY`, the directory reader, out of FILEDLG into a library;
-  FILEDLG and EXTMANAGER use it.
+  loader and `library.s` (was `widget.s`) take both kinds; the jump
+  table's entries are `lib_find`, `lib_use`, `lib_release`, with the
+  `widget_` names beside them in `sdk/sixtyfour.inc`.
+- `DIRECTORY` (`libraries/directory.s`), the directory reader, out of
+  FILEDLG into a library: FILEDLG, the filer and EXTMANAGER use it. The
+  filer needed FILEDLG only for reading and no longer loads it; FILEDLG's
+  `FD_READ` stays, passed on to DIRECTORY, for programs built before.
+- Packed applications, libraries and widgets (*Libraries* above):
+  `src/io/decrunch.s` and the loader's `unpack`; `Pack-O65` in
+  `build.ps1`. The applications went from 41 blocks to 29 (the filer
+  from 14 to 9, the extension manager from 11 to 8); the shell, read at
+  start through the boot loader, unpacks as the rest. Extensions are
+  not packed: the extension manager reads their kind from the header,
+  where packing sets bit 7.
 - `docs/applications.md`: libraries first, widgets as the kind with
   classes; the rules for both.
-- Unit tests: a library without classes loaded, a widget needing a
-  library, the counts as programs come and go; in VICE, the filer and
-  the extension manager sharing the one copy.
+- Unit tests: `test_library` (a packed library without classes, a
+  widget needing it, read once and taken again from memory, a library
+  missing, a file of another kind) and a packed sample in `test_o65`
+  (loaded as the plain one, cut short, nothing kept); in VICE, the filer,
+  the file dialog and the extension manager with DIRECTORY and the
+  packed widgets.
 
 ### A spreadsheet (planned)
 

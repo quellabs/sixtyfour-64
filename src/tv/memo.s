@@ -31,7 +31,7 @@
 
         .importzp r0, r1, self, event
         .import view_handle_event, clear_event, draw_view
-        .import widget_find
+        .import lib_find
         .import cursor_start, cursor_on, mouse_rel, rel_x, rel_y
         .import buf_code, buf_at, buf_fill, write_row
 
@@ -95,7 +95,7 @@ set_bar:
         ; last user, so its address is not kept.
         lda     #<bar_name
         ldx     #>bar_name
-        jsr     widget_find
+        jsr     lib_find
         bcc     @known
         rts
 @known:

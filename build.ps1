@@ -43,6 +43,8 @@ function Find-Tool([string]$exe, [string[]]$candidates) {
 # (src/boot.inc).
 $O65_ICON = 0x10
 $O65_TAG = 0x11
+$O65_PACKED = 0x12
+$KIND_PACKED = 0x80
 $TAG_COMMON = 5
 
 # Reads an icon (src/boot.inc): a line "colour <n>", then 24 lines of 24
@@ -187,7 +189,8 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     }
     $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-o', $obj, $src.FullName)
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Split-Path $exodecrunch), '-o', $obj,
+        $src.FullName)
     $objects += $obj
 }
 
@@ -261,9 +264,36 @@ function Add-TagOption([string]$o65) {
     [IO.File]::WriteAllBytes($o65, $result)
 }
 
+# Packs all of an o65 file after its header with exomizer ("level -f",
+# the address it starts with left off: the loader gives its own), adds
+# its size unpacked as an option (O65_PACKED) and sets KIND_PACKED in the
+# tag's copy (src/io/o65.s). A file packing does not make smaller is
+# left as it is, unless -Always (for the tests).
+function Pack-O65([string]$o65, [switch]$Always) {
+    $data = [IO.File]::ReadAllBytes($o65)
+    $body = 26
+    while ($data[$body] -ne 0) {
+        $body += $data[$body]
+    }
+    $rest = [byte[]]$data[($body + 1)..($data.Length - 1)]
+    $plain = Join-Path $build 'pack.prg'
+    $exo = Join-Path $build 'pack.exo'
+    [IO.File]::WriteAllBytes($plain, [byte[]](@([byte]0, [byte]0x10) + $rest))
+    Invoke-Tool $exomizer @('level', '-f', '-q', $plain, '-o', $exo)
+    $packed = [IO.File]::ReadAllBytes($exo)
+    $packed = [byte[]]$packed[2..($packed.Length - 1)]
+    if (-not $Always -and $packed.Length + 4 -ge $rest.Length) {
+        return
+    }
+    $option = [byte[]]@(4, $O65_PACKED, ($rest.Length -band 0xFF), ($rest.Length -shr 8))
+    $head = [byte[]]$data[0..($body - 1)]
+    $head[26 + 2 + 3] = $head[26 + 2 + 3] -bor $KIND_PACKED    # TAG_KIND
+    [IO.File]::WriteAllBytes($o65, [byte[]]($head + $option + @([byte]0) + $packed))
+}
+
 # Links an o65 program, with its icon when there is an .icn of its name
-# beside its source, and a copy of its tag first.
-function Build-Program([string]$src, [string]$obj, [string]$out) {
+# beside its source, and a copy of its tag first; packed when asked.
+function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack) {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', (Split-Path $src), '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
     $icon = [IO.Path]::ChangeExtension($src, '.icn')
@@ -271,6 +301,9 @@ function Build-Program([string]$src, [string]$obj, [string]$out) {
         Add-IconOption $out $icon
     }
     Add-TagOption $out
+    if ($Pack) {
+        Pack-O65 $out
+    }
 }
 
 # The extensions, each as build\<name>.kxt, on the disk as a USR file
@@ -285,14 +318,17 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $listed += $src.BaseName.ToUpper()
 }
 
-# The applications and the widgets, each on the disk as a USR file of its
-# name, like the extensions; they are read by name, not listed.
+# The applications, the libraries and the widgets, each on the disk as a
+# USR file of its name, like the extensions; they are read by name, not
+# listed. All are packed; the extensions are not (yet): the extension
+# manager reads their kind from the header, where packing sets bit 7.
 $programs = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s') +
+    @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
     @(Get-ChildItem (Join-Path $root 'widgets') -Filter '*.s')
 foreach ($src in $programs) {
     $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
     $app = Join-Path $build ($src.BaseName.ToLower() + '.app')
-    Build-Program $src.FullName $obj $app
+    Build-Program $src.FullName $obj $app -Pack
     $extensions += '-write', $app, ($src.BaseName.ToLower() + ',u')
 }
 
@@ -330,6 +366,12 @@ if ($Test) {
         $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
         Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65'))
     }
+    # The sample and LIBONE once more, packed.
+    foreach ($pair in @(@('sample', 'packed'), @('libone', 'libone_p'))) {
+        $copy = Join-Path $build ($pair[1] + '.o65')
+        Copy-Item (Join-Path $build ($pair[0] + '.o65')) $copy
+        Pack-O65 $copy -Always
+    }
 
     $failed = 0
     foreach ($testFile in Get-ChildItem (Join-Path $root 'tests') -Filter 'test_*.s') {
@@ -354,7 +396,7 @@ if ($Test) {
             }
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
             '--asm-include-dir', $include, '--asm-include-dir', $sdk,
-            '--bin-include-dir', $build,
+            '--asm-include-dir', (Split-Path $exodecrunch), '--bin-include-dir', $build,
             '-o', $exe, $testFile.FullName) + $linked)
         # At most 200 million cycles: a test that hangs (a modal loop waiting
         # for events it never gets) fails instead of running on.

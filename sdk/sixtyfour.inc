@@ -40,6 +40,12 @@ _jt_entry       .set 0
 .endmacro
         .include "jumptab.inc"
 
+; The library entries under the widgets' names, as programs built first
+; call them.
+widget_find     = lib_find
+widget_use      = lib_use
+widget_release  = lib_release
+
 ; Each system class's table, under its name.
 _class_entry    .set 0
 .macro CLASS name, draw, handle_event, set_state, change_bounds, valid, shutdown
@@ -60,9 +66,12 @@ _class_entry    .set 0
         sta     view + 1
 .endmacro
 
-; Points a JMP of the program's own at entry n of a widget's entry table
-; (in r2, from widget_find's A/X): a call to the JMP is a call to the
-; entry.
+; Points a JMP of the program's own at entry n of a library's entry table
+; (in r2, from lib_find's A/X): a call to the JMP is a call to the entry.
+; LIB_ENTRY is its other name.
+.macro LIB_ENTRY jump, n
+        WIDGET_ENTRY jump, n
+.endmacro
 .macro WIDGET_ENTRY jump, n
         lda     r2
         clc

@@ -42,6 +42,7 @@ SYSTEM_START    = 2061
 ; so a file's kind is known from its first bytes.
 O65_ICON        = $10
 O65_TAG         = $11
+O65_PACKED      = $12             ; 2: a packed file's size unpacked (o65.s)
 
 ; An icon: its colour, then nine 8x8 characters, three rows of three
 ; (24x24 pixels), each from the top. The build makes one from a text file
