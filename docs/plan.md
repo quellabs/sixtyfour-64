@@ -1006,19 +1006,38 @@ of the programs that run on it.
   every program is built again and `API_VERSION` goes up: files built
   before are refused, not run.
 - **Frames, not only events.** A game runs once a frame. The kernel's
-  raster interrupt gives programs three things:
+  raster interrupt stays as it is (the user's decision, 2026-12-19):
+  the kernel's own, twice a frame at fixed lines (below the text area
+  for the whole round: the extensions' chain, the keyboard scan,
+  `ticks`; half a frame later the chain again, so the 1351 is read
+  twice and a fast mouse never moves 32 steps or more between two
+  readings, which modulo 64 would look like the other way). Programs
+  get:
   - a counter of frames (`ticks`, which is there) and `frame_wait`,
     which returns at the next frame, for a main loop;
-  - a **raster list**: lines at which the program's routines are
-    called in the interrupt, for splits (a status line in another mode,
-    the sky in another colour). The kernel's own two calls (the
-    extensions' chain and the pointer, at fixed lines now) become
-    entries of the same list;
-  - its routines run in the interrupt with the kernel's rules: short,
-    and nothing that waits.
+  - **frame hooks**: routines the kernel calls from its interrupt, at
+    its own lines, with no line of their own. `frame_hook` (a routine,
+    and the round: the whole one, or both) adds one; `frame_unhook`
+    takes it out. `EVENTS` hooks into the whole round after the
+    keyboard scan, so it sees the state just read; the desktop's
+    pointer into both, so it moves as smoothly as now; a game may hook
+    its own (a timer, its logic once a frame). It is the chain the
+    extensions have, opened to libraries and the main program; a main
+    program's hooks (and its libraries') go when it ends;
+  - hooks run in the interrupt with the kernel's rules: short, and
+    nothing that waits.
   For keys held, as a game wants them, `key_down` (A a key) reads the
   keyboard's matrix as it was last scanned. Events are a library's
   (*Events, a library*).
+- **No raster splits** (the user's decision, 2026-12-19). A program
+  gets no raster line of its own: no splits (a status line in another
+  mode, a scrolling playfield under a still one, colour bars), no
+  sprite multiplexer, nothing timed to the beam. One that needs them
+  does not use this kernel. (Weighed and dropped: a raster list of
+  lines and routines, with the kernel's own work as entries the program
+  moves or puts in the lines no screen shows; those lines are where
+  scrolling games race the beam shifting colour RAM, and every rule
+  the list needed made it harder to explain than to leave out.)
 - **The screen is the program's.** Today the kernel puts the screen,
   the character set and the pointer's sprite in the VIC-II's bank 3 at
   fixed places. A program that runs alone chooses the bank, the mode
@@ -1055,9 +1074,10 @@ of the programs that run on it.
   - **`EVENTS`** holds the queue (the ring of 63 events, `queue_get`,
     `queue_peek`) and what makes events of the state: keys going down
     and up, key repeat, the mouse's moves, presses and double clicks.
-    It puts a routine of its own in the raster list, so that it looks
-    at the state every frame and no key pressed and let go while the
-    program is busy drawing is lost; `queue_flush` empties it.
+    It hooks a routine of its own into the frame (`frame_hook`), so
+    that it looks at the state every frame and no key pressed and let
+    go while the program is busy drawing is lost; `queue_flush`
+    empties it.
     `queue_put` is one of its entries too, so that other sources add
     events without changing it: a game's timer, a sound extension
     saying a tune ended, the desktop's own commands.
@@ -1081,16 +1101,15 @@ of the programs that run on it.
     256-byte ring and the code that builds events; `EVENTS` is about
     as large, and read only by programs that want it.
 - **Sprites:** the kernel hands them out (`sprite_take`), so the
-  desktop's pointer and a program's sprites do not fight. A
-  multiplexer, showing more than eight, is a library's work, run from
-  the raster list.
+  desktop's pointer and a program's sprites do not fight. Eight at
+  most: a multiplexer needs raster lines (*No raster splits*).
 - **Sound** is the extensions' (`KIND_SOUND`): a SID, two SIDs, or a
   later sound cartridge, matched as drives are, with its player called
   each frame by the interrupt chain extensions already have. Programs
   play music and effects through the extension's own entries, found
   by its kind (decision 4); the kernel itself makes no sound.
 - **Drawing stays out of the kernel.** The kernel owns the hardware
-  (modes, banks, raster list, sprites, sound devices); what is drawn
+  (modes, banks, frame hooks, sprites, sound devices); what is drawn
   with it (tiles, isometric rooms, a text window, a scroller) is
   libraries' work (or the main program's: the desktop draws its own
   windows), so a program loads only the drawing it uses.
@@ -1151,8 +1170,9 @@ one, fits.
    They ask the kernel for the sound extension by its kind (`ext_find`,
    A the kind: A/X its entries), not by its name: which one took the
    hardware depends on the machine.
-5. **The demo** (a frame loop, a raster split, a sprite moved by the
-   joystick, a sound) is wanted, but not required for the step.
+5. **The demo** (a frame loop, a sprite moved by the joystick, a
+   sound) is wanted, but not required for the step. (It had a raster
+   split, before splits were left out.)
 
 ## Tools and tests
 
@@ -1792,13 +1812,14 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     (the filer, the calculator, the notepad's dialog). Unit test:
     `mem_dispose_from` keeps the system's block. The pointer still
     shows over `HELLO`: it moves into `DESKTOP` in 10c.
-- **10c: frames and the screen.** `frame_wait`, the raster list (the
-  kernel's own calls in it), `key_down`, `key_char`, `video_mode`,
+- **10c: frames and the screen.** `frame_wait`, frame hooks
+  (`frame_hook`, `frame_unhook`; the kernel's interrupt stays as it
+  is, *No raster splits*), `key_down`, `key_char`, `video_mode`,
   `mem_reserve`, `sprite_take`; the pointer moved into `DESKTOP`, the
   kernel keeping only the devices' input (`input_read`); the event
   queue moved into the `EVENTS` library, which the desktop takes
-  (*Events, a library*). All three use the raster list, so they come
-  together.
+  (*Events, a library*). The pointer and `EVENTS` both run from frame
+  hooks, so they come together.
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   `ext_find` (by kind), and a SID extension (decision 4).
 - **10e: the boot loader in two.** The mechanism and the splash apart
@@ -1807,11 +1828,11 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   below `$B000`. A second splash, plain (a title and a bar), proves the
   split.
 - **10f: the demo** (wanted, not required). A `KIND_PROGRAM` using only the kernel: a frame
-  loop, a raster split, a sprite moved by the joystick, a sound; its
+  loop, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame
   leaves it.
 - Unit tests: a file for an older table refused (10a; the room's copy
-  is the start-up's, checked in VICE); `mem_reserve`; the raster list's order. Docs:
+  is the start-up's, checked in VICE); `mem_reserve`; frame hooks added and taken out. Docs:
   `docs/applications.md` split into what every program has (the kernel)
   and what desktop applications have.
 
