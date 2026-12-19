@@ -437,7 +437,8 @@ add_needs:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file named in open_rq, and asks the drive whether it could.
+; Opens the file named in open_rq, to be read fast where the drive can;
+; read the usual way, the drive is asked whether it could open it.
 ;
 ; @return C  set when it could not (the file is closed again)
 ; ------------------------------------------------------------------------
@@ -446,13 +447,21 @@ open_file:
         sta     chunk_len
         sta     chunk_at
         sta     ended
+        lda     #UNIT | UNIT_FAST
+        sta     open_rq + RQ_UNIT
         lda     #<open_rq
         ldx     #>open_rq
         jsr     do_io
         cmp     #IO_OK
         bne     @failed
+        lda     open_rq + RQ_UNIT
+        and     #UNIT_FAST
+        beq     @status
+        clc                             ; read fast: no status to ask
+        rts
 
         ; The status starts "00" when all is well.
+@status:
         lda     #<status_rq
         ldx     #>status_rq
         jsr     do_io

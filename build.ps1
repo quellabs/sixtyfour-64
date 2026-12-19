@@ -222,8 +222,8 @@ Write-Icon (Join-Path $bootDir 'default.icn') (Join-Path $build 'default.icon')
 $bootObjects = @()
 foreach ($src in Get-ChildItem $bootDir -Filter '*.s') {
     $obj = Join-Path $build ('boot_' + $src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '--bin-include-dir', $build,
-        '-o', $obj, $src.FullName)
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Join-Path $root 'ext'),
+        '--bin-include-dir', $build, '-o', $obj, $src.FullName)
     $bootObjects += $obj
 }
 # Both stages in one link (cfg/boot.cfg), which writes loader.prg where
@@ -264,7 +264,7 @@ function Add-TagOption([string]$o65) {
 # Links an o65 program, with its icon when there is an .icn of its name
 # beside its source, and a copy of its tag first.
 function Build-Program([string]$src, [string]$obj, [string]$out) {
-    Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src)
+    Invoke-Tool $ca65 @('-I', $sdk, '-I', (Split-Path $src), '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
     $icon = [IO.Path]::ChangeExtension($src, '.icn')
     if (Test-Path $icon) {

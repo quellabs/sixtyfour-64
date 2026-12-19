@@ -1182,7 +1182,8 @@ Built:
   `app_open`, `desk_add`.
 - FILER and its three widgets (34 blocks) are read through IEC, without
   the fast loader: its first start takes some 35 s. Loading through the
-  fast loader after boot (saved for later) would help.
+  fast loader after boot (saved for later) would help: done after 7h,
+  about 14 s now.
 - Widgets, checked with their dependencies (FILEDLG needs LISTBOX, which
   needs SCROLLBAR): counted users confirmed in VICE (2/2/1 with the
   shell's widgets, 3/2/2 with the notepad too, back after it quit).
@@ -1226,14 +1227,83 @@ Built:
   drive and to drive 9, a DOS error, the extension manager reading and
   saving the list, the calculator's keys and errors.
 
-### 7h: moving code
+### 7h: moving code (moved to step 9)
 
-- Moving an application's code: keeping its relocation table, fixing its
-  views' class pointers and its entry points, closing gaps when one
-  quits.
-- Unit tests in `sim65` of moving code.
-- Applications work without it, only with more gaps between them; it
-  may move to step 9, where the REU needs it.
+Looked at after 7g and moved to step 9 (user's decision, 2026-12-19):
+it gains less than hoped, and nothing runs short of memory yet.
+
+- Only the code would move. An application's views and variables stay
+  in their fixed block, so the gap a quitting application leaves closes
+  only in part.
+- It brings a rule nothing can check: an application keeps no address
+  of its own code in its variables. One that breaks it crashes only
+  after another application quits.
+- The REU needs moving anyway (code coming back goes wherever there is
+  room), so it is built there, with this design:
+  - **The table kept.** Code moves by whole pages, so a low byte never
+    changes and a word changes only in its high byte. The loader keeps
+    one list of byte positions per segment (text and data), each
+    position a byte that holds the high byte of an address in the text:
+    a word's second byte, or a `HIGH` entry. That is one byte per
+    entry (o65's step encoding), in a purgeable block. Once thrown
+    away, the code is no longer moved; it is not read from the file
+    again.
+  - **Checked before changing.** A byte is changed only when it still
+    lies in the old code's pages, so code that changed its own
+    operands is safe, and so is a data byte set at run time to point
+    elsewhere.
+  - **What the system fixes itself:** the application's tag in its
+    table, the class pointer of every view of its windows (walking the
+    desktop), and the menu bar, drawn again.
+  - **When:** only from the main event loop (`desk_run`), after an
+    application ended, never in a modal dialog's loop, where an
+    application's code is on the stack.
+  - Unit tests in `sim65`: moving a loaded file, its table thrown away,
+    a self-changed operand left alone.
+
+### Loading fast after boot
+
+Done after 7h was moved (user's choice, 2026-12-19).
+
+- **A lost byte.** Programs read after boot failed now and then ("could
+  not be started", "It needs FILEDLG"). The drive got the name or a
+  command without its last byte, and answered `62, FILE NOT FOUND` or
+  `32, SYNTAX ERROR`. That byte goes with EOI, which the drive answers
+  by pulling DATA for only some 60 microseconds. IEC.KXT's polling loop
+  took some 37 cycles a pass, and a bad line adds 40, so it sometimes
+  missed the pulse, waited 10 s for it and gave up on the byte. Now a
+  pulse not seen within a millisecond counts as missed, and the bits
+  follow (the drive is already waiting for them). Found with a log of
+  the bus; a breakpoint in the drive changed the timing enough to hide
+  it.
+- **Reading fast.** `UNIT_FAST`, added to an `IO_OPEN`'s unit, asks for
+  a file to be read fast (`sdk/request.inc`). IEC.KXT asks the drive
+  once whether it runs a 1541's DOS (M-R). If so it writes the boot
+  loader's drive program into it and starts it with the file's name,
+  and reads the first block at once, so a missing file gives
+  `IO_NO_FILE`. After that, a block comes in each piece of work. Any
+  other drive, or a program that does not start, gets the usual
+  `IO_OPEN`, and `UNIT_FAST` is taken away. The system's loader
+  (`load_file`) asks for it for applications and widgets. Interrupts are
+  off only for a byte and its handshake. A byte waits for a raster line
+  where the VIC-II takes no cycles: no bad line, and not the pointer
+  sprite's lines.
+- **The drive program is shared:** `ext/fast1541.inc` holds the
+  constants and `ext/fastdrive.inc` the program, which both the boot
+  loader and IEC.KXT include. It now finds the disk's ID itself (a SEEK
+  job on the directory's track): after the system resets the drives,
+  the DOS no longer knows it, and every block read failed with job error
+  `$0B`.
+- **Written once per run of loads.** Writing the program (358 bytes
+  through the drive's command channel) took about 2 s. IEC.KXT
+  remembers that it is still in the drive until another request uses
+  that drive, so an application and its widgets need it written once.
+- **Measured in VICE:** FILER with its three widgets in about 14 s
+  instead of 35. Each file still costs about 1.2 s to find, and each
+  block about 240 ms, more than a turn of the disk. The 1541 reads ahead
+  in its interrupt, which waits for the sector, so it sends nothing
+  meanwhile. A reader of the drive's own (*The boot loader*) is the next
+  gain. IEC.KXT grew from 1.6 to 3.3 KB on disk.
 
 ## Step 8: real hardware
 
@@ -1251,6 +1321,8 @@ Built:
 - Swapping applications out and back (code to any free pages, views and
   variables to their own), the window snapshots, and suspending; the
   header flag that keeps an application in memory.
+- Moving code after loading, as designed in 7h, for code coming back
+  from the REU and to close gaps when an application quits.
 - Tests in VICE (which emulates REUs of every size): more applications
   started than fit, switching between them, a swapped-out window
   uncovered and drawn from its snapshot.

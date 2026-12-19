@@ -22,10 +22,16 @@
 ; pointer stops while a drive opens a file or stores a sector (up to a
 ; few seconds, as with the KERNAL); the same goes for the bytes under ATN,
 ; which a busy drive takes only when it is done.
+;
+; A file opened with UNIT_FAST (the system's loader does, for programs)
+; is read fast from a drive that runs a 1541's DOS: the boot loader's
+; drive program (ext/fastdrive.inc) is written into the drive and sends
+; it two bits at a time, a block a piece (see "Reading fast" below).
 
         .include "sixtyfour.inc"
         .include "hw.inc"
         .include "request.inc"
+        .include "fast1541.inc"
 
 ; Port A of CIA 2.
 ATN_OUT         = %00001000
@@ -52,6 +58,21 @@ SA_DATA         = $60
 SA_CLOSE        = $E0
 SA_OPEN         = $F0
 
+KEEP_BITS       = %00000111     ; CIA2_PRA: the VIC-II's bank, RS-232's output
+
+; The pointer sprite's lines, for byte_in: from SPRITE_BEFORE lines before
+; its first, SPRITE_LINES in all, the VIC-II may take cycles in the next
+; three.
+SPRITE_BEFORE   = 3
+SPRITE_LINES    = 25
+
+; The file read fast: its state, and what a drive is.
+F_MORE          = 0
+F_ENDED         = 1
+F_FAILED        = 2
+DOS_1541        = 1             ; dos_kind: runs a 1541's DOS
+DOS_OTHER       = 2             ; does not (0: not asked yet)
+
 PIECE           = 8             ; bytes a piece
 WAIT_MS         = 10000         ; a drive that is not ready this long has failed
 PATIENCE        = 250           ; ticks the other side may take to get ready
@@ -77,6 +98,24 @@ pending:    .res 1              ; 1: send_next's byte waits for a listener
 mask:       .res 1              ; wait_line's
 want:       .res 1
 count:      .res 2
+
+fast_device: .res 1             ; the drive a file is read fast from, or 0
+resident:   .res 1              ; the drive the program is still in, or 0
+fast_unit:  .res 1              ; and its unit
+f_unit_new: .res 1              ; do_fast_open's request's unit
+f_state:    .res 1              ; F_MORE while the drive sends blocks
+f_buf:      .res 2              ; the block read (256 bytes of the system's)
+f_count:    .res 1              ; its bytes
+f_pos:      .res 1              ; the next one to give
+f_got:      .res 1              ; read_block's
+f_ready:    .res 1              ; CIA2_PRA with DATA let go
+f_busy:     .res 1              ; and pulled
+dos_kind:   .res 8              ; devices 8 to 15: DOS_ or 0
+kind_at:    .res 1
+m_at:       .res 2              ; upload's: where the next chunk goes
+cmd_buf:    .res 6 + CHUNK      ; a memory command: "M-", R/W/E, address,
+cmd_len:    .res 1              ; count, data
+cmd_at:     .res 1
 
         .segment "CODE"
 
@@ -160,24 +199,42 @@ work:
         lda     (r0),y
         and     #$0F
         sta     secondary
+        jsr     check_fast
+        jsr     check_resident
+        jsr     current_r0
         ldy     #RQ_COMMAND
         lda     (r0),y
         cmp     #IO_OPEN
-        beq     do_open
+        beq     @open
         cmp     #IO_READ
-        bne     @not_read
-        jmp     do_read
-@not_read:
+        beq     @read
         cmp     #IO_WRITE
         bne     @not_write
         jmp     do_write
 @not_write:
         cmp     #IO_CLOSE
-        beq     do_close
+        beq     @close
         lda     #IO_BAD_COMMAND
         jmp     finish
 @done:
         rts
+
+@open:
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #UNIT_FAST
+        beq     do_open
+        jmp     do_fast_open
+@read:
+        jsr     for_fast
+        bne     @usual_read
+        jmp     fast_read
+@usual_read:
+        jmp     do_read
+@close:
+        jsr     for_fast
+        bne     do_close
+        jmp     fast_close
 
 ; ------------------------------------------------------------------------
 ; IO_OPEN: the name to the unit, all at once (it is short).
@@ -635,11 +692,21 @@ send_byte:
         lda     eoi
         beq     @bits
 
-        ; EOI: not starting; the listener pulls DATA and lets it go.
-        lda     #DATA_IN
-        ldx     #0
-        jsr     wait_line
-        bcs     @timeout
+        ; EOI: not starting; the listener answers by pulling DATA for a
+        ; moment (some 60 microseconds, about 250 after it was ready).
+        ; A poll a bad line holds up can miss so short a pulse: one not
+        ; seen within a millisecond was missed, and the listener already
+        ; waits for the bits. (Waiting for it then lost the byte now and
+        ; then: a name or a command cut short.)
+        lda     #ONE_MS
+        jsr     start_timer
+@answer:
+        lda     CIA2_PRA
+        bpl     @answered               ; DATA pulled
+        jsr     expired
+        beq     @answer
+        bne     @bits
+@answered:
         lda     #DATA_IN
         tax
         jsr     wait_line
@@ -873,3 +940,673 @@ data_high:
         and     #<~DATA_OUT
         sta     CIA2_PRA
         rts
+
+; ------------------------------------------------------------------------
+; Reading fast (UNIT_FAST, sdk/request.inc): the boot loader's protocol
+; (boot/fast.s), with the system running. The drive program is written
+; into the drive and started for each file; a block is read in each
+; piece of work. Interrupts are off only for a byte and its handshake,
+; and a byte waits for a moment when the VIC-II takes no cycles: neither
+; a bad line nor the pointer sprite's lines.
+; ------------------------------------------------------------------------
+
+; ------------------------------------------------------------------------
+; IO_OPEN with UNIT_FAST: on a drive that runs a 1541's DOS, the program
+; written in and started, and the first block read (so a file that is
+; not there is known at once); on any other, or when the program does
+; not start, the usual IO_OPEN, UNIT_FAST taken away.
+; ------------------------------------------------------------------------
+do_fast_open:
+        lda     secondary
+        sta     f_unit_new
+        lda     #15                     ; the commands go to channel 15
+        sta     secondary
+        jsr     is_1541
+        bcs     usual_open
+        lda     #0
+        ldx     #1
+        ldy     #OWNER_SYSTEM
+        jsr     mem_new_block
+        bcs     usual_open
+        sta     f_buf
+        stx     f_buf + 1
+        jsr     start_program
+        bcs     @lost
+
+        ; Started: the first block.
+        lda     device
+        sta     fast_device
+        lda     f_unit_new
+        sta     fast_unit
+        lda     #F_MORE
+        sta     f_state
+        jsr     read_block
+        lda     f_state
+        cmp     #F_FAILED
+        beq     @not_there
+        lda     #IO_OK
+        jmp     finish
+@not_there:
+        jsr     fast_done
+        lda     #IO_NO_FILE
+        jmp     finish
+
+@lost:
+        ; The drive did not take the program: the usual way, from now on.
+        lda     #0
+        sta     resident
+        jsr     release
+        jsr     give_buffer
+        lda     device
+        sec
+        sbc     #8
+        tax
+        lda     #DOS_OTHER
+        sta     dos_kind,x
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Opens the file the usual way, UNIT_FAST taken away from the request.
+; ------------------------------------------------------------------------
+usual_open:
+        lda     f_unit_new
+        sta     secondary
+        jsr     current_r0
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #<~UNIT_FAST
+        sta     (r0),y
+        jmp     do_open
+
+; ------------------------------------------------------------------------
+; Tells whether the device runs a 1541's DOS: asked once (M-R), then
+; kept.
+;
+; @return C  clear when it does
+; ------------------------------------------------------------------------
+is_1541:
+        lda     device
+        sec
+        sbc     #8
+        cmp     #8
+        bcs     @done                   ; not a drive: 8 to 15
+        sta     kind_at
+        tax
+        lda     dos_kind,x
+        bne     @known
+        jsr     ask_version
+        lda     #DOS_1541
+        bcc     @keep
+        lda     #DOS_OTHER
+@keep:
+        ldx     kind_at
+        sta     dos_kind,x
+@known:
+        cmp     #DOS_OTHER              ; C clear for DOS_1541
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads DOS_TEXT from the drive's memory (M-R) and compares it.
+;
+; @return C  clear when it is a 1541's
+; ------------------------------------------------------------------------
+ask_version:
+        lda     #'R'
+        ldx     #<DOS_TEXT
+        ldy     #>DOS_TEXT
+        jsr     memory_head
+        lda     #DOS_TEXT_SIZE
+        sta     cmd_buf + 5
+        lda     #6
+        jsr     send_command
+        bcs     @done
+        lda     #SA_DATA
+        jsr     talk
+        bcs     @done
+        ldx     #0
+@byte:
+        stx     cmd_at
+        jsr     get_byte
+        bcs     @other
+        ldx     cmd_at
+        cmp     dos_text,x
+        bne     @other
+        inx
+        cpx     #DOS_TEXT_SIZE
+        bne     @byte
+        jsr     untalk
+        clc
+        rts
+@other:
+        jsr     untalk
+        sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Receives a byte from the talking device, waiting up to PATIENCE ticks
+; for it.
+;
+; @return C  clear with the byte in A; set when none came
+; ------------------------------------------------------------------------
+get_byte:
+        lda     ticks
+        sta     waited
+@try:
+        jsr     receive_byte
+        bcc     @done
+        cmp     #NOT_READY
+        bne     @failed
+        jsr     out_of_patience
+        bcc     @try
+@failed:
+        sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Writes the drive program into the drive, the file's name into it, and
+; starts it.
+;
+; @return C  set when the drive did not take it, or did not start it
+; ------------------------------------------------------------------------
+start_program:
+        lda     resident
+        cmp     device
+        beq     @name                   ; still there
+        jsr     upload
+        bcs     @done
+        lda     device
+        sta     resident
+@name:
+
+        ; The name, as the directory has it: up to a comma, padded.
+        lda     #'W'
+        ldx     #<d_name
+        ldy     #>d_name
+        jsr     memory_head
+        lda     #NAME_SIZE
+        sta     cmd_buf + 5
+        jsr     current_r0
+        jsr     copy_name
+        lda     #6 + NAME_SIZE
+        jsr     send_command
+        bcs     @done
+
+        lda     #'E'
+        ldx     #<D_CODE
+        ldy     #>D_CODE
+        jsr     memory_head
+        lda     #5
+        jsr     send_command
+        bcs     @done
+        jmp     wait_start
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Copies the request's name into cmd_buf after an M-W's head: up to its
+; first comma or its end, padded with NAME_PAD as the directory pads it.
+; ------------------------------------------------------------------------
+copy_name:
+        ldy     #RQ_DATA
+        lda     (r0),y
+        sta     r1
+        iny
+        lda     (r0),y
+        sta     r1 + 1
+        ldy     #RQ_LENGTH
+        lda     (r0),y
+        sta     cmd_len
+        ldy     #0
+@char:
+        cpy     cmd_len
+        bcs     @pad
+        lda     (r1),y
+        cmp     #','
+        beq     @pad
+        sta     cmd_buf + 6,y
+        iny
+        cpy     #NAME_SIZE
+        bne     @char
+        rts
+@pad:
+        lda     #NAME_PAD
+        sta     cmd_buf + 6,y
+        iny
+        cpy     #NAME_SIZE
+        bne     @pad
+        rts
+
+; ------------------------------------------------------------------------
+; Writes the drive program into the drive at D_CODE, CHUNK bytes to an
+; M-W.
+;
+; @return C  set when the drive did not take it
+; ------------------------------------------------------------------------
+upload:
+        lda     #<drive_image
+        sta     r1
+        lda     #>drive_image
+        sta     r1 + 1
+        lda     #<D_CODE
+        sta     m_at
+        lda     #>D_CODE
+        sta     m_at + 1
+@chunk:
+        lda     #'W'
+        ldx     m_at
+        ldy     m_at + 1
+        jsr     memory_head
+        lda     #CHUNK
+        sta     cmd_buf + 5
+        ldy     #0
+@copy:
+        lda     (r1),y
+        sta     cmd_buf + 6,y
+        iny
+        cpy     #CHUNK
+        bne     @copy
+        lda     #6 + CHUNK
+        jsr     send_command
+        bcs     @done
+
+        ; On to the next chunk, until the program is in.
+        lda     r1
+        clc
+        adc     #CHUNK
+        sta     r1
+        bcc     @at
+        inc     r1 + 1
+@at:
+        lda     m_at
+        clc
+        adc     #CHUNK
+        sta     m_at
+        bcc     @more
+        inc     m_at + 1
+@more:
+        cmp     #<(D_CODE + DRIVE_SIZE)
+        lda     m_at + 1
+        sbc     #>(D_CODE + DRIVE_SIZE)
+        bcc     @chunk
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Starts a memory command in cmd_buf: "M-", its letter, an address.
+;
+; @param A  the letter: R, W or E
+; @param X  the address, low byte (Y high byte)
+; ------------------------------------------------------------------------
+memory_head:
+        sta     cmd_buf + 2
+        stx     cmd_buf + 3
+        sty     cmd_buf + 4
+        lda     #'M'
+        sta     cmd_buf
+        lda     #'-'
+        sta     cmd_buf + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Sends the command in cmd_buf to the drive's command channel, the last
+; byte with EOI.
+;
+; @param A  its length
+; @return C  set when the drive did not take it
+; ------------------------------------------------------------------------
+send_command:
+        sta     cmd_len
+        lda     #SA_DATA
+        jsr     listen
+        bcs     @done
+        ldx     #0
+@byte:
+        lda     cmd_buf,x
+        sta     byte
+        inx
+        stx     cmd_at
+        ldy     #0
+        cpx     cmd_len
+        bne     @eoi
+        iny
+@eoi:
+        sty     eoi
+        php
+        sei
+        jsr     send_byte
+        tax
+        pla
+        and     #%00000100              ; the I flag as it was
+        bne     @off
+        cli
+@off:
+        cpx     #IO_OK + 1
+        bcs     @failed
+        ldx     cmd_at
+        cpx     cmd_len
+        bne     @byte
+        jsr     unlisten
+        clc
+@done:
+        rts
+@failed:
+        jsr     release
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Waits for the drive program to start: the C64 holds DATA (busy), the
+; program holds CLK once it runs. Keeps the lines' values for read_block
+; and the bad lines' scroll for byte_in.
+;
+; @return C  set when it did not start
+; ------------------------------------------------------------------------
+wait_start:
+        lda     CIA2_PRA
+        and     #KEEP_BITS
+        sta     f_ready
+        sta     cmd_at
+        lsr
+        lsr
+        eor     cmd_at
+        sta     bi_fix + 1              ; what the other bits add to a byte
+        lda     f_ready
+        ora     #DATA_OUT
+        sta     f_busy
+        lda     VIC_CTRL1
+        and     #%00000111
+        sec
+        adc     #0
+        sta     bi_scroll + 1
+
+        lda     f_busy
+        sta     CIA2_PRA
+        lda     #CLK_IN
+        ldx     #0
+        jsr     wait_line
+        bcc     @done
+        lda     f_ready
+        sta     CIA2_PRA
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the next block into the buffer: its count, then its bytes. When
+; the count says the file ended, or failed, the drive has gone back to
+; its DOS, and DATA is let go.
+; ------------------------------------------------------------------------
+read_block:
+        lda     #0
+        sta     f_pos
+        sta     f_count
+
+        ; The drive asks whether to go on, once it has the block: yes.
+        lda     #CLK_IN
+        tax
+        jsr     wait_line
+        bcs     @failed
+        ldx     f_ready
+        ldy     f_busy
+        php
+        sei
+        stx     CIA2_PRA
+@heard:
+        bit     CIA2_PRA
+        bvs     @heard                  ; CLK let go: not yet seen
+        sty     CIA2_PRA
+        plp
+
+        jsr     byte_in
+        sta     f_count
+        beq     @ended
+        cmp     #255
+        beq     @failed
+        lda     f_buf
+        sta     @store + 1
+        lda     f_buf + 1
+        sta     @store + 2
+        lda     #0
+        sta     f_got
+@byte:
+        jsr     byte_in
+@store:
+        sta     $FFFF
+        inc     @store + 1
+        bne     @count
+        inc     @store + 2
+@count:
+        inc     f_got
+        lda     f_got
+        cmp     f_count
+        bne     @byte
+        rts
+
+@failed:
+        lda     #0
+        sta     f_count
+        lda     #F_FAILED
+        .byte   $2C                     ; bit $xxxx: skips the next lda
+@ended:
+        lda     #F_ENDED
+        sta     f_state
+        lda     f_ready
+        sta     CIA2_PRA
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a byte from the drive: waits for it to be ready, then, with
+; interrupts off, for a raster line where the VIC-II takes no cycles in
+; the next three (no bad line: m 5 to 7 from the scroll + 1; not the
+; pointer sprite's lines, nor the few before them); lets DATA go, reads
+; the four pairs and holds DATA again.
+;
+; @param X  CIA2_PRA with DATA let go
+; @param Y  and pulled
+; @return A  the byte
+; ------------------------------------------------------------------------
+byte_in:
+        bit     CIA2_PRA
+        bvc     byte_in                 ; CLK held: the drive is busy
+bi_line:
+        sei
+        lda     VIC_RASTER
+        sec
+        sbc     VIC_SPR0_Y
+        clc
+        adc     #SPRITE_BEFORE
+        cmp     #SPRITE_LINES
+        bcc     bi_later
+        lda     VIC_RASTER
+        sec
+bi_scroll:
+        sbc     #0
+        and     #%00000111
+        cmp     #5
+        bcs     bi_later
+
+        stx     CIA2_PRA                ; ready
+        DELAY   11
+        lda     CIA2_PRA                ; bits 0 and 1 in 6 and 7
+        lsr
+        lsr
+        DELAY   4
+        eor     CIA2_PRA                ; bits 2 and 3
+        lsr
+        lsr
+        DELAY   4
+        eor     CIA2_PRA                ; bits 4 and 5
+        lsr
+        lsr
+        DELAY   4
+        eor     CIA2_PRA                ; bits 6 and 7
+        sty     CIA2_PRA                ; not ready
+bi_fix:
+        eor     #0                      ; the other bits read, undone
+        cli
+        rts
+bi_later:
+        cli
+        jmp     bi_line
+
+; ------------------------------------------------------------------------
+; IO_READ on the file read fast: what is left of the block, then the
+; next block in the next piece of work.
+; ------------------------------------------------------------------------
+fast_read:
+        jsr     current_r0
+        ldx     f_pos
+        cpx     f_count
+        bcc     @copy
+        lda     f_state
+        bne     @over
+        jmp     read_block              ; the rest next time
+@over:
+        cmp     #F_ENDED
+        beq     @end
+        lda     #IO_TIMEOUT
+        jmp     finish
+@end:
+        lda     #IO_END
+        jmp     finish
+
+@copy:
+        lda     f_buf
+        sta     r2
+        lda     f_buf + 1
+        sta     r2 + 1
+@byte:
+        jsr     sent_all
+        bcs     @full
+        jsr     next_place
+        ldy     f_pos
+        lda     (r2),y
+        ldy     #0
+        sta     (r1),y
+        inc     f_pos
+        lda     f_pos
+        cmp     f_count
+        bne     @byte
+        rts
+@full:
+        lda     #IO_OK
+        jmp     finish
+
+; ------------------------------------------------------------------------
+; IO_CLOSE on the file read fast: the drive is told to stop, if it has
+; not finished.
+; ------------------------------------------------------------------------
+fast_close:
+        lda     f_state
+        bne     @closed
+        jsr     stop_fast
+@closed:
+        jsr     fast_done
+        lda     #IO_OK
+        jmp     finish
+
+; ------------------------------------------------------------------------
+; Stops a file being read fast when a request comes that is not for it:
+; its reads fail from then on.
+; ------------------------------------------------------------------------
+check_fast:
+        lda     fast_device
+        beq     @done
+        lda     f_state
+        bne     @done                   ; the drive is back in its DOS
+        jsr     for_fast
+        beq     @done
+        jmp     stop_fast
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Forgets that the drive program is in a drive when a request comes for
+; that drive that is neither a file read fast nor one to be: the DOS
+; may then use the buffers the program sits in. Between an application
+; and its widgets nothing else asks the drive, so it is written once.
+; ------------------------------------------------------------------------
+check_resident:
+        lda     resident
+        cmp     device
+        bne     @done
+        jsr     for_fast
+        beq     @done
+        jsr     current_r0
+        ldy     #RQ_COMMAND
+        lda     (r0),y
+        cmp     #IO_OPEN
+        bne     @forget
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #UNIT_FAST
+        bne     @done
+@forget:
+        lda     #0
+        sta     resident
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the request worked on is for the file read fast.
+;
+; @return Z  set when it is
+; ------------------------------------------------------------------------
+for_fast:
+        lda     fast_device
+        beq     @no
+        cmp     device
+        bne     @done
+        lda     fast_unit
+        cmp     secondary
+@done:
+        rts
+@no:
+        lda     #1                      ; Z clear
+        rts
+
+; ------------------------------------------------------------------------
+; Stops the drive in the middle of a file: ATN while DATA is still held,
+; which the drive sees when it asks about the next block and goes back
+; to its DOS, then UNLISTEN under it.
+; ------------------------------------------------------------------------
+stop_fast:
+        lda     f_busy
+        ora     #ATN_OUT
+        sta     CIA2_PRA
+        jsr     unlisten
+        lda     #F_FAILED
+        sta     f_state
+        lda     #0
+        sta     f_count
+        sta     f_pos
+        rts
+
+; ------------------------------------------------------------------------
+; Ends reading fast: the buffer given back.
+; ------------------------------------------------------------------------
+fast_done:
+        lda     #0
+        sta     fast_device
+        lda     #F_ENDED
+        sta     f_state
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the block's buffer back.
+; ------------------------------------------------------------------------
+give_buffer:
+        lda     f_buf
+        ldx     f_buf + 1
+        jmp     mem_dispose_block
+
+        .segment "RODATA"
+
+dos_text:
+        .byte   "154", '1' | $80
+
+; The drive program (ext/fastdrive.inc, shared with the boot loader).
+        .include "fastdrive.inc"
