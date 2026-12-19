@@ -2078,6 +2078,63 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   (`src/desk/main.icn`, which the build adds to DESKTOP's header) and a
   folder (`apps/shell.icn`).
 
+## Idea: networking
+
+**An idea, not decided** (talked over on 2026-12-20, after the user's
+notes in `f:\c64-internet-options-20261220-0007.md`). Nothing here is
+approved design; it needs its own design, and the user's yes, before
+it is built.
+
+**On the system as it is:**
+
+- The network card is a KERNAL extension (`.KXT`) like IEC.KXT, of a new
+  kind (`KIND_NETWORK`, say), matched and started the same way.
+- The protocols and the sockets are a library, like EVENTS or DIRECTORY,
+  loaded only by programs that use the network.
+- The calls are asynchronous, as requests already are: `begin_io`
+  returns at once, the work goes on in pieces from `ext_idle`, and the
+  reply comes as `CM_IO_DONE` (or `io_take_reply` without EVENTS).
+- The REU ideas of step 9 could hold larger buffers and caches.
+
+**The hardware, both emulated by VICE 3.8:**
+
+- **RR-Net** (and ETH64), a CS8900A Ethernet chip: the C64 runs the whole
+  stack itself (ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP). VICE passes its
+  frames to the PC's network; on Windows that needs Npcap.
+- **WiC64,** on the user port: an ESP32 does Wi-Fi and TCP/IP, and the C64
+  asks it for connections or whole URLs. It does TLS itself.
+
+**What weighs most:**
+
+- **TLS.** Most of the internet needs it (HTTPS and most services), and
+  on a 6510 it is out of reach: the encryption is far too slow and the
+  certificates far too large. A stack of the C64's own reaches plain
+  HTTP, Telnet, IRC, Gopher, NTP and servers on the local network; a
+  WiC64 reaches the rest.
+- **Answering in time.** TCP must answer while `ext_idle` only runs when
+  the desktop's loop is idle, and `do_io` holds everything for seconds
+  during a load. The CS8900A buffers about 4 KiB of incoming frames and
+  TCP sends again what was lost, so a connection survives, slowly.
+- **Memory.** A small stack with its buffers is some 5 to 8 KiB, against
+  a heap of 43 KiB the desktop takes 15.5 of: a library loaded when
+  needed, with two connections at a time.
+
+**The ways to go:**
+
+1. **WiC64 first:** the quickest to something useful (HTTP and HTTPS,
+   the time, downloads): an extension and a small library.
+2. **RR-Net with a stack of the system's own:** the larger project, in
+   steps that can each be tested (frames, ARP, IPv4, ping, UDP, DHCP,
+   DNS, TCP, an HTTP GET), reaching less without TLS.
+3. **Both under one socket API,** designed before either is built.
+
+IP65 (cc65's 6502 TCP/IP stack) is worth reading; the system would have
+code of its own, not a copy (its licence not checked).
+
+**First uses:** setting the clock from the network (a `KIND_CLOCK`
+extension), a Telnet or IRC client, and fetching a URL to a file in the
+filer.
+
 ## Risks
 
 - **Size.** 26.5 KiB for the system is tight for this much. Each step
