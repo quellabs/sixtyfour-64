@@ -84,8 +84,8 @@ NOT_READY       = $FF           ; receive_byte and send_next: not yet
 
         .segment "BSS"
 
-first:      .res 2              ; the requests waiting: the oldest
-last:       .res 2              ; and the newest
+first:      .res 2              ; the requests waiting, a queue: the oldest
+last:       .res 2              ; and the newest (io_queue)
 current:    .res 2              ; the request being worked on, or 0
 state:      .res 1              ; 0 before its device was called
 device:     .res 1
@@ -135,37 +135,11 @@ start:
 ; @param A  the request, low byte (X high byte)
 ; ------------------------------------------------------------------------
 take_request:
-        sta     r0
-        stx     r0+1
-        lda     #0
-        ldy     #RQ_NEXT
-        sta     (r0),y
-        iny
-        sta     (r0),y
-        lda     first + 1
-        bne     @after
-        lda     r0
-        sta     first
-        lda     r0+1
-        sta     first + 1
-        bne     @last
-@after:
-        lda     last
-        sta     r1
-        lda     last + 1
-        sta     r1+1
-        ldy     #RQ_NEXT
-        lda     r0
-        sta     (r1),y
-        iny
-        lda     r0+1
-        sta     (r1),y
-@last:
-        lda     r0
-        sta     last
-        lda     r0+1
-        sta     last + 1
-        rts
+        ldy     #<first
+        sty     r1
+        ldy     #>first
+        sty     r1+1
+        jmp     io_queue
 
 ; ------------------------------------------------------------------------
 ; Does a piece of the work (its idle): of the request being worked on, or of the
@@ -475,13 +449,7 @@ send_next:
         php
         sei
         jsr     send_byte
-        tax
-        pla
-        and     #%00000100              ; the I flag as it was
-        bne     @off
-        cli
-@off:
-        txa
+        plp                             ; the I flag as it was; keeps A
         cmp     #IO_OK + 1              ; C set when not IO_OK
         rts
 @no_device:
@@ -547,19 +515,31 @@ current_r0:
 ; @return C  set when it does not answer (A: the error)
 ; ------------------------------------------------------------------------
 listen:
-        ora     secondary
-        pha
-        lda     device
-        ora     #LISTEN
-        jsr     under_atn
-        bcs     @pull
-        pla
-        jsr     under_atn
+        ldx     #LISTEN
+        jsr     address
         bcs     @done
         jsr     atn_off
         clc
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Sends the device LISTEN or TALK, then the secondary address, with ATN;
+; ATN stays asserted.
+;
+; @param A  SA_ and the unit is added
+; @param X  LISTEN or TALK
+; @return C  set when it does not answer (A: the error)
+; ------------------------------------------------------------------------
+address:
+        ora     secondary
+        pha
+        txa
+        ora     device
+        jsr     under_atn
+        bcs     @pull
+        pla
+        jmp     under_atn
 @pull:
         tax
         pla
@@ -575,14 +555,8 @@ listen:
 ; @return C  set when it does not answer (A: the error)
 ; ------------------------------------------------------------------------
 talk:
-        ora     secondary
-        pha
-        lda     device
-        ora     #TALK
-        jsr     under_atn
-        bcs     @pull
-        pla
-        jsr     under_atn
+        ldx     #TALK
+        jsr     address
         bcs     @done
 
         ; Turned round: the device pulls CLK, then lets it go when it
@@ -609,11 +583,6 @@ talk:
         plp
         clc
 @done:
-        rts
-@pull:
-        tax
-        pla
-        txa
         rts
 
 ; ------------------------------------------------------------------------
@@ -667,13 +636,7 @@ under_atn:
         lda     #0
         sta     eoi
         jsr     send_byte
-        tax
-        pla
-        and     #%00000100
-        bne     @off
-        cli
-@off:
-        txa
+        plp                             ; the I flag as it was; keeps A
         cmp     #IO_OK + 1
         rts
 
@@ -1293,13 +1256,8 @@ send_command:
         php
         sei
         jsr     send_byte
-        tax
-        pla
-        and     #%00000100              ; the I flag as it was
-        bne     @off
-        cli
-@off:
-        cpx     #IO_OK + 1
+        plp                             ; the I flag as it was; keeps A
+        cmp     #IO_OK + 1
         bcs     @failed
         ldx     cmd_at
         cpx     cmd_len

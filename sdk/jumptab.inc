@@ -113,3 +113,6 @@
         J       error_box               ; A/X a text: shown with OK as an error; C set
         J       draw_view_of            ; A/X a view: drawn again; self kept, target changed
         J       target_call             ; A/X a routine: called with self target; self kept
+
+        ; API_VERSION 3: for storage extensions.
+        J       io_queue                ; A/X a request, r1 a queue: put at its end

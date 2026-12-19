@@ -10,10 +10,10 @@
         .include "commands.inc"
         .include "view.inc"
 
-        .export begin_io, do_io, io_reply, io_deliver, drive_known
+        .export begin_io, do_io, io_reply, io_queue, io_deliver, drive_known
 
         .import device_ext, ext_tag, ext_idle, message, msg_info
-        .importzp r0, r1, self
+        .importzp r0, r1, r2, self
 
 DRIVE_FIRST     = 8
 DRIVES          = 8
@@ -22,8 +22,8 @@ DRIVES          = 8
 
 request:    .res 2              ; begin_io's
 waiting:    .res 2              ; do_io's
-first:      .res 2              ; the replies to deliver: the oldest
-last:       .res 2              ; and the newest
+first:      .res 2              ; the replies to deliver, a queue: the oldest
+last:       .res 2              ; and the newest (io_queue)
 
         .segment "DATA"
 
@@ -37,7 +37,7 @@ call_begin: jmp     $0000
 ; table): the shell's windows are for those.
 ;
 ; @param A  the device
-; @return C  clear when it did
+; @return C  clear when it did; A then its extension's number
 ; ------------------------------------------------------------------------
 drive_known:
         sec
@@ -75,13 +75,8 @@ begin_io:
         ; The extension of its device, if one took it.
         ldy     #RQ_DEVICE
         lda     (r0),y
-        sec
-        sbc     #DRIVE_FIRST
-        cmp     #DRIVES
+        jsr     drive_known             ; A its extension
         bcs     @no_device
-        tax
-        lda     device_ext,x
-        bmi     @no_device
         asl
         tax
         lda     ext_tag,x
@@ -111,7 +106,7 @@ begin_io:
 ; and when it names a view the reply waits for io_deliver.
 ;
 ; @param A  the request, low byte (X high byte)
-; Changes r0 and r1.
+; Changes r0 to r2.
 ; ------------------------------------------------------------------------
 io_reply:
         sta     r0
@@ -125,36 +120,62 @@ io_reply:
         ora     (r0),y
         beq     @done
 
-        ; At the end of the list.
+        ; At the end of the replies' queue.
+        lda     #<first
+        sta     r1
+        lda     #>first
+        sta     r1+1
+        jmp     queue_r0
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts a request at the end of a queue (jump table, for extensions): a
+; queue is 4 bytes, the address of its first request, then of its last;
+; both 0 when it is empty. Requests are linked through RQ_NEXT.
+;
+; @param A   the request, low byte (X high byte)
+; @param r1  the queue
+; Changes r0 and r2.
+; ------------------------------------------------------------------------
+io_queue:
+        sta     r0
+        stx     r0+1
+queue_r0:
         lda     #0
         ldy     #RQ_NEXT
         sta     (r0),y
         iny
         sta     (r0),y
-        lda     first + 1
-        bne     @after_last
-        lda     r0
-        sta     first
-        lda     r0+1
-        sta     first + 1
-        bne     @last
-@after_last:
-        lda     last
-        sta     r1
-        lda     last + 1
-        sta     r1+1
+
+        ; Behind the last, or the first when there is none.
+        ldy     #1
+        lda     (r1),y
+        beq     @first
+        ldy     #2
+        lda     (r1),y
+        sta     r2
+        iny
+        lda     (r1),y
+        sta     r2+1
         ldy     #RQ_NEXT
+        lda     r0
+        sta     (r2),y
+        iny
+        lda     r0+1
+        sta     (r2),y
+        ldy     #2                      ; then it is the last
+        bne     @put
+@first:
+        ldy     #0                      ; the first, and the last
+        jsr     @put
+        ldy     #2
+@put:
         lda     r0
         sta     (r1),y
         iny
         lda     r0+1
         sta     (r1),y
-@last:
-        lda     r0
-        sta     last
-        lda     r0+1
-        sta     last + 1
-@done:
         rts
 
 ; ------------------------------------------------------------------------

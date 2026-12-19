@@ -396,3 +396,5 @@ names each entry's address after its routine, so a call is
 | `error_box` | A/X a text | shown with OK as an error; C set |
 | `draw_view_of` | A/X a view | drawn again; `self` kept, `target` changed |
 | `target_call` | A/X a routine | called with `self` = `target`; `self` kept |
+| **API_VERSION 3** | | |
+| `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |

@@ -27,7 +27,7 @@
         .include "boot.inc"
 
         .export o65_load, o65_handle, o65_text, o65_data, o65_icon
-        .export o65_want
+        .export o65_want, o65_give_back
 
         .import mem_new_code, mem_new_block
         .import mem_dispose_handle, mem_dispose_block
@@ -117,7 +117,7 @@ o65_load:
 @fail:
         ; Nothing of a file that did not load is kept.
         pha
-        jsr     give_back
+        jsr     o65_give_back
         pla
         sec
         rts
@@ -695,9 +695,9 @@ check_tag:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives back what a file that did not load took.
+; Gives back what the file o65_load loaded (or, when it failed, took).
 ; ------------------------------------------------------------------------
-give_back:
+o65_give_back:
         lda     o65_handle + 1
         beq     @data
         ldx     o65_handle + 1
