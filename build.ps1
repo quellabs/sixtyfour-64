@@ -311,6 +311,13 @@ Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
     '-write', $list, 'extensions,s') + $extensions) | Out-Null
+# The same files on a 1581's disk, as sixtyfour64.d81.
+$d81 = Join-Path $build 'sixtyfour64.d81'
+Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd81', $d81,
+    '-write', $boot, 'sixtyfour/64',
+    '-write', $loader, 'loader',
+    '-write', $packed, 'system',
+    '-write', $list, 'extensions,s') + $extensions) | Out-Null
 Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
     "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
     "$((Get-Item $loader).Length))")
