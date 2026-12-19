@@ -4,11 +4,32 @@
 ; fixed by the loader with the rest.
 ;
 ; Five bytes every file has, then its kind's own fields, then its name,
-; ending in 0; an application's and a library's then name the libraries
-; they need, each name ending in 0 and the list in another 0. Write it
-; with the EXTENSION, APPLICATION, LIBRARY or WIDGET macro.
+; ending in 0; a main program's, an application's and a library's then
+; name the libraries they need, each name ending in 0 and the list in
+; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
+; WIDGET macro.
 
-API_VERSION     = 3             ; the jump table's version this system has
+API_VERSION     = 4             ; the jump tables' version this system has
+API_OLDEST      = 4             ; the oldest it runs: 4 numbered the kernel's
+                                ; table afresh, without the desktop's entries
+
+; The main program's room (docs/plan.md, "The kernel on its own"): a
+; fixed place for its entry table, which the kernel copies there from the
+; tag (TAG_ROOM) when it loads it, and for what else of it must be at a
+; fixed address (the desktop's class tables and draw buffer). Its first
+; two entries are the kernel's to call: RUN/STOP+RESTORE (MAIN_NMI, as an
+; NMI handler: rti to go on) and a BRK (MAIN_BRK: A/X where it was, the
+; stack started again; it never returns).
+MAIN_ROOM       = $0500
+MAIN_ROOM_SIZE  = $0300
+MAIN_NMI        = MAIN_ROOM
+MAIN_BRK        = MAIN_ROOM + 3
+
+; The zero page the main program has, as it likes (the desktop: self,
+; target and vector): $0A to $0F and $16 to $1F. The kernel's is $02 to
+; $09 (r0 to r3) and $10 to $15 (event, ticks).
+MAIN_ZP         = $0A
+MAIN_ZP_MORE    = $16
 
 ; The part every file has.
 TAG_MAGIC       = 0             ; 2: "64"
@@ -27,6 +48,13 @@ TAG_BEGIN_IO    = 14            ; 2: a request, or 0
 TAG_IDLE        = 16            ; 2: a piece of a request's work, or 0
 TAG_INTERRUPT   = 18            ; 2: called each frame, or 0
 TAG_EXTENSION   = 20            ; its name
+
+; The main program's.
+TAG_BOOT        = 5             ; 2: called while the boot loader still reads fast
+TAG_RUN         = 7             ; 2: called once everything is started
+TAG_ROOM        = 9             ; 2: what goes into its room at MAIN_ROOM
+TAG_ROOM_SIZE   = 11            ; 2: how many bytes of it, at most MAIN_ROOM_SIZE
+TAG_PROGRAM     = 13            ; its name, then the libraries it needs
 
 ; An application's.
 TAG_INIT        = 5             ; 2: make its windows and menus
@@ -49,6 +77,7 @@ KIND_SERIAL     = 6
 KIND_APPLICATION = 16
 KIND_WIDGET     = 17            ; a library with view classes
 KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken
+KIND_PROGRAM    = 19            ; a main program (the desktop, a game)
 
 ; In the kind the build copies into a file's header (O65_TAG), bit 7 says
 ; that its text is packed (exomizer's "raw -f", unpacked as it is read).
@@ -86,6 +115,14 @@ need_3: .byte   w3, 0
 need_4: .byte   w4, 0
         .endif
         .byte   0
+.endmacro
+
+; A main program's tag, with the libraries it needs.
+.macro PROGRAM version, boot, run, room, room_size, name, w1, w2, w3, w4
+        TAG     KIND_PROGRAM, version
+        .word   boot, run, room, room_size
+        .byte   name, 0
+        NEEDS   w1, w2, w3, w4
 .endmacro
 
 ; An application's tag, with the libraries it needs.

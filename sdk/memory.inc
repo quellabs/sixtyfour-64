@@ -34,9 +34,8 @@ GROUP_NEXT      = 0             ; 2: the next group, or 0
 GROUP_ENTRIES   = 2
 MP_GROUP_SIZE   = GROUP_ENTRIES + MP_PER_GROUP * MP_SIZE
 
-; The heap of the system (docs/plan.md, "Memory"): from the end of the
-; system's first part to the screen.
-HEAP_START      = $4E00
+; The heap's end (docs/plan.md, "Memory"): the screen. It starts after
+; the kernel's first part (src/kernel/system.s).
 HEAP_END        = $C000
 
 ; Owners: the system, then extensions, applications, as they come.

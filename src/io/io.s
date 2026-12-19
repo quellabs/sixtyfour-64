@@ -1,19 +1,18 @@
 ; Requests (docs/plan.md, "Requests"): begin_io hands a request to the
 ; extension that took its device, do_io waits for one, io_reply is how an
-; extension says one is done. Replies to views wait in a list until
-; get_event delivers them (io_deliver), so a view hears of its request
-; between events, never in the middle of an extension's work.
+; extension says one is done. Replies (a request that names where it is
+; to go, RQ_REPLY) wait in a list until the main program takes them
+; (io_take_reply; the desktop's get_event delivers them to their views),
+; so a reply is heard of between events, never in the middle of an
+; extension's work.
 
         .include "request.inc"
         .include "tag.inc"
-        .include "event.inc"
-        .include "commands.inc"
-        .include "view.inc"
 
-        .export begin_io, do_io, io_reply, io_queue, io_deliver, drive_known
+        .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
 
-        .import device_ext, ext_tag, ext_idle, message, msg_info
-        .importzp r0, r1, r2, self
+        .import device_ext, ext_tag, ext_idle
+        .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
 DRIVES          = 8
@@ -103,7 +102,7 @@ begin_io:
 
 ; ------------------------------------------------------------------------
 ; Marks a request done (jump table, for extensions): RQ_DONE becomes 1,
-; and when it names a view the reply waits for io_deliver.
+; and when it names where the reply goes it waits for io_take_reply.
 ;
 ; @param A  the request, low byte (X high byte)
 ; Changes r0 to r2.
@@ -179,45 +178,31 @@ queue_r0:
         rts
 
 ; ------------------------------------------------------------------------
-; Delivers the oldest reply waiting, if there is one: its view gets
-; CM_IO_DONE as a broadcast, with the request as the info. Called by
-; get_event when there is no event. Keeps self.
+; Takes the oldest reply waiting off the list, if there is one (jump
+; table): the main program gives it to whoever made the request (the
+; desktop: its view, RQ_REPLY, gets CM_IO_DONE).
 ;
-; @return C  set when there was one
+; @return C  set when there was one: A/X the request
 ; ------------------------------------------------------------------------
-io_deliver:
+io_take_reply:
         lda     first + 1
         bne     @one
         clc
         rts
 
 @one:
-        ; Off the list.
         lda     first
         sta     r0
-        sta     msg_info
         lda     first + 1
         sta     r0+1
-        sta     msg_info + 1
         ldy     #RQ_NEXT
         lda     (r0),y
         sta     first
         iny
         lda     (r0),y
         sta     first + 1
-
-        ; To its view.
-        PUSH_SELF
-        ldy     #RQ_REPLY
-        lda     (r0),y
-        sta     self
-        iny
-        lda     (r0),y
-        sta     self+1
-        lda     #EV_BROADCAST
-        ldx     #CM_IO_DONE
-        jsr     message
-        POP_SELF
+        lda     r0
+        ldx     r0+1
         sec
         rts
 

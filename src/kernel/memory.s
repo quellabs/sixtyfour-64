@@ -45,7 +45,7 @@ best:       .res 2
 best_age:   .res 1
 largest:    .res 2              ; mem_largest's
 
-        .segment "CODE"
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Makes the heap one free block, with no master pointers yet.
@@ -416,7 +416,7 @@ dispose_owner_in_group:
 ; ------------------------------------------------------------------------
 ; Finds whose block an address is in, by walking the heap from its start.
 ; A block of size 0, or one running past the heap, ends the walk: the
-; heap may be broken when this is asked (app_brk).
+; heap may be broken when this is asked (the desktop's app_brk).
 ;
 ; @param A  the address, low byte (X high byte)
 ; @return A  the block's owner; C set when the address is in no block

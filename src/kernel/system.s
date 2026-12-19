@@ -1,9 +1,10 @@
-; The system's start (docs/plan.md, "Step 1" and "Built in and loaded"):
-; it clears its variables, sets up the heap, loads the extensions with the
-; KERNAL, sets up the screen, the character set, the event queue,
-; the keyboard and the pointer, starts the extensions and the interrupts,
-; names the files it could not load, and hands over to the desk, which
-; starts the shell (desk.s).
+; The kernel's start (docs/plan.md, "Step 1", "Built in and loaded" and
+; "The kernel on its own"): it clears its variables, sets up the heap,
+; loads the extensions and the main program (DESKTOP) through the boot
+; loader, copies the main program's room into place and calls its boot
+; entry (the desktop reads the shell then), sets up the screen, the
+; character set, the event queue, the keyboard and the pointer, starts
+; the extensions and the interrupts, and calls the main program's run.
 ;
 ; Started by the boot loader (docs/plan.md, "The boot loader"), its splash
 ; screen stays while the extensions load, and the heap stays below the
@@ -13,23 +14,36 @@
         .include "hw.inc"
         .include "memory.inc"
         .include "boot.inc"
+        .include "tag.inc"
 
         .export system_start, booted
 
         .import charset_build, keyboard_init, pointer_init, irq_init
-        .import queue_init, desk_start, mem_init
+        .import queue_init, mem_init, error_halt, reset
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off
-        .import kxt_identify, kxt_load, app_load, start_load
-        .import shell_name, shell_read
+        .import kxt_identify, kxt_load, load_file, start_load
+        .import skip_name, use_list
         .import mem_grow
-        .importzp r0, r1
+        .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
-        .import __SHARED_RUN__
-        .import __CLASSES_LOAD__, __CLASSES_RUN__, __CLASSES_SIZE__
+
+; The heap starts at the page after the kernel's first part.
+HEAP_START      = (__BSS_RUN__ + __BSS_SIZE__ + $FF) & $FF00
 
         .segment "BSS"
 
 booted:     .res 1              ; 1: started by the boot loader
+main_tag:   .res 2              ; the main program's tag, or 0
+
+        .segment "DATA"
+
+main_call:  jmp     $0000       ; to an entry of the main program's tag
+
+        .segment "RODATA"
+
+main_name:  .byte "DESKTOP", 0  ; the build's main program (decision 1)
+no_main:    .byte "The main program DESKTOP", 13
+            .byte "could not be read.", 0
 
         .segment "CODE"
 
@@ -41,17 +55,6 @@ system_start:
         ldx     #$FF
         txs
         cld
-
-        ; The class tables to $0340, where the copier ran (their load
-        ; place is under the BSS, cleared next).
-        ldx     #0
-@class:
-        lda     __CLASSES_LOAD__,x
-        sta     __CLASSES_RUN__,x
-        inx
-        cpx     #<__CLASSES_SIZE__
-        bne     @class
-
         jsr     clear_bss
         jsr     boot_check
         jsr     heap_init
@@ -61,7 +64,7 @@ system_start:
         jsr     screen_off
 @load:
         jsr     kxt_load_all
-        jsr     load_shell
+        jsr     load_main
         jsr     kxt_identify
         jsr     boot_end
 
@@ -74,30 +77,134 @@ system_start:
         jsr     ext_start_all
         jsr     irq_init
         jsr     screen_on
-        jmp     desk_start
+
+        ; The main program runs; one that ends starts the C64 again (step
+        ; 10b goes back to the build's main program instead).
+        lda     main_tag + 1
+        beq     @no_main
+        ldy     #TAG_RUN
+        jsr     main_entry
+        jmp     reset
+@no_main:
+        lda     #<no_main
+        ldx     #>no_main
+        jmp     error_halt
 
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Reads the shell and its widgets with the extensions (kxt.s), so that the
-; boot loader reads them fast with its splash screen still on; desk.s
-; starts it.
+; Reads the main program with the extensions (kxt.s), so that the boot
+; loader reads it fast with its splash screen still on; puts its room in
+; place, takes the libraries it needs, and calls its boot entry while the
+; boot loader still reads fast (the desktop reads the shell then). When
+; it cannot be read, main_tag stays 0.
 ; ------------------------------------------------------------------------
-load_shell:
+load_main:
         lda     #$4C                    ; JMP kxt_load
         sta     start_load
         lda     #<kxt_load
         sta     start_load + 1
         lda     #>kxt_load
         sta     start_load + 2
-        lda     #<shell_name
-        ldx     #>shell_name
-        jsr     app_load
+
+        ; The program, then its room and the libraries it needs.
+        lda     #<main_name
+        sta     r1
+        lda     #>main_name
+        sta     r1 + 1
+        lda     #KIND_PROGRAM
+        ldy     #OWNER_SYSTEM
+        jsr     load_file
+        bcs     @done
+        sta     main_tag
+        stx     main_tag + 1
+        jsr     copy_room
+        jsr     tag_to_r1
+        ldy     #TAG_PROGRAM
+        jsr     skip_name
+        jsr     use_list
+        bcs     @failed
+        ldy     #TAG_BOOT
+        jsr     main_entry
+@done:
         lda     #0
         sta     start_load + 2          ; requests from now on
-        rol     a
-        eor     #1
-        sta     shell_read
+        rts
+@failed:
+        lda     #0
+        sta     main_tag + 1
+        beq     @done
+
+; ------------------------------------------------------------------------
+; Copies the main program's room (TAG_ROOM, TAG_ROOM_SIZE bytes) to
+; MAIN_ROOM. Changes r0 to r2.
+; ------------------------------------------------------------------------
+copy_room:
+        jsr     tag_to_r1
+        ldy     #TAG_ROOM
+        lda     (r1),y
+        sta     r0
+        iny
+        lda     (r1),y
+        sta     r0 + 1
+        iny
+        lda     (r1),y                  ; TAG_ROOM_SIZE
+        sta     r2
+        iny
+        lda     (r1),y
+        sta     r2 + 1
+        lda     #<MAIN_ROOM
+        sta     r1
+        lda     #>MAIN_ROOM
+        sta     r1 + 1
+
+        ; A byte at a time: it is short, and done once.
+        ldy     #0
+@byte:
+        lda     r2
+        ora     r2 + 1
+        beq     @done
+        lda     (r0),y
+        sta     (r1),y
+        inc     r0
+        bne     @to
+        inc     r0 + 1
+@to:
+        inc     r1
+        bne     @count
+        inc     r1 + 1
+@count:
+        lda     r2
+        bne     @low
+        dec     r2 + 1
+@low:
+        dec     r2
+        jmp     @byte
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Calls an entry of the main program's tag.
+;
+; @param Y  TAG_BOOT or TAG_RUN
+; ------------------------------------------------------------------------
+main_entry:
+        jsr     tag_to_r1
+        lda     (r1),y
+        sta     main_call + 1
+        iny
+        lda     (r1),y
+        sta     main_call + 2
+        jmp     main_call
+
+; ------------------------------------------------------------------------
+; Points r1 at the main program's tag.
+; ------------------------------------------------------------------------
+tag_to_r1:
+        lda     main_tag
+        sta     r1
+        lda     main_tag + 1
+        sta     r1 + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -118,8 +225,9 @@ boot_check:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes $4E00 to $BFFF the heap of the one allocator; started by the boot
-; loader, only up to its table, until boot_end.
+; Makes the memory from the kernel's first part to $BFFF the heap of the
+; one allocator; started by the boot loader, only up to its table, until
+; boot_end.
 ; ------------------------------------------------------------------------
 heap_init:
         lda     #<HEAP_START
@@ -178,8 +286,8 @@ screen_on:
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the system's variables: those in the first part, and those at
-; $C440 (SHARED, then HIBSS right after it).
+; Clears the kernel's variables: those in the first part, and those at
+; $C440 (HIBSS).
 ; ------------------------------------------------------------------------
 clear_bss:
         lda     #<__BSS_RUN__
@@ -189,12 +297,12 @@ clear_bss:
         lda     #<__BSS_SIZE__
         ldx     #>__BSS_SIZE__
         jsr     clear_area
-        lda     #<__SHARED_RUN__
+        lda     #<__HIBSS_RUN__
         sta     r0
-        lda     #>__SHARED_RUN__
+        lda     #>__HIBSS_RUN__
         sta     r0+1
-        lda     #<(__HIBSS_RUN__ + __HIBSS_SIZE__ - __SHARED_RUN__)
-        ldx     #>(__HIBSS_RUN__ + __HIBSS_SIZE__ - __SHARED_RUN__)
+        lda     #<__HIBSS_SIZE__
+        ldx     #>__HIBSS_SIZE__
         ; fall through
 
 ; ------------------------------------------------------------------------

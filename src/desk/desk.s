@@ -2,10 +2,11 @@
 ; one, the menu bar in front and the desktop behind it with its pattern;
 ; the system menu's About window; and the start of the shell.
 ;
-; The system reads the application SHELL (the shell, apps/shell.s) and
-; its widgets while it starts, with the extensions, so that the boot
-; loader reads them fast with its splash screen still on (system.s,
-; kxt.s); then desk_start puts these together, starts the shell and runs
+; The kernel loads the desktop as its main program (main.s) and calls
+; desk_boot while the boot loader still reads fast: it reads the
+; application SHELL (the shell, apps/shell.s) and its widgets, with the
+; splash screen still on. Once the kernel has started everything, it
+; calls desk_start, which puts these together, starts the shell and runs
 ; the program for ever. The shell gives the menus
 ; shown while no window has its own, and handles their commands, through
 ; desk_menus (app.s). Without a SHELL on the disk the desk stays empty but
@@ -18,8 +19,8 @@
         .include "commands.inc"
         .include "controls.inc"
 
-        .export desk_start, desk_setup, desk_put, desk_run, desk_program
-        .export desk_handle_event, shell_name, shell_read, desk_add
+        .export desk_boot, desk_start, desk_setup, desk_put, desk_run
+        .export desk_program, desk_handle_event, shell_name, desk_add
 
         .importzp self, target, event
         .import view_shutdown, program_handle_event, group_set_state
@@ -27,7 +28,7 @@
         .import background_class, window_init, window_class, frame_class
         .import insert, select, clear_event, execute
         .import menu_bar_class, the_menu_bar, the_desktop, root_view
-        .import static_text_class, app_start, app_run, draw_view
+        .import static_text_class, app_start, app_run, app_load, draw_view
         .import redraw_menu_bar, redraw, enable_all_commands
 
         .segment "DATA"
@@ -52,9 +53,23 @@ shell_name:     .byte "SHELL", 0
 
         .segment "DATA"
 
-shell_read: .byte 0             ; 1 when the system read the shell at start
+shell_read: .byte 0             ; 1 when desk_boot read the shell
 
         .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Reads the shell and its widgets while the boot loader reads fast (the
+; main program's boot, main.s); desk_start starts it.
+; ------------------------------------------------------------------------
+desk_boot:
+        lda     #<shell_name
+        ldx     #>shell_name
+        jsr     app_load
+        lda     #0
+        rol     a
+        eor     #1
+        sta     shell_read
+        rts
 
 ; ------------------------------------------------------------------------
 ; Puts the desk together, starts the shell and runs the program. Never

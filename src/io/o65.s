@@ -833,7 +833,7 @@ add_to_r0:
 ; Checks the tag at the start of the text: there, with the magic, and for
 ; a jump table this system has.
 ;
-; @return C  set when not (A = O65_NO_TAG or O65_TOO_NEW)
+; @return C  set when not (A = O65_NO_TAG, O65_TOO_NEW or O65_TOO_OLD)
 ; ------------------------------------------------------------------------
 check_tag:
         lda     head + O_TLEN + 1
@@ -858,7 +858,14 @@ check_tag:
         lda     #API_VERSION
         cmp     (r0),y
         bcc     @too_new
+        lda     (r0),y
+        cmp     #API_OLDEST
+        bcc     @too_old
         clc
+        rts
+@too_old:
+        lda     #O65_TOO_OLD
+        sec
         rts
 @no_tag:
         lda     #O65_NO_TAG

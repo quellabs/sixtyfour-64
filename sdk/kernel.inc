@@ -1,0 +1,65 @@
+; The kernel's jump table's entries, in order (docs/plan.md, "The kernel
+; on its own"): each a JMP at $0400 + 3 * its number. What every program
+; on the kernel has, the desktop or a game: memory, requests, loading,
+; libraries, events, the error page. Entries are only ever added at the
+; end, raising API_VERSION (tag.inc), so files built for an older table
+; keep working. The main program's entries (the desktop's: desktop.inc)
+; are a table of their own, at MAIN_ROOM.
+;
+; Whoever includes this defines J: the kernel as a JMP to the routine, a
+; program (sixtyfour.inc) as the routine's address in the table.
+
+        ; The allocator (src/kernel/memory.s); each changes r0 to r3.
+        J       mem_new_block           ; A/X size, Y owner: A/X data, C no room
+        J       mem_dispose_block       ; A/X data
+        J       mem_new_handle          ; A/X size, Y owner: A/X handle, C no room
+        J       mem_dispose_handle      ; A/X handle
+        J       mem_reallocate          ; A/X size, r1 handle: C no room
+        J       mem_lock                ; A/X handle
+        J       mem_unlock              ; A/X handle
+        J       mem_purgeable           ; A/X handle
+        J       mem_unpurgeable         ; A/X handle
+        J       mem_compact
+        J       mem_largest             ; A/X the largest free block
+        J       mem_dispose_owner       ; Y an owner: all its blocks and handles
+        J       mem_owner_of            ; A/X an address: A its block's owner; C none
+
+        ; The pointer (src/kernel/pointer.s), for pointer extensions' interrupt
+        ; routines: they use no zero page and keep nothing but the pointer.
+        J       pointer_move            ; A across, Y down, signed
+        J       pointer_buttons         ; A the BUTTON_ bits a device holds
+        J       pointer_port1           ; A control port 1's lines, 1 = active
+
+        ; Requests and drives (src/io/io.s, dos.s, ext.s; request.inc).
+        J       begin_io                ; A/X the request
+        J       do_io                   ; A/X the request: A its RQ_ERROR
+        J       io_reply                ; A/X the request (for extensions)
+        J       io_queue                ; A/X a request, r1 a queue: put at its end
+        J       io_take_reply           ; C set when a reply waits: A/X its request
+        J       ext_idle                ; a piece of the extensions' work
+        J       drive_known             ; A a device: C clear when a drive answered
+        J       dos_status              ; A a drive: r1 its status as text; C an error
+        J       dos_command             ; A a drive, r1 the command, Y its length: as dos_status
+
+        ; Programs and libraries (src/io/file.s, library.s); also named
+        ; widget_find, ...
+        J       load_file               ; r1 a name, A a kind, Y an owner: A/X its tag; C failed
+        J       lib_find                ; A/X a name: A/X its entries, r1 its classes
+        J       lib_use                 ; A/X a name: the same, read if need be; C failed
+        J       lib_release             ; A/X a name
+        J       use_list                ; r1 a list of names: each used; C failed, A/X which
+        J       release_list            ; r1 a list of names: each released
+        J       skip_name               ; r1 a tag, Y where a name is: r1 past it
+
+        ; Events (src/kernel/queue.s): keys and the mouse, as the IRQ puts them.
+        J       queue_get               ; the oldest into event; C none
+
+        ; The error page (src/kernel/error.s).
+        J       error_page              ; A/X a text: shown until a key
+        J       error_halt              ; A/X a text: shown, the machine stopped
+        J       system_crash            ; A/X an address: "stopped at", the machine stopped
+
+        ; Arithmetic (math.s): whole numbers, unsigned.
+        J       mul8                    ; A times X: A/X the product
+        J       mul32                   ; r0r1 times r2r3: r0r1; C too large
+        J       div32                   ; r0r1 by r2r3: r0r1, r2r3 the rest; C by 0

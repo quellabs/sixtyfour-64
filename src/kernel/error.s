@@ -7,7 +7,9 @@
 ; again. The interrupt must be running (the keys come through it).
 ;
 ; A failure of the system itself gets error_halt: the same page without
-; the key, and the machine stopped (it cannot be gone on from).
+; the key, and the machine stopped (it cannot be gone on from); a crash
+; of it (a BRK in no program's memory) gets system_crash, which says
+; where.
 ;
 ; Things that are not errors (an extension the start leaves out) do not
 ; come here.
@@ -16,7 +18,7 @@
         .include "charset.inc"
         .include "event.inc"
 
-        .export error_page, error_halt
+        .export error_page, error_halt, system_crash
 
         .importzp r0, r1, event, ticks
         .import queue_get
@@ -42,7 +44,59 @@ cursor:     .res 2              ; wait_key's: the cursor's cell
 blink_at:   .res 1              ; ticks when last looked
 blink_left: .res 1              ; and frames before the cursor changes
 
-        .segment "CODE"
+        .segment "DATA"
+
+crash_text: .byte "The system has stopped at $"
+crash_digits: .byte "0000.", RETURN
+            .byte "Switch the C64 off and on again.", 0
+
+        .segment "RODATA"
+
+hex_digits: .byte "0123456789ABCDEF"
+
+        .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Stops the machine with the error page saying where the system crashed
+; (jump table; and irq.s's for a BRK until a main program is there).
+;
+; @param A  the address, low byte (X high byte)
+; ------------------------------------------------------------------------
+system_crash:
+        pha
+        txa
+        ldy     #0
+        jsr     hex_at
+        pla
+        jsr     hex_at
+        lda     #<crash_text
+        ldx     #>crash_text
+        jmp     error_halt
+
+; ------------------------------------------------------------------------
+; Writes a byte as two hexadecimal digits into crash_digits.
+;
+; @param A  the byte
+; @param Y  where in crash_digits
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+hex_at:
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        tax
+        lda     hex_digits,x
+        sta     crash_digits,y
+        iny
+        pla
+        and     #$0F
+        tax
+        lda     hex_digits,x
+        sta     crash_digits,y
+        iny
+        rts
 
 ; ------------------------------------------------------------------------
 ; Shows the error page and waits for a key or a mouse button.

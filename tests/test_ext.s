@@ -8,7 +8,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 decrunch memory pointer keyboard queue zp io program view group draw rect math dirty shared
+; links: ext o65 decrunch memory pointer keyboard queue zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -100,7 +100,7 @@ _jt_rest .set 0
     .endif
 .endmacro
 routines:
-        .include "jumptab.inc"
+        .include "kernel.inc"
 routines_end:
 
         .segment "CODE"

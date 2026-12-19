@@ -8,4 +8,5 @@
 
 DECRUNCH_FORWARDS = 1
 
+        .segment "HICODE"
         .include "exodecrunch.s"

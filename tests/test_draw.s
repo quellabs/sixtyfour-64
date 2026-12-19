@@ -5,7 +5,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: draw rect math dirty zp shared
+; links: draw rect math dirty zp shared deskzp
 
         .include "hw.inc"
         .include "view.inc"

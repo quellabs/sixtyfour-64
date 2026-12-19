@@ -1,5 +1,5 @@
-; A drive's DOS from programs (jump table): its status read, a command
-; sent, and an error shown. Every program that reads or writes files
+; A drive's DOS from programs (jump table): its status read and a command
+; sent. Every program that reads or writes files
 ; needs these, so the system has them once, with one request and one
 ; status buffer for all (programs run one at a time, and none is in here
 ; when another is).
@@ -9,10 +9,10 @@
         .include "request.inc"
         .include "controls.inc"
 
-        .export dos_status, dos_command, error_box, status_text
+        .export dos_status, dos_command, status_text
 
         .importzp r1
-        .import do_io, message_box
+        .import do_io
 
 STATUS_UNIT     = 15            ; a drive's command channel
 STATUS_MAX      = 40            ; its status: "62, FILE NOT FOUND,00,00"
@@ -94,19 +94,5 @@ dos_status:
         sta     r1
         lda     #>no_answer
         sta     r1 + 1
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Shows a text in a message box with OK, as an error.
-;
-; @param A  the text, low byte (X high byte)
-; @return C  set, so a routine can end with it on failure
-; ------------------------------------------------------------------------
-error_box:
-        sta     r1
-        stx     r1 + 1
-        lda     #MB_OK | MB_ERROR
-        jsr     message_box
         sec
         rts
