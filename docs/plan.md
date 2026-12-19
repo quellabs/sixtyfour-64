@@ -1208,6 +1208,14 @@ Built:
   scratches the list and renames the new one into its place; it refuses
   a list without a storage extension. Changes take effect at the next
   start.
+- The extension manager reworked (user, after the fast loading): a list
+  as the filer's, one extension a line with a check box in front
+  ("[✓] IEC"), and a scroll bar (LISTBOX), instead of a cluster of check
+  boxes; up to 16 shown. A press on a line's box checks or clears it,
+  as do SPACE and a double click on the line. It reads the directory
+  itself, as LOAD"$" gives it, so it needs no FILEDLG. Save refuses
+  more than 8 checked, as many as the system loads. Tested in VICE:
+  the list, a box clicked, SPACE, the refusal, a save read back.
 - `CALCULATOR` (`apps/calculator.s`): whole numbers from -2^31 to
   2^31 - 1; a keypad of buttons that cannot be selected (so every key
   comes to the window) and the keyboard; Error on overflow and division
