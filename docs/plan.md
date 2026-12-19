@@ -1038,6 +1038,14 @@ of the programs that run on it.
   moves or puts in the lines no screen shows; those lines are where
   scrolling games race the beam shifting colour RAM, and every rule
   the list needed made it harder to explain than to leave out.)
+  Raster entries with a stated guarantee (a routine starts within so
+  many cycles of its line, except just after the kernel's two lines and
+  while a file is written), for a sprite multiplexer, may come later:
+  they would be added (new entries at the end of the kernel's table,
+  `API_VERSION` raised), not changed, so nothing built before breaks;
+  taking splits out once given would. Until then the kernel's own
+  interrupt work is kept short and, from 10c on, measured: what such a
+  guarantee would rest on.
 - **The screen is the program's.** Today the kernel puts the screen,
   the character set and the pointer's sprite in the VIC-II's bank 3 at
   fixed places. A program that runs alone chooses the bank, the mode
