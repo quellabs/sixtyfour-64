@@ -12,7 +12,7 @@
         .export load_file, start_load
 
         .importzp r0, r1
-        .import o65_load, o65_want, o65_text, do_io, dos_status
+        .import o65_load, o65_want, o65_text, o65_kind, do_io, dos_status
 
 UNIT            = 2             ; the channel they are read through
 CHUNK           = 64            ; bytes read at a time
@@ -55,9 +55,11 @@ suffix:     .byte ",U,R"
 ; @param A   the kind it must be
 ; @param X   the drive (its device number; SYSTEM_DRIVE has the system's)
 ; @param Y   the owner of its memory
-; @return C  set when it could not be read; else A/X its text, which
-;            starts with its tag (o65_handle and o65_data say where the
-;            rest went). Changes r0 to r3.
+; @return C  set when it could not be read: A then why (an O65_ error, or
+;            0 when the drive could not open it), and for O65_WRONG_KIND
+;            X its kind; else A/X its text, which starts with its tag
+;            (o65_handle and o65_data say where the rest went). Changes
+;            r0 to r3.
 ; ------------------------------------------------------------------------
 load_file:
         stx     device
@@ -74,23 +76,31 @@ load_file:
         sta     close_rq + RQ_DEVICE
         jsr     make_open_name
         jsr     open_file
-        bcs     @done
+        bcs     @not_open
         lda     #<file_byte
         ldx     #>file_byte
         ldy     load_owner
         jsr     o65_load
         php
+        pha
         jsr     close_file
+        pla
         plp
 @done:
-        lda     #WANT_ANY               ; keeps C
-        sta     o65_want
+        ldx     #WANT_ANY               ; keeps A and C
+        stx     o65_want
 @text:
         bcs     @failed
         lda     o65_text
         ldx     o65_text + 1
-@failed:
         rts
+@failed:
+        ldx     o65_kind
+        rts
+@not_open:
+        lda     #0
+        sec
+        bcs     @done
 
 ; ------------------------------------------------------------------------
 ; Makes the name to open: the name and ",U,R".

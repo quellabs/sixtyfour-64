@@ -15,7 +15,7 @@
         .export mem_init, mem_new_block, mem_dispose_block
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_lock, mem_unlock
-        .export mem_purgeable, mem_unpurgeable, mem_dispose_owner
+        .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .export mem_compact, mem_largest, mem_grow, mem_owner_of
 
         .importzp r0, r1, r2, r3
@@ -34,6 +34,7 @@ align:      .res 1
 master:     .res 2
 
 req_owner:  .res 1              ; a caller's owner and handle
+req_last:   .res 1              ; mem_dispose_owner's: the last owner to go
 handle:     .res 2
 mp_owner:   .res 1              ; new_master's owner
 count:      .res 1
@@ -346,6 +347,17 @@ mem_unpurgeable:
         jmp     clear_flag
 
 ; ------------------------------------------------------------------------
+; Gives back every block and handle of the owners from one on: how the
+; main program's memory goes when another takes over (system.s). Not
+; from OWNER_SYSTEM, whose blocks hold the master pointers.
+;
+; @param Y  the first owner
+; ------------------------------------------------------------------------
+mem_dispose_from:
+        lda     #$FF
+        bne     dispose
+
+; ------------------------------------------------------------------------
 ; Gives back every block and handle of an owner: how an application's
 ; memory goes when it quits. Not for OWNER_SYSTEM, whose blocks hold the
 ; master pointers.
@@ -353,6 +365,9 @@ mem_unpurgeable:
 ; @param Y  the owner
 ; ------------------------------------------------------------------------
 mem_dispose_owner:
+        tya
+dispose:
+        sta     req_last
         sty     req_owner
         jsr     first_block
 @block:
@@ -364,8 +379,8 @@ mem_dispose_owner:
         beq     @next                   ; free
         ldy     #H_OWNER
         lda     (r0),y
-        cmp     req_owner
-        bne     @next
+        jsr     owner_wanted
+        bcs     @next
         jsr     free_block
 @next:
         jsr     next_block
@@ -393,15 +408,34 @@ mem_dispose_owner:
         rts
 
 ; ------------------------------------------------------------------------
-; Frees the master pointers of req_owner in the group r1.
+; Tells whether an owner is one of req_owner to req_last.
+;
+; @param A  the owner
+; @return C  clear when it is
+; ------------------------------------------------------------------------
+owner_wanted:
+        cmp     req_owner
+        bcc     @not
+        cmp     req_last
+        beq     @is
+        bcs     @not
+@is:
+        clc
+        rts
+@not:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Frees the master pointers of req_owner to req_last in the group r1.
 ; ------------------------------------------------------------------------
 dispose_owner_in_group:
         ldy     #GROUP_ENTRIES + MP_OWNER
         ldx     #MP_PER_GROUP
 @entry:
         lda     (r1),y
-        cmp     req_owner
-        bne     @next
+        jsr     owner_wanted
+        bcs     @next
         lda     #OWNER_NONE
         sta     (r1),y
 @next:

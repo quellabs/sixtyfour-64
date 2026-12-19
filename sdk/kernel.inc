@@ -43,7 +43,7 @@
 
         ; Programs and libraries (src/io/file.s, library.s); also named
         ; widget_find, ...
-        J       load_file               ; r1 a name, A a kind, Y an owner: A/X its tag; C failed
+        J       load_file               ; r1 a name, A a kind, X a drive, Y an owner: A/X its tag; C failed, A why
         J       lib_find                ; A/X a name: A/X its entries, r1 its classes
         J       lib_use                 ; A/X a name: the same, read if need be; C failed
         J       lib_release             ; A/X a name

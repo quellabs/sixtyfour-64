@@ -342,6 +342,22 @@ did not fit; `div32` the quotient in `r0`/`r1` and the remainder in
 `r2`/`r3`, with C set (and nothing changed) when dividing by 0. All are
 unsigned; the calculator shows how to add signs.
 
+## A main program
+
+The kernel runs one main program, of `KIND_PROGRAM`: the one the build
+names (`.\build.ps1 -Main <name>`, `DESKTOP` when not given), read from
+the system drive at start. Its tag (the `PROGRAM` macro) names a `boot`
+entry, called once it is read, a `run` entry, called once everything is
+started, and its room, which the kernel copies to `MAIN_ROOM`: first
+the two entries the kernel calls (`MAIN_NMI`, `MAIN_BRK`). When `run`
+returns, the kernel starts it again from the disk: all the memory from
+`OWNER_LIBRARY` on is given back first (the libraries' are
+`OWNER_LIBRARY`, the main program's own `OWNER_MAIN`; the desktop gives
+applications owners from 16). `programs/hello.s` (`HELLO`) is the smallest: it
+clears the screen, counts its runs in its zero page and ends at a key.
+Its source goes in `programs/`; `build.ps1` links each with
+`cfg/desktop.cfg` and writes all of them to the disk.
+
 ## The jump tables
 
 Programs call the system through two jump tables, each a JMP for every
@@ -396,7 +412,7 @@ afresh without the desktop's entries): an older file is refused.
 | `dos_status` | A a drive | r1 its status as text; C an error |
 | `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
 | **Programs and libraries** (also `widget_find`, ...) | | |
-| `load_file` | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed |
+| `load_file` | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
 | `lib_use` | A/X the name: read if need be | the same; C failed |
 | `lib_release` | A/X the name | |

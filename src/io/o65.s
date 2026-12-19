@@ -34,7 +34,7 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export o65_load, o65_handle, o65_text, o65_data, o65_icon
+        .export o65_load, o65_handle, o65_text, o65_data, o65_icon, o65_kind
         .export o65_want, o65_give_back, get_crunched_byte
 
         .import mem_new_code, mem_new_block
@@ -78,6 +78,7 @@ owner:      .res 1
 o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
 tag_seen:   .res 1              ; 1 once the O65_TAG option was read
 tag_head:   .res TAG_COMMON     ; its bytes
+o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 head:       .res O_HEAD
 left:       .res 2              ; bytes still to copy or clear
 kind:       .res 1              ; a relocation entry's
@@ -335,6 +336,7 @@ check_want:
         sec
         rts
 @wrong:
+        sta     o65_kind
         lda     #O65_WRONG_KIND
         sec
         rts

@@ -13,8 +13,8 @@
         .import mem_init, mem_new_block, mem_dispose_block
         .import mem_new_handle, mem_new_code, mem_dispose_handle
         .import mem_reallocate, mem_lock, mem_unlock
-        .import mem_purgeable, mem_unpurgeable, mem_dispose_owner
-        .import mem_compact, mem_largest, mem_grow
+        .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
+        .import mem_compact, mem_largest, mem_grow, mem_owner_of
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -235,6 +235,51 @@ move_checks:
         ; 10: everything of owner 2 given back: all but the group is free.
         ldy     #2
         jsr     mem_dispose_owner
+        jsr     mem_largest
+        EXPECT_AX 2048 - GROUP_BLOCK - HEADER
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Giving back the owners from one on (mem_dispose_from): a block of the
+; system's stays, the blocks and handles of owners 2, 3 and 20 go.
+; ------------------------------------------------------------------------
+from_checks:
+        lda     #100
+        ldx     #0
+        ldy     #OWNER_SYSTEM
+        jsr     mem_new_block
+        sta     b1
+        stx     b1 + 1
+        jsr     mem_largest
+        sta     was
+        stx     was + 1
+        lda     #50
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_block
+        lda     #50
+        ldx     #0
+        ldy     #3
+        jsr     mem_new_handle
+        lda     #50
+        ldx     #0
+        ldy     #20
+        jsr     mem_new_block
+
+        ; 11: owners 2 on given back: the room is as before them.
+        ldy     #2
+        jsr     mem_dispose_from
+        jsr     mem_compact
+        jsr     mem_largest
+        EXPECT_AX_VAR was
+
+        ; 12: the system's block is still its own.
+        lda     b1
+        ldx     b1 + 1
+        jsr     mem_owner_of
+        ldx     #0
+        EXPECT_AX OWNER_SYSTEM
+        WITH    mem_dispose_block, b1
         jsr     mem_largest
         EXPECT_AX 2048 - GROUP_BLOCK - HEADER
         rts
