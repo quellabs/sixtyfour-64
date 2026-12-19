@@ -959,26 +959,44 @@ sound as libraries.
 So the kernel is made to stand alone, and the desktop becomes the first
 of the programs that run on it.
 
-- **The desktop becomes a library.** Turbo Vision and the desk
-  (`src/tv`, `src/desk`'s desk and applications) go into one library,
-  `DESKTOP`, read at start when the first program is the shell. A
-  program that does not need it never has it in memory. The kernel
-  keeps what every program needs: memory, loading, libraries, requests,
-  extensions, interrupts, keyboard, pointer, the event queue, the error
-  page.
-- **The jump table stays one.** Its entries do not move, so no program
-  built before changes. The kernel's entries are its own; those of the
-  desktop (views, windows, menus, dialogs, commands, the applications')
-  are JMPs the kernel points at a routine that stops the program with
-  the error page ("needs the desktop"), until `DESKTOP` is loaded and
-  writes its own addresses into them. The class tables at `$0340` are
-  filled the same way. New entries go to the kernel or to the desktop by
-  what they are, and each part's are marked in `sdk/jumptab.inc`.
-- **The first program.** The kernel starts the program its build names
-  (decision 1): the shell, which needs `DESKTOP`, or a program of a new
-  kind, `KIND_PROGRAM`, which runs on the kernel alone. Its tag has one
-  routine, `run`, called once everything is loaded; if it returns, the
-  desktop starts (decision 3).
+- **The main program.** The kernel runs one main program, of a new
+  kind, `KIND_PROGRAM`: the one its build names (decision 1). Its tag
+  has one routine, `run`, called once it is loaded. The desktop is the
+  main program of the desktop's build: `DESKTOP`, Turbo Vision and the
+  desk (`src/tv`, `src/desk`'s desk and applications), whose `run`
+  starts the shell. A game is the main program of its own build. The
+  kernel keeps what every program needs: memory, loading, libraries,
+  requests, extensions, interrupts, keyboard, pointer, the event queue,
+  the error page; it knows nothing of the desktop.
+- **Two jump tables, at fixed addresses** (the user's choice of the
+  three ways weighed, 2026-12-19):
+  - **the kernel's**, at `$0400`, with the kernel's entries only;
+  - **the main program's**, at a fixed address of its own after it,
+    with the main program's entries. The main program's tag names its
+    entry table; the loader copies it there when the main program is
+    loaded. The kernel only keeps the room free.
+
+  Programs call both as they call the jump table now: `jsr
+  open_window` is a JMP at a fixed address, so a desktop application
+  costs no more than today. The desktop's applications, widgets and
+  libraries call the desktop's table; a game's own parts (its rooms, its
+  overlays, read as they are needed) call the game's, which holds what
+  the game's engine offers them. The class tables at `$0340` are the
+  desktop's: they move into the main program's room. So does the zero
+  page the desktop alone uses (`self`, `target`, `vector`): the kernel
+  keeps a range of the zero page for the main program, which uses it as
+  it likes.
+
+  Weighed and not taken: the desktop's entries in the kernel's table,
+  filled when it loads (the kernel would know the desktop, and a game's
+  kernel carry 45 dead entries); `DESKTOP` as a library reached through
+  `LIB_ENTRY` (some 18 bytes a routine in every application) or through
+  imports the loader binds (a dynamic linker in the kernel, and
+  libraries that may never move while used).
+
+  The kernel's entries are numbered afresh without the desktop's, so
+  every program is built again and `API_VERSION` goes up: files built
+  before are refused, not run.
 - **Frames, not only events.** A game runs once a frame. The kernel's
   raster interrupt gives programs three things:
   - a counter of frames (`ticks`, which is there) and `frame_wait`,
@@ -1020,7 +1038,7 @@ of the programs that run on it.
 - **Memory gained.** Without `DESKTOP`, a program has the kernel's 10
   KiB against the system's 26 today: some 16 KiB more, about 44 KiB of
   heap. With the shell, the desktop costs what the system costs now,
-  plus a library header.
+  plus a program's header.
 
 - **The boot loader stays, its look is the program's** (the user's
   point, 2026-12-19). A game is booted as the desktop is: the first
@@ -1058,14 +1076,15 @@ one, fits.
    the kernel, so the build names the program the kernel starts: the
    shell in the desktop's build, the game in the game's. Nothing on the
    disk names it.
-2. **The desktop as it is now.** `DESKTOP` holds what is used most
+2. **The desktop as it is now.** `DESKTOP`, the main program, holds what is used most
    (views, windows, menus, dialogs, buttons and the controls the system
    has today) and stays in memory while the desktop runs; the rest are
    widgets and libraries, read when needed and purgeable after, as now.
 3. **A program that ends goes back to the desktop.** A `KIND_PROGRAM`
    need not offer a way to end; one that does returns from `run`, and
-   the kernel starts the shell (reading `DESKTOP`). On a disk without
-   the shell, a game's, the kernel resets the machine instead.
+   the kernel starts its build's main program again: `DESKTOP` (and with
+   it the shell) when a game was started from the desktop. A game's own
+   build, which has no desktop, resets the machine instead.
 4. **Sound is a KERNAL extension** (`KIND_SOUND`), not a library:
    loaded at start from `EXTENSIONS` and matched to the hardware (a SID,
    two SIDs, a sound cartridge) as drives are. Programs reach it
@@ -1622,18 +1641,21 @@ libraries step; the `cld` in the interrupt handlers it needed is in.
 As *The kernel on its own* above; planned 2026-12-19, not built; step 0
 decided.
 
-- **10a: the split.** The jump table marked kernel or desktop; the
-  desktop's entries and class tables pointed at "needs the desktop"
-  until filled. Turbo Vision and the desk built as the library
-  `DESKTOP`, which fills them when loaded; the shell needs it. The
-  kernel's memory map redrawn: its code under the KERNAL ROM and a
-  small low part, the heap from there on. Everything that runs now runs
-  the same, checked in VICE (the shell, the filer, the notepad, the
-  extension manager, the calculator, crashes and the error page).
-- **10b: the first program.** The build names it (decision 1);
-  `KIND_PROGRAM` and its `run`; the kernel started without `DESKTOP`
-  when the first program does not need it; back to the shell (or a
-  reset without one) when `run` returns.
+- **10a: the split.** Two jump tables: the kernel's at `$0400`, the
+  main program's at its fixed address, `sdk/jumptab.inc` in two files;
+  `KIND_PROGRAM`, its `run` and its entry table copied into place; the
+  main program's zero page range and the class tables in its room.
+  Turbo Vision and the desk built as the main program `DESKTOP`, whose
+  `run` starts the shell; every program built again for the new
+  `API_VERSION`. The kernel's memory map redrawn: its code under the
+  KERNAL ROM and a small low part, the heap from there on. Everything
+  that runs now runs the same, checked in VICE (the shell, the filer,
+  the notepad, the extension manager, the calculator, crashes and the
+  error page).
+- **10b: the build's main program.** The build names it (decision 1);
+  the kernel started with a main program that is not the desktop; back
+  to the build's main program (or a reset without one) when `run`
+  returns.
 - **10c: frames and the screen.** `frame_wait`, the raster list (the
   kernel's own calls in it), `key_down`, `video_mode`, `mem_reserve`,
   `sprite_take` and `pointer_hide`.
@@ -1648,8 +1670,8 @@ decided.
   loop, a raster split, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame
   leaves it.
-- Unit tests: the jump table's desktop entries before and after
-  `DESKTOP`; `mem_reserve`; the raster list's order. Docs:
+- Unit tests: a main program's entry table copied into place and
+  called through it; `mem_reserve`; the raster list's order. Docs:
   `docs/applications.md` split into what every program has (the kernel)
   and what desktop applications have.
 
