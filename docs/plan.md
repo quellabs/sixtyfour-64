@@ -1,10 +1,9 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
-Status: steps 1 (the skeleton), 2 (drawing), 3 (views, groups and
-events), 4 (the desktop and windows), 5 (the menu bar), 6 (dialogs and
-controls), 7a (memory), 7b (the loader and the jump table), 7c
-(extensions as files), 7d (requests and the serial bus) and the boot
-loader built; the rest is plan.
+Status: steps 1 to 7 (the skeleton through the shell and its
+applications), the boot loader and the libraries (with packed programs)
+built; a spreadsheet (`docs/spreadsheet.md`), step 8 (real hardware),
+step 9 (the REU) and step 10 (the kernel on its own) are plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -931,6 +930,122 @@ between an application's memory and the REU, so an application can keep
 large data there (a long text, a big list) and bring in only the part it
 shows, whether swapping is on or not.
 
+## The kernel on its own
+
+(Planned 2026-12-19, not built; the user's idea: the kernel as a base
+for anything, a game as much as the desktop.)
+
+The system is two things in one file: a **kernel** that any program on
+a C64 could use, and the **desktop** (Turbo Vision and the shell's
+applications) built on it. Measured on 2026-12-19, code and variables:
+
+| Part | Size | What |
+|---|---|---|
+| `src/kernel` | 5.3 KiB | memory manager, interrupts, keyboard, pointer, events, arithmetic, error page |
+| `src/io` | 4.6 KiB | requests, extensions, the o65 loader and unpacking |
+| `src/tv` | 13.0 KiB | views, groups, windows, menus, dialogs, controls, the memo |
+| `src/desk` | 3.5 KiB | applications, libraries, the desk |
+
+About 10 KiB is the kernel; the desktop is two thirds of the whole. A
+program that is not a desktop application, an adventure game say, has
+no use for windows and menus, but every use for the rest: loading
+packed and relocated files, libraries on demand, purgeable memory as a
+cache, requests that read a drive while the program goes on,
+extensions as drivers, the error page. An isometric adventure on the
+sea (the user's idea) would read the next area while the player sails
+towards it, keep the areas behind purgeable, and load its renderer and
+sound as libraries.
+
+So the kernel is made to stand alone, and the desktop becomes the first
+of the programs that run on it.
+
+- **The desktop becomes a library.** Turbo Vision and the desk
+  (`src/tv`, `src/desk`'s desk and applications) go into one library,
+  `DESKTOP`, read at start when the first program is the shell. A
+  program that does not need it never has it in memory. The kernel
+  keeps what every program needs: memory, loading, libraries, requests,
+  extensions, interrupts, keyboard, pointer, the event queue, the error
+  page.
+- **The jump table stays one.** Its entries do not move, so no program
+  built before changes. The kernel's entries are its own; those of the
+  desktop (views, windows, menus, dialogs, commands, the applications')
+  are JMPs the kernel points at a routine that stops the program with
+  the error page ("needs the desktop"), until `DESKTOP` is loaded and
+  writes its own addresses into them. The class tables at `$0340` are
+  filled the same way. New entries go to the kernel or to the desktop by
+  what they are, and each part's are marked in `sdk/jumptab.inc`.
+- **The first program.** The kernel starts whatever the disk names:
+  the shell, which needs `DESKTOP`, or a program of a new kind,
+  `KIND_PROGRAM`, which runs on the kernel alone. Its tag has one
+  routine, `run`, called once everything is loaded, which does not
+  return; it ends the machine's session, as a game does. How the disk
+  names it is a step 0 decision (below).
+- **Frames, not only events.** A game runs once a frame. The kernel's
+  raster interrupt gives programs three things:
+  - a counter of frames (`ticks`, which is there) and `frame_wait`,
+    which returns at the next frame, for a main loop;
+  - a **raster list**: lines at which the program's routines are
+    called in the interrupt, for splits (a status line in another mode,
+    the sky in another colour). The kernel's own two calls (the
+    extensions' chain and the pointer, at fixed lines now) become
+    entries of the same list;
+  - its routines run in the interrupt with the kernel's rules: short,
+    and nothing that waits.
+  The event queue stays: keys and clicks still come as events. For
+  keys held, as a game wants them, `key_down` (A a key) reads the
+  keyboard's matrix as it was last scanned.
+- **The screen is the program's.** Today the kernel puts the screen,
+  the character set and the pointer's sprite in the VIC-II's bank 3 at
+  fixed places. A program that runs alone chooses the bank, the mode
+  (text, multicolour text, bitmap, multicolour bitmap) and where the
+  screen and the graphics go, through the kernel (`video_mode`), which
+  keeps the interrupt's lines right for it. The memory it needs at a
+  fixed place (a bank for the VIC-II) it takes with `mem_reserve`
+  (A/X the start, Y pages): a fixed block at that address, or C set
+  when something is there; taken first, before much is loaded, it is
+  always free.
+- **Sprites:** the kernel hands them out (`sprite_take`), so the pointer
+  (sprite 0, or none: `pointer_hide`) and a program's do not fight. A
+  multiplexer, showing more than eight, is a library's work, run from
+  the raster list.
+- **Sound** is the extensions' (`KIND_SOUND`): a SID, two SIDs, or a
+  later sound cartridge, matched as drives are, with its player called
+  each frame by the interrupt chain extensions already have. Programs
+  play music and effects through it; the kernel itself makes no sound.
+- **Drawing stays out of the kernel.** The kernel owns the hardware
+  (modes, banks, raster list, sprites, sound devices); what is drawn
+  with it (tiles, isometric rooms, a text window, a scroller) is
+  libraries' work, so a program loads only the drawing it uses. The
+  desktop is the largest such library.
+- **Memory gained.** Without `DESKTOP`, a program has the kernel's 10
+  KiB against the system's 26 today: some 16 KiB more, about 44 KiB of
+  heap. With the shell, the desktop costs what the system costs now,
+  plus a library header.
+
+What a C64 can do bounds the games: an isometric world moves well a
+screen at a time (flip-screen), as the C64's isometric games did, not
+in a smooth scroll of the whole screen, which costs more time than a
+frame has. A sea of screens, the next read while the player is on this
+one, fits.
+
+**Step 0 decisions (open):**
+
+1. How the disk names the first program: a SEQ file `START` with its
+   name (as `EXTENSIONS` lists the extensions), or the first program of
+   kind `KIND_PROGRAM` on the disk, or always `SHELL` unless a key is
+   held at start.
+2. Whether `DESKTOP` is one library or several (views and groups; menus;
+   dialogs and controls; the shell's applications), so a game could use
+   a message box without the windows. One is simpler; several cost a
+   jump table per part.
+3. Whether a `KIND_PROGRAM` may end, and to what: the machine's reset,
+   or the shell (the desktop then read).
+4. What sound offers programs: requests (as drives have), or entries of
+   the sound extension's own, found as a library's are.
+5. The first program to prove it: a small demo of the frame loop, a
+   raster split, a sprite moved by the joystick and a sound, before any
+   game.
+
 ## Tools and tests
 
 - **Assembler:** ca65 and ld65 from the cc65 suite: segments, macros,
@@ -1471,6 +1586,35 @@ libraries step; the `cld` in the interrupt handlers it needed is in.
 - Tests in VICE (which emulates REUs of every size): more applications
   started than fit, switching between them, a swapped-out window
   uncovered and drawn from its snapshot.
+
+## Step 10: the kernel on its own
+
+As *The kernel on its own* above; planned 2026-12-19, not built. Step 0
+decisions first.
+
+- **10a: the split.** The jump table marked kernel or desktop; the
+  desktop's entries and class tables pointed at "needs the desktop"
+  until filled. Turbo Vision and the desk built as the library
+  `DESKTOP`, which fills them when loaded; the shell needs it. The
+  kernel's memory map redrawn: its code under the KERNAL ROM and a
+  small low part, the heap from there on. Everything that runs now runs
+  the same, checked in VICE (the shell, the filer, the notepad, the
+  extension manager, the calculator, crashes and the error page).
+- **10b: the first program.** The disk names it (decision 1);
+  `KIND_PROGRAM` and its `run`; the kernel started without `DESKTOP`
+  when the first program does not need it.
+- **10c: frames and the screen.** `frame_wait`, the raster list (the
+  kernel's own calls in it), `key_down`, `video_mode`, `mem_reserve`,
+  `sprite_take` and `pointer_hide`.
+- **10d: sound.** `KIND_SOUND` and a SID extension, as decision 4 says.
+- **10e: the demo.** A `KIND_PROGRAM` using only the kernel: a frame
+  loop, a raster split, a sprite moved by the joystick, a sound; its
+  graphics read packed. Measured: the heap it has, the time a frame
+  leaves it.
+- Unit tests: the jump table's desktop entries before and after
+  `DESKTOP`; `mem_reserve`; the raster list's order. Docs:
+  `docs/applications.md` split into what every program has (the kernel)
+  and what desktop applications have.
 
 ## Risks
 
