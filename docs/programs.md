@@ -1,0 +1,299 @@
+# Writing programs for the kernel
+
+What every program on SIXTYFOUR/64 has, the desktop or a game: the
+kernel's part. The kernel runs one **main program** and gives it
+memory, frames and frame hooks, the keyboard's and the pointing
+devices' state, the screen and sprites, drives, libraries, arithmetic
+and the error page, all through its jump table at `$0400`. `DESKTOP` is
+the main program the system is built with: what it adds for
+applications (views, windows, menus, dialogs, the event loop, its own
+jump table at `$0500`) is in [Writing applications](applications.md).
+The examples are `programs/hello.s` (`HELLO`), the smallest main
+program, which uses the kernel alone, and the desktop's own source in
+`src/desk/`.
+
+## A main program
+
+The kernel runs one main program, of `KIND_PROGRAM`: the one the build
+names (`.\build.ps1 -Main <name>`, `DESKTOP` when not given), read from
+the system drive at start. Its tag (the `PROGRAM` macro) names a `boot`
+entry, called once it is read, a `run` entry, called once everything is
+started, and its room, which the kernel copies to `MAIN_ROOM`: first
+the two entries the kernel calls (`MAIN_NMI`, `MAIN_BRK`). When `run`
+returns, the kernel starts it again from the disk: all the memory from
+`OWNER_LIBRARY` on is given back first (the libraries' are
+`OWNER_LIBRARY`, the main program's own `OWNER_MAIN`; the desktop gives
+applications owners from 16). `programs/hello.s` (`HELLO`) is the
+smallest: it takes `$8000` to `$87FF`, shows its own screen there with
+a sprite that the mouse or the joystick moves, counts its runs in its
+zero page and ends at a key.
+
+Its source goes in `programs/`; `build.ps1` links each with
+`cfg/desktop.cfg` and writes all of them to the disk. The boot loader
+shows the program's own splash while it starts, `boot/<name>/` when
+there is one, else the plain one (its name and a wait icon); `-Splash`
+chooses another.
+
+## The zero page and registers
+
+The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`). The
+kernel's part is `r0` to `r3` (`$02` to `$09`, scratch, two bytes
+each, arguments of some calls), `event` (`$10`) and `ticks` (`$14`,
+counting frames). The main program has `$0A` to `$0F` (`MAIN_ZP`) and
+`$16` to `$1F` (`MAIN_ZP_MORE`) for its own, which the kernel leaves
+alone (tag.inc); the desktop keeps `self`, `target` and `vector` there
+([Writing applications](applications.md)). The kernel's calls keep
+neither `r0` to `r3` nor A, X and Y, unless the call says so.
+
+## Memory
+
+`mem_new_block` (A/X the size, Y the owner) gives a block that stays
+where it is; `mem_new_handle` one the system may move while it is not
+locked (`mem_lock`, `mem_unlock`), and may throw away while it is
+purgeable. Take memory with an owner (`OWNER_MAIN` for the main program's own,
+an application's for the desktop's applications): what an owner has is
+given back together. Give back what is no longer needed
+with `mem_dispose_block` or `mem_dispose_handle`.
+
+A main program that needs memory at a fixed place (a bank for the
+VIC-II, a screen, a character set) takes it with `mem_reserve` (A/X the
+address, Y pages), best first, before much is loaded: what is moveable
+there is moved, and it fails (C) only when something fixed is.
+
+## Frames
+
+`ticks` counts frames, and `frame_wait` returns at the next one, for a
+main loop that runs once a frame. A **frame hook** is a routine the
+kernel's raster interrupt calls itself, after its own work: in the
+frame's round (below the text area, `HOOK_FRAME`) or in both, the
+frame's and the one half a frame later (`HOOK_BOTH`), with the round in
+A (0 or 1). It runs in the interrupt: keep it short, never wait, and
+use no zero page the main loop uses. A main program's hooks, and its
+libraries', are taken out when it ends. A program gets no raster line
+of its own: no splits (docs/plan.md, "No raster splits").
+
+## Input and events
+
+The kernel keeps the input's state, read by the interrupt each frame:
+which keys are down (`key_down`, or all of them with `key_matrix`), what
+a key gives with the modifiers held (`key_char`), and how far the
+pointing devices moved and which buttons they hold (`input_read`). A
+game reads that state in its loop.
+
+Events are the `EVENTS` library's (`sdk/events.inc`): its queue, filled
+from a frame hook with keys going down and up and a held key's repeat.
+A main program that wants events names `EVENTS` in its tag, points JMPs
+of its own at the entries it calls (`LIB_ENTRY`), and calls `EV_START`
+once; `EV_GET` then gives the oldest event, and `EV_PUT` adds one, from
+the main loop or a frame hook. The desktop does this (`src/desk/evlink.s`)
+and adds the mouse events itself, from its pointer: applications get
+their events from the desktop as before.
+
+## The screen and sprites
+
+The kernel shows its own text screen (bank 3, `$C000`, its characters
+at `$C800`), which the desktop draws on. A main program that wants
+another sets it with `video_mode` (`sdk/video.inc`): the mode, the
+VIC-II's bank, and where in the bank the screen and the characters or
+the bitmap are (`VIDEO_MEMORY(screen, graphics)`). Take that memory
+first with `mem_reserve`. The error page shows the kernel's screen for
+a moment and puts the program's back. Sprites are handed out:
+`sprite_take` a given one or any free, `sprite_give` it back; the
+desktop's pointer holds sprite 0. When the main program ends the
+kernel's screen comes back and every sprite is free.
+
+## Drives
+
+The **system drive** is the drive the system was booted from: the main
+program, the shell, the extensions and the shared libraries are there.
+Its device number is the byte at `SYSTEM_DRIVE` (`$04FF`, `tag.inc`);
+a program passes it where a call takes a drive (`ldy SYSTEM_DRIVE`,
+`jsr app_start`).
+
+Drives are reached through **requests** (`sdk/request.inc`): a record
+naming the device (8 to 11), the unit (the channel: 2 to 14 for files,
+15 the command channel), the command (`IO_OPEN`, `IO_READ`, `IO_WRITE`,
+`IO_CLOSE`), the data and its length:
+
+```asm
+open_rq:    REQUEST 8, 2, IO_OPEN, name, NAME_LEN, 0   ; "NOTES,S,R"
+read_rq:    REQUEST 8, 2, IO_READ, text, TEXT_SIZE, 0
+```
+
+`do_io` (A/X the request) does it and returns A its result: `IO_OK`,
+`IO_END` (the end of the file: not a failure), or an error; `RQ_ACTUAL`
+says how much was read or written. `begin_io` starts it and returns at
+once; the request's reply view gets `CM_IO_DONE` when it is done, while
+the desktop goes on.
+
+A DOS command (scratch `S0:name`, rename `R0:new=old`, copy) is an
+`IO_WRITE` to unit 15; the drive's status line (`00, OK,00,00`) is an
+`IO_READ` from it. The system does both: `dos_command` (A the drive, r1
+the command, Y its length) sends one and reads the status; `dos_status`
+(A the drive) reads it alone. Both leave r1 at the status as text,
+ending in 0, and C set when it is an error (20 and up) or the drive did
+not answer; `jsr dos_status` then `lda r1`/`ldx r1 + 1`/`jmp error_box`
+shows it as the drive gives it. `drive_known` (A the device) says
+whether a drive answered when the system started.
+
+`do_io` and `load_file` return when the drive's work is done; until then
+the program waits (the pointer still moves). What to show meanwhile is
+the program's: the desktop's applications show the hourglass
+(`pointer_set`, [Writing applications](applications.md)).
+
+## Libraries and widgets
+
+A **library** is code programs share, in a file of its own: read when
+the first program whose tag names it starts, shared by every one that
+does, and given back when the last one ends, as a Windows DLL. A
+**widget** is a library that also gives view classes: the controls most
+applications do without (`SCROLLBAR`, `LISTBOX`, `FILEDLG`). A plain
+library gives only entries: `DIRECTORY` reads a drive's directory for
+the file dialog, the filer and the extension manager. A library is
+looked for on the drive of the program that needs it, then on the
+system drive, where the shared ones are; so an application may bring
+libraries of its own on its disk.
+
+A program names what it needs in its tag, libraries and widgets alike.
+`lib_find` (A/X the name) gives A/X its entry table and r1 its class
+tables (0 for a plain library). The tag already holds the names: `NEEDS`
+labels them `need_1` to `need_4` in order, so `dir_name = need_1` names
+the first without a copy. `LIB_ENTRY` points a JMP of the program's at
+an entry; `WIDGET_CLASS` puts one of a widget's classes in a view's
+class field. How each is used is in its include file:
+`sdk/directory.inc`, `sdk/scrollbar.inc`, `sdk/listbox.inc`,
+`sdk/filedlg.inc`. A program may also take one while it runs with
+`lib_use` and give it back with `lib_release`. `widget_find`,
+`widget_use`, `widget_release` and `WIDGET_ENTRY` are the same under
+their older names.
+
+Libraries are counted: each program (and each library) that needs one is
+a user. While it has users its code is locked in memory; after the last
+it stays, purgeable, until the room is wanted, and is read again when
+asked for after it was thrown away. Its data is one block for every
+caller, not one each. Two rules follow for whoever writes a library:
+
+- A library taken into use again may still be in memory, with its
+  variables as its last user left them, not as its file has them: it
+  sets up what it needs on each call, and keeps nothing of a caller's
+  between calls (a list's state lives in its view's record).
+- A library it uses may have been thrown away and read again at another
+  address meanwhile: it finds it with `lib_find` each time, and keeps no
+  address of another library's between calls.
+
+A library's tag is written with `LIBRARY version, entries, name, needs`,
+a widget's with `WIDGET version, classes, entries, name, needs`; their
+kinds are `KIND_LIBRARY` (18) and `KIND_WIDGET` (17), and where a library
+is asked for, both are taken.
+
+**Packed files.** The build packs applications, libraries and widgets
+(not extensions) with exomizer, all after the header, so each is a third
+smaller on the disk and is read that much faster. Bit 7 of the kind in the file's header (`KIND_PACKED`)
+says a file is packed, and the header option `O65_PACKED` its size
+unpacked. The system unpacks it as it is read, with exomizer's
+decruncher (the routine the system itself is unpacked with at start),
+into a block it gives back once the file is loaded. A program does
+nothing for it; the tag in memory never has the bit.
+
+## Arithmetic
+
+`mul8` multiplies two bytes (A, X) into A/X. `mul32` and `div32` work on
+32-bit numbers in the zero page, low byte first: the first in `r0` and
+`r1` (`$02` to `$05`), the second in `r2` and `r3` (`$06` to `$09`).
+`mul32` leaves the product's low 32 bits in `r0`/`r1`, with C set when it
+did not fit; `div32` the quotient in `r0`/`r1` and the remainder in
+`r2`/`r3`, with C set (and nothing changed) when dividing by 0. All are
+unsigned; the calculator shows how to add signs.
+
+## The error page
+
+For what a program cannot go on from, or can only go on from once the
+user has seen it: `error_page` (A/X a text: lines of at most 36
+characters, each ended by RETURN, the whole by 0) shows the kernel's
+error page over whatever the screen shows and waits for a key or a
+mouse button, then puts the program's screen back. `error_halt` shows it
+and stops the machine; `system_crash` (A/X an address) says where the
+system stopped. The desktop shows a program's errors in a box of its
+own (`error_box`) instead.
+
+## The jump tables
+
+Programs call the system through two jump tables, each a JMP for every
+routine at a fixed address, so the system can change without breaking
+them (docs/plan.md, "The kernel on its own"):
+
+- **the kernel's**, at `$0400`, in the order `sdk/kernel.inc` gives:
+  what every program on the kernel has, the desktop or a game;
+- **the desktop's**, at `$0500` (the main program's room, tag.inc's
+  `MAIN_ROOM`), in the order `sdk/desktop.inc` gives: views, windows,
+  dialogs, commands and the shell's. The kernel copies it there when it
+  loads `DESKTOP`, with the class tables at `$0600` and the draw buffer
+  at `$06C0` after it ([Writing applications](applications.md) lists
+  it).
+
+`sixtyfour.inc` names each entry's address after its routine, so a call
+is `jsr open_window` either way. Entries are only added at the end of a
+table, raising `API_VERSION`; a file built for an older table keeps
+working, back to `API_OLDEST` (6, when `queue_get` left the kernel's
+table for the `EVENTS` library): an older file is refused.
+
+**The kernel's** (`$0400`):
+
+| Entry | Takes | Gives |
+|---|---|---|
+| **Memory** (each changes r0 to r3) | | |
+| `mem_new_block` | A/X size, Y owner | A/X the block; C no room |
+| `mem_dispose_block` | A/X the block | |
+| `mem_new_handle` | A/X size, Y owner | A/X the handle; C no room |
+| `mem_dispose_handle` | A/X the handle | |
+| `mem_reallocate` | A/X new size, r1 the handle | C no room |
+| `mem_lock`, `mem_unlock` | A/X the handle | |
+| `mem_purgeable`, `mem_unpurgeable` | A/X the handle | |
+| `mem_compact` | | |
+| `mem_largest` | | A/X the largest free block |
+| `mem_dispose_owner` | Y an owner | all its blocks and handles given back |
+| `mem_owner_of` | A/X an address | A its block's owner; C in none |
+| **Pointing devices** (for pointer extensions: they report, the kernel keeps it) | | |
+| `pointer_move` | A across, Y down, signed | added to the movement `input_read` gives |
+| `pointer_buttons` | A the `BUTTON_` bits a device holds | |
+| `pointer_port1` | | A control port 1's lines |
+| **Requests and drives** | | |
+| `begin_io` | A/X the request | |
+| `do_io` | A/X the request | A its result |
+| `io_reply` | A/X the request (for extensions) | |
+| `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
+| `io_take_reply` | | C set when a reply waits: A/X its request |
+| `ext_idle` | | a piece of the extensions' work done |
+| `drive_known` | A a device | C clear when a drive answered at start |
+| `dos_status` | A a drive | r1 its status as text; C an error |
+| `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
+| **Programs and libraries** (also `widget_find`, ...) | | |
+| `load_file` | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
+| `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
+| `lib_use` | A/X the name: read if need be | the same; C failed |
+| `lib_release` | A/X the name | |
+| `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which |
+| `release_list` | r1 a list of names | each given back |
+| `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
+| **The error page** | | |
+| `error_page` | A/X a text | shown until a key |
+| `error_halt` | A/X a text | shown, and the machine stopped |
+| `system_crash` | A/X an address | "The system has stopped at", the machine stopped |
+| **Arithmetic** | | |
+| `mul8` | A times X | A/X the product |
+| `mul32` | r0/r1 times r2/r3 | r0/r1; C too large |
+| `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
+| **Frames** (from `API_VERSION` 5) | | |
+| `frame_wait` | | returns at the next frame |
+| `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (8 hooks) |
+| `frame_unhook` | A/X a routine | |
+| **Input** (from `API_VERSION` 6; events are the `EVENTS` library's) | | |
+| `key_down` | A a key (row * 8 + column) | Z clear when it is down |
+| `key_char` | A a key, X the `MOD_` bits | A its code; Z `KEY_NONE` |
+| `key_matrix` | | A/X the 8 rows (1 = down), then the `MOD_` bits |
+| `input_read` | | A across, Y down (signed, since the last call), X the `BUTTON_` bits |
+| **The screen and sprites** (from `API_VERSION` 7) | | |
+| `video_mode` | A a `VM_` mode, X the bank (0 to 3), Y `VIDEO_MEMORY` | C not a mode or bank |
+| `mem_reserve` | A/X an address, Y pages | A/X it, a fixed block of `OWNER_MAIN`; C something fixed there, or not in the heap |
+| `sprite_take` | A a sprite (0 to 7) or `SPRITE_ANY` | A the sprite; C taken |
+| `sprite_give` | A a sprite | free, and off |
