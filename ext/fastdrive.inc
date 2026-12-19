@@ -86,7 +86,6 @@ d_file:
         bcs     d_failed
 @block:
         ldx     D_BUF + 1
-        stx     d_next
         lda     D_BUF
         sta     d_track
         beq     @last
@@ -99,7 +98,6 @@ d_file:
         txa
 @send:
         jsr     d_send
-@sent:
         lda     d_track
         beq     d_ended
         ldy     #1
@@ -253,7 +251,6 @@ d_pairs:
 d_high:     .byte   0
 d_entry:    .byte   0
 d_end:      .byte   0
-d_next:     .byte   0
 d_track:    .byte   0
 d_name:     .res    NAME_SIZE
 

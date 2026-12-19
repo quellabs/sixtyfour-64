@@ -137,7 +137,6 @@ collect_menus:
         sta     menus_high
         lda     #1
         sta     menu_count
-        lda     #1
         sta     title_x
         sta     title_len
 

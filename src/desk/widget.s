@@ -56,7 +56,7 @@ taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
 name:       .res 2              ; the name looked for
 list_name:  .res 2              ; release_before's
-handle:     .res 2              ; hold's and let_go's
+handle:     .res 2              ; hold's and drop's
 
         .segment "HICODE"
 
@@ -195,8 +195,6 @@ widget_release:
 ; Lets the widget in slot X go: purgeable, its widgets given back.
 ; ------------------------------------------------------------------------
 let_go:
-        lda     #0
-        sta     users,x
         txa
         pha
         jsr     tag_list
