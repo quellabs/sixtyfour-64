@@ -19,7 +19,7 @@
         .export set_state_of, select_next, first_to_target
         .export target_call, draw_view_of
 
-        .importzp r0, r1, self, target, event
+        .importzp r0, r1, self, target, event, vector_tmp
         .import call_method, view_draw, view_handle_event, view_set_state
         .import view_change_bounds, view_shutdown, draw_view, contains_mouse
         .import select
@@ -27,10 +27,6 @@
         .segment "RODATA"
 
 ; A plain group's class: Turbo Vision's TGroup.
-
-        .segment "ZEROPAGE"
-
-vector_tmp: .res 2              ; a neighbour, while links change
 
         .segment "BSS"
 

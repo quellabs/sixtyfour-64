@@ -95,14 +95,16 @@ about.
 
 ## The zero page and registers
 
-The system's zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`):
+The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`): the
+kernel's (`r0` to `r3`, `event`, `ticks`) and, in the main program's,
+the desktop's (`self`, `target`, `vector`):
 
 | Name | Address | What |
 |---|---|---|
 | `r0` to `r3` | `$02` to `$09` | scratch, two bytes each; arguments of some calls |
 | `self` | `$0A` | the view being worked on |
 | `target` | `$0C` | another view: the one inserted, removed, ... |
-| `vector` | `$0E` | the system's, for calls through a pointer |
+| `vector` | `$0E` | the desktop's, for calls through a pointer |
 | `event` | `$10` | the event being handled, four bytes |
 | `ticks` | `$14` | counts frames |
 
@@ -329,16 +331,30 @@ did not fit; `div32` the quotient in `r0`/`r1` and the remainder in
 `r2`/`r3`, with C set (and nothing changed) when dividing by 0. All are
 unsigned; the calculator shows how to add signs.
 
-## The jump table
+## The jump tables
 
-Programs call the system through the jump table at `$0400`: a JMP for
-each routine, in the order `sdk/jumptab.inc` gives. `sixtyfour.inc`
-names each entry's address after its routine, so a call is
-`jsr open_window`. Entries are only added at the end, raising
-`API_VERSION`; a file built for an older table keeps working.
+Programs call the system through two jump tables, each a JMP for every
+routine at a fixed address, so the system can change without breaking
+them (docs/plan.md, "The kernel on its own"):
+
+- **the kernel's**, at `$0400`, in the order `sdk/kernel.inc` gives:
+  what every program on the kernel has, the desktop or a game;
+- **the desktop's**, at `$0500` (the main program's room, tag.inc's
+  `MAIN_ROOM`), in the order `sdk/desktop.inc` gives: views, windows,
+  dialogs, commands and the shell's. The kernel copies it there when it
+  loads `DESKTOP`, with the class tables at `$0600` and the draw buffer
+  at `$06C0` after it.
+
+`sixtyfour.inc` names each entry's address after its routine, so a call
+is `jsr open_window` either way. Entries are only added at the end of a
+table, raising `API_VERSION`; a file built for an older table keeps
+working, back to `API_OLDEST` (4, when the kernel's table was numbered
+afresh without the desktop's entries): an older file is refused.
 
 "Keeps self" is the rule for the view routines; where a routine takes
 `self`, set it first.
+
+**The kernel's** (`$0400`):
 
 | Entry | Takes | Gives |
 |---|---|---|
@@ -352,14 +368,46 @@ names each entry's address after its routine, so a call is
 | `mem_purgeable`, `mem_unpurgeable` | A/X the handle | |
 | `mem_compact` | | |
 | `mem_largest` | | A/X the largest free block |
+| `mem_dispose_owner` | Y an owner | all its blocks and handles given back |
+| `mem_owner_of` | A/X an address | A its block's owner; C in none |
 | **Pointer** (for pointer extensions) | | |
 | `pointer_move` | A across, Y down, signed | |
 | `pointer_buttons` | A the `BUTTON_` bits a device holds | |
 | `pointer_port1` | | A control port 1's lines |
-| **Requests** | | |
+| **Requests and drives** | | |
 | `begin_io` | A/X the request | |
 | `do_io` | A/X the request | A its result |
 | `io_reply` | A/X the request (for extensions) | |
+| `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
+| `io_take_reply` | | C set when a reply waits: A/X its request |
+| `ext_idle` | | a piece of the extensions' work done |
+| `drive_known` | A a device | C clear when a drive answered at start |
+| `dos_status` | A a drive | r1 its status as text; C an error |
+| `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
+| **Programs and libraries** (also `widget_find`, ...) | | |
+| `load_file` | r1 a name, A a kind, Y an owner | A/X its tag; C failed |
+| `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
+| `lib_use` | A/X the name: read if need be | the same; C failed |
+| `lib_release` | A/X the name | |
+| `use_list` | r1 a list of names | each taken into use; C failed, A/X which |
+| `release_list` | r1 a list of names | each given back |
+| `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
+| **Events** | | |
+| `queue_get` | | the oldest key or mouse event, in `event`; C none |
+| **The error page** | | |
+| `error_page` | A/X a text | shown until a key |
+| `error_halt` | A/X a text | shown, and the machine stopped |
+| `system_crash` | A/X an address | "The system has stopped at", the machine stopped |
+| **Arithmetic** | | |
+| `mul8` | A times X | A/X the product |
+| `mul32` | r0/r1 times r2/r3 | r0/r1; C too large |
+| `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
+
+**The desktop's** (`$0500`); its first two entries, `app_nmi` and
+`app_brk`, are the kernel's to call (RUN/STOP+RESTORE, a BRK):
+
+| Entry | Takes | Gives |
+|---|---|---|
 | **Views and groups** | | |
 | `call_method` | Y a `CLASS_` entry, A and X its arguments | as the method gives |
 | `insert` | `target` the view, `self` the group | |
@@ -367,56 +415,41 @@ names each entry's address after its routine, so a call is
 | `select` | `self`: made current in its owner | |
 | `select_next` | A 0 forwards, else backwards | |
 | `draw_view` | `self` drawn again (changes r0) | |
+| `draw_view_of` | A/X a view | drawn again; `self` kept, `target` changed |
+| `target_call` | A/X a routine | called with `self` = `target`; `self` kept |
 | `clear_event` | | the event taken |
 | `put_event` | | `event` the next one again |
-| `view_draw` ... `group_valid` | the system's class routines, for classes of programs' own | |
+| `view_draw` ... `group_valid` | the desktop's class routines, for classes of programs' own | |
 | **Windows and dialogs** | | |
 | `window_init` | `self` the window: its frame put in | |
 | `window_handle_event`, `window_set_state` | window class routines | |
 | `dialog_run` | A/X the dialog | A the command it ended with |
 | `message_box` | r1 the text, A `MB_` bits | A the command |
+| `error_box` | A/X a text | shown with OK as an error; C set |
 | `end_modal` | A the command `self`'s modal view ends with | |
 | `exec_view` | `target` run modally in `self` | A its command |
-| **Commands** | | |
+| **Commands and events** | | |
 | `enable_command`, `disable_command` | A the command | |
 | `command_enabled` | A the command | C set when it is |
 | `enable_all_commands` | | |
 | `save_commands` | r1 where to (32 bytes) | |
 | `load_commands` | r1 the set (32 bytes) | |
 | `cursor_start`, `cursor_stop` | `self`'s blinking cursor | |
-| **Applications** | | |
-| `open_window` | A/X the window, Y the owner | |
-| `app_quit` | Y the owner | ends it, when its windows agree |
-| `memo_reset` | `self` a memo: new text put in | |
-| **Libraries and widgets** (also `widget_find`, ...) | | |
-| `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
-| `lib_use` | A/X the name: read if need be | the same; C failed |
-| `lib_release` | A/X the name | |
-| **Views of programs' own** | | |
+| `get_event` | | the next event, in `event` |
+| `send_message` | A type, X command, r1 info | sent to `self` at once |
+| `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
+| **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |
 | `write_row` | A column, X row, Y cells | the buffer into `self` |
 | `mouse_rel` | | `rel_x`, `rel_y`: the mouse in `self` |
-| `get_event` | | the next event, in `event` |
-| `send_message` | A type, X command, r1 info | sent to `self` at once |
-| **The shell's** | | |
-| `app_start` | A/X a name | starts that application; C failed |
-| `app_open` | A/X a name, Y an argument | started (init's X), or told with `CM_APP_OPEN` |
-| `desk_add` | `target` a view | put on the desktop, in front of what is there |
-| `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
-| `drive_known` | A a device | C clear when a drive answered at start |
-| **Arithmetic** | | |
-| `mul8` | A times X | A/X the product |
-| `mul32` | r0/r1 times r2/r3 | r0/r1; C too large |
-| `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
-| **API_VERSION 2** | | |
-| `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
+| `memo_reset` | `self` a memo: new text put in | |
 | `upper` | A a character | A in capitals, if a letter |
 | `text_length` | r1 a text ending in 0 | A its length; keeps X |
-| `dos_status` | A a drive | r1 its status as text; C an error |
-| `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
-| `error_box` | A/X a text | shown with OK as an error; C set |
-| `draw_view_of` | A/X a view | drawn again; `self` kept, `target` changed |
-| `target_call` | A/X a routine | called with `self` = `target`; `self` kept |
-| **API_VERSION 3** | | |
-| `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
+| **Applications and the shell** | | |
+| `open_window` | A/X the window, Y the owner | |
+| `app_quit` | Y the owner | ends it, when its windows agree |
+| `app_start` | A/X a name | starts that application; C failed |
+| `app_open` | A/X a name, Y an argument | started (init's X), or told with `CM_APP_OPEN` |
+| `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
+| `desk_add` | `target` a view | put on the desktop, in front of what is there |

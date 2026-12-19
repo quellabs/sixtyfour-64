@@ -32,9 +32,11 @@ shadows; up to four dirty parts are drawn again. Views, groups and
 events work as in Turbo Vision, and so do the desktop, its windows, the
 menu bar, dialogs and the controls in the system (button, static text,
 label, input line, check boxes, radio buttons, message box, memo).
-Under it lie the allocator every program shares and the loader of
-relocatable (o65) programs, with the jump table at `$0400` programs call
-the system through. Drives are reached through requests (`begin_io`,
+Under it lies the kernel: the allocator every program shares and the
+loader of relocatable (o65) programs, with its jump table at `$0400`.
+The desktop itself (Turbo Vision and the desk) is the kernel's main
+program, `DESKTOP`, read at start, with a jump table of its own at
+`$0500`; a game could be the main program instead. Drives are reached through requests (`begin_io`,
 `do_io`) that `IEC` works off in pieces while the desktop goes on.
 Applications are files of their own, loaded from drive 8 when started:
 their windows join the desktop, the system menu lists them, and Quit or
@@ -113,13 +115,13 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 |---|---|
 | `boot/` | the boot loader: `stage1.s` readies the fast loader (`fast.s`) and loads `loader.s`, the splash screen that loads the system and the shell; the logo and icons |
 | `pack/unpack.s` | the packed system: unpacks itself with exomizer's decruncher |
-| `cfg/` | the linker files: `system.cfg` the system, `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
-| `src/kernel/` | the kernel: start-up (`start.s`, `system.s`), the jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), the event queue, keyboard and pointer, the character set, arithmetic (`math.s`), the error page, the zero page and the shared variables |
-| `src/io/` | input and output: requests (`io.s`), the extensions and their chains (`ext.s`), loading them at start (`kxt.s`), the o65 loader (`o65.s`), which unpacks packed files with exomizer's decruncher (`decrunch.s`) |
-| `src/tv/` | Turbo Vision: rectangles, drawing and the dirty parts, views, groups, the program, windows, the desktop, menus, dialogs, the controls, the memo |
-| `src/desk/` | the desk the shell runs on (`desk.s`), applications (`app.s`), libraries and widgets (`library.s`) |
+| `cfg/` | the linker files: `system.cfg` the kernel, `desktop.cfg` the main program `DESKTOP`, `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
+| `src/kernel/` | the kernel: start-up (`start.s`, `system.s`: loads the main program and runs it), the kernel's jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), the event queue, keyboard and pointer, the character set, arithmetic (`math.s`), the error page, the zero page |
+| `src/io/` | input and output: requests (`io.s`), a drive's DOS (`dos.s`), the extensions and their chains (`ext.s`), loading them at start (`kxt.s`), reading programs (`file.s`), libraries and widgets (`library.s`), the o65 loader (`o65.s`), which unpacks packed files with exomizer's decruncher (`decrunch.s`) |
+| `src/tv/` | Turbo Vision, part of `DESKTOP`: rectangles, drawing and the dirty parts, views, groups, the program, windows, the desktop, menus, dialogs, the controls, the memo |
+| `src/desk/` | the rest of `DESKTOP`: its tag and room with the desktop's jump table and class tables (`main.s`), the desk the shell runs on (`desk.s`), applications (`app.s`), its zero page and draw buffer, the kernel's table as it sees it (`kernel.s`) |
 | `src/include/` | the system's own include files: the boot table, the o65 header, rectangles |
-| `sdk/` | what programs build against: the jump table, the zero page, the tag, the records of views, windows, menus and controls, the commands, requests, libraries and widgets |
+| `sdk/` | what programs build against: the jump tables (`kernel.inc`, `desktop.inc`), the zero page, the tag, the records of views, windows, menus and controls, the commands, requests, libraries and widgets |
 | `ext/` | the extensions: `1351` the 1351 mouse, `JOY` a joystick in port 2, `IEC` the serial bus, for any drive |
 | `libraries/` | the libraries: `DIRECTORY`, the directory reader (packed on the disk) |
 | `widgets/` | the widgets, libraries with view classes: `SCROLLBAR`, `LISTBOX`, `FILEDLG` (packed on the disk) |

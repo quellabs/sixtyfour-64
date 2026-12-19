@@ -13,7 +13,7 @@
 ; lib_find, and may take one while it runs with lib_use and give it
 ; back with lib_release (jump table).
 ;
-; A widget is read from drive 8 (app.s's load_file) into memory of the
+; A widget is read from drive 8 (file.s's load_file) into memory of the
 ; system's, the first time one asks for it, and counts its users: its
 ; code is locked while it has any, as views point at its classes, and
 ; purgeable after, so it stays until the room is wanted; one asked for

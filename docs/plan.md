@@ -1,9 +1,10 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
 Status: steps 1 to 7 (the skeleton through the shell and its
-applications), the boot loader and the libraries (with packed programs)
-built; a spreadsheet (`docs/spreadsheet.md`), step 8 (real hardware),
-step 9 (the REU) and step 10 (the kernel on its own) are plan.
+applications), the boot loader, the libraries (with packed programs)
+and step 10a (the kernel and the desktop apart) built; a spreadsheet
+(`docs/spreadsheet.md`), step 8 (real hardware), step 9 (the REU) and
+the rest of step 10 (the kernel on its own) are plan.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -287,16 +288,18 @@ system puts the screen and its character set in bank 3:
 
 | Address | What |
 |---|---|
-| `$0002`–`$00FF` | zero page, all the system's: its pointers and registers |
+| `$0002`–`$00FF` | zero page: the kernel's (`$02`–`$09`, `$10`–`$15`) and the main program's (`$0A`–`$0F`, `$16`–`$1F`) |
 | `$0100`–`$01FF` | the stack |
-| `$0200`–`$03FF` | the system's variables (the KERNAL's work area is free); the class tables programs use at `$0340` |
-| `$0400`–`$4DFF` | the system, first part: 18.5 KiB (the old screen at `$0400` is free, as the screen moves to bank 3) |
-| `$4E00`–`$BFFF` | the heap: extensions, widgets and applications, 28.5 KiB |
+| `$0200`–`$03FF` | free (the KERNAL's work area; the start-up's copier runs at `$0340`) |
+| `$0400`–`$04FF` | the kernel's jump table (the old screen at `$0400` is free, as the screen moves to bank 3) |
+| `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
+| `$0800`–`$12FF` | the kernel, first part: 2.7 KiB |
+| `$1300`–`$BFFF` | the heap: the main program (`DESKTOP`, 15.5 KiB), extensions, libraries and applications, 43 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
 | `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then variables (`HIBSS`: the event queue, the applications', the widgets') |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the system, second part: 8 KiB of code, where the KERNAL ROM was |
+| `$E000`–`$FFF9` | the kernel, second part: 7.8 KiB of code, where the KERNAL ROM was |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -319,7 +322,7 @@ writes the second part into the RAM under the KERNAL ROM (writes go to
 the RAM even while the ROM is in), sets the vectors and banks the ROMs
 out.
 
-The area from `$4E00` is one heap of blocks, as the first Macintosh's
+The area from `$1300` (`$4E00` before step 10) is one heap of blocks, as the first Macintosh's
 (built in step 7a, `src/kernel/memory.s`). Each block has a header of 6 bytes:
 its size, its kind (free, fixed or a handle's), whether it is locked,
 purgeable or never moved, its owner (the system, an extension or an
@@ -1650,8 +1653,8 @@ libraries step; the `cld` in the interrupt handlers it needed is in.
 
 ## Step 10: the kernel on its own
 
-As *The kernel on its own* above; planned 2026-12-19, not built; step 0
-decided.
+As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
+10a built 2026-12-19.
 
 - **10a: the split.** Two jump tables: the kernel's at `$0400`, the
   main program's at its fixed address, `sdk/jumptab.inc` in two files;
@@ -1664,6 +1667,37 @@ decided.
   that runs now runs the same, checked in VICE (the shell, the filer,
   the notepad, the extension manager, the calculator, crashes and the
   error page).
+
+  Built 2026-12-19:
+  - The kernel is `src/kernel` and `src/io`: 11.1 KiB in `SYSTEM`
+    (packed 7.7 KiB), 2.7 KiB of it from `$0800`, the rest under the
+    KERNAL ROM; the heap starts at `$1300`. `DESKTOP` is `src/tv` and
+    `src/desk`, linked with `cfg/desktop.cfg` against the kernel's
+    table (`src/desk/kernel.s`), not the kernel: 15.5 KiB loaded, 10.9
+    KiB on the disk, packed. A desktop build has as much heap free as
+    before (about 28 KiB with the shell).
+  - The kernel's table (`sdk/kernel.inc`, 39 entries) has what the
+    desktop needed of the kernel besides: `load_file` (file reading,
+    moved from `app.s` into `src/io/file.s`), `use_list`,
+    `release_list`, `skip_name`, `mem_owner_of`, `mem_dispose_owner`,
+    `queue_get`, `ext_idle`, `io_take_reply` (the kernel takes a reply
+    off its list; the desktop's `get_event` gives it to its view),
+    `error_page`, `error_halt` and `system_crash` (a BRK outside any
+    application: "The system has stopped at"). The desktop's table
+    (`sdk/desktop.inc`, 54 entries) starts with `app_nmi` and
+    `app_brk`, which the kernel's NMI and BRK jump to (`MAIN_NMI`,
+    `MAIN_BRK`); until a main program is there they go to the kernel's
+    own (an NMI ignored, `system_crash`).
+  - `KIND_PROGRAM`'s tag: `boot` (called while the boot loader still
+    reads fast: the desktop reads the shell then), `run`, its room and
+    the room's size (`TAG_ROOM`, `TAG_ROOM_SIZE`), its name and the
+    libraries it needs. The room (`src/desk/main.s`) is the desktop's
+    table, then its class tables at `CLASS_TABLE` (`$0600`); the
+    desktop refers to its classes there too, so a class is one address
+    for all. The draw buffer and `cursor_on` sit after them, at
+    `$06C0` (`src/desk/shared.s`).
+  - `API_VERSION` 4 and `API_OLDEST` 4: the loader refuses a file built
+    for an older table (`O65_TOO_OLD`), as it refuses a newer one.
 - **10b: the build's main program.** The build names it (decision 1);
   the kernel started with a main program that is not the desktop; back
   to the build's main program (or a reset without one) when `run`
@@ -1683,8 +1717,8 @@ decided.
   loop, a raster split, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame
   leaves it.
-- Unit tests: a main program's entry table copied into place and
-  called through it; `mem_reserve`; the raster list's order. Docs:
+- Unit tests: a file for an older table refused (10a; the room's copy
+  is the start-up's, checked in VICE); `mem_reserve`; the raster list's order. Docs:
   `docs/applications.md` split into what every program has (the kernel)
   and what desktop applications have.
 

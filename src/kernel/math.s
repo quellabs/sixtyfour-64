@@ -16,7 +16,7 @@ high:   .res 4                  ; mul32's top half of the product
 rest:   .res 4                  ; div32's remainder, while it is worked out
 trial:  .res 3                  ; the remainder less the divisor, if it fits
 
-        .segment "CODE"
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Multiplies two bytes.

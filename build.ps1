@@ -180,8 +180,10 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
 
 New-Item -ItemType Directory -Force $build | Out-Null
 
-# Assemble every source.
+# Assemble every source: the kernel's (src\kernel, src\io) and the
+# desktop's (src\tv, src\desk).
 $objects = @()
+$deskObjects = @()
 $sources = @{}                  # each source of the system by its name, for the tests
 foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     if ($sources.ContainsKey($src.BaseName)) {
@@ -191,7 +193,11 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     $obj = Join-Path $build ($src.BaseName + '.o')
     Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Split-Path $exodecrunch), '-o', $obj,
         $src.FullName)
-    $objects += $obj
+    if (@('tv', 'desk') -contains $src.Directory.Name) {
+        $deskObjects += $obj
+    } else {
+        $objects += $obj
+    }
 }
 
 # Link the system, with a map and labels for VICE's monitor.
@@ -317,6 +323,16 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $extensions += '-write', $kxt, ($src.BaseName.ToLower() + ',u')
     $listed += $src.BaseName.ToUpper()
 }
+
+# The main program DESKTOP (src/desk/main.s): the desktop's objects with
+# the kernel's jump table (src/desk/kernel.s), as an o65 file, packed, on
+# the disk as a USR file like the programs.
+$desktop = Join-Path $build 'desktop.o65'
+Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
+    '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
+Add-TagOption $desktop
+Pack-O65 $desktop
+$extensions += '-write', $desktop, 'desktop,u'
 
 # The applications, the libraries and the widgets, each on the disk as a
 # USR file of its name, like the extensions; they are read by name, not

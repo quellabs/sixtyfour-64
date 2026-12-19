@@ -6,6 +6,7 @@
         .include "view.inc"
         .include "event.inc"
         .include "commands.inc"
+        .include "request.inc"
 
         .export get_event, put_event, post_command, message, message_owner, msg_info
         .export enable_command, disable_command, command_enabled
@@ -13,11 +14,11 @@
         .export execute, end_modal, exec_view
         .export cursor_start, cursor_stop, send_message
         .import cursor_on               ; shared.s
-        .export pending                 ; for the tests
+        .export pending, io_deliver     ; for the tests
 
         .importzp r1, self, target, event, ticks
         .import queue_get, redraw, dirty_count, call_method, draw_view
-        .import io_deliver, ext_idle
+        .import io_take_reply, ext_idle
         .import insert, remove, set_current, set_state_of
 
 COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
@@ -40,6 +41,37 @@ handled:          .res 1
 result:           .res 1        ; exec_view's
 
         .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Delivers the oldest reply waiting (io.s), if there is one: its view
+; (RQ_REPLY) gets CM_IO_DONE as a broadcast, with the request as the info.
+; Called by get_event when there is no event. Keeps self.
+;
+; @return C  set when there was one
+; ------------------------------------------------------------------------
+io_deliver:
+        jsr     io_take_reply
+        bcc     @done
+        sta     r1
+        sta     msg_info
+        stx     r1 + 1
+        stx     msg_info + 1
+
+        ; To its view.
+        PUSH_SELF
+        ldy     #RQ_REPLY
+        lda     (r1),y
+        sta     self
+        iny
+        lda     (r1),y
+        sta     self+1
+        lda     #EV_BROADCAST
+        ldx     #CM_IO_DONE
+        jsr     message
+        POP_SELF
+        sec
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Waits for the next event and puts it in event (TProgram::getEvent):

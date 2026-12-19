@@ -49,6 +49,8 @@ notag:  .incbin "notag.o65"
 notag_end:
 newer:  .incbin "newer.o65"
 newer_end:
+older:  .incbin "older.o65"
+older_end:
 packed: .incbin "packed.o65"    ; the sample, packed (KIND_PACKED)
 packed_end:
 
@@ -332,6 +334,14 @@ packed_checks:
         LOAD    packed, packed_end, 20
         EXPECT_CS
         EXPECT_A O65_BAD
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+
+        ; 46-48: built for a jump table before API_OLDEST: refused,
+        ; nothing kept.
+        LOAD    older, older_end, 0
+        EXPECT_CS
+        EXPECT_A O65_TOO_OLD
         jsr     mem_largest
         EXPECT_AX_VAR before
         rts

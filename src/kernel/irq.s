@@ -9,21 +9,25 @@
 ; a mouse moved more than 31 steps between two readings seems to move the
 ; other way; calling the chain twice a frame halves the steps.
 ;
-; The NMI comes from the RESTORE key: with RUN/STOP held, it ends the
-; active window's application (app.s); otherwise it is ignored.
+; The NMI comes from the RESTORE key: with RUN/STOP held, it goes to the
+; main program's entry for it (MAIN_NMI: the desktop ends the active
+; window's application, app.s); otherwise it is ignored.
 ;
 ; A BRK comes through the IRQ's vector too, told apart by the B bit of
 ; the status pushed: code run where there is none (memory that is 0 is
-; BRKs) gets there. It goes to app_brk (app.s), which shows the error
-; page. Both handlers clear decimal mode first: the 6510 keeps it on in
-; an interrupt, and rti brings back the caller's.
+; BRKs) gets there. It goes to the main program's entry for it (MAIN_BRK:
+; the desktop's shows the error page). Both handlers clear decimal mode
+; first: the 6510 keeps it on in an interrupt, and rti brings back the
+; caller's.
 
         .include "hw.inc"
+        .include "tag.inc"
 
         .export irq_init, irq_off
         .importzp ticks
 
-        .import ext_interrupt, pointer_update, keyboard_scan, app_nmi, app_brk
+        .import ext_interrupt, pointer_update, keyboard_scan
+        .export nmi_ignore, reset
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
@@ -33,6 +37,7 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 nmi_keys: .res 1                ; the NMI's: the keyboard's row with RUN/STOP
+brk_at: .res 2                  ; brk_found's: where the BRK was
 
         .segment "CODE"
 
@@ -99,7 +104,7 @@ irq:
         lda     $0104,x
         and     #STATUS_B
         beq     @raster
-        jmp     app_brk
+        jmp     brk_found
 
 @raster:
         lda     #%00000001
@@ -143,7 +148,7 @@ irq:
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7 of the keyboard),
-; on to app_nmi; otherwise ignored. The keyboard's row is put back, as the
+; on to the main program's entry for it; otherwise ignored. The keyboard's row is put back, as the
 ; IRQ may have been scanning it.
 ; ------------------------------------------------------------------------
 nmi:
@@ -160,10 +165,32 @@ nmi:
         lda     nmi_keys
         bmi     @ignored                ; bit 7 set: RUN/STOP not held
         pla
-        jmp     app_nmi
+        jmp     MAIN_NMI
 @ignored:
         pla
+nmi_ignore:
         rti
+
+; ------------------------------------------------------------------------
+; A BRK (irq): code was run where there is none. The stack is started
+; again, and the main program's entry for it gets where the BRK was (the
+; address pushed is the one after its second byte); until a main program
+; is there, the kernel's own (error.s's system_crash) stops the machine.
+; ------------------------------------------------------------------------
+brk_found:
+        tsx
+        lda     $0105,x
+        sec
+        sbc     #2
+        sta     brk_at
+        lda     $0106,x
+        sbc     #0
+        sta     brk_at + 1
+        ldx     #$FF
+        txs
+        lda     brk_at
+        ldx     brk_at + 1
+        jmp     MAIN_BRK
 
 ; ------------------------------------------------------------------------
 ; Reset: the reset line banks the ROMs back in by itself, so this only

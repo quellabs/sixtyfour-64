@@ -1,16 +1,18 @@
-; What a program built for SIXTYFOUR/64 needs of the system: the jump
-; table's addresses, the zero page it shares, the tag and the memory
-; constants. Programs are linked with cfg/program.cfg into o65 files and
+; What a program built for SIXTYFOUR/64's desktop needs of the system:
+; the addresses of the kernel's jump table and of the desktop's, the zero
+; page it shares, the tag and the memory constants. Programs are linked with cfg/program.cfg into o65 files and
 ; start with a TAG (tag.inc).
 
         .include "tag.inc"
         .include "memory.inc"
 
-JUMP_TABLE      = $0400
-CLASS_TABLE     = $0340
+JUMP_TABLE      = $0400                 ; the kernel's
+DESKTOP_TABLE   = MAIN_ROOM             ; the desktop's (tag.inc)
+CLASS_TABLE     = MAIN_ROOM + $0100
 
-; The system's zero page, at fixed addresses (src/kernel/zp.s checks them).
-; A program may use r0 to r3 inside a handler; they are not kept between
+; The zero page, at fixed addresses: the kernel's (src/kernel/zp.s checks
+; them) and the desktop's, in the main program's (src/desk/deskzp.s). A
+; program may use r0 to r3 inside a handler; they are not kept between
 ; events, nor across calls into the system.
 r0              = $02
 r1              = $04
@@ -22,23 +24,28 @@ vector          = $0E
 event           = $10
 ticks           = $14
 
-; The variables programs share with the system, at fixed addresses
-; (src/kernel/shared.s checks them): the draw buffer a view fills before
-; write_row, and where the mouse is in self after mouse_rel.
-buf_code        = $C440         ; 40 screen codes
-buf_color       = $C468         ; 40 colours
-buf_at          = $C490         ; where buf_fill and buf_text write next
-rel_x           = $C491
-rel_y           = $C492
-cursor_on       = $C493         ; 1 while the blinking cursor is shown
+; The variables programs share with the desktop, at fixed addresses in
+; the main program's room (src/desk/shared.s): the draw buffer a view
+; fills before write_row, and where the mouse is in self after mouse_rel.
+buf_code        = $06C0         ; 40 screen codes
+buf_color       = $06E8         ; 40 colours
+buf_at          = $0710         ; where buf_fill and buf_text write next
+rel_x           = $0711
+rel_y           = $0712
+cursor_on       = $0713         ; 1 while the blinking cursor is shown
 
-; Each jump table entry's address, under its routine's name.
+; Each jump table entry's address, under its routine's name: the
+; kernel's, then the desktop's.
+_jt_base        .set JUMP_TABLE
 _jt_entry       .set 0
 .macro J name
-        name    = JUMP_TABLE + 3 * _jt_entry
+        name    = _jt_base + 3 * _jt_entry
         _jt_entry .set _jt_entry + 1
 .endmacro
-        .include "jumptab.inc"
+        .include "kernel.inc"
+_jt_base        .set DESKTOP_TABLE
+_jt_entry       .set 0
+        .include "desktop.inc"
 
 ; The library entries under the widgets' names, as programs built first
 ; call them.

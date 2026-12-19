@@ -33,56 +33,39 @@
         .include "hw.inc"
 
         .export app_start, open_window, app_quit, app_handle_event
-        .export app_window_closed, app_nmi, app_brk, load_file, desk_menus
-        .export app_load, app_run, start_load, app_open
+        .export app_window_closed, app_nmi, app_brk, desk_menus
+        .export app_load, app_run, app_open, error_box
 
         .importzp r0, r1, r2, r3, self, target, event, vector
-        .import o65_load, o65_want, o65_text
-        .import do_io, mem_dispose_owner, message_box, insert, remove
+        .import load_file, system_crash
+        .import mem_dispose_owner, message_box, insert, remove
         .import select, set_state_of, draw_view, clear_event, put_event
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
         .import error_page, error_halt, mem_owner_of, shell_name, redraw
-        .import first_to_target, dos_status
+        .import first_to_target
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
-DEVICE          = 8             ; where applications are read from
-UNIT            = 2             ; the channel they are read through
-CHUNK           = 64            ; bytes read at a time
 NAME_MAX        = 16
 
         .segment "DATA"
 
-start_load: jmp     $0000         ; kxt_load while the system starts, or 0
 desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
 desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
                                 ; (a JMP: no jmp (abs) across a page)
 
-; The requests: open the file, read it, close it.
-open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, open_name, 0, 0
-read_rq:    REQUEST DEVICE, UNIT, IO_READ, chunk, CHUNK, 0
-close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
-
-        .segment "HIBSS"
+        .segment "BSS"
 
 app_tag_lo: .res APPS_MAX       ; each slot's application: its tag, or 0
 app_tag_hi: .res APPS_MAX
 slot:       .res 1              ; app_start's
 owner:      .res 1              ; the application being started or ended
-open_name:  .res NAME_MAX + 4   ; its name and ",U,R"
-chunk:      .res CHUNK          ; app_byte's: what was read
-chunk_len:  .res 1
-chunk_at:   .res 1
-ended:      .res 1              ; 1 once the file's end was read
-saved_x:    .res 1
 argument:   .res 1              ; init gets it in X: app_open's, or 0
 saved_y:    .res 1
-saved_r:    .res 8              ; r0 to r3, while a request is waited for
 saved_event: .res EVENT_SIZE    ; post's
 cannot:     .res 2 * NAME_MAX + 34 ; the message when one cannot start
-load_owner: .res 1              ; load_file's
 nmi_a:      .res 1              ; app_nmi's
 nmi_x:      .res 1
 nmi_y:      .res 1
@@ -91,15 +74,12 @@ crash_at:   .res 2              ; app_brk's: where the BRK was
 
         .segment "RODATA"
 
-app_name:   .byte ",U,R"
 cannot_text: .byte KEY_RETURN, "could not be started.", 0
 CANNOT_TEXT_SIZE = * - cannot_text
 needs_text: .byte KEY_RETURN, "It needs "
 NEEDS_TEXT_SIZE = * - needs_text
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
-system_text: .byte "The system has stopped at $"
-reset_text: .byte ".", KEY_RETURN, "Switch the C64 off and on again.", 0
 hex_digits: .byte "0123456789ABCDEF"
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
@@ -226,11 +206,10 @@ app_load:
         bcs     @cannot
 
         ; The widgets it needs, all of them or it does not start.
-        lda     o65_text
         sta     r1
+        stx     r1 + 1
         pha
-        lda     o65_text + 1
-        sta     r1 + 1
+        txa
         pha
         ldy     #TAG_APPLICATION
         jsr     skip_name
@@ -281,11 +260,12 @@ app_run:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows an error in a message box.
+; Shows an error in a message box (jump table: error_box).
 ;
 ; @param A  the text, low byte (X high byte)
 ; @return C  set
 ; ------------------------------------------------------------------------
+error_box:
 say_error:
         sta     r1
         stx     r1 + 1
@@ -310,65 +290,6 @@ free_slot:
         rts
 @free:
         clc
-        rts
-
-; ------------------------------------------------------------------------
-; Reads a program from drive 8: an application or a widget.
-;
-; @param r1  its name, ending in 0
-; @param A   the kind it must be
-; @param Y   the owner of its memory
-; @return C  set when it could not be read; else o65_handle, o65_text and
-;            o65_data say where it went. Changes r0 to r3.
-; ------------------------------------------------------------------------
-load_file:
-        ldx     start_load + 2          ; at start: through the boot loader
-        beq     @requests
-        jmp     start_load
-@requests:
-        sta     o65_want
-        sty     load_owner
-        jsr     make_open_name
-        jsr     open_file
-        bcs     @done
-        lda     #<app_byte
-        ldx     #>app_byte
-        ldy     load_owner
-        jsr     o65_load
-        php
-        jsr     close_file
-        plp
-@done:
-        lda     #WANT_ANY               ; keeps C
-        sta     o65_want
-        rts
-
-; ------------------------------------------------------------------------
-; Makes the name to open: the name and ",U,R".
-;
-; @param r1  the name, ending in 0
-; ------------------------------------------------------------------------
-make_open_name:
-        ldy     #0
-@char:
-        lda     (r1),y
-        beq     @end
-        sta     open_name,y
-        iny
-        cpy     #NAME_MAX
-        bcc     @char
-@end:
-        ldx     #0
-@suffix:
-        lda     app_name,x
-        sta     open_name,y
-        iny
-        inx
-        cpx     #4
-        bcc     @suffix
-        sty     open_rq + RQ_LENGTH
-        lda     #0
-        sta     open_rq + RQ_LENGTH + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -439,117 +360,6 @@ add_needs:
         ldy     r2
         sta     cannot,y
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Opens the file named in open_rq, to be read fast where the drive can;
-; read the usual way, the drive is asked whether it could open it.
-;
-; @return C  set when it could not (the file is closed again)
-; ------------------------------------------------------------------------
-open_file:
-        lda     #0
-        sta     chunk_len
-        sta     chunk_at
-        sta     ended
-        lda     #UNIT | UNIT_FAST
-        sta     open_rq + RQ_UNIT
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     do_io
-        cmp     #IO_OK
-        bne     @failed
-        lda     open_rq + RQ_UNIT
-        and     #UNIT_FAST
-        beq     @status
-        clc                             ; read fast: no status to ask
-        rts
-
-        ; The drive's status says whether it was found.
-@status:
-        lda     #DEVICE
-        jsr     dos_status
-        bcs     @close
-        rts
-@close:
-        jsr     close_file
-@failed:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Closes the file.
-; ------------------------------------------------------------------------
-close_file:
-        lda     #<close_rq
-        ldx     #>close_rq
-        jmp     do_io
-
-; ------------------------------------------------------------------------
-; Gives the file's next byte, for the o65 loader: from the chunk read,
-; reading the next CHUNK bytes when it is used up. The loader's r0 to r3
-; are kept round the request.
-;
-; @return A  the byte; C set when there is none. Keeps X and Y.
-; ------------------------------------------------------------------------
-app_byte:
-        stx     saved_x
-        sty     saved_y
-@next:
-        ldx     chunk_at
-        cpx     chunk_len
-        bcc     @have
-        lda     ended
-        bne     @none
-        jsr     read_chunk
-        jmp     @next
-@have:
-        lda     chunk,x
-        inc     chunk_at
-        ldx     saved_x
-        ldy     saved_y
-        clc
-        rts
-@none:
-        ldx     saved_x
-        ldy     saved_y
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the next chunk of the file; at its end, or after an error, ended
-; is set.
-; ------------------------------------------------------------------------
-read_chunk:
-        ldx     #7
-@save:
-        lda     r0,x
-        sta     saved_r,x
-        dex
-        bpl     @save
-
-        lda     #<CHUNK
-        sta     read_rq + RQ_LENGTH
-        lda     #>CHUNK
-        sta     read_rq + RQ_LENGTH + 1
-        lda     #<read_rq
-        ldx     #>read_rq
-        jsr     do_io
-        cmp     #IO_OK
-        beq     @read
-        inc     ended                   ; IO_END, or an error
-@read:
-        lda     read_rq + RQ_ACTUAL
-        sta     chunk_len
-        lda     #0
-        sta     chunk_at
-
-        ldx     #7
-@restore:
-        lda     saved_r,x
-        sta     r0,x
-        dex
-        bpl     @restore
         rts
 
 ; ------------------------------------------------------------------------
@@ -1202,30 +1012,20 @@ remove_modal:
         rts
 
 ; ------------------------------------------------------------------------
-; A BRK (irq.s, with A, X, Y and the 6510's three bytes on the stack):
-; code was run where there is none. When it was in an application's
-; memory, the error page says which one stopped, and the application is
-; ended as RUN/STOP+RESTORE ends one (the shell then read again);
-; anywhere else the system itself is broken, which cannot be gone on
-; from: the page says so, and the machine stops.
+; A BRK (the main program's entry the kernel calls, irq.s, with the
+; stack started again): code was run where there is none. When it was in
+; an application's memory, the error page says which one stopped, and the
+; application is ended as RUN/STOP+RESTORE ends one (the shell then read
+; again); anywhere else the system itself is broken, and the kernel says
+; so (system_crash).
+;
+; @param A  where the BRK was, low byte (X high byte)
 ; ------------------------------------------------------------------------
 app_brk:
-        ; Where the BRK was: the address pushed is the one after its
-        ; second byte.
-        tsx
-        lda     $0105,x
-        sec
-        sbc     #2
         sta     crash_at
-        lda     $0106,x
-        sbc     #0
-        sta     crash_at + 1
-        ldx     #$FF
-        txs
+        stx     crash_at + 1
 
         ; Whose memory that is.
-        lda     crash_at
-        ldx     crash_at + 1
         jsr     mem_owner_of
         bcs     @system
         cmp     #OWNER_FIRST_APP
@@ -1237,10 +1037,9 @@ app_brk:
         jmp     end_owner
 
 @system:
-        jsr     make_system_stopped
-        lda     #<cannot
-        ldx     #>cannot
-        jmp     error_halt
+        lda     crash_at
+        ldx     crash_at + 1
+        jmp     system_crash
 
 ; ------------------------------------------------------------------------
 ; Shows the error page with the message in cannot, the interrupt on (the
@@ -1291,19 +1090,6 @@ make_stopped:
         jsr     add_crash_at
         lda     #<ended_text
         ldx     #>ended_text
-        jmp     add_text
-
-; ------------------------------------------------------------------------
-; Makes the message for the system stopping: where, and what to do.
-; ------------------------------------------------------------------------
-make_system_stopped:
-        ldy     #0
-        lda     #<system_text
-        ldx     #>system_text
-        jsr     add_text
-        jsr     add_crash_at
-        lda     #<reset_text
-        ldx     #>reset_text
         jmp     add_text
 
 ; ------------------------------------------------------------------------

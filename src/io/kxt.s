@@ -736,8 +736,9 @@ current_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads an application or a widget at start, as the extensions are read
-; (app.s's load_file, through start_load): the shell and its widgets, so
+; Reads a program at start, as the extensions are read (file.s's
+; load_file, through start_load): the main program, and what it reads in
+; its boot (the desktop: the shell and its widgets), so
 ; the boot loader reads them fast, with the splash screen still on.
 ;
 ; @param r1  its name, ending in 0
