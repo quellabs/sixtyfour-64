@@ -12,7 +12,7 @@
         .include "event.inc"
         .include "commands.inc"
 
-        .export _main
+        .export _main, pointer_set
         .import _exit
         .importzp self, target, event
         .import call_method, view_draw, view_handle_event
@@ -397,4 +397,15 @@ log_event:
         lda     #EV_NOTHING
         sta     event + EVENT_TYPE
 @done:
+        rts
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; The desktop's pointer_set (src/desk/pointer.s), which modal views call:
+; there is no pointer here.
+;
+; @param A  a POINTER_ shape
+; ------------------------------------------------------------------------
+pointer_set:
         rts

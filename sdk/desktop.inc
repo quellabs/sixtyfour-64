@@ -75,3 +75,6 @@
         J       app_open                ; A/X a name, Y an argument: started, or told
         J       desk_menus              ; A/X menu list, r1 handler, Y owner: the desk's
         J       desk_add                ; target a view: on the desktop, behind windows
+
+        ; The pointer (pointer.s), from API_VERSION 8.
+        J       pointer_set             ; A a POINTER_ shape (POINTER_OWN: r1 its data)

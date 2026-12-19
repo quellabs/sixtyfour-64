@@ -147,6 +147,7 @@ init:
         sta     write_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
+        jsr     busy                    ; the directory, the tags, the list
         lda     #0
         sta     count
         sta     files
@@ -167,7 +168,22 @@ init:
         sta     r1 + 1
         lda     count
         ldx     #0
-        jmp     new_list
+        jsr     new_list
+        jmp     arrow
+
+; ------------------------------------------------------------------------
+; The pointer as the hourglass, while the drive is read or written.
+; ------------------------------------------------------------------------
+busy:
+        lda     #POINTER_BUSY
+        jmp     pointer_set
+
+; ------------------------------------------------------------------------
+; The pointer as the arrow again, once the drive's work is done.
+; ------------------------------------------------------------------------
+arrow:
+        lda     #POINTER_ARROW
+        jmp     pointer_set
 
 ; ------------------------------------------------------------------------
 ; Ends it: the system takes its window off and gives its memory back.
@@ -267,7 +283,11 @@ ext_handle_event:
         cmp     #CM_OK
         bne     @done
         jsr     clear_event
+        jsr     busy
         jsr     write_list
+        php
+        jsr     arrow
+        plp
         bcs     @done
         lda     #<saved_text
         sta     r1
