@@ -492,9 +492,56 @@ desktop.
   tools of 1 to 2 KiB. Purgeable blocks stretch that; with an REU,
   applications that are not in use make room (below).
 
+## Libraries
+
+(Planned 2026-12-19, not built; user's decision: libraries, of which a
+widget is one kind.)
+
+A **library** is code that programs share, loaded when the first one
+needs it, as a Windows DLL. Widgets (below) are already built this way:
+read on demand, counted, locked while used, purgeable after the last
+user, with their own needs loaded depth first. Nothing in that is about
+views. So the mechanism becomes the libraries', and a widget is a
+library that also gives view classes.
+
+- **What a library is:** an o65 file of kind `KIND_LIBRARY`, with the
+  widget's tag less its class tables: an entry table (a JMP each), its
+  name, the libraries it needs. A widget (`KIND_WIDGET`) keeps the tag
+  it has, with its class tables. One loader takes both. A program that
+  names one gets either kind, as it needs no more than the entries.
+- **Names in programs:** `lib_find`, `lib_use` and `lib_release` are the
+  jump table's `widget_find`, `widget_use` and `widget_release` under a
+  new name: the same entries, both names in `sdk/jumptab.inc`, so no
+  program built before changes. `LIB_ENTRY` is `WIDGET_ENTRY`'s other
+  name; `WIDGET_CLASS` stays the widgets' own. A tag's list of what it
+  needs names libraries and widgets alike.
+- **Like a DLL, unlike one.** Imports by name in the tag, entries by
+  number (ordinals), relocated at load (base relocations), counted users
+  (`LoadLibrary`/`FreeLibrary`). But a DLL's data is per process, and a
+  library's is one block for every caller. So the widgets' rules hold
+  for all libraries: set up the variables on each call, keep nothing of
+  a caller's between calls (the caller's state lives in its own memory,
+  as a list box's in its view), and find another library on each call.
+- **The table** of what is loaded is the widgets' (`WIDGETS_MAX`, 8
+  now), shared by both kinds; probably larger.
+- **A first plain library:** the directory reader. FILEDLG has one
+  (`FD_READ`), and the extension manager now has its own. As a library
+  (say `DIRECTORY`), both use the one copy: FILEDLG becomes a widget that
+  needs it, and the extension manager names it instead of reading
+  `LOAD"$"` itself.
+- **Decided (user, 2026-12-19):**
+  - Extensions do not become libraries: they stay loaded at start and
+    matched to devices.
+  - No data per caller: a library has its one data block.
+  - The kind number says which kind of library a file is: a plain
+    library is `KIND_LIBRARY` (18), a widget keeps `KIND_WIDGET` (17),
+    and where a library is asked for, both are taken. Widget files
+    built before work as they are.
+
 ## Widgets
 
-All of Turbo Vision's controls in the system would cost too much of the
+Widgets are libraries (above) that also give view classes. All of Turbo
+Vision's controls in the system would cost too much of the
 RAM applications need, and most applications use only a few of them. So
 the system has the controls nearly every dialog uses: button, static
 text, label, input line, check boxes and radio buttons, and the message
@@ -1313,12 +1360,44 @@ Done after 7h was moved (user's choice, 2026-12-19).
   meanwhile. A reader of the drive's own (*The boot loader*) is the next
   gain. IEC.KXT grew from 1.6 to 3.3 KB on disk.
 
+### Libraries (planned)
+
+As *Libraries* above; not built yet.
+
+- `KIND_LIBRARY` and the `LIBRARY` tag macro (`sdk/tag.inc`); the
+  loader and `widget.s` (to be `library.s`) take both kinds; the `lib_`
+  names beside the `widget_` ones in `sdk/jumptab.inc`.
+- `DIRECTORY`, the directory reader, out of FILEDLG into a library;
+  FILEDLG and EXTMANAGER use it.
+- `docs/applications.md`: libraries first, widgets as the kind with
+  classes; the rules for both.
+- Unit tests: a library without classes loaded, a widget needing a
+  library, the counts as programs come and go; in VICE, the filer and
+  the extension manager sharing the one copy.
+
+### A spreadsheet (planned)
+
+Designed in `docs/spreadsheet.md` (2026-12-19, not built): `SHEET`, BCD
+decimal numbers (user's decision) in a `DECIMAL` library, a `GRID`
+widget, formulas worked out in natural order. It comes after the
+libraries step, and needs `cld` in the interrupt handlers first.
+
 ## Step 8: real hardware
 
 - The 1351 in proportional mode and the joystick; NTSC timing; the 1541,
   1571, 1581 and SD2IEC; a stock C64 and a C64C.
 - The size budget checked against the table; what is over is cut or
   made optional.
+- Done in VICE (2026-12-19): the 1571 (from the `.d64`) and the 1581
+  (from `sixtyfour64.d81`, which the build now writes too) boot and run
+  the filer and the extension manager, by the usual bus (the fast loader
+  is for 1541 DOS only). Boot takes about 70 s on either, against 38 s
+  with the fast loader. On the 1581 IEC.KXT missed the drive turning
+  round after TALK now and then: the drive holds CLK so briefly that a
+  poll a bad line held up passed it by, and the wait then timed out.
+  As with the EOI pulse, a turn not seen within a millisecond counts
+  as missed. Checked 3 times on the 1581, twice on the 1571 and the
+  1541.
 
 ## Step 9: the REU
 

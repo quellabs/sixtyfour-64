@@ -585,24 +585,30 @@ talk:
         jsr     under_atn
         bcs     @done
 
-        ; Turned round.
+        ; Turned round: the device pulls CLK, then lets it go when it
+        ; has its first byte. A fast drive (the 1581) holds it for so
+        ; short a time that a poll a bad line holds up can miss it, so
+        ; one not seen within a millisecond counts as missed: the bytes
+        ; that follow wait for the device anyway, and time out if it
+        ; does not talk. (Waiting for it on, as before, failed now and
+        ; then on a 1581.)
         php
         sei
         jsr     data_low
         jsr     atn_off
         jsr     clk_high
-        lda     #CLK_IN
-        ldx     #0
-        jsr     wait_line
-        lda     #IO_NO_DEVICE
-        bcs     @failed
+        lda     #ONE_MS
+        jsr     start_timer
+@turned:
+        lda     CIA2_PRA
+        and     #CLK_IN
+        beq     @talking
+        jsr     expired
+        beq     @turned
+@talking:
         plp
         clc
 @done:
-        rts
-@failed:
-        plp
-        sec
         rts
 @pull:
         tax
@@ -1064,22 +1070,31 @@ ask_version:
         lda     #SA_DATA
         jsr     talk
         bcs     @done
+        ; All of it read (a drive left with some of it unread may not
+        ; talk on its other channels), then compared.
         ldx     #0
 @byte:
         stx     cmd_at
         jsr     get_byte
         bcs     @other
         ldx     cmd_at
-        cmp     dos_text,x
-        bne     @other
+        sta     cmd_buf,x
         inx
         cpx     #DOS_TEXT_SIZE
         bne     @byte
         jsr     untalk
+        ldx     #DOS_TEXT_SIZE - 1
+@compare:
+        lda     cmd_buf,x
+        cmp     dos_text,x
+        bne     @differ
+        dex
+        bpl     @compare
         clc
         rts
 @other:
         jsr     untalk
+@differ:
         sec
 @done:
         rts
