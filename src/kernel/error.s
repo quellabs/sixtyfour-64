@@ -6,6 +6,9 @@
 ; The border then gets its colour back; the caller draws its screen
 ; again. The interrupt must be running (the keys come through it).
 ;
+; A failure of the system itself gets error_halt: the same page without
+; the key, and the machine stopped (it cannot be gone on from).
+;
 ; Things that are not errors (an extension the start leaves out) do not
 ; come here.
 
@@ -13,7 +16,7 @@
         .include "charset.inc"
         .include "event.inc"
 
-        .export error_page
+        .export error_page, error_halt
 
         .importzp r0, r1, event, ticks
         .import queue_get
@@ -49,6 +52,44 @@ blink_left: .res 1              ; and frames before the cursor changes
 ; Changes r0 and r1.
 ; ------------------------------------------------------------------------
 error_page:
+        jsr     show_page
+
+        ; The key to go on, under the text.
+        inc     line
+        lda     #PAGE_MARGIN
+        sta     column
+        lda     #<press
+        ldx     #>press
+        jsr     print
+        jsr     wait_key
+
+        jsr     clear_page
+        lda     border
+        sta     VIC_BORDER
+        rts
+
+; ------------------------------------------------------------------------
+; Shows the error page for a failure of the system itself, which cannot
+; be gone on from: no key to press, the pointer gone, the interrupt off,
+; and the CPU stopped here until the C64 is switched off or reset.
+;
+; @param A  the text, as error_page takes it
+; ------------------------------------------------------------------------
+error_halt:
+        sei
+        ldy     #0
+        sty     VIC_SPR_ENABLE          ; the pointer
+        jsr     show_page
+@stop:
+        jmp     @stop
+
+; ------------------------------------------------------------------------
+; Clears the screen with a red border and writes the title and the text.
+;
+; @param A  the text, as error_page takes it
+; @return line  the row after the text
+; ------------------------------------------------------------------------
+show_page:
         sta     r1
         stx     r1 + 1
         lda     VIC_BORDER
@@ -70,22 +111,10 @@ error_page:
         lda     #0
         sta     reverse
 
-        ; The caller's text, then the key to go on.
+        ; The caller's text.
         lda     #PAGE_TOP + 3
         sta     line
-        jsr     print_lines
-        inc     line
-        lda     #PAGE_MARGIN
-        sta     column
-        lda     #<press
-        ldx     #>press
-        jsr     print
-        jsr     wait_key
-
-        jsr     clear_page
-        lda     border
-        sta     VIC_BORDER
-        rts
+        jmp     print_lines
 
 ; ------------------------------------------------------------------------
 ; Writes the caller's text at PAGE_MARGIN, from row line on, a row for

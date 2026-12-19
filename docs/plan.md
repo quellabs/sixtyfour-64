@@ -643,6 +643,29 @@ for real errors: in the manner of a blue screen, a red border, the
 system's name reversed at the top, what happened, and "Press any key to
 continue" with a C64 BASIC cursor blinking (`error_page`).
 
+It is used for crashes (user, 2026-12-19). Code run where there is none
+reaches a BRK (memory that is 0 is BRKs), which comes through the IRQ's
+vector; the IRQ tells it by the B bit of the status pushed and goes to
+`app_brk` (`app.s`). The allocator says whose block the address is in
+(`mem_owner_of`, a walk of the heap that stops at a broken block):
+
+- **An application's:** the page says "SHELL has stopped at $5C17. It
+  has been ended.", and after the key the application is ended as
+  RUN/STOP+RESTORE ends one. Every view on the desktop in its memory goes
+  with it (the shell's drive icons stayed before, their code gone), and
+  when it was the shell, the shell is read again, so things can be
+  started.
+- **Anywhere else** (the system, an extension, a widget): the system is
+  broken and cannot be gone on from (user). `error_halt` shows the page
+  without the key ("The system has stopped at $16EE. Switch the C64 off
+  and on again."), the pointer gone, the interrupt off, and stops.
+
+The IRQ and NMI handlers clear decimal mode first (`cld`): the 6510
+keeps it on in an interrupt, and programs will use it (the spreadsheet's
+BCD numbers). Tested in VICE with a BRK put in the shell's code and in
+the system's. RUN/STOP+RESTORE is to say so in a plain message box
+(user), not built yet.
+
 Two files with the same name in their tags are one extension: the higher
 version is kept.
 
@@ -1380,7 +1403,7 @@ As *Libraries* above; not built yet.
 Designed in `docs/spreadsheet.md` (2026-12-19, not built): `SHEET`, BCD
 decimal numbers (user's decision) in a `DECIMAL` library, a `GRID`
 widget, formulas worked out in natural order. It comes after the
-libraries step, and needs `cld` in the interrupt handlers first.
+libraries step; the `cld` in the interrupt handlers it needed is in.
 
 ## Step 8: real hardware
 

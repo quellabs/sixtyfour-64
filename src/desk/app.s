@@ -33,7 +33,7 @@
         .include "hw.inc"
 
         .export app_start, open_window, app_quit, app_handle_event
-        .export app_window_closed, app_nmi, load_file, desk_menus
+        .export app_window_closed, app_nmi, app_brk, load_file, desk_menus
         .export app_load, app_run, start_load, app_open
 
         .importzp r0, r1, r2, r3, self, target, event, vector
@@ -43,6 +43,7 @@
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
+        .import error_page, error_halt, mem_owner_of, shell_name, redraw
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
@@ -88,6 +89,7 @@ nmi_a:      .res 1              ; app_nmi's
 nmi_x:      .res 1
 nmi_y:      .res 1
 nmi_r0:     .res 2
+crash_at:   .res 2              ; app_brk's: where the BRK was
 
         .segment "RODATA"
 
@@ -96,6 +98,11 @@ cannot_text: .byte KEY_RETURN, "could not be started.", 0
 CANNOT_TEXT_SIZE = * - cannot_text
 needs_text: .byte KEY_RETURN, "It needs "
 NEEDS_TEXT_SIZE = * - needs_text
+stopped_text: .byte KEY_RETURN, "has stopped at $"
+ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
+system_text: .byte "The system has stopped at $"
+reset_text: .byte ".", KEY_RETURN, "Switch the C64 off and on again.", 0
+hex_digits: .byte "0123456789ABCDEF"
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
 
@@ -911,6 +918,8 @@ remove_app:
         jmp     @window
 
 @memory:
+        jsr     remove_owned_views
+
         ; Its widgets given back, while its tag is there to name them.
         lda     owner
         sec
@@ -937,8 +946,46 @@ remove_app:
         rts
 
 ; ------------------------------------------------------------------------
-; The shell was removed (RUN/STOP+RESTORE): its menus and routine go with
-; its code.
+; Takes off the desktop every view left there that is in the memory of
+; the application owner (the shell's drive icons), as its memory is
+; about to go. Changes self, target and r0 to r2.
+; ------------------------------------------------------------------------
+remove_owned_views:
+        jsr     desktop_to_self
+@first:
+        ldy     #G_FIRST
+        lda     (self),y
+        sta     target
+        iny
+        lda     (self),y
+        sta     target + 1
+@view:
+        lda     target
+        ora     target + 1
+        beq     @done
+        lda     target
+        ldx     target + 1
+        jsr     mem_owner_of
+        bcs     @next
+        cmp     owner
+        bne     @next
+        jsr     remove
+        jmp     @first                  ; the list changed: from the start
+@next:
+        ldy     #V_NEXT
+        lda     (target),y
+        tax
+        iny
+        lda     (target),y
+        sta     target + 1
+        stx     target
+        jmp     @view
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; The shell was removed (RUN/STOP+RESTORE, or it stopped): its menus and
+; routine go with its code.
 ; ------------------------------------------------------------------------
 forget_desk:
         lda     #0
@@ -1113,6 +1160,7 @@ break_app:
         ldx     #$FF
         txs
         cld
+end_owner:
         jsr     remove_modal
         jsr     remove_app
         lda     root_view
@@ -1125,6 +1173,16 @@ break_app:
         jsr     draw_view
         jsr     redraw_menu_bar
         cli
+
+        ; Without a shell nothing more can be started: it is read again,
+        ; the desk painted first (the loop would paint it only after).
+        lda     desk_owner
+        bne     @run
+        jsr     redraw
+        lda     #<shell_name
+        ldx     #>shell_name
+        jsr     app_start
+@run:
         jmp     desk_run
 
 ; ------------------------------------------------------------------------
@@ -1162,4 +1220,173 @@ remove_modal:
         jsr     remove
         jmp     remove_modal
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; A BRK (irq.s, with A, X, Y and the 6510's three bytes on the stack):
+; code was run where there is none. When it was in an application's
+; memory, the error page says which one stopped, and the application is
+; ended as RUN/STOP+RESTORE ends one (the shell then read again);
+; anywhere else the system itself is broken, which cannot be gone on
+; from: the page says so, and the machine stops.
+; ------------------------------------------------------------------------
+app_brk:
+        ; Where the BRK was: the address pushed is the one after its
+        ; second byte.
+        tsx
+        lda     $0105,x
+        sec
+        sbc     #2
+        sta     crash_at
+        lda     $0106,x
+        sbc     #0
+        sta     crash_at + 1
+        ldx     #$FF
+        txs
+
+        ; Whose memory that is.
+        lda     crash_at
+        ldx     crash_at + 1
+        jsr     mem_owner_of
+        bcs     @system
+        cmp     #OWNER_FIRST_APP
+        bcc     @system
+        sta     owner
+        jsr     tag_name_to_r1
+        jsr     make_stopped
+        jsr     show_crash
+        jmp     end_owner
+
+@system:
+        jsr     make_system_stopped
+        lda     #<cannot
+        ldx     #>cannot
+        jmp     error_halt
+
+; ------------------------------------------------------------------------
+; Shows the error page with the message in cannot, the interrupt on (the
+; keys come through it).
+; ------------------------------------------------------------------------
+show_crash:
+        cli
+        lda     #<cannot
+        ldx     #>cannot
+        jmp     error_page
+
+; ------------------------------------------------------------------------
+; Points r1 at the name in the tag of the application owner.
+; ------------------------------------------------------------------------
+tag_name_to_r1:
+        lda     owner
+        sec
+        sbc     #OWNER_FIRST_APP
+        tax
+        lda     app_tag_lo,x
+        clc
+        adc     #TAG_APPLICATION
+        sta     r1
+        lda     app_tag_hi,x
+        adc     #0
+        sta     r1 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Makes the message for an application that stopped: its name, where,
+; and that it was ended.
+;
+; @param r1  the name, ending in 0
+; ------------------------------------------------------------------------
+make_stopped:
+        ldy     #0
+@char:
+        lda     (r1),y
+        beq     @end
+        sta     cannot,y
+        iny
+        cpy     #NAME_MAX
+        bcc     @char
+@end:
+        lda     #<stopped_text
+        ldx     #>stopped_text
+        jsr     add_text
+        jsr     add_crash_at
+        lda     #<ended_text
+        ldx     #>ended_text
+        jmp     add_text
+
+; ------------------------------------------------------------------------
+; Makes the message for the system stopping: where, and what to do.
+; ------------------------------------------------------------------------
+make_system_stopped:
+        ldy     #0
+        lda     #<system_text
+        ldx     #>system_text
+        jsr     add_text
+        jsr     add_crash_at
+        lda     #<reset_text
+        ldx     #>reset_text
+        jmp     add_text
+
+; ------------------------------------------------------------------------
+; Adds a text to the message in cannot, up to and with its 0, or up to
+; its "$" (which is kept).
+;
+; @param A  the text, low byte (X high byte)
+; @param Y  where in cannot it goes
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+add_text:
+        sta     r2
+        stx     r2 + 1
+        sty     saved_y
+        ldx     saved_y
+        ldy     #0
+@char:
+        lda     (r2),y
+        sta     cannot,x
+        beq     @done
+        inx
+        iny
+        cmp     #'$'
+        bne     @char
+@done:
+        txa
+        tay
+        rts
+
+; ------------------------------------------------------------------------
+; Adds crash_at to the message in cannot, as four hexadecimal digits.
+;
+; @param Y  where in cannot it goes
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+add_crash_at:
+        lda     crash_at + 1
+        jsr     add_hex
+        lda     crash_at
+        ; Falls through to add_hex.
+
+; ------------------------------------------------------------------------
+; Adds a byte to the message in cannot, as two hexadecimal digits.
+;
+; @param A  the byte
+; @param Y  where in cannot it goes
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+add_hex:
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        tax
+        lda     hex_digits,x
+        sta     cannot,y
+        iny
+        pla
+        and     #$0F
+        tax
+        lda     hex_digits,x
+        sta     cannot,y
+        iny
         rts

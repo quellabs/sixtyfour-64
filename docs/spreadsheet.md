@@ -59,11 +59,10 @@ A number is 7 bytes, a floating decimal as on a pocket calculator:
   `DECIMAL` (see *Libraries* in `plan.md`), so the calculator and other
   programs can use it too.
 
-**A system fix this needs first:** the 6510 does not clear decimal mode
-when an interrupt comes. The system's IRQ and NMI handlers (and so the
-extensions' interrupt routines they call) must start with `cld`; the
-flag comes back by itself with `rti`. Today they do not, which is harmless
-only because no program uses decimal mode yet.
+**A system fix this needed first** (done 2026-12-19): the 6510 does not
+clear decimal mode when an interrupt comes, so the system's IRQ and NMI
+handlers (and so the extensions' interrupt routines they call) start
+with `cld`; the flag comes back by itself with `rti`.
 
 ## Cells in memory
 
@@ -131,7 +130,7 @@ changed one are marked out of date.
 ## Order of work
 
 1. The libraries step (`plan.md`), as `DECIMAL` and `GRID` need it.
-2. `cld` in the interrupt handlers.
+2. `cld` in the interrupt handlers (done).
 3. `DECIMAL` with unit tests under sim65 (sums of money, rounding,
    division, text both ways, the edges of the range).
 4. `GRID` and a sheet that holds only numbers and text; load and save.

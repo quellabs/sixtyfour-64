@@ -11,14 +11,21 @@
 ;
 ; The NMI comes from the RESTORE key: with RUN/STOP held, it ends the
 ; active window's application (app.s); otherwise it is ignored.
+;
+; A BRK comes through the IRQ's vector too, told apart by the B bit of
+; the status pushed: code run where there is none (memory that is 0 is
+; BRKs) gets there. It goes to app_brk (app.s), which shows the error
+; page. Both handlers clear decimal mode first: the 6510 keeps it on in
+; an interrupt, and rti brings back the caller's.
 
         .include "hw.inc"
 
         .export irq_init, irq_off
         .importzp ticks
 
-        .import ext_interrupt, pointer_update, keyboard_scan, app_nmi
+        .import ext_interrupt, pointer_update, keyboard_scan, app_nmi, app_brk
 
+STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
@@ -85,7 +92,16 @@ irq:
         pha
         tya
         pha
+        cld
 
+        ; A BRK: the status the 6510 pushed, under A, X and Y, has B set.
+        tsx
+        lda     $0104,x
+        and     #STATUS_B
+        beq     @raster
+        jmp     app_brk
+
+@raster:
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
 
@@ -131,6 +147,7 @@ irq:
 ; IRQ may have been scanning it.
 ; ------------------------------------------------------------------------
 nmi:
+        cld
         pha
         lda     CIA1_PRA
         pha
