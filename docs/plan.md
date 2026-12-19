@@ -1021,8 +1021,20 @@ of the programs that run on it.
   (A/X the start, Y pages): a fixed block at that address, or C set
   when something is there; taken first, before much is loaded, it is
   always free.
-- **Sprites:** the kernel hands them out (`sprite_take`), so the pointer
-  (sprite 0, or none: `pointer_hide`) and a program's do not fight. A
+- **Input, not a pointer** (the user's decision, 2026-12-19). The
+  pointer (its sprite, its place, double clicks, and the mouse events in
+  text cells the desktop gets: `src/kernel/pointer.s`, 527 bytes) is
+  the desktop's and goes into `DESKTOP`. The drivers (`1351`, `JOY`)
+  only report what their device does: how far it moved and which
+  buttons are held, as they do now. The kernel keeps that as state (the
+  movement since it was last read, the buttons held), and the main
+  program reads it each frame (`input_read`: the movement, the
+  buttons). The desktop moves its pointer by it, from either device; a
+  game uses the mouse or the joystick as plain input, or draws a pointer
+  of its own, in its own mode and in pixels. A game's build has no
+  pointer code at all.
+- **Sprites:** the kernel hands them out (`sprite_take`), so the
+  desktop's pointer and a program's sprites do not fight. A
   multiplexer, showing more than eight, is a library's work, run from
   the raster list.
 - **Sound** is the extensions' (`KIND_SOUND`): a SID, two SIDs, or a
@@ -1033,8 +1045,8 @@ of the programs that run on it.
 - **Drawing stays out of the kernel.** The kernel owns the hardware
   (modes, banks, raster list, sprites, sound devices); what is drawn
   with it (tiles, isometric rooms, a text window, a scroller) is
-  libraries' work, so a program loads only the drawing it uses. The
-  desktop is the largest such library.
+  libraries' work (or the main program's: the desktop draws its own
+  windows), so a program loads only the drawing it uses.
 - **Memory gained.** Without `DESKTOP`, a program has the kernel's 10
   KiB against the system's 26 today: some 16 KiB more, about 44 KiB of
   heap. With the shell, the desktop costs what the system costs now,
@@ -1073,9 +1085,9 @@ one, fits.
 **Step 0 decisions (user, 2026-12-19):**
 
 1. **The first program is the kernel's build.** A game is built with
-   the kernel, so the build names the program the kernel starts: the
-   shell in the desktop's build, the game in the game's. Nothing on the
-   disk names it.
+   the kernel, so the build names the program the kernel starts:
+   `DESKTOP` in the desktop's build (which starts the shell), the game
+   in the game's. Nothing on the disk names it.
 2. **The desktop as it is now.** `DESKTOP`, the main program, holds what is used most
    (views, windows, menus, dialogs, buttons and the controls the system
    has today) and stays in memory while the desktop runs; the rest are
@@ -1658,7 +1670,8 @@ decided.
   returns.
 - **10c: frames and the screen.** `frame_wait`, the raster list (the
   kernel's own calls in it), `key_down`, `video_mode`, `mem_reserve`,
-  `sprite_take` and `pointer_hide`.
+  `sprite_take`; the pointer moved into `DESKTOP`, the kernel keeping
+  only the devices' input (`input_read`).
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   `ext_find` (by kind), and a SID extension (decision 4).
 - **10e: the boot loader in two.** The mechanism and the splash apart
