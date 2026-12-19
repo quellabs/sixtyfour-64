@@ -1,9 +1,9 @@
 ; Windows and their frames (docs/plan.md, "Step 4"), as Turbo Vision's
 ; TWindow and TFrame.
 ;
-; The frame shows the title, centred, and the window's number; an active
-; window's frame is double and white, with a close box at its top left and
-; a zoom box at its top right. With the mouse: the close and zoom boxes,
+; The frame shows the title, after the close box and a space, and the
+; window's number; an active window's frame is double and white, with a
+; close box at its top left and a zoom box at its top right. With the mouse: the close and zoom boxes,
 ; the title to move the window and the bottom right corner to size it,
 ; both as an outline while the button is held (as on the Mac).
 
@@ -755,8 +755,8 @@ frame_top:
         jmp     write_whole_row
 
 ; ------------------------------------------------------------------------
-; Puts the title of the window r0 in the draw buffer, centred between
-; the boxes and cut to fit.
+; Puts the title of the window r0 in the draw buffer: from column 3, one
+; space after the close box, cut to fit before the number.
 ; ------------------------------------------------------------------------
 put_title:
         ; Its length, and the room: from column 3 to 6 before the end.
@@ -779,14 +779,7 @@ put_title:
         bcs     @fits
         sta     title_len
 @fits:
-        ; Centred: 3 + (room - length) / 2.
-        lda     title_room
-        sec
-        sbc     title_len
-        lsr     a
-        clc
-        adc     #3
-        tax
+        ldx     #3
         ldy     #0
 @char:
         cpy     title_len
