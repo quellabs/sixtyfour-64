@@ -9,7 +9,7 @@
         .include "request.inc"
         .include "tag.inc"
 
-        .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
+        .export begin_io, do_io, io_reply, io_queue, io_take_reply, io_forget, drive_known
 
         .import device_ext, ext_tag, ext_idle
         .importzp r0, r1, r2
@@ -175,6 +175,16 @@ queue_r0:
         iny
         lda     r0+1
         sta     (r1),y
+        rts
+
+; ------------------------------------------------------------------------
+; Forgets the replies waiting: when the main program is ended (system.s),
+; whose they were.
+; ------------------------------------------------------------------------
+io_forget:
+        lda     #0
+        sta     first
+        sta     first + 1
         rts
 
 ; ------------------------------------------------------------------------

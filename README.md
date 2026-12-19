@@ -104,6 +104,7 @@ Needs PowerShell and:
 ```
 .\build.ps1          # build\sixtyfour64.d64
 .\build.ps1 -Test    # and run the unit tests under sim65
+.\build.ps1 -Main HELLO   # a disk whose kernel starts programs\hello.s, not DESKTOP
 .\run.ps1            # build and start it in VICE, a 1351 mouse in port 1
 ```
 
@@ -115,8 +116,8 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 |---|---|
 | `boot/` | the boot loader: `stage1.s` readies the fast loader (`fast.s`) and loads `loader.s`, the splash screen that loads the system and the shell; the logo and icons |
 | `pack/unpack.s` | the packed system: unpacks itself with exomizer's decruncher |
-| `cfg/` | the linker files: `system.cfg` the kernel, `desktop.cfg` the main program `DESKTOP`, `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
-| `src/kernel/` | the kernel: start-up (`start.s`, `system.s`: loads the main program and runs it), the kernel's jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), the event queue, keyboard and pointer, the character set, arithmetic (`math.s`), the error page, the zero page |
+| `cfg/` | the linker files: `system.cfg` the kernel, `desktop.cfg` the main programs (`DESKTOP`, `programs/`), `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
+| `src/kernel/` | the kernel: start-up (`start.s`, `system.s`), the main program (`mainprog.s`: reads it, runs it, starts it again when it ends), the kernel's jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), the event queue, keyboard and pointer, the character set, arithmetic (`math.s`), the error page, the zero page |
 | `src/io/` | input and output: requests (`io.s`), a drive's DOS (`dos.s`), the extensions and their chains (`ext.s`), loading them at start (`kxt.s`), reading programs (`file.s`), libraries and widgets (`library.s`), the o65 loader (`o65.s`), which unpacks packed files with exomizer's decruncher (`decrunch.s`) |
 | `src/tv/` | Turbo Vision, part of `DESKTOP`: rectangles, drawing and the dirty parts, views, groups, the program, windows, the desktop, menus, dialogs, the controls, the memo |
 | `src/desk/` | the rest of `DESKTOP`: its tag and room with the desktop's jump table and class tables (`main.s`), the desk the shell runs on (`desk.s`), applications (`app.s`), its zero page and draw buffer, the kernel's table as it sees it (`kernel.s`) |
@@ -125,6 +126,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `ext/` | the extensions: `1351` the 1351 mouse, `JOY` a joystick in port 2, `IEC` the serial bus, for any drive |
 | `libraries/` | the libraries: `DIRECTORY`, the directory reader (packed on the disk) |
 | `widgets/` | the widgets, libraries with view classes: `SCROLLBAR`, `LISTBOX`, `FILEDLG` (packed on the disk) |
+| `programs/` | main programs other than the desktop, which `-Main` picks: `HELLO`, a test |
 | `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `EXTMANAGER`, `CALCULATOR` (packed on the disk) |
 | `docs/` | the plan, and how to write applications |
 | `tests/` | unit tests, run under sim65; `demo.s` and `directory.s` the old test screen; `tests/files` the programs they load |

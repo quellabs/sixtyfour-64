@@ -7,7 +7,9 @@
 # SYSTEM, the list of extensions to load as EXTENSIONS (SEQ), then the
 # extensions as USR files named <name>, with no suffix. -Test also builds
 # the programs in tests\files as o65 files (cfg/program.cfg) and runs the
-# unit tests in tests under sim65.
+# unit tests in tests under sim65. -Main names the main program the
+# kernel starts (decision 1 of step 10): DESKTOP, or one of the programs
+# in programs (all are written to the disk).
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
@@ -15,7 +17,8 @@
 # $env:EXOMIZER_HOME or tools\exomizer.
 
 param(
-    [switch]$Test
+    [switch]$Test,
+    [string]$Main = 'DESKTOP'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -180,6 +183,14 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
 
 New-Item -ItemType Directory -Force $build | Out-Null
 
+# The main program the kernel starts, for src\kernel\mainprog.s.
+$Main = $Main.ToUpper()
+if ($Main -ne 'DESKTOP' -and -not (Test-Path (Join-Path $root "programs\$Main.s"))) {
+    throw "no main program $($Main): it is DESKTOP or one in programs"
+}
+[IO.File]::WriteAllText((Join-Path $build 'main.inc'),
+    "; Written by build.ps1: the main program the kernel starts.`n.define MAIN_NAME `"$Main`"`n")
+
 # Assemble every source: the kernel's (src\kernel, src\io) and the
 # desktop's (src\tv, src\desk).
 $objects = @()
@@ -191,8 +202,8 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     }
     $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Split-Path $exodecrunch), '-o', $obj,
-        $src.FullName)
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Split-Path $exodecrunch),
+        '-I', $build, '-o', $obj, $src.FullName)
     if (@('tv', 'desk') -contains $src.Directory.Name) {
         $deskObjects += $obj
     } else {
@@ -333,6 +344,18 @@ Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
 Add-TagOption $desktop
 Pack-O65 $desktop
 $extensions += '-write', $desktop, 'desktop,u'
+
+# The other main programs (programs), each linked like DESKTOP but on
+# its own, packed, on the disk as a USR file of its name.
+foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -ErrorAction SilentlyContinue) {
+    $obj = Join-Path $build ('main_' + $src.BaseName + '.o')
+    $out = Join-Path $build ($src.BaseName.ToLower() + '.o65')
+    Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
+    Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\desktop.cfg'), '-o', $out, $obj)
+    Add-TagOption $out
+    Pack-O65 $out
+    $extensions += '-write', $out, ($src.BaseName.ToLower() + ',u')
+}
 
 # The applications, the libraries and the widgets, each on the disk as a
 # USR file of its name, like the extensions; they are read by name, not

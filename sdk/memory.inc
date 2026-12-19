@@ -38,6 +38,10 @@ MP_GROUP_SIZE   = GROUP_ENTRIES + MP_PER_GROUP * MP_SIZE
 ; the kernel's first part (src/kernel/system.s).
 HEAP_END        = $C000
 
-; Owners: the system, then extensions, applications, as they come.
+; Owners: the kernel and the extensions; the libraries; the main program
+; (step 10b: all from OWNER_LIBRARY on goes when another main program
+; takes over); applications, as they come (the desktop's, from 16).
 OWNER_NONE      = 0
 OWNER_SYSTEM    = 1
+OWNER_LIBRARY   = 2
+OWNER_MAIN      = 3

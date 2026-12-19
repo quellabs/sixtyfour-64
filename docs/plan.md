@@ -1724,6 +1724,33 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   the kernel started with a main program that is not the desktop; back
   to the build's main program (or a reset without one) when `run`
   returns.
+
+  Built 2026-12-19:
+  - `build.ps1 -Main <name>` names it (`DESKTOP` when not given) in
+    `build/main.inc`, which `src/kernel/mainprog.s` takes; nothing on
+    the disk names it. The other main programs are in `programs/`,
+    linked with `cfg/desktop.cfg` (its segments now optional) and all
+    written to the disk. `HELLO`, the first, uses the kernel alone:
+    it clears the screen, counts its runs in its zero page
+    (`MAIN_ZP`), and ends at a key.
+  - When `run` returns, the main program is started again from the
+    disk (one that cannot be read stops on the error page): its
+    entries for the kernel go back to the kernel's own, the libraries
+    are forgotten (`lib_forget`) and the replies waiting
+    (`io_forget`), all memory from `OWNER_LIBRARY` on is given back
+    (`mem_dispose_from`), the screen is set up as at start
+    (`screen_reset`), and it is read through requests, booted and run.
+    New owners: `OWNER_LIBRARY` (2) for libraries and widgets, which
+    were the system's, and `OWNER_MAIN` (3) for the main program.
+  - `load_file` now says why it failed: A an `O65_` error (0 when the
+    drive could not open the file), X the file's kind for
+    `O65_WRONG_KIND`, so a program can tell a main program it cannot
+    start.
+  - Checked in VICE: a `-Main HELLO` disk runs it, and after two keys
+    shows run 3 (read again each time); the desktop's disk as before
+    (the filer, the calculator, the notepad's dialog). Unit test:
+    `mem_dispose_from` keeps the system's block. The pointer still
+    shows over `HELLO`: it moves into `DESKTOP` in 10c.
 - **10c: frames and the screen.** `frame_wait`, the raster list (the
   kernel's own calls in it), `key_down`, `video_mode`, `mem_reserve`,
   `sprite_take`; the pointer moved into `DESKTOP`, the kernel keeping

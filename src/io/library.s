@@ -13,8 +13,8 @@
 ; lib_find, and may take one while it runs with lib_use and give it
 ; back with lib_release (jump table).
 ;
-; A widget is read (file.s's load_file) into memory of the system's, the
-; first time one asks for it: from the drive of the program whose list
+; A widget is read (file.s's load_file) into memory of the libraries'
+; (OWNER_LIBRARY), the first time one asks for it: from the drive of the program whose list
 ; names it (use_list's X: an application's own, so it may bring widgets
 ; of its own), then from the system drive (SYSTEM_DRIVE), where the
 ; shared ones are. Widgets a widget needs are looked for the same way.
@@ -42,7 +42,7 @@
         .include "tag.inc"
 
         .export lib_find, lib_use, lib_release
-        .export use_list, release_list, skip_name
+        .export use_list, release_list, skip_name, lib_forget
 
         .importzp r0, r1, r2
         .import load_file, o65_handle, o65_data
@@ -257,6 +257,22 @@ slot_handle:
         rts
 
 ; ------------------------------------------------------------------------
+; Forgets every widget, in use or not: when the main program is ended
+; (system.s), which gives their memory back (OWNER_LIBRARY) with its own.
+; ------------------------------------------------------------------------
+lib_forget:
+        ldx     #WIDGETS_MAX - 1
+        lda     #0
+@slot:
+        sta     handle_hi,x
+        sta     users,x
+        sta     taking,x
+        dex
+        bpl     @slot
+        sta     look_first
+        rts
+
+; ------------------------------------------------------------------------
 ; Reads the widget named in name from a drive.
 ;
 ; @param X  the drive
@@ -268,7 +284,7 @@ read_from:
         lda     name + 1
         sta     r1 + 1
         lda     #KIND_LIBRARY           ; or a widget
-        ldy     #OWNER_SYSTEM
+        ldy     #OWNER_LIBRARY
         jmp     load_file
 
 ; ------------------------------------------------------------------------
