@@ -27,7 +27,7 @@ table:
         .assert * - table <= SYSTEM_DRIVE - JUMP_TABLE, error, "the kernel's jump table is full"
 
         .res    SYSTEM_DRIVE - JUMP_TABLE - (* - table)
-        .byte   8                       ; SYSTEM_DRIVE, set at start (system.s)
+        .byte   0                       ; SYSTEM_DRIVE, the boot loader's (system.s)
         jmp     nmi_ignore              ; MAIN_NMI
         jmp     system_crash            ; MAIN_BRK
         .res    MAIN_ROOM + MAIN_ROOM_SIZE - JUMP_TABLE - (* - table)
