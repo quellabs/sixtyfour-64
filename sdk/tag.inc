@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 6             ; the jump tables' version this system has
+API_VERSION     = 7             ; the jump tables' version this system has
 API_OLDEST      = 6             ; the oldest it runs: 6 took queue_get out of
                                 ; the kernel's table (the EVENTS library's)
 

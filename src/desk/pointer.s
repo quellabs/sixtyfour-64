@@ -18,7 +18,7 @@
 
         .export pointer_init, pointer_frame
         .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
-        .import queue_put, input_read, frame_hook
+        .import queue_put, input_read, frame_hook, sprite_take
         .importzp ticks
 
 WIDTH           = 320           ; the pointer's range, in pixels
@@ -57,10 +57,13 @@ pointer_shape:
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Puts the pointer in the middle of the screen, turns its sprite on, and
-; hooks it into both rounds of the kernel's frame.
+; Takes sprite 0 (in front of the others) for the pointer, puts it in
+; the middle of the screen, turns it on, and hooks it into both rounds of
+; the kernel's frame.
 ; ------------------------------------------------------------------------
 pointer_init:
+        lda     #0
+        jsr     sprite_take
         ldx     #63 - 1
 @shape:
         lda     pointer_shape,x

@@ -21,7 +21,7 @@
         .export error_page, error_halt, system_crash
 
         .importzp r0, r1, ticks
-        .import key_any, input_read
+        .import key_any, input_read, video_save, video_restore, video_kernel
 
 COLOR_RED       = 2
 
@@ -121,7 +121,7 @@ error_page:
         jsr     clear_page
         lda     border
         sta     VIC_BORDER
-        rts
+        jmp     video_restore
 
 ; ------------------------------------------------------------------------
 ; Shows the error page for a failure of the system itself, which cannot
@@ -132,14 +132,14 @@ error_page:
 ; ------------------------------------------------------------------------
 error_halt:
         sei
-        ldy     #0
-        sty     VIC_SPR_ENABLE          ; the pointer
         jsr     show_page
 @stop:
         jmp     @stop
 
 ; ------------------------------------------------------------------------
-; Clears the screen with a red border and writes the title and the text.
+; Shows the kernel's text screen (the program's kept, and put back by
+; error_page), clears it with a red border and writes the title and the
+; text.
 ;
 ; @param A  the text, as error_page takes it
 ; @return line  the row after the text
@@ -147,6 +147,8 @@ error_halt:
 show_page:
         sta     r1
         stx     r1 + 1
+        jsr     video_save              ; the program's screen, no sprites
+        jsr     video_kernel
         lda     VIC_BORDER
         sta     border
         lda     #COLOR_RED

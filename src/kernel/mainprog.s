@@ -24,7 +24,7 @@
 
         .import load_file, start_load, kxt_load, skip_name, use_list
         .import mem_dispose_from, lib_forget, io_forget, screen_reset
-        .import error_halt, nmi_ignore, system_crash, hooks_forget
+        .import error_halt, nmi_ignore, system_crash, hooks_forget, sprites_forget
         .importzp r0, r1, r2
 
         .segment "BSS"
@@ -87,13 +87,14 @@ main_run:
 
 ; ------------------------------------------------------------------------
 ; Gives back all the memory of the main program that ended, its
-; libraries' and what it gave out (OWNER_LIBRARY on), and forgets them
-; and their frame hooks;
+; libraries' and what it gave out (OWNER_LIBRARY on), and forgets them,
+; their frame hooks and the sprites they took;
 ; its entries for the kernel go back to the kernel's own until it is
 ; there again.
 ; ------------------------------------------------------------------------
 end_main:
         jsr     hooks_forget            ; first: they may be in its memory
+        jsr     sprites_forget
         lda     #<nmi_ignore
         sta     MAIN_NMI + 1
         lda     #>nmi_ignore

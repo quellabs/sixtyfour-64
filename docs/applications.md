@@ -244,6 +244,11 @@ purgeable. Take memory with the application's owner: it is all given
 back when the application ends. Give back what is no longer needed
 with `mem_dispose_block` or `mem_dispose_handle`.
 
+A main program that needs memory at a fixed place (a bank for the
+VIC-II, a screen, a character set) takes it with `mem_reserve` (A/X the
+address, Y pages), best first, before much is loaded: what is moveable
+there is moved, and it fails (C) only when something fixed is.
+
 ## Drives
 
 The **system drive** is the drive the system was booted from: the main
@@ -354,7 +359,9 @@ returns, the kernel starts it again from the disk: all the memory from
 `OWNER_LIBRARY` on is given back first (the libraries' are
 `OWNER_LIBRARY`, the main program's own `OWNER_MAIN`; the desktop gives
 applications owners from 16). `programs/hello.s` (`HELLO`) is the smallest: it
-clears the screen, counts its runs in its zero page and ends at a key.
+takes `$8000` to `$87FF`, shows its own screen there with a sprite that
+the mouse or the joystick moves, counts its runs in its zero page and
+ends at a key.
 Its source goes in `programs/`; `build.ps1` links each with
 `cfg/desktop.cfg` and writes all of them to the disk.
 
@@ -386,6 +393,19 @@ once; `EV_GET` then gives the oldest event, and `EV_PUT` adds one, from
 the main loop or a frame hook. The desktop does this (`src/desk/evlink.s`)
 and adds the mouse events itself, from its pointer: applications get
 their events from the desktop as before.
+
+## The screen and sprites
+
+The kernel shows its own text screen (bank 3, `$C000`, its characters
+at `$C800`), which the desktop draws on. A main program that wants
+another sets it with `video_mode` (`sdk/video.inc`): the mode, the
+VIC-II's bank, and where in the bank the screen and the characters or
+the bitmap are (`VIDEO_MEMORY(screen, graphics)`). Take that memory
+first with `mem_reserve`. The error page shows the kernel's screen for
+a moment and puts the program's back. Sprites are handed out:
+`sprite_take` a given one or any free, `sprite_give` it back; the
+desktop's pointer holds sprite 0. When the main program ends the
+kernel's screen comes back and every sprite is free.
 
 ## The jump tables
 
@@ -465,6 +485,11 @@ table for the `EVENTS` library): an older file is refused.
 | `key_char` | A a key, X the `MOD_` bits | A its code; Z `KEY_NONE` |
 | `key_matrix` | | A/X the 8 rows (1 = down), then the `MOD_` bits |
 | `input_read` | | A across, Y down (signed, since the last call), X the `BUTTON_` bits |
+| **The screen and sprites** (from `API_VERSION` 7) | | |
+| `video_mode` | A a `VM_` mode, X the bank (0 to 3), Y `VIDEO_MEMORY` | C not a mode or bank |
+| `mem_reserve` | A/X an address, Y pages | A/X it, a fixed block of `OWNER_MAIN`; C something fixed there, or not in the heap |
+| `sprite_take` | A a sprite (0 to 7) or `SPRITE_ANY` | A the sprite; C taken |
+| `sprite_give` | A a sprite | free, and off |
 
 **The desktop's** (`$0500`); its first two entries, `app_nmi` and
 `app_brk`, are the kernel's to call (RUN/STOP+RESTORE, a BRK):

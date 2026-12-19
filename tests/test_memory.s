@@ -15,10 +15,12 @@
         .import mem_reallocate, mem_lock, mem_unlock
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .import mem_compact, mem_largest, mem_grow, mem_owner_of
+        .import mem_reserve
         .importzp r0, r1
 
 TEST_HEAP     = $8003
 TEST_END = TEST_HEAP + 2048
+RESERVED = TEST_HEAP - 3 + $0400    ; a page start well inside the heap
 GROUP_BLOCK = MP_GROUP_SIZE + HEADER
 
         .segment "ZEROPAGE"
@@ -135,6 +137,7 @@ _main:
         jsr     move_checks
         jsr     purge_checks
         jsr     code_checks
+        jsr     reserve_checks
         jsr     grow_checks
 
         lda     #0
@@ -422,6 +425,82 @@ grow_checks:
         jsr     mem_new_block
         EXPECT_CC
         rts
+
+; ------------------------------------------------------------------------
+; Memory at a fixed address (mem_reserve): outside the heap, free, taken
+; already, and a handle there moved down into a gap below it.
+; ------------------------------------------------------------------------
+reserve_checks:
+        ; 24: not in the heap.
+        lda     #<$2000
+        ldx     #>$2000
+        ldy     #1
+        jsr     mem_reserve
+        EXPECT_CS
+
+        ; 25-27: free: its address back, the main program's, then taken.
+        lda     #<RESERVED
+        ldx     #>RESERVED
+        ldy     #2
+        jsr     mem_reserve
+        EXPECT_AX RESERVED
+        lda     #<RESERVED
+        ldx     #>RESERVED
+        jsr     mem_owner_of
+        ldx     #0
+        EXPECT_AX OWNER_MAIN
+        lda     #<(RESERVED + $100)
+        ldx     #>(RESERVED + $100)
+        ldy     #1
+        jsr     mem_reserve
+        EXPECT_CS
+        lda     #<RESERVED
+        ldx     #>RESERVED
+        jsr     mem_dispose_block
+
+        ; 28-30: a block, then h2 after it; the block given back leaves a
+        ; gap below h2. The page h2's data ends in is taken: h2 moves down
+        ; into the gap, its bytes kept.
+        lda     #<300
+        ldx     #>300
+        ldy     #2
+        jsr     mem_new_block
+        sta     b1
+        stx     b1 + 1
+        lda     #100
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_handle
+        sta     h2
+        stx     h2 + 1
+        jsr     fill_h2
+        WITH    mem_dispose_block, b1
+        DEREF   h2
+        lda     p
+        clc
+        adc     #99
+        lda     p + 1
+        adc     #0
+        sta     room + 1                ; the page h2's last byte is in
+        lda     #0
+        sta     room
+        lda     room
+        ldx     room + 1
+        ldy     #1
+        jsr     mem_reserve
+        EXPECT_AX_VAR room
+        jsr     check_h2
+        DEREF   h2
+        lda     p + 1
+        cmp     room + 1
+        inc     check
+        bcc     @below
+        jmp     fail
+@below:
+        WITH    mem_dispose_handle, h2
+        lda     room
+        ldx     room + 1
+        jmp     mem_dispose_block
 
 ; ------------------------------------------------------------------------
 ; Fills h2's 100 bytes with 0 to 99.

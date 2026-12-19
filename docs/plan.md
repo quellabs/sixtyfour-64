@@ -1884,7 +1884,47 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     devices' movement is written; the desktop through `EVENTS`' queue
     (the filer, the calculator); `HELLO` without a pointer. Not in
     VICE: real keys (the test script cannot press them; `test_events`
-    covers the hook).
+    covers the hook); the user tried them, and the mouse: they work.
+
+  Built 2026-12-19, part 3 (the screen and the sprites):
+  - `video_mode` (`src/kernel/video.s`, `sdk/video.inc`): A the mode
+    (`VM_TEXT`, `VM_MULTI_TEXT`, `VM_BITMAP`, `VM_MULTI_BITMAP`,
+    `VM_EXTENDED`), X the bank (0 to 3), Y where in it the screen and
+    the characters or the bitmap are (`VIDEO_MEMORY(screen, graphics)`,
+    `$D018`'s value); C when the mode or bank is not one. It sets
+    CIA 2's two bank bits (the serial bus's kept), `$D018`, and the
+    mode's bits of `$D011` and `$D016`; the raster's bit 8 stays clear,
+    as the kernel's lines are below 256. Nothing in the interrupt
+    depends on the bank, so there was nothing more to keep right.
+    The start-up sets the kernel's own screen with it (`video_kernel`:
+    bank 3, text, `$C000` and `$C800`).
+  - The error page shows the kernel's screen whatever the program's is:
+    it keeps the program's (`video_save`: bank, the three registers,
+    the sprites shown), shows its own without sprites, and puts the
+    program's back (`video_restore`) when a key is pressed.
+  - `mem_reserve` (`memory.s`): A/X an address, Y pages: a fixed block
+    of `OWNER_MAIN` whose data starts there (its header just before),
+    given back with `mem_dispose_block` or when the main program ends.
+    Handles in the way are moved and purgeable ones thrown away, as for
+    any block; C when something fixed or locked is there, or the
+    address is not in the heap.
+  - `sprite_take` (A a sprite, or `SPRITE_ANY` for the lowest free; C
+    when taken) and `sprite_give` (free, and off). The desktop's pointer
+    takes sprite 0, in front of the others. When the main program ends
+    every sprite is free and off again (`sprites_forget`, mainprog.s).
+  - The kernel's table: the four are entries 46 to 49; `API_VERSION` 7
+    (`API_OLDEST` stays 6). The kernel is 11,413 bytes (466 more).
+  - `HELLO` uses all three: it reserves `$8000` to `$87FF`, shows its
+    own screen in bank 2 (the screen at `$8400`, the ROM's characters,
+    which the VIC-II sees at `$9000` there), and moves a sprite of its
+    own with `input_read`.
+  - Unit tests: `test_video` (the registers for each mode and bank,
+    refusals, the screen kept and put back, the sprites taken, refused
+    and given back), `test_memory` (`mem_reserve` outside the heap,
+    free, taken already, and a handle in the way moved down with its
+    bytes kept). Checked in VICE: `HELLO`'s screen in bank 2 with its
+    sprite moving with the devices' movement; the desktop's pointer
+    holds sprite 0 and moves as before.
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   `ext_find` (by kind), and a SID extension (decision 4).
 - **10e: the boot loader in two.** The mechanism and the splash apart
@@ -1897,7 +1937,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   graphics read packed. Measured: the heap it has, the time a frame
   leaves it.
 - Unit tests: a file for an older table refused (10a; the room's copy
-  is the start-up's, checked in VICE); `mem_reserve`; frame hooks added and taken out. Docs:
+  is the start-up's, checked in VICE); `mem_reserve` (10c); frame hooks added and taken out. Docs:
   `docs/applications.md` split into what every program has (the kernel)
   and what desktop applications have.
 
