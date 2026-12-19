@@ -14,6 +14,7 @@ VIC_SPR_XHI     = $D010         ; bit 8 of each sprite's X
 VIC_CTRL1       = $D011
 VIC_RASTER      = $D012
 VIC_SPR_ENABLE  = $D015
+VIC_CTRL2       = $D016         ; multicolour (bit 4), 38/40 columns, X scroll
 VIC_MEMPTR      = $D018
 VIC_IRQ         = $D019
 VIC_IRQ_ENABLE  = $D01A

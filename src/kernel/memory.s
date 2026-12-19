@@ -16,7 +16,7 @@
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
-        .export mem_compact, mem_largest, mem_grow, mem_owner_of
+        .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
 
         .importzp r0, r1, r2, r3
 
@@ -45,6 +45,8 @@ found:      .res 1              ; purge_one's
 best:       .res 2
 best_age:   .res 1
 largest:    .res 2              ; mem_largest's
+reserve_at: .res 2              ; mem_reserve's: the data's address
+target:     .res 2              ; and its header's
 
         .segment "HICODE"
 
@@ -727,6 +729,152 @@ close_gap:
         sta     (r3),y                  ; H_MASTER
         iny
         sta     (r3),y
+        rts
+
+; ------------------------------------------------------------------------
+; Takes memory at a fixed address (jump table), for what must be there: a
+; bank for the VIC-II, a screen, a character set. A fixed block of the
+; main program's (OWNER_MAIN), its data at the address asked for (its
+; header just before it); given back with mem_dispose_block, or when the
+; main program ends. Handles in the way are moved (compacting), and
+; purgeable ones thrown away, as for any block; taken first, before much
+; is loaded, the room is always free.
+;
+; @param A  the address, low byte (X high byte)
+; @param Y  how many pages (256 bytes), 1 to 255
+; @return A  the address, low byte (X high byte); C set when something
+;            fixed or locked is there, or it is not in the heap
+; ------------------------------------------------------------------------
+mem_reserve:
+        sta     reserve_at
+        stx     reserve_at + 1
+        tya
+        beq     @fail
+        sta     want + 1
+        lda     #HEADER
+        sta     want
+        lda     #BK_FIXED
+        sta     kind
+        lda     #OWNER_MAIN
+        sta     owner
+        lda     #0
+        sta     align
+        sta     master
+        sta     master + 1
+        lda     reserve_at
+        sec
+        sbc     #HEADER
+        sta     target
+        lda     reserve_at + 1
+        sbc     #0
+        sta     target + 1
+
+        ; Free there now, or after compacting, or after purging.
+        jsr     find_at
+        bcc     @take
+        jsr     mem_compact
+@again:
+        jsr     find_at
+        bcc     @take
+        jsr     purge_one
+        bcs     @fail
+        jsr     mem_compact
+        jmp     @again
+@take:
+        jsr     take
+        lda     reserve_at
+        ldx     reserve_at + 1
+        clc
+        rts
+@fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the free block that holds want bytes from target on, free blocks
+; after one joined to it first, and cuts the room before target off it
+; as a free block of its own.
+;
+; @return C  set when there is none; else r0 is the block at target
+; ------------------------------------------------------------------------
+find_at:
+        jsr     first_block
+@block:
+        jsr     at_end
+        bcs     @done
+
+        ; Blocks are in order: one past target means none holds it.
+        lda     target
+        cmp     r0
+        lda     target + 1
+        sbc     r0 + 1
+        bcc     @none
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BK_KIND
+        bne     @next
+        jsr     coalesce
+        jsr     holds_target
+        bcc     @done
+@next:
+        jsr     next_block
+        jmp     @block
+@none:
+        sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the free block r0, which starts at or before target,
+; holds want bytes from target on, with room before target for a free
+; block's header or none; if so, cuts that room off (cut_lead).
+;
+; @return C  clear when it does, r0 then the block at target
+; ------------------------------------------------------------------------
+holds_target:
+        ; lead = target - r0, which must be 0 or a header at least.
+        lda     target
+        sec
+        sbc     r0
+        sta     lead
+        lda     target + 1
+        sbc     r0 + 1
+        sta     lead + 1
+        bne     @room
+        lda     lead
+        beq     @room
+        cmp     #HEADER
+        bcc     @no
+
+@room:
+        ; lead + want <= size?
+        lda     lead
+        clc
+        adc     want
+        sta     r1
+        lda     lead + 1
+        adc     want + 1
+        sta     r1 + 1
+        bcs     @no
+        ldy     #H_SIZE + 1
+        lda     (r0),y
+        cmp     r1 + 1
+        bcc     @no
+        bne     @yes
+        dey
+        lda     (r0),y
+        cmp     r1
+        bcc     @no
+@yes:
+        lda     lead
+        ora     lead + 1
+        beq     @fit
+        jmp     cut_lead
+@fit:
+        clc
+        rts
+@no:
+        sec
         rts
 
 ; ------------------------------------------------------------------------

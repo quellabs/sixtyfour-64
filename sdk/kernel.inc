@@ -72,3 +72,10 @@
         J       key_char                ; A a key, X MOD_ bits: A its code, Z KEY_NONE
         J       key_matrix              ; A/X the 8 rows (1 = down), then the MOD_ bits
         J       input_read              ; A across, Y down (signed, since last read), X BUTTON_
+
+        ; The screen and the sprites (src/kernel/video.s, memory.s), from
+        ; API_VERSION 7.
+        J       video_mode              ; A VM_ mode, X the bank, Y VIDEO_MEMORY: C not one
+        J       mem_reserve             ; A/X an address, Y pages: a fixed block there; C taken
+        J       sprite_take             ; A a sprite or SPRITE_ANY: A the sprite; C taken
+        J       sprite_give             ; A a sprite: free, and off

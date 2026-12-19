@@ -19,7 +19,7 @@
         .export system_start, screen_reset
 
         .import charset_build, keyboard_init, devices_init, irq_init
-        .import mem_init, error_halt, reset
+        .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off
         .import kxt_identify, main_load, main_run
         .import mem_grow
@@ -149,14 +149,12 @@ boot_end:
 
 ; ------------------------------------------------------------------------
 ; Sets the screen up again for the next main program (mainprog.s), as at
-; start: bank 3, the theme's colours, the character set, no sprites.
+; start: bank 3, text, the theme's colours, the character set.
 ; ------------------------------------------------------------------------
 screen_reset:
         jsr     screen_off
         jsr     screen_init
         jsr     charset_build
-        lda     #0
-        sta     VIC_SPR_ENABLE
         jmp     screen_on
 
 ; ------------------------------------------------------------------------
@@ -234,17 +232,7 @@ clear_area:
 ; "Colours").
 ; ------------------------------------------------------------------------
 screen_init:
-        lda     CIA2_DDRA
-        ora     #%00000011
-        sta     CIA2_DDRA
-        lda     CIA2_PRA
-        and     #%11111100              ; bank 3 is %00
-        sta     CIA2_PRA
-
-        ; Screen at offset 0 of the bank, characters at offset $0800.
-        lda     #%00000010
-        sta     VIC_MEMPTR
-
+        jsr     video_kernel            ; bank 3, text, $C000 and $C800
         lda     #COLOR_LIGHTBLUE
         sta     VIC_BORDER
         lda     #COLOR_BLUE
