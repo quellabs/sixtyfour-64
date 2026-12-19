@@ -1,4 +1,4 @@
-; Test of the one allocator (src/memory.s) under sim65, on a heap of
+; Test of the one allocator (src/kernel/memory.s) under sim65, on a heap of
 ; 2 KiB at $8003 (an odd start, so that code's page start is tested).
 ;
 ; Exits with 0 when every check passes, or with the number of the first

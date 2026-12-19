@@ -1,14 +1,14 @@
-; Test of the extensions (src/ext.s) with the real 1351.KXT and JOY.KXT,
+; Test of the extensions (src/io/ext.s) with the real 1351.KXT and JOY.KXT,
 ; under sim65, where the chips' registers are plain memory the test sets:
 ; loading them, the higher version kept, starting by priority, the
 ; interrupt chain, and the pointer they move. Then storage extensions
 ; from tests/files matched to drives by their messages, and requests
-; routed to them (src/io.s).
+; routed to them (src/io/io.s).
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 memory pointer keyboard queue zp io program view group draw rect dirty shared
+; links: ext o65 memory pointer keyboard queue zp io program view group draw rect math dirty shared
 
         .include "memory.inc"
         .include "tag.inc"

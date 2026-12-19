@@ -5,13 +5,9 @@
 
         .include "rect.inc"
 
-        .export rect_intersect, rect_union, rect_empty, rect_area, multiply
+        .export rect_intersect, rect_union, rect_empty, rect_area
+        .import mul8
         .importzp r0, r1
-
-        .segment "BSS"
-
-factor: .res 1                  ; multiply's scratch
-low:    .res 1
 
         .segment "CODE"
 
@@ -110,31 +106,4 @@ rect_area:
         ldy     #RECT_AX
         sec
         sbc     (r0),y
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Multiplies two bytes, by shifting and adding.
-;
-; @param A  one factor
-; @param X  the other
-; @return A  the product's low byte
-; @return X  its high byte
-; ------------------------------------------------------------------------
-multiply:
-        sta     low
-        stx     factor
-        lda     #0
-        ldx     #8
-        lsr     low
-@bit:
-        bcc     @shift
-        clc
-        adc     factor
-@shift:
-        ror     a
-        ror     low
-        dex
-        bne     @bit
-        tax
-        lda     low
-        rts
+        jmp     mul8

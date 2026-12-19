@@ -5,7 +5,7 @@
 ; Quit Notepad ends it (app_quit). Before its window closes, or the
 ; system's Quit ends it, it asks whether unsaved changes should be saved.
 ;
-; It is started from the demo's Test menu (app.s's app_start): init gets
+; It is started from the shell (app.s's app_start): init gets
 ; its owner and opens the window; quit has nothing left to do, as the
 ; system takes the window off and gives its memory back.
 
@@ -39,7 +39,7 @@ CM_NOTEPAD_QUIT = CM_USER + 3
 
         .segment "DATA"
 
-window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 4, WF_ALL, file_list, commands
+window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 5, WF_ALL, file_list, commands
 memo:       VIEW   memo_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST, GF_GROW_SIZE
             .word  text, TEXT_SIZE, 0, 0, 0
             .byte  0, 0

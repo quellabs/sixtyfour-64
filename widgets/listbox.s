@@ -32,7 +32,7 @@ entries:
         .segment "DATA"
 
 bar_set:
-        jmp     $0000                   ; the scroll bar's SB_SET, once found
+        jmp     $0000                   ; the scroll bar's SB_SET, found each time
 
         .segment "BSS"
 
@@ -528,8 +528,9 @@ set_bar:
         ldy     #LB_BAR + 1
         lda     (self),y
         beq     @done
-        lda     bar_set + 2
-        bne     @found
+
+        ; Found each time: SCROLLBAR may have been read again elsewhere
+        ; while this widget waited unused in memory.
         lda     #<bar_name
         ldx     #>bar_name
         jsr     widget_find
@@ -537,7 +538,6 @@ set_bar:
         sta     bar_set + 1
         stx     bar_set + 2
 
-@found:
         ; The highest: the last item, or 0.
         lda     count
         sec

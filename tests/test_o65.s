@@ -1,4 +1,4 @@
-; Test of the o65 loader (src/o65.s) under sim65: it loads the programs
+; Test of the o65 loader (src/io/o65.s) under sim65: it loads the programs
 ; in tests/files, built by build.ps1, from memory, and runs the one that
 ; loads to see that its addresses were fixed.
 ;

@@ -1,4 +1,4 @@
-; Test of the step 5 screen (src/demo.s), its windows, desktop and menus,
+; Test of the step 5 screen (tests/demo.s), its windows, desktop and menus,
 ; under sim65: events are put in
 ; the queue as the interrupt would, the program handles them as its modal
 ; loop would, and the screen is read back.
@@ -6,13 +6,13 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: demo classes app widget memo dialog controls cluster input menu window desktop view group program draw rect dirty queue zp io ext o65 memory directory shared
+; links: ../tests/demo desk classes app widget memo dialog controls cluster input menu window desktop view group program draw rect math dirty queue zp io ext o65 memory ../tests/directory shared
 
         .include "hw.inc"
-        .include "../src/charset.inc"
+        .include "charset.inc"
         .include "event.inc"
-        .include "../src/view.inc"
-        .include "../src/controls.inc"
+        .include "view.inc"
+        .include "controls.inc"
 
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method

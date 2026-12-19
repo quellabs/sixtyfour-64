@@ -19,7 +19,7 @@
 ; RUN/STOP+RESTORE (the NMI) ends the active window's application at
 ; once, without asking it: for one that hangs. The stack is started
 ; again, modal dialogs are taken off, the application ended, the screen
-; drawn again, and the program's event loop goes on (demo_run).
+; drawn again, and the program's event loop goes on (desk_run).
 
         .include "event.inc"
         .include "view.inc"
@@ -33,15 +33,16 @@
         .include "hw.inc"
 
         .export app_start, open_window, app_quit, app_handle_event
-        .export app_window_closed, app_nmi, load_file
+        .export app_window_closed, app_nmi, load_file, desk_menus
+        .export app_load, app_run, start_load, app_open
 
         .importzp r0, r1, r2, r3, self, target, event, vector
         .import o65_load, o65_want, o65_text
         .import do_io, mem_dispose_owner, message_box, insert, remove
         .import select, set_state_of, draw_view, clear_event, put_event
         .import call_method, the_desktop, root_view, system_menu, quit_text
-        .import redraw_menu_bar, demo_run
-        .import use_list, release_list, skip_name
+        .import redraw_menu_bar, desk_run, default_menus
+        .import use_list, release_list, skip_name, send_message
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
@@ -53,6 +54,10 @@ STATUS_MAX      = 40            ; the drive's status message
 NAME_MAX        = 16
 
         .segment "DATA"
+
+start_load: jmp     $0000         ; kxt_load while the system starts, or 0
+desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
+desk_handler: .word 0           ; its routine for the desk's commands, or 0
 
 ; The requests: open the file, read it, close it; the drive's status.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, open_name, 0, 0
@@ -72,6 +77,7 @@ chunk_len:  .res 1
 chunk_at:   .res 1
 ended:      .res 1              ; 1 once the file's end was read
 saved_x:    .res 1
+argument:   .res 1              ; init gets it in X: app_open's, or 0
 saved_y:    .res 1
 saved_r:    .res 8              ; r0 to r3, while a request is waited for
 saved_event: .res EVENT_SIZE    ; post's
@@ -103,6 +109,100 @@ too_many:   .byte "Too many applications are", KEY_RETURN
 ; @return C  set when it could not be started
 ; ------------------------------------------------------------------------
 app_start:
+        ldy     #0
+        sty     argument
+start_it:
+        jsr     app_load
+        bcs     @error
+        jmp     app_run
+@error:
+        jmp     say_error
+
+; ------------------------------------------------------------------------
+; Has the application named open something (jump table): one that runs
+; already gets CM_APP_OPEN, broadcast to the desktop's windows (info: its
+; owner, then the argument; it brings the window forward itself); one
+; that does not is started, its init getting the argument in X. Keeps
+; self.
+;
+; @param A  the name, ending in 0, low byte (X high byte)
+; @param Y  the argument: what to open, as the application understands
+; @return C  set when it could not be started
+; ------------------------------------------------------------------------
+app_open:
+        sty     argument
+        sta     r1
+        stx     r1 + 1
+        jsr     running
+        bcc     @tell
+        lda     r1
+        ldx     r1 + 1
+        jmp     start_it
+
+@tell:
+        txa
+        clc
+        adc     #OWNER_FIRST_APP
+        sta     r1
+        lda     argument
+        sta     r1 + 1
+        PUSH_SELF
+        jsr     desktop_to_self
+        lda     #EV_BROADCAST
+        ldx     #CM_APP_OPEN
+        jsr     send_message
+        POP_SELF
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Finds a running application by its name.
+;
+; @param r1  the name, ending in 0
+; @return X  its slot; C set when none of that name runs
+; ------------------------------------------------------------------------
+running:
+        ldx     #APPS_MAX - 1
+@slot:
+        lda     app_tag_hi,x
+        beq     @next
+        sta     r0 + 1
+        lda     app_tag_lo,x
+        sta     r0
+        ldy     #TAG_APPLICATION
+@char:
+        tya
+        pha
+        sec
+        sbc     #TAG_APPLICATION
+        tay
+        lda     (r1),y
+        sta     saved_y
+        pla
+        tay
+        lda     (r0),y
+        cmp     saved_y
+        bne     @next
+        iny
+        cmp     #0
+        bne     @char
+        clc
+        rts
+@next:
+        dex
+        bpl     @slot
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads an application and the widgets it needs, as app_start, without
+; starting it: app_run does. At start (desk.s) the shell is read so, while
+; the boot loader can read it fast.
+;
+; @param A  the name, ending in 0, low byte (X high byte)
+; @return C  set when it cannot be started: A/X then the message saying so
+; ------------------------------------------------------------------------
+app_load:
         sta     r1
         stx     r1 + 1
         jsr     free_slot
@@ -132,26 +232,20 @@ app_start:
         jsr     use_list
         bcs     @no_widget
 
-        ; Its slot, the system menu, and its windows.
+        ; Its slot.
         ldx     slot
         pla
         sta     app_tag_hi,x
         pla
         sta     app_tag_lo,x
-        jsr     build_menu
-        PUSH_SELF
-        ldx     slot
-        ldy     #TAG_INIT
-        lda     owner
-        jsr     call_entry
-        POP_SELF
         clc
         rts
 
 @too_many:
         lda     #<too_many
         ldx     #>too_many
-        jmp     say_error
+        sec
+        rts
 @no_widget:
         jsr     add_needs
         pla
@@ -161,7 +255,25 @@ app_start:
 @cannot:
         lda     #<cannot
         ldx     #>cannot
-        ; fall through
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Starts the application app_load read last: the system menu, then its
+; init, which opens its windows. Keeps self.
+;
+; @return C  clear
+; ------------------------------------------------------------------------
+app_run:
+        jsr     build_menu
+        PUSH_SELF
+        ldx     slot
+        ldy     #TAG_INIT
+        lda     owner
+        jsr     call_entry
+        POP_SELF
+        clc
+        rts
 
 ; ------------------------------------------------------------------------
 ; Shows an error in a message box.
@@ -205,6 +317,10 @@ free_slot:
 ;            o65_data say where it went. Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_file:
+        ldx     start_load + 2          ; at start: through the boot loader
+        beq     @requests
+        jmp     start_load
+@requests:
         sta     o65_want
         sty     load_owner
         jsr     make_open_name
@@ -450,6 +566,7 @@ call_entry:
         lda     (r0),y
         sta     vector + 1
         pla
+        ldx     argument                ; init's, from app_open
         jmp     (vector)
 
 ; ------------------------------------------------------------------------
@@ -550,6 +667,25 @@ post:
         rts
 
 ; ------------------------------------------------------------------------
+; The shell gives the desk's menus (jump table): those shown while no
+; window has its own, and the routine their commands go to when no window
+; took them. Its application never ends, but by RUN/STOP+RESTORE.
+;
+; @param A   the menu list, low byte (X high byte)
+; @param r1  the routine, called with the command in event
+; @param Y   its owner
+; ------------------------------------------------------------------------
+desk_menus:
+        sta     default_menus
+        stx     default_menus + 1
+        sty     desk_owner
+        lda     r1
+        sta     desk_handler
+        lda     r1 + 1
+        sta     desk_handler + 1
+        jmp     redraw_menu_bar
+
+; ------------------------------------------------------------------------
 ; The system's commands for applications, after the program's views had
 ; the event (program_handle_event): Quit, an application's quitting or
 ; ending, and bringing one forward from the system menu.
@@ -569,6 +705,11 @@ app_handle_event:
         sbc     #CM_APP_FIRST
         cmp     #APPS_MAX
         bcc     @bring
+
+        ; Any other the shell's, for its menus.
+        lda     desk_handler + 1
+        beq     @done
+        jmp     (desk_handler)
 @done:
         rts
 
@@ -617,6 +758,10 @@ app_handle_event:
 ; @param A  its owner
 ; ------------------------------------------------------------------------
 ask_to_end:
+        cmp     desk_owner              ; the shell is not quit
+        bne     @ask
+        rts
+@ask:
         sta     owner
         PUSH_SELF
         jsr     desktop_to_self
@@ -716,6 +861,10 @@ first_window:
 ; @param A  its owner
 ; ------------------------------------------------------------------------
 end_app:
+        cmp     desk_owner              ; nor ended when its windows close
+        bne     @end
+        rts
+@end:
         sta     owner
         sec
         sbc     #OWNER_FIRST_APP
@@ -733,6 +882,11 @@ end_app:
 ; system menu. Keeps self.
 ; ------------------------------------------------------------------------
 remove_app:
+        lda     owner
+        cmp     desk_owner
+        bne     @not_desk
+        jsr     forget_desk
+@not_desk:
         PUSH_SELF
 @window:
         lda     owner
@@ -771,6 +925,19 @@ remove_app:
         sta     app_tag_hi,x
         jsr     build_menu
         POP_SELF
+        rts
+
+; ------------------------------------------------------------------------
+; The shell was removed (RUN/STOP+RESTORE): its menus and routine go with
+; its code.
+; ------------------------------------------------------------------------
+forget_desk:
+        lda     #0
+        sta     desk_owner
+        sta     desk_handler
+        sta     desk_handler + 1
+        sta     default_menus
+        sta     default_menus + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -949,7 +1116,7 @@ break_app:
         jsr     draw_view
         jsr     redraw_menu_bar
         cli
-        jmp     demo_run
+        jmp     desk_run
 
 ; ------------------------------------------------------------------------
 ; Takes every modal view off the desktop (the dialogs a broken

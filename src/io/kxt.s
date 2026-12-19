@@ -21,7 +21,7 @@
 ; a unit of progress for each block, its icon once it is in, and the
 ; drives' units while they start again; kxt_finish fills the bar.
 ;
-; Then each device from 8 to 15 that answers is asked who it is (docs/plan.md,
+; Then each device from 8 to 15 that answers is asked who it is, one at a time (docs/plan.md,
 ; "Matching"): sent "UJ", a reset (on a 1541 "UI" only sets the bus's
 ; speed), it answers with its start-up message ("73,CBM DOS V2.6
 ; 1541,00,00"), kept in drive_message for matching the storage
@@ -35,11 +35,12 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export kxt_load_all, kxt_finish
+        .export kxt_load_all, kxt_finish, kxt_load
+        .export kxt_identify
 
         .import o65_load, o65_want, ext_add, queue_get, mem_new_block, drive_message
         .import o65_icon, booted
-        .importzp event, r0
+        .importzp event, r0, r1
 
 ; The KERNAL's routines and variables.
 LISTEN          = $FFB1
@@ -98,6 +99,9 @@ saved_a:    .res 1
 saved_x:    .res 1
 saved_y:    .res 1
 current:    .res 1              ; the name being loaded
+file_name:  .res NAME_MAX + 1   ; and the name itself, ending in 0
+want:       .res 1              ; kxt_load's
+owner:      .res 1
 drive:      .res 1              ; identify_drives': the drive, less 8
 tries:      .res 1
 present:    .res 1              ; a bit for each drive that answered
@@ -105,6 +109,7 @@ counting:   .res 1              ; 1: the bytes read count blocks for the splash
 is_fast:    .res 1              ; 1: the file is read through BOOT_BYTE
 counted:    .res 1              ; bytes of the block being loaded
 tick_in:    .res 1              ; pauses before the next unit
+ticking:    .res 1              ; 1 while the drives' units go by
 message:    .res MESSAGE_MAX + 1
 message_len: .res 1
 
@@ -256,14 +261,22 @@ kxt_load_all:
 @done:
         lda     #WANT_ANY
         sta     o65_want
+        rts
+
+; ------------------------------------------------------------------------
+; After the extensions (and the shell, desk.s) are read: the drives asked
+; who they are.
+; ------------------------------------------------------------------------
+kxt_identify:
         jmp     identify_drives
 
 ; ------------------------------------------------------------------------
 ; Asks each device from 8 to 15 who it is, and keeps the answers in
-; drive_message: first which are there, then those are reset together,
-; waited for together, and read one by one. No bus traffic may happen
-; while a drive starts again: a 1541 holds DATA under ATN until its
-; program runs, and misses an ATN that came before, so the bus hangs.
+; drive_message: first which are there, then each in turn is reset,
+; waited for and read. No bus traffic may happen while a drive starts
+; again: a 1541 holds DATA under ATN until its program runs, and misses
+; an ATN that came before, so the bus hangs; resetting all of them first
+; hung the second reset (two drives).
 ; ------------------------------------------------------------------------
 identify_drives:
         lda     booted
@@ -284,21 +297,43 @@ identify_drives:
         lda     present
         beq     @done
 
+        ; One at a time: reset, its restart waited out, its message read.
+        lda     #1
+        sta     ticking
         lda     #0
         sta     drive
-@reset:
-        jsr     reset_drive
+@drive:
+        ldx     drive
+        lda     present
+        and     bit_of,x
+        beq     @next
+        jsr     set_device
+        jsr     send_uj
+        jsr     wait_restart
+        jsr     identify
+@next:
         inc     drive
         lda     drive
         cmp     #DRIVES
-        bcc     @reset
+        bcc     @drive
+@done:
+        rts
 
+; ------------------------------------------------------------------------
+; Waits while a drive starts again, with no bus traffic: a 1541 holds
+; DATA under ATN until its program runs, so a LISTEN to any device on the
+; bus would hang meanwhile. The drives' units of progress go by during
+; the first wait only.
+; ------------------------------------------------------------------------
+wait_restart:
         lda     #RESTART
         sta     tries
         lda     #RESTART_TICK
         sta     tick_in
 @wait:
         jsr     pause
+        lda     ticking
+        beq     @next
         dec     tick_in
         bne     @next
         lda     #RESTART_TICK
@@ -307,16 +342,8 @@ identify_drives:
 @next:
         dec     tries
         bne     @wait
-
         lda     #0
-        sta     drive
-@read:
-        jsr     identify
-        inc     drive
-        lda     drive
-        cmp     #DRIVES
-        bcc     @read
-@done:
+        sta     ticking
         rts
 
 ; ------------------------------------------------------------------------
@@ -330,19 +357,6 @@ find_drive:
         lda     present
         ora     bit_of,x
         sta     present
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sends "UJ" to the device drive + 8 if it is there.
-; ------------------------------------------------------------------------
-reset_drive:
-        ldx     drive
-        lda     present
-        and     bit_of,x
-        beq     @done
-        jsr     set_device
-        jsr     send_uj
 @done:
         rts
 
@@ -669,6 +683,7 @@ name_offset:
 ; it could not be loaded.
 ; ------------------------------------------------------------------------
 load_file:
+        jsr     current_name
         jsr     show_file
         jsr     open_file
         bcc     @load
@@ -677,15 +692,8 @@ load_file:
         jmp     close_channel
 
 @load:
-        lda     #<kernal_byte
-        ldx     #>kernal_byte
-        ldy     is_fast
-        beq     @reader
-        lda     #<fast_byte
-        ldx     #>fast_byte
-@reader:
         ldy     #OWNER_SYSTEM
-        jsr     o65_load
+        jsr     read_o65
         php
         pha
         lda     #0
@@ -703,7 +711,97 @@ load_file:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file named current: fast when the boot loader can, otherwise
+; Copies the name current into file_name.
+; ------------------------------------------------------------------------
+current_name:
+        lda     current
+        jsr     name_offset
+        ldy     #0
+@char:
+        lda     names,x
+        sta     file_name,y
+        beq     @done
+        inx
+        iny
+        bne     @char
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads an application or a widget at start, as the extensions are read
+; (app.s's load_file, through start_load): the shell and its widgets, so
+; the boot loader reads them fast, with the splash screen still on.
+;
+; @param r1  its name, ending in 0
+; @param A   the kind it must be (o65_want)
+; @param Y   the owner of its memory
+; @return C  set when it could not be read
+; ------------------------------------------------------------------------
+kxt_load:
+        sta     want
+        sty     owner
+        ldy     #0
+@char:
+        lda     (r1),y
+        sta     file_name,y
+        beq     @named
+        iny
+        cpy     #NAME_MAX
+        bcc     @char
+        lda     #0
+        sta     file_name,y
+@named:
+        jsr     show_file
+        jsr     open_file
+        bcc     @load
+        lda     #0
+        sta     counting
+        jsr     close_channel
+        sec
+        rts
+
+@load:
+        lda     want
+        sta     o65_want
+        ldy     owner
+        jsr     read_o65
+        php
+        lda     #0
+        sta     counting
+        jsr     close_file
+        lda     #WANT_ANY
+        sta     o65_want
+        plp
+        bcs     @done
+        lda     booted
+        beq     @done
+        jsr     BOOT_ICON
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the o65 file opened, fast or through the KERNAL.
+;
+; @param Y  the owner of its memory
+; @return C  set when it was left out
+; ------------------------------------------------------------------------
+read_o65:
+        lda     #<kernal_byte
+        ldx     #>kernal_byte
+        pha
+        lda     is_fast
+        beq     @reader
+        pla
+        lda     #<fast_byte
+        ldx     #>fast_byte
+        pha
+@reader:
+        pla
+        jmp     o65_load
+
+; ------------------------------------------------------------------------
+; Opens the file named file_name: fast when the boot loader can, otherwise
 ; with the KERNAL.
 ;
 ; @return C  set when it cannot be opened
@@ -715,16 +813,8 @@ open_file:
         sta     disk_error
         lda     booted
         beq     @kernal
-        lda     current
-        jsr     name_offset
-        txa
-        clc
-        adc     #<names
-        pha
-        lda     #>names
-        adc     #0
-        tax
-        pla
+        lda     #<file_name
+        ldx     #>file_name
         KERNAL  BOOT_OPEN
         bcc     @fast
         cmp     #0
@@ -766,16 +856,8 @@ show_file:
         sta     counting
         lda     #0
         sta     counted
-        lda     current
-        jsr     name_offset
-        txa
-        clc
-        adc     #<names
-        pha
-        lda     #>names
-        adc     #0
-        tax
-        pla
+        lda     #<file_name
+        ldx     #>file_name
         jmp     BOOT_NAME
 @done:
         rts
@@ -784,14 +866,11 @@ show_file:
 ; Writes the name current and ",U" (a USR file) into open_name.
 ; ------------------------------------------------------------------------
 make_open_name:
-        lda     current
-        jsr     name_offset
         ldy     #0
 @char:
-        lda     names,x
+        lda     file_name,y
         beq     @type
         sta     open_name,y
-        inx
         iny
         bne     @char
 @type:

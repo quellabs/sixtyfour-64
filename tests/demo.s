@@ -1,7 +1,7 @@
-; The test screen of step 5 (docs/plan.md, "Step 5"), built as Turbo
-; Vision builds a program: the program holds the menu bar in front and the
-; desktop behind it; the desktop holds its pattern and three windows, each
-; with a line to type on that grows with it.
+; The test screen of step 5 (docs/plan.md, "Step 5"), for test_demo only
+; since the shell took its place (step 7g): the desk (src/desk/desk.s) with
+; three windows on its desktop, each with a line to type on that grows
+; with it.
 ;
 ; The windows can be moved, sized, zoomed, closed and brought forward with
 ; the mouse and the system's C= keys (desktop.s, window.s). Each has its
@@ -21,7 +21,7 @@
         .include "commands.inc"
         .include "controls.inc"
 
-        .export demo_start, demo_setup, demo_run
+        .export demo_setup
         .export name_input, options, colours, cancel_button ; for the tests
         .export window_list
 
@@ -31,14 +31,15 @@
         .import program_handle_event, group_set_state, group_change_bounds
         .import group_valid, desktop_class, background_class
         .import window_class, frame_class, window_init
-        .import insert, select, clear_event, draw_view, execute
+        .import insert, select, clear_event, draw_view
         .import enable_all_commands, enable_command, disable_command
         .import save_commands, cursor_start, cursor_stop, cursor_on
-        .import menu_bar_class, the_menu_bar, the_desktop, default_menus
+        .import the_desktop, default_menus, desk_setup, desk_program
+        .import desk_handle_event, desk_put
         .import dialog_class, dialog_run, message_box, select_next
         .import static_text_class, label_class, button_class
         .import input_line_class, cluster_class
-        .import buf_at, buf_fill, buf_text, buf_code, write_row, root_view
+        .import buf_at, buf_fill, buf_text, buf_code, write_row
         .import show_directory, setup_directory, app_start
 
 ; A line's fields, after the view's.
@@ -55,10 +56,6 @@ L_MAX    = 32
 
         .segment "DATA"
 
-program:    GROUP demo_class, 0, 0, 40, 25, SF_VISIBLE | SF_SELECTED | SF_FOCUSED | SF_MODAL, 0, $FF
-menu_bar:   VIEW  menu_bar_class, 0, 0, 40, 1, SF_VISIBLE, OF_PRE_PROCESS, EV_MOUSE_DOWN | EV_KEY_DOWN
-desktop:    GROUP desktop_class, 0, 1, 40, 24, SF_VISIBLE, OF_SELECTABLE, $FF
-background: VIEW  background_class, 0, 0, 40, 24, SF_VISIBLE, 0, 0
 
 window1:    WINDOW 4, 2, 20, 8, title1, 1, WF_ALL, edit_list, commands1
 line1:      LINE   16, "Type here"
@@ -66,10 +63,6 @@ window2:    WINDOW 14, 6, 22, 10, title2, 2, WF_ALL, window_list, commands2
 line2:      LINE   18, "Shadows on me"
 window3:    WINDOW 2, 12, 18, 8, title3, 3, WF_ALL, edit_list, commands3
 line3:      LINE   14, "No Clear here"
-about:      WINDOW 9, 8, 22, 6, about_title, 0, WF_MOVE | WF_CLOSE, window_list
-about_line: VIEW   line_class, 2, 2, 18, 1, SF_VISIBLE, 0, 0, 0
-            .byte  17, "Turbo Vision, C64"
-            .res   L_MAX - 17
 
 ; The test dialog: one of each control, the tab order as put in.
 test_dialog:    DIALOG 3, 3, 34, 16, dialog_title
@@ -153,7 +146,6 @@ clear_text:     .byte "Clear", 0
 window_title:   .byte "Window", 0
 zoom_text:      .byte "Zoom", 0
 close_text:     .byte "Close", 0
-about_title:    .byte " About ", 0
 
 dialog_title:   .byte " Test dialog ", 0
 name_text:      .byte "~N~ame", 0
@@ -197,42 +189,27 @@ WINDOWS = 3
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Puts the views together and runs the program. Never returns.
-; ------------------------------------------------------------------------
-demo_start:
-        jsr     demo_setup
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Runs the program, self, for ever; where RUN/STOP+RESTORE starts it
-; again (app.s).
-; ------------------------------------------------------------------------
-demo_run:
-        jsr     execute
-        jmp     demo_run
-
-; ------------------------------------------------------------------------
 ; Puts the views together, with self the program afterwards.
 ; ------------------------------------------------------------------------
 demo_setup:
+        jsr     desk_setup
+        lda     #<demo_class
+        sta     desk_program + V_CLASS
+        lda     #>demo_class
+        sta     desk_program + V_CLASS + 1
+        lda     #<window_list
+        sta     default_menus
+        lda     #>window_list
+        sta     default_menus + 1
         jsr     setup_commands
-        jsr     setup_menus
         jsr     setup_dialog
         jsr     setup_directory
-        lda     #<program
-        sta     root_view
-        lda     #>program
-        sta     root_view+1
 
-        ; The desktop: its pattern at the back, then the windows, the
-        ; last one in front and active.
-        lda     #<desktop
+        ; The windows on the desktop, the last one in front and active.
+        lda     the_desktop
         sta     self
-        lda     #>desktop
+        lda     the_desktop + 1
         sta     self+1
-        lda     #<background
-        ldx     #>background
-        jsr     put_in_self
         ldx     #0
 @window:
         txa
@@ -244,18 +221,7 @@ demo_setup:
         inx
         cpx     #WINDOWS * 2
         bne     @window
-
-        ; The program: the desktop, and the menu bar in front of it.
-        lda     #<program
-        sta     self
-        lda     #>program
-        sta     self+1
-        lda     #<desktop
-        ldx     #>desktop
-        jsr     put_in_self
-        lda     #<menu_bar
-        ldx     #>menu_bar
-        jmp     put_in_self
+        jmp     desk_put
 
 ; ------------------------------------------------------------------------
 ; Puts a window together, its frame and its line, and puts it into the
@@ -330,33 +296,6 @@ save_set:
         jmp     save_commands
 
 ; ------------------------------------------------------------------------
-; Tells the menu bar where its views and default list are, and puts the
-; About window together, not yet on the desktop.
-; ------------------------------------------------------------------------
-setup_menus:
-        lda     #<menu_bar
-        sta     the_menu_bar
-        lda     #>menu_bar
-        sta     the_menu_bar + 1
-        lda     #<desktop
-        sta     the_desktop
-        lda     #>desktop
-        sta     the_desktop + 1
-        lda     #<window_list
-        sta     default_menus
-        lda     #>window_list
-        sta     default_menus + 1
-
-        lda     #<about
-        sta     self
-        lda     #>about
-        sta     self+1
-        jsr     window_init
-        lda     #<about_line
-        ldx     #>about_line
-        jmp     put_in_self
-
-; ------------------------------------------------------------------------
 ; Puts the test dialog together, with its first control current.
 ; ------------------------------------------------------------------------
 setup_dialog:
@@ -415,17 +354,15 @@ ask_question:
         jmp     message_box
 
 ; ------------------------------------------------------------------------
-; The program's events (program.s's first): About shows the About window,
-; on the desktop again if it was closed.
+; The program's events (the desk's first, About among them): then the
+; Test menu's.
 ; ------------------------------------------------------------------------
 demo_handle_event:
-        jsr     program_handle_event
+        jsr     desk_handle_event
         lda     event + EVENT_TYPE
         cmp     #EV_COMMAND
         bne     @done
         lda     event + EVENT_COMMAND
-        cmp     #CM_ABOUT
-        beq     @about
         cmp     #CM_DIALOG
         beq     @dialog
         cmp     #CM_DIRECTORY
@@ -436,9 +373,6 @@ demo_handle_event:
         bne     @done
         jsr     clear_event
         jmp     ask_question
-@about:
-        jsr     clear_event
-        jmp     show_about
 @dialog:
         jsr     clear_event
         jmp     run_dialog
@@ -451,40 +385,6 @@ demo_handle_event:
         ldx     #>notepad_file
         jmp     app_start
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Brings the About window forward, putting it on the desktop if it is not
-; there: with its old selection and focus cleared. Keeps self.
-; ------------------------------------------------------------------------
-show_about:
-        PUSH_SELF
-        lda     #<about
-        sta     self
-        lda     #>about
-        sta     self+1
-        ldy     #V_OWNER + 1
-        lda     (self),y
-        beq     @insert
-        jsr     select
-        POP_SELF
-        rts
-
-@insert:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #<~(SF_SELECTED | SF_FOCUSED | SF_ACTIVE)
-        sta     (self),y
-        lda     #<about
-        sta     target
-        lda     #>about
-        sta     target+1
-        lda     #<desktop
-        sta     self
-        lda     #>desktop
-        sta     self+1
-        jsr     insert
-        POP_SELF
         rts
 
 ; ------------------------------------------------------------------------

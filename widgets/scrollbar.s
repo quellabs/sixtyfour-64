@@ -40,10 +40,7 @@ track:      .res 1              ; cells of the track: length - 2
 thumb:      .res 1              ; the thumb's cell in the track
 along:      .res 1              ; the mouse's cell along the bar
 part:       .res 1              ; what was clicked: PART_
-product:    .res 3              ; multiply's and divide's
-divisor:    .res 2
-remainder:  .res 2
-count:      .res 1
+cell:       .res 1              ; the cell dragged to
 
 PART_UP     = 0                 ; the first arrow
 PART_DOWN   = 1                 ; the last
@@ -119,24 +116,25 @@ place_thumb:
         ora     highest + 1
         beq     @done
         lda     value
-        sta     product
-        lda     value + 1
-        sta     product + 1
+        ldx     value + 1
+        jsr     set_first
         ldx     track
         dex
         txa
-        jsr     multiply
-        lda     highest                 ; rounded: half the divisor added
-        sta     divisor
-        lda     highest + 1
-        sta     divisor + 1
+        ldx     #0
+        jsr     set_second
+        jsr     mul32
+        lda     highest + 1             ; rounded: half the divisor added
         lsr     a
         tax
         lda     highest
         ror     a
-        jsr     add_to_product
-        jsr     divide
-        lda     product
+        jsr     add_to_first
+        lda     highest
+        ldx     highest + 1
+        jsr     set_second
+        jsr     div32
+        lda     r0
         sta     thumb
 @done:
         rts
@@ -427,27 +425,31 @@ drag:
         lda     track
         sbc     #1
 @inside:
-        sta     count                   ; the cell, kept a moment
-        lda     highest
-        sta     product
-        lda     highest + 1
-        sta     product + 1
-        lda     count
-        jsr     multiply
+        sta     cell
         ldx     track
         dex
         beq     @done                   ; a track of one cell
-        stx     divisor
-        lda     #0
-        sta     divisor + 1
-        txa
+        lda     highest
+        ldx     highest + 1
+        jsr     set_first
+        lda     cell
+        ldx     #0
+        jsr     set_second
+        jsr     mul32
+        lda     track                   ; rounded: half the divisor added
+        sec
+        sbc     #1
+        pha
         lsr     a
         ldx     #0
-        jsr     add_to_product
-        jsr     divide
-        lda     product
+        jsr     add_to_first
+        pla
+        ldx     #0
+        jsr     set_second
+        jsr     div32
+        lda     r0
         sta     value
-        lda     product + 1
+        lda     r0 + 1
         sta     value + 1
         jmp     changed
 @done:
@@ -497,79 +499,49 @@ changed:
         rts
 
 ; ------------------------------------------------------------------------
-; Multiplies the 16 bits in product by A, into product's 24 bits.
+; Puts a 16-bit number into the first of mul32's and div32's (r0, r1).
+;
+; @param A  its low byte
+; @param X  its high byte
 ; ------------------------------------------------------------------------
-multiply:
-        sta     count
-        lda     product
-        sta     divisor                 ; the multiplicand, kept here
-        lda     product + 1
-        sta     divisor + 1
+set_first:
+        sta     r0
+        stx     r0 + 1
         lda     #0
-        sta     product
-        sta     product + 1
-        sta     product + 2
-        ldx     #8
-@bit:
-        asl     product
-        rol     product + 1
-        rol     product + 2
-        asl     count
-        bcc     @next
-        lda     product
-        clc
-        adc     divisor
-        sta     product
-        lda     product + 1
-        adc     divisor + 1
-        sta     product + 1
-        bcc     @next
-        inc     product + 2
-@next:
-        dex
-        bne     @bit
+        sta     r0 + 2
+        sta     r0 + 3
         rts
 
 ; ------------------------------------------------------------------------
-; Adds A (low byte) and X (high byte) to product's 24 bits.
+; Puts a 16-bit number into the second (r2, r3).
+;
+; @param A  its low byte
+; @param X  its high byte
 ; ------------------------------------------------------------------------
-add_to_product:
+set_second:
+        sta     r2
+        stx     r2 + 1
+        lda     #0
+        sta     r2 + 2
+        sta     r2 + 3
+        rts
+
+; ------------------------------------------------------------------------
+; Adds a 16-bit number to the first (r0, r1).
+;
+; @param A  its low byte
+; @param X  its high byte
+; ------------------------------------------------------------------------
+add_to_first:
         clc
-        adc     product
-        sta     product
+        adc     r0
+        sta     r0
         txa
-        adc     product + 1
-        sta     product + 1
+        adc     r0 + 1
+        sta     r0 + 1
         bcc     @done
-        inc     product + 2
+        inc     r0 + 2
+        bne     @done
+        inc     r0 + 3
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Divides product's 24 bits by divisor's 16, into product.
-; ------------------------------------------------------------------------
-divide:
-        lda     #0
-        sta     remainder
-        sta     remainder + 1
-        ldx     #24
-@bit:
-        asl     product
-        rol     product + 1
-        rol     product + 2
-        rol     remainder
-        rol     remainder + 1
-        lda     remainder
-        sec
-        sbc     divisor
-        tay
-        lda     remainder + 1
-        sbc     divisor + 1
-        bcc     @next
-        sta     remainder + 1
-        sty     remainder
-        inc     product
-@next:
-        dex
-        bne     @bit
         rts

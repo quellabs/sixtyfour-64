@@ -5,7 +5,7 @@
 ; older system keep working. There is room for 16.
 ;
 ; Whoever includes this defines CLASS: the system builds each table from
-; its methods (src/classes.s), a program takes the table's address under
+; its methods (src/tv/classes.s), a program takes the table's address under
 ; its name (sixtyfour.inc). A program's own class may use the system's
 ; methods: they are in the jump table under the same names.
 

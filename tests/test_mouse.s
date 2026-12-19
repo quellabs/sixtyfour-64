@@ -1,4 +1,4 @@
-; Unit test of the pointer's arithmetic (src/pointer.s) and the 1351's
+; Unit test of the pointer's arithmetic (src/kernel/pointer.s) and the 1351's
 ; (ext/1351.s), run under sim65:
 ; decoding paddle readings into movements, and keeping the pointer on the
 ; screen.
