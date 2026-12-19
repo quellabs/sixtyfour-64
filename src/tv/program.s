@@ -13,6 +13,7 @@
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
         .export cursor_start, cursor_stop, send_message
+        .import pointer_set
         .import cursor_on               ; shared.s
         .export pending, io_deliver     ; for the tests
 
@@ -536,11 +537,14 @@ F_VIEW          = F_OPTIONS + 1
 ; Runs the view target modally in the group self (TGroup::execView): it
 ; becomes the current view and gets every event until it ends. A view in
 ; no group is put in self meanwhile. The current view, the command set
-; and target's options are as before afterwards.
+; and target's options are as before afterwards. It waits for the user,
+; so the pointer is the arrow meanwhile, whatever shape it had.
 ;
 ; @return A  the command it ended with
 ; ------------------------------------------------------------------------
 exec_view:
+        lda     #POINTER_ARROW
+        jsr     pointer_set
         jsr     save_frame
 
         ; Modal, and current; not selectable meanwhile.

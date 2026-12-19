@@ -1989,11 +1989,37 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
 - **10f: the demo** (wanted, not required). A `KIND_PROGRAM` using only the kernel: a frame
   loop, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame
-  leaves it.
+  leaves it. Skipped (the user, 2026-12-19); `HELLO` shows the kernel's
+  parts in use.
 - Unit tests: a file for an older table refused (10a; the room's copy
   is the start-up's, checked in VICE); `mem_reserve` (10c); frame hooks added and taken out. Docs:
   `docs/applications.md` split into what every program has (the kernel)
-  and what desktop applications have.
+  and what desktop applications have. Built 2026-12-19: the unit tests
+  are `test_o65` (checks 46-48), `test_memory` and `test_frame`; the
+  kernel's part is `docs/programs.md` (a main program, the zero page,
+  memory, frames, input and events, the screen and sprites, drives,
+  libraries, arithmetic, the error page, the kernel's jump table),
+  `docs/applications.md` keeps the desktop's (the file, the tag,
+  starting and ending, views, events, menus, dialogs, drawing, the
+  desktop's jump table) and points there.
+- **After step 10** (2026-12-19, the user's wishes): a window's title
+  starts one space after its close box instead of in the middle; and a
+  pointer whose shape the program chooses. The desktop's `pointer_set`
+  (entry at the end of its table, `API_VERSION` 8): A a shape
+  (`POINTER_ARROW`, `POINTER_BUSY`, an hourglass, or `POINTER_OWN` with
+  r1 the program's 63 bytes); it stays until changed. Loading is not
+  the kernel's business to show: the program sets the hourglass before
+  it reads and the arrow after (the user's decision, after weighing
+  events from the kernel, events through `EVENTS` and loads running
+  alongside the event loop: a load inside a handler keeps the loop from
+  fetching any event until it is done, and loads running alongside
+  would be slower, larger and open to the user acting meanwhile). The
+  desktop sets the hourglass while it starts an application, the arrow
+  in modal views (`exec_view`: dialogs and message boxes wait for a
+  click) and when an application ends; the filer, Notepad, the
+  extension manager and the file dialog set it around their reads and
+  writes. Checked in VICE: the hourglass while the filer and Notepad
+  load and the filer reads the directory, the arrow after.
 
 ## Risks
 

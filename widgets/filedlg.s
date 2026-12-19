@@ -255,10 +255,13 @@ find_directory:
 
 ; ------------------------------------------------------------------------
 ; Reads drive 8's directory for the dialog: the names of the type asked
-; for, in a block of the system's; none when there is no room.
+; for, in a block of the system's; none when there is no room. The
+; pointer is the hourglass meanwhile.
 ; ------------------------------------------------------------------------
 read_files:
         jsr     find_directory
+        lda     #POINTER_BUSY
+        jsr     pointer_set
         lda     #DEVICE
         ldx     #OWNER_SYSTEM
         ldy     filter
@@ -272,7 +275,8 @@ read_files:
         lda     r1 + 1
         sta     table + 1
 @none:
-        rts
+        lda     #POINTER_ARROW
+        jmp     pointer_set
 
 ; ------------------------------------------------------------------------
 ; Gives the list box the names found.

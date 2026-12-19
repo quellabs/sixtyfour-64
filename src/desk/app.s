@@ -38,6 +38,7 @@
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
 
+        .import pointer_set
         .importzp r0, r1, r2, r3, self, target, event, vector
         .import load_file, system_crash
         .import mem_dispose_owner, message_box, insert, remove
@@ -190,13 +191,45 @@ running:
 ; ------------------------------------------------------------------------
 ; Reads an application and the widgets it needs, as app_start, without
 ; starting it: app_run does. At start (desk.s) the shell is read so, while
-; the boot loader can read it fast.
+; the boot loader can read it fast. The pointer is the hourglass
+; meanwhile.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the drive it is on
 ; @return C  set when it cannot be started: A/X then the message saying so
 ; ------------------------------------------------------------------------
 app_load:
+        pha
+        txa
+        pha
+        lda     #POINTER_BUSY
+        jsr     pointer_set             ; changes A and X
+        pla
+        tax
+        pla
+        jsr     read_app
+
+        ; The arrow again, A, X and C kept.
+        php
+        pha
+        txa
+        pha
+        lda     #POINTER_ARROW
+        jsr     pointer_set
+        pla
+        tax
+        pla
+        plp
+        rts
+
+; ------------------------------------------------------------------------
+; Reads an application and the widgets it needs, for app_load.
+;
+; @param A  the name, ending in 0, low byte (X high byte)
+; @param Y  the drive it is on
+; @return C  set when it cannot be started: A/X then the message saying so
+; ------------------------------------------------------------------------
+read_app:
         sty     app_drive
         sta     r1
         stx     r1 + 1
@@ -693,6 +726,9 @@ end_app:
         rts
 @end:
         sta     owner
+        lda     #POINTER_ARROW          ; whatever shape it left
+        jsr     pointer_set
+        lda     owner
         sec
         sbc     #OWNER_FIRST_APP
         tax

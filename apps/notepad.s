@@ -266,7 +266,8 @@ open_file:
         lda     read_rq + RQ_ACTUAL + 1
         sta     memo + M_LENGTH + 1
         jsr     show_name
-        jmp     reset_memo
+        jsr     reset_memo
+        jmp     arrow
 @failed:
         lda     #<not_read
         ldx     #>not_read
@@ -334,7 +335,7 @@ write_file:
         bcs     @failed
         lda     #0
         sta     memo + M_CHANGED
-        rts
+        jmp     arrow
 @failed:
         lda     #<not_written
         ldx     #>not_written
@@ -369,6 +370,7 @@ put_name:
 ; ------------------------------------------------------------------------
 open_command:
         stx     open_rq + RQ_LENGTH
+        jsr     busy
         lda     #0
         sta     open_rq + RQ_LENGTH + 1
         lda     #<open_rq
@@ -384,6 +386,20 @@ open_command:
         sec
 @done:
         rts
+; ------------------------------------------------------------------------
+; The pointer as the hourglass, while the drive is read or written.
+; ------------------------------------------------------------------------
+busy:
+        lda     #POINTER_BUSY
+        jmp     pointer_set
+
+; ------------------------------------------------------------------------
+; The pointer as the arrow again, once the drive's work is done.
+; ------------------------------------------------------------------------
+arrow:
+        lda     #POINTER_ARROW
+        jmp     pointer_set
+
 ; ------------------------------------------------------------------------
 ; Closes the file.
 ; ------------------------------------------------------------------------

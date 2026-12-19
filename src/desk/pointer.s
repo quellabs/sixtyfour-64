@@ -8,18 +8,21 @@
 ; evMouseAuto) when the buttons change or stay down. The events go into
 ; the EVENTS library's queue (queue_put).
 ;
-; Everything here but pointer_init runs in the interrupt, and uses no
-; zero page.
+; Its shape is the program's to choose (pointer_set): the arrow, the
+; hourglass while it reads from a drive, or a shape of its own.
+;
+; Everything here but pointer_init and pointer_set runs in the
+; interrupt, and uses no zero page.
 
         .include "hw.inc"
         .include "event.inc"
 
         .include "tag.inc"
 
-        .export pointer_init, pointer_frame
+        .export pointer_init, pointer_frame, pointer_set
         .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
         .import queue_put, input_read, frame_hook, sprite_take
-        .importzp ticks
+        .importzp ticks, r1
 
 WIDTH           = 320           ; the pointer's range, in pixels
 HEIGHT          = 200
@@ -54,6 +57,18 @@ pointer_shape:
         .byte   $06,0,0, $06,0,0
         .res    7 * 3, 0
 
+; The hourglass: 11 by 15 pixels from the top left, where the arrow's
+; tip is.
+busy_shape:
+        .byte   $FF,$E0,0, $80,$20,0, $40,$40,0, $5F,$40,0, $2E,$80,0
+        .byte   $15,$00,0, $0A,$00,0, $04,$00,0, $0A,$00,0, $11,$00,0
+        .byte   $24,$80,0, $4A,$40,0, $5F,$40,0, $BF,$A0,0, $FF,$E0,0
+        .res    6 * 3, 0
+
+; The built-in shapes, by their POINTER_ numbers.
+shape_lo:   .byte   <pointer_shape, <busy_shape
+shape_hi:   .byte   >pointer_shape, >busy_shape
+
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
@@ -64,12 +79,8 @@ pointer_shape:
 pointer_init:
         lda     #0
         jsr     sprite_take
-        ldx     #63 - 1
-@shape:
-        lda     pointer_shape,x
-        sta     POINTER_SPRITE,x
-        dex
-        bpl     @shape
+        lda     #POINTER_ARROW
+        jsr     pointer_set
         lda     #(POINTER_SPRITE - SCREEN) / 64
         sta     SPRITE_POINTERS
 
@@ -93,6 +104,44 @@ pointer_init:
         ldx     #>pointer_frame
         ldy     #HOOK_BOTH
         jmp     frame_hook
+
+; ------------------------------------------------------------------------
+; Gives the pointer a shape (jump table): one of the built-in ones, or the
+; program's own. It shows at once, and stays until it is changed: set
+; POINTER_BUSY before reading from a drive, and POINTER_ARROW after. When
+; an application ends, the arrow comes back (app.s). Changes A and X;
+; keeps Y and r1.
+;
+; @param A  a POINTER_ shape (event.inc); POINTER_OWN: r1 its 63 bytes
+;           of sprite data (24 by 21 pixels, 3 bytes a row, its point at
+;           the top left)
+; ------------------------------------------------------------------------
+pointer_set:
+        cmp     #POINTER_OWN
+        beq     @own
+        cmp     #POINTER_SHAPES
+        bcs     @done
+        tax
+        lda     shape_lo,x
+        sta     @from + 1
+        lda     shape_hi,x
+        sta     @from + 2
+        jmp     @copy
+@own:
+        lda     r1
+        sta     @from + 1
+        lda     r1 + 1
+        sta     @from + 2
+
+@copy:
+        ldx     #63 - 1
+@from:
+        lda     $FFFF,x
+        sta     POINTER_SPRITE,x
+        dex
+        bpl     @from
+@done:
+        rts
 
         .segment "HICODE"
 

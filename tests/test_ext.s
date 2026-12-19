@@ -18,7 +18,7 @@
         .include "request.inc"
         .include "commands.inc"
 
-        .export _main
+        .export _main, pointer_set
         .import _exit
         .import o65_load, ext_add, ext_start_all, ext_interrupt
         .import ext_count, ext_tag, chain, ext_idle, device_ext, drive_message
@@ -543,3 +543,14 @@ fail:
         lda     check
         ldx     #0
         jmp     _exit
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; The desktop's pointer_set (src/desk/pointer.s), which modal views call:
+; there is no pointer here.
+;
+; @param A  a POINTER_ shape
+; ------------------------------------------------------------------------
+pointer_set:
+        rts

@@ -429,6 +429,7 @@ open_drive:
 ; it to its list box, the old one given back first. Keeps self.
 ; ------------------------------------------------------------------------
 read_list:
+        jsr     busy
         jsr     give_back
         lda     index
         clc
@@ -465,7 +466,21 @@ read_list:
         ldx     #0
         jsr     new_list
         POP_SELF
-        rts
+        jmp     arrow
+
+; ------------------------------------------------------------------------
+; The pointer as the hourglass, while the drive is read or written.
+; ------------------------------------------------------------------------
+busy:
+        lda     #POINTER_BUSY
+        jmp     pointer_set
+
+; ------------------------------------------------------------------------
+; The pointer as the arrow again, once the drive's work is done.
+; ------------------------------------------------------------------------
+arrow:
+        lda     #POINTER_ARROW
+        jmp     pointer_set
 
 ; ------------------------------------------------------------------------
 ; Gives window index's directory back, if it has one.
@@ -518,13 +533,16 @@ filer_handle_event:
         jmp     read_list
 @rename:
         jsr     clear_event
-        jmp     rename_file
+        jsr     rename_file
+        jmp     arrow
 @delete:
         jsr     clear_event
-        jmp     delete_file
+        jsr     delete_file
+        jmp     arrow
 @copy:
         jsr     clear_event
-        jmp     copy_file
+        jsr     copy_file
+        jmp     arrow
 @broadcast:
         lda     event + EVENT_COMMAND
         cmp     #CM_APP_OPEN
@@ -765,6 +783,7 @@ copy_across:
         ldx     #>not_there
         jmp     error_box
 @there:
+        jsr     busy
         lda     #<COPY_BLOCK
         ldx     #>COPY_BLOCK
         ldy     owner
@@ -1054,6 +1073,7 @@ close_unit:
 ; ------------------------------------------------------------------------
 send_command:
         pha
+        jsr     busy
         ldx     #<command
         stx     r1
         ldx     #>command

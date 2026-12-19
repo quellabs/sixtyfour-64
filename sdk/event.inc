@@ -68,3 +68,11 @@ KEY_INSERT      = $8F
 KEY_ARROW       = $90           ; the left arrow key: next control, as TAB
 KEY_RUN         = $91           ; SHIFT+RUN/STOP
 KEY_NONE        = $00           ; a modifier on its own
+
+; The pointer's shapes, for the desktop's pointer_set (src/desk/pointer.s).
+; A shape stays until it is changed; the arrow comes back when an
+; application ends.
+POINTER_ARROW   = 0             ; the usual pointer
+POINTER_BUSY    = 1             ; an hourglass: wait, the system is busy
+POINTER_SHAPES  = 2             ; the built-in shapes
+POINTER_OWN     = $FF           ; the program's own: r1 its 63 bytes of sprite data
