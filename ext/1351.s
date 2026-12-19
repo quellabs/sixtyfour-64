@@ -134,6 +134,7 @@ buttons:
         txa
         jmp     pointer_buttons
 
+; ------------------------------------------------------------------------
 ; Turns one paddle reading into a movement, as quellabs/c64 did: the
 ; difference modulo 128, the lowest bit dropped as noise, a step of -1
 ; ignored as jitter, and steps of ACCELERATE or more doubled.

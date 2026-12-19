@@ -230,14 +230,9 @@ remove:
         dey
         sta     (self),y
 @unlink:
-        jsr     unlink
+        jsr     unlink                  ; which clears its owner too
         txa
         ldy     #V_STATE
-        sta     (target),y
-        lda     #0
-        ldy     #V_OWNER
-        sta     (target),y
-        iny
         sta     (target),y
         rts
 
@@ -435,7 +430,6 @@ group_focused:
 ; ------------------------------------------------------------------------
 group_set_state:
         sta     state_bit
-        stx     state_on
         pha
         txa
         pha

@@ -10,7 +10,7 @@
         .include "view.inc"
         .include "commands.inc"
 
-        .export program_class, desktop_class, background_class
+        .export desktop_class, background_class
         .export program_handle_event
 
         .importzp self, event
@@ -23,9 +23,6 @@
 
         .segment "RODATA"
 
-program_class:
-        .word   view_draw, program_handle_event, group_set_state
-        .word   group_change_bounds, group_valid, view_shutdown
 desktop_class:
         .word   view_draw, group_handle_event, group_set_state
         .word   group_change_bounds, group_valid, view_shutdown

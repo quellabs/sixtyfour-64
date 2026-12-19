@@ -1043,9 +1043,7 @@ open_unit:
         ldx     #>open_rq
         jsr     do_io
         cmp     #IO_END + 1
-        bcs     @failed
-        jmp     check_status
-@failed:
+        bcc     check_status
         rts
 
 ; ------------------------------------------------------------------------
@@ -1122,7 +1120,7 @@ check_status:
         ldx     #>status_rq
         jsr     do_io
         cmp     #IO_END + 1
-        bcs     @failed
+        bcs     @done                   ; C set: failed
 
         ; Ended in 0 instead of RETURN.
         ldx     status_rq + RQ_ACTUAL
@@ -1151,9 +1149,6 @@ check_status:
 @not_found:
         sec
 @done:
-        rts
-@failed:
-        sec
         rts
 
 ; ------------------------------------------------------------------------

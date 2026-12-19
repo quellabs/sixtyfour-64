@@ -3,8 +3,8 @@
 ; line), read with the C64's own KERNAL before the system has a disk
 ; extension of its own. Files have no suffix, and the disk is not
 ; searched: a listed file whose tag (its copy at the start of the file)
-; says it is no extension is left after its first block, and named on
-; the screen as not one. With no list, none are loaded.
+; says it is no extension is left after its first block, without a word.
+; With no list, none are loaded.
 ;
 ; The KERNAL is banked in only for each call (kernal_call) and each byte
 ; read (kernal_byte), which therefore sit in the first part of the system;
@@ -264,20 +264,15 @@ kxt_load_all:
         rts
 
 ; ------------------------------------------------------------------------
-; After the extensions (and the shell, desk.s) are read: the drives asked
-; who they are.
-; ------------------------------------------------------------------------
-kxt_identify:
-        jmp     identify_drives
-
-; ------------------------------------------------------------------------
-; Asks each device from 8 to 15 who it is, and keeps the answers in
+; After the extensions (and the shell, desk.s) are read: asks each device
+; from 8 to 15 who it is, and keeps the answers in
 ; drive_message: first which are there, then each in turn is reset,
 ; waited for and read. No bus traffic may happen while a drive starts
 ; again: a 1541 holds DATA under ATN until its program runs, and misses
 ; an ATN that came before, so the bus hangs; resetting all of them first
 ; hung the second reset (two drives).
 ; ------------------------------------------------------------------------
+kxt_identify:
 identify_drives:
         lda     booted
         beq     @asking
@@ -679,8 +674,8 @@ name_offset:
         rts
 
 ; ------------------------------------------------------------------------
-; Loads the file named current into the list of extensions, or keeps why
-; it could not be loaded.
+; Loads the file named current into the list of extensions; one that
+; cannot be loaded is left out without a word.
 ; ------------------------------------------------------------------------
 load_file:
         jsr     current_name

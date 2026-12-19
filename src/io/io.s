@@ -99,11 +99,7 @@ begin_io:
         jmp     call_begin
 
 @no_device:
-        lda     request
-        sta     r0
-        lda     request + 1
-        sta     r0+1
-        lda     #IO_NO_DEVICE
+        lda     #IO_NO_DEVICE                   ; r0 is still the request
         ldy     #RQ_ERROR
         sta     (r0),y
         lda     request

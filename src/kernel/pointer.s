@@ -297,8 +297,8 @@ add_x:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves mouse_y by a movement, inverted: the 1351 counts up as the mouse
-; moves away, and the screen's rows count down. Kept from 0 to HEIGHT - 1.
+; Moves mouse_y by a movement, inverted: a movement up (positive, as
+; pointer_move hands it on) is towards row 0. Kept from 0 to HEIGHT - 1.
 ;
 ; @param A  the movement, signed
 ; @param X  its high byte
