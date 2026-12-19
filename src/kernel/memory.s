@@ -16,7 +16,7 @@
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner
-        .export mem_compact, mem_largest, mem_grow
+        .export mem_compact, mem_largest, mem_grow, mem_owner_of
 
         .importzp r0, r1, r2, r3
 
@@ -411,6 +411,70 @@ dispose_owner_in_group:
         tay
         dex
         bne     @entry
+        rts
+
+; ------------------------------------------------------------------------
+; Finds whose block an address is in, by walking the heap from its start.
+; A block of size 0, or one running past the heap, ends the walk: the
+; heap may be broken when this is asked (app_brk).
+;
+; @param A  the address, low byte (X high byte)
+; @return A  the block's owner; C set when the address is in no block
+; ------------------------------------------------------------------------
+mem_owner_of:
+        sta     r1
+        stx     r1 + 1
+        lda     heap_start
+        sta     r0
+        lda     heap_start + 1
+        sta     r0 + 1
+@block:
+        ; The block's end, in r2; past the heap's end, the walk stops.
+        ldy     #H_SIZE
+        lda     (r0),y
+        clc
+        adc     r0
+        sta     r2
+        iny
+        lda     (r0),y
+        adc     r0 + 1
+        sta     r2 + 1
+        bcs     @none
+        lda     r0
+        cmp     r2
+        lda     r0 + 1
+        sbc     r2 + 1
+        bcs     @none                   ; size 0
+        lda     heap_end
+        cmp     r2
+        lda     heap_end + 1
+        sbc     r2 + 1
+        bcc     @none
+
+        ; The address before the block's end: it is in this one (the
+        ; blocks before it ended at or before the address).
+        lda     r1
+        cmp     r2
+        lda     r1 + 1
+        sbc     r2 + 1
+        bcc     @found
+        lda     r2
+        sta     r0
+        lda     r2 + 1
+        sta     r0 + 1
+        jmp     @block
+@found:
+        lda     r1
+        cmp     heap_start
+        lda     r1 + 1
+        sbc     heap_start + 1
+        bcc     @none                   ; below the heap
+        ldy     #H_OWNER
+        lda     (r0),y
+        clc
+        rts
+@none:
+        sec
         rts
 
 ; ------------------------------------------------------------------------
