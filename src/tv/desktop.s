@@ -10,29 +10,20 @@
         .include "view.inc"
         .include "commands.inc"
 
-        .export desktop_class, background_class
+        .export background_class
         .export program_handle_event
 
         .importzp self, event
         .import app_handle_event
-        .import view_draw, view_handle_event, view_set_state, view_valid
+        .import fill_view, view_handle_event, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
-        .import group_handle_event, group_set_state, group_change_bounds
-        .import group_valid
-        .import buf_at, buf_fill, write_row
+        .import group_handle_event
 
         .segment "RODATA"
 
-desktop_class:
-        .word   view_draw, group_handle_event, group_set_state
-        .word   group_change_bounds, group_valid, view_shutdown
 background_class:
         .word   draw_background, view_handle_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
-
-        .segment "BSS"
-
-rows:   .res 1                  ; the row draw_background is at
 
         .segment "CODE"
 
@@ -77,27 +68,6 @@ key_to_command:
 ; Draws the desktop's background: its pattern in every cell.
 ; ------------------------------------------------------------------------
 draw_background:
-        lda     #0
-        sta     buf_at
-        ldy     #V_W
-        lda     (self),y
-        tay
         lda     #CH_DESKTOP
         ldx     #COLOR_LIGHTBLUE
-        jsr     buf_fill
-
-        lda     #0
-        sta     rows
-@row:
-        ldy     #V_W
-        lda     (self),y
-        tay
-        lda     #0
-        ldx     rows
-        jsr     write_row
-        inc     rows
-        lda     rows
-        ldy     #V_H
-        cmp     (self),y
-        bne     @row
-        rts
+        jmp     fill_view

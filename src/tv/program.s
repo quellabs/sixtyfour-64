@@ -7,7 +7,7 @@
         .include "event.inc"
         .include "commands.inc"
 
-        .export get_event, put_event, message, message_owner, msg_info
+        .export get_event, put_event, post_command, message, message_owner, msg_info
         .export enable_command, disable_command, command_enabled
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
@@ -86,9 +86,7 @@ get_event:
         jsr     blink
         lda     dirty_count
         beq     get_event
-        PUSH_SELF
         jsr     redraw
-        POP_SELF
         jmp     get_event
 @done:
         rts
@@ -167,6 +165,22 @@ blink:
         POP_SELF
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Makes a command from self the next event get_event gives: EV_COMMAND,
+; with self as its info (a button pressed, a frame's box clicked).
+;
+; @param A  the command
+; ------------------------------------------------------------------------
+post_command:
+        sta     event + EVENT_COMMAND
+        lda     #EV_COMMAND
+        sta     event + EVENT_TYPE
+        lda     self
+        sta     event + EVENT_INFO
+        lda     self+1
+        sta     event + EVENT_INFO + 1
+        ; Falls through to put_event.
 
 ; ------------------------------------------------------------------------
 ; Makes the event in event the next one get_event gives (putEvent).

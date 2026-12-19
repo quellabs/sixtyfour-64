@@ -16,7 +16,7 @@
         .export group_change_bounds
         .export link_front, unlink, insert, remove, reset_current
         .export set_current
-        .export set_state_of, select_next
+        .export set_state_of, select_next, first_to_target
 
         .importzp r0, r1, self, target, event
         .import call_method, view_draw, view_handle_event, view_set_state
@@ -33,6 +33,7 @@ vector_tmp: .res 2              ; a neighbour, while links change
 
         .segment "BSS"
 
+method_a:   .res 1              ; target_method's A
 state_bit:  .res 1              ; set_state_of's and group_set_state's
 state_on:   .res 1              ; arguments, while they are passed on
 command:    .res 1              ; group_valid's
@@ -94,6 +95,60 @@ link_front:
         iny
         lda     target+1
         sta     (self),y
+        rts
+
+; ------------------------------------------------------------------------
+; Calls an entry of target's class, as METHOD does for self's: self is
+; target meanwhile, and kept. A and X go to the method as they are;
+; what it returns in C comes back.
+;
+; @param Y  the entry (CLASS_)
+; ------------------------------------------------------------------------
+target_method:
+        pha
+        lda     #<call_method
+        sta     on_target + 1
+        lda     #>call_method
+        sta     on_target + 2
+        pla
+        jmp     as_target
+
+; ------------------------------------------------------------------------
+; Calls a routine with self target meanwhile; self is kept, and what the
+; routine returns in C comes back.
+;
+; @param A  the routine, low byte (X high byte)
+; ------------------------------------------------------------------------
+target_call:
+        sta     on_target + 1
+        stx     on_target + 2
+as_target:
+        sta     method_a
+        PUSH_SELF
+        lda     target
+        sta     self
+        lda     target+1
+        sta     self+1
+        lda     method_a
+        jsr     on_target
+        POP_SELF
+        rts
+on_target:
+        jmp     $0000
+
+; ------------------------------------------------------------------------
+; Points target at the group self's first (frontmost) view.
+;
+; @return Z  set when it has none (target is then 0)
+; ------------------------------------------------------------------------
+first_to_target:
+        ldy     #G_FIRST
+        lda     (self),y
+        sta     target
+        iny
+        lda     (self),y
+        sta     target+1
+        ora     target
         rts
 
 ; ------------------------------------------------------------------------
@@ -173,13 +228,9 @@ insert:
         lda     (target),y
         and     #SF_VISIBLE
         beq     @done
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        jsr     draw_view
-        POP_SELF
+        lda     #<draw_view
+        ldx     #>draw_view
+        jsr     target_call
         ldy     #V_OPTIONS
         lda     (target),y
         and     #OF_SELECTABLE
@@ -248,14 +299,9 @@ set_state_of:
         pha
         lda     target
         pha
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
         lda     state_bit
-        METHOD  CLASS_SET_STATE
-        POP_SELF
+        ldy     #CLASS_SET_STATE
+        jsr     target_method
         pla
         sta     target
         pla
@@ -267,12 +313,7 @@ set_state_of:
 ; selectable the current one (TGroup::resetCurrent), or none.
 ; ------------------------------------------------------------------------
 reset_current:
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
 
 @view:
         lda     target
@@ -459,12 +500,7 @@ group_set_state:
         jmp     set_state_of
 
 @all:
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
 @view:
         lda     target
         ora     target+1
@@ -544,12 +580,7 @@ set_phase:
 ; Passes the event to each of self's views, front to back.
 ; ------------------------------------------------------------------------
 pass_to_all:
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
 
 @view:
         lda     target
@@ -576,12 +607,7 @@ pass_to_all:
 ; or 0.
 ; ------------------------------------------------------------------------
 view_under_mouse:
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
 
 @view:
         lda     target
@@ -591,13 +617,9 @@ view_under_mouse:
         lda     (target),y
         and     #SF_VISIBLE
         beq     @next
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        jsr     contains_mouse
-        POP_SELF
+        lda     #<contains_mouse
+        ldx     #>contains_mouse
+        jsr     target_call
         bcs     @done
 @next:
         ldy     #V_NEXT
@@ -649,13 +671,8 @@ pass_event:
         lda     (target),y
         and     event + EVENT_TYPE
         beq     @done
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        METHOD  CLASS_HANDLE_EVENT
-        POP_SELF
+        ldy     #CLASS_HANDLE_EVENT
+        jsr     target_method
 @done:
         rts
 
@@ -668,12 +685,7 @@ pass_event:
 ; ------------------------------------------------------------------------
 group_valid:
         sta     command
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
 
 @view:
         lda     target
@@ -687,15 +699,8 @@ group_valid:
         pha
         lda     command
         pha
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        tsx
-        lda     $0103,x                 ; the command, under self
-        METHOD  CLASS_VALID
-        POP_SELF
+        ldy     #CLASS_VALID
+        jsr     target_method
         pla
         sta     command
         pla
@@ -743,12 +748,7 @@ group_change_bounds:
         lda     $0101,x
         ora     $0102,x
         beq     @done
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
 @view:
         lda     target
         ora     target+1
@@ -820,13 +820,8 @@ grow_view:
         sta     r0
         lda     #>child_rect
         sta     r0+1
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        METHOD  CLASS_CHANGE_BOUNDS
-        POP_SELF
+        ldy     #CLASS_CHANGE_BOUNDS
+        jsr     target_method
 @done:
         rts
 
@@ -906,13 +901,9 @@ select_next:
         cmp     #SF_VISIBLE
         bne     @step
 
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        jsr     select
-        POP_SELF
+        lda     #<select
+        ldx     #>select
+        jsr     target_call
 @done:
         rts
 
@@ -940,12 +931,7 @@ step_target:
 
 @wrap:
         ; Forwards round to the backmost view, backwards to the frontmost.
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     first_to_target
         lda     backwards
         bne     @done
 @back:

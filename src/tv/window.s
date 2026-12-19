@@ -24,10 +24,12 @@
         .import group_handle_event, group_set_state, group_change_bounds
         .import group_valid, insert, remove, select, clear_event, draw_view
         .import select_next, app_window_closed
-        .import get_event, put_event, queue_get, redraw, dirty_count
+        .import get_event, post_command, queue_get, redraw, dirty_count
         .import load_commands, save_commands, redraw_menu_bar
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import view_origin, origin_x, origin_y, outline, invert_outline
+        .import owner_to_self, mouse_rel, rel_x, rel_y, text_length
+        .import field_to_r1
 
         .segment "RODATA"
 
@@ -35,8 +37,6 @@
         .segment "BSS"
 
 was_active:  .res 1             ; the window was active before the click
-rel_x:       .res 1             ; the click, in the frame
-rel_y:       .res 1
 press_x:     .res 1             ; where a box was pressed, on the screen
 press_y:     .res 1
 box_command: .res 1
@@ -46,8 +46,6 @@ start_x:     .res 1             ; the window's place when dragging began
 start_y:     .res 1
 min_y:       .res 1             ; the highest row the title may go to
 new_rect:    .res RECT_SIZE     ; a rectangle to give the window
-step_x:      .res 1             ; how far the outline moved
-step_y:      .res 1
 rows:        .res 1             ; the row the frame is drawing
 side_code:   .res 1             ; a frame's side, and its colour
 side_color:  .res 1
@@ -184,11 +182,7 @@ window_set_state:
 ; ------------------------------------------------------------------------
 switch_commands:
         ldy     #W_COMMANDS
-        lda     (self),y
-        sta     r1
-        iny
-        lda     (self),y
-        sta     r1+1
+        jsr     field_to_r1
         ora     r1
         beq     @done
         cpx     #0
@@ -228,19 +222,6 @@ close:
         beq     @done
         jmp     app_window_closed
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Points self at its owner. Changes A, X and Y.
-; ------------------------------------------------------------------------
-owner_to_self:
-        ldy     #V_OWNER
-        lda     (self),y
-        tax
-        iny
-        lda     (self),y
-        sta     self+1
-        stx     self
         rts
 
 ; ------------------------------------------------------------------------
@@ -317,11 +298,7 @@ is_zoomed:
 ; ------------------------------------------------------------------------
 owner_size:
         ldy     #V_OWNER
-        lda     (self),y
-        sta     r1
-        iny
-        lda     (self),y
-        sta     r1+1
+        jsr     field_to_r1
         ldy     #V_W
         lda     (r1),y
         tax
@@ -398,15 +375,7 @@ frame_handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_DOWN
         bne     @done
-        jsr     view_origin
-        lda     event + EVENT_COLUMN
-        sec
-        sbc     origin_x
-        sta     rel_x
-        lda     event + EVENT_ROW
-        sec
-        sbc     origin_y
-        sta     rel_y
+        jsr     mouse_rel               ; the click, in the frame
 
         ; Kept: clearing the event overwrites the row.
         lda     event + EVENT_COLUMN
@@ -523,15 +492,8 @@ track_box:
         cmp     press_y
         bne     @done
 
-        lda     #EV_COMMAND
-        sta     event + EVENT_TYPE
         lda     box_command
-        sta     event + EVENT_COMMAND
-        lda     self
-        sta     event + EVENT_INFO
-        lda     self+1
-        sta     event + EVENT_INFO + 1
-        jmp     put_event
+        jmp     post_command
 @done:
         rts
 
@@ -549,9 +511,7 @@ drag:
         ; as it will stay.
         lda     dirty_count
         beq     @drawn
-        PUSH_SELF
         jsr     redraw
-        POP_SELF
 @drawn:
         jsr     drag_limits
         lda     press_x
@@ -676,19 +636,17 @@ follow:
 ; ------------------------------------------------------------------------
 drop:
         jsr     rect_to_new
+
+        ; Moved as far as the outline moved.
+        ldx     #RECT_AX
         lda     outline + RECT_AX
         sec
         sbc     start_x
-        sta     step_x
+        jsr     add_to_new
+        ldx     #RECT_AY
         lda     outline + RECT_AY
         sec
         sbc     start_y
-        sta     step_y
-        ldx     #RECT_AX
-        lda     step_x
-        jsr     add_to_new
-        ldx     #RECT_AY
-        lda     step_y
         jsr     add_to_new
 
         ; The far corner: as far from the near one as in the outline.
@@ -808,14 +766,8 @@ put_title:
         iny
         lda     (r0),y
         sta     r1+1
-        ldy     #0
-@length:
-        lda     (r1),y
-        beq     @counted
-        iny
-        bne     @length
-@counted:
-        sty     title_len
+        jsr     text_length
+        sta     title_len
         jsr     width
         tya
         sec

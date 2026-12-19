@@ -17,6 +17,7 @@
         .export draw_static_text, draw_label, label_handle_event
         .export draw_button, button_handle_event
         .export put_marked, marked_length, key_matches, owner_phase
+        .export field_to_r1
         .export mouse_rel
         .import rel_x, rel_y            ; shared.s
         .export mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
@@ -25,7 +26,7 @@
         .import view_handle_event, view_set_state, view_change_bounds
         .import view_valid, view_shutdown, view_draw
         .import clear_event, draw_view, select, contains_mouse
-        .import put_event, queue_get, command_enabled
+        .import post_command, queue_get, command_enabled
         .import call_method, move_to, redraw
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import view_origin, origin_x, origin_y
@@ -224,7 +225,7 @@ focus_set_state:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r1 at the text at offset Y of self.
+; Points r1 at the pointer at offset Y of self (a text, a list).
 ;
 ; @param Y  the field
 ; ------------------------------------------------------------------------
@@ -460,9 +461,7 @@ draw_button:
 ; with the focus, light blue without, its letter in the other one.
 ; ------------------------------------------------------------------------
 button_colours:
-        ldy     #BT_COMMAND
-        lda     (self),y
-        jsr     command_enabled
+        jsr     enabled
         bcs     @enabled
         lda     #COLOR_GREY
         sta     mark_ink
@@ -644,14 +643,14 @@ show_down:
         METHOD  CLASS_SET_STATE
         lda     #1
         jsr     move_by
-        jmp     draw_now
+        jmp     redraw                  ; now, not when the queue is empty
 @up:
         lda     #$FF
         jsr     move_by
         lda     #SF_SHADOW
         ldx     #1
         METHOD  CLASS_SET_STATE
-        jmp     draw_now
+        jmp     redraw                  ; now, not when the queue is empty
 @done:
         rts
 
@@ -671,16 +670,6 @@ move_by:
         clc
         adc     (self),y
         jmp     move_to
-
-; ------------------------------------------------------------------------
-; Draws the dirty parts now, not when the queue is next empty. Keeps
-; self.
-; ------------------------------------------------------------------------
-draw_now:
-        PUSH_SELF
-        jsr     redraw
-        POP_SELF
-        rts
 
 ; ------------------------------------------------------------------------
 ; Waits about a tenth of a second (100,000 cycles).
@@ -717,13 +706,6 @@ press:
         jsr     command_enabled
         pla
         bcc     press_done
-        sta     event + EVENT_COMMAND
-        lda     #EV_COMMAND
-        sta     event + EVENT_TYPE
-        lda     self
-        sta     event + EVENT_INFO
-        lda     self+1
-        sta     event + EVENT_INFO + 1
-        jmp     put_event
+        jmp     post_command
 press_done:
         rts

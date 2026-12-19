@@ -12,9 +12,9 @@
         .include "rect.inc"
         .include "charset.inc"
 
-        .export _main
+        .export _main, call_method
         .import _exit
-        .importzp r0, r1, self
+        .importzp r0, r1, self, vector
         .import buf_at, buf_fill, write_row, paint, full_paint_area, paint_area
         .import rect_intersect, rect_union, rect_empty
         .import mark_dirty, dirty, dirty_count
@@ -359,6 +359,29 @@ paint_root:
         lda     #>root
         sta     self+1
         jmp     paint
+
+; ------------------------------------------------------------------------
+; Calls entry Y of self's class, as view.s's call_method does (paint
+; calls the draw through it); A and X are not kept.
+;
+; @param Y  the entry
+; ------------------------------------------------------------------------
+call_method:
+        sty     rows                    ; scratch
+        ldy     #V_CLASS
+        lda     (self),y
+        sta     vector
+        iny
+        lda     (self),y
+        sta     vector + 1
+        ldy     rows
+        lda     (vector),y
+        tax
+        iny
+        lda     (vector),y
+        sta     vector + 1
+        stx     vector
+        jmp     (vector)
 
 ; ------------------------------------------------------------------------
 ; A test view's draw: every row filled with its code and colour.

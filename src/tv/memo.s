@@ -27,12 +27,12 @@
         .include "view.inc"
         .include "controls.inc"
 
-        .export draw_memo, memo_handle_event, memo_set_state, memo_reset
+        .export draw_memo, memo_handle_event, memo_reset
 
         .importzp r0, r1, self, event
-        .import view_handle_event, focus_set_state, clear_event, draw_view
+        .import view_handle_event, clear_event, draw_view
         .import widget_find
-        .import cursor_start, cursor_stop, cursor_on, mouse_rel, rel_x, rel_y
+        .import cursor_start, cursor_on, mouse_rel, rel_x, rel_y
         .import buf_code, buf_at, buf_fill, write_row
 
 RETURN          = KEY_RETURN
@@ -58,8 +58,6 @@ column:     .res 1              ; a column, or a count of lines
 width:      .res 1              ; the view's size
 height:     .res 1
 row:        .res 1              ; draw_memo's
-state_bit:  .res 1              ; memo_set_state's
-state_on:   .res 1
 lines:      .res 2              ; set_bar's: RETURNs counted
 span:       .res 2              ; bytes still to count
 bar_set:    .res 3              ; JMP to SCROLLBAR's SB_SET, as found
@@ -240,10 +238,7 @@ bar_moved:
         dec     lines
         jmp     @line
 @there:
-        lda     pos
-        sta     top
-        lda     pos + 1
-        sta     top + 1
+        jsr     pos_to_top
         jsr     store_fields
         jmp     draw_view
 @done:
@@ -253,24 +248,23 @@ bar_name:
         .byte   "SCROLLBAR", 0
 
 ; ------------------------------------------------------------------------
-; Shows or hides the cursor with the focus, as the input line does.
-;
-; @param A  the SF_ bit
-; @param X  0 to clear it, else set it
+; Sets pos to the first line shown. Keeps X and Y.
 ; ------------------------------------------------------------------------
-memo_set_state:
-        sta     state_bit
-        stx     state_on
-        jsr     focus_set_state
-        lda     state_bit
-        cmp     #SF_FOCUSED
-        bne     @done
-        lda     state_on
-        beq     @stop
-        jmp     cursor_start
-@stop:
-        jmp     cursor_stop
-@done:
+top_to_pos:
+        lda     top
+        sta     pos
+        lda     top + 1
+        sta     pos + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Makes pos the first line shown. Keeps X and Y.
+; ------------------------------------------------------------------------
+pos_to_top:
+        lda     pos
+        sta     top
+        lda     pos + 1
+        sta     top + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -465,8 +459,8 @@ memo_handle_event:
         and     #MOD_CBM
         bne     @done
         jsr     edit_key
-        bcc     @done
-        jmp     @changed
+        bcs     @changed
+        rts
 
 @click:
         jsr     click
@@ -704,10 +698,7 @@ cursor_down:
 ; ------------------------------------------------------------------------
 click:
         jsr     mouse_rel
-        lda     top
-        sta     pos
-        lda     top + 1
-        sta     pos + 1
+        jsr     top_to_pos
         ldx     rel_y
 @row:
         beq     @column
@@ -737,10 +728,7 @@ into_sight:
         sbc     top + 1
         bcs     @below
         jsr     cursor_column
-        lda     pos
-        sta     top
-        lda     pos + 1
-        sta     top + 1
+        jsr     pos_to_top
         jmp     @across
 
         ; Below the last: the first moves down as far as needed.
@@ -752,10 +740,7 @@ into_sight:
         sbc     height
         tax
         inx
-        lda     top
-        sta     pos
-        lda     top + 1
-        sta     pos + 1
+        jsr     top_to_pos
 @down:
         txa
         pha
@@ -764,10 +749,7 @@ into_sight:
         tax
         dex
         bne     @down
-        lda     pos
-        sta     top
-        lda     pos + 1
-        sta     top + 1
+        jsr     pos_to_top
 
         ; And the columns, as the input line does.
 @across:
@@ -796,10 +778,7 @@ into_sight:
 ; @return A  how many
 ; ------------------------------------------------------------------------
 rows_to_cursor:
-        lda     top
-        sta     pos
-        lda     top + 1
-        sta     pos + 1
+        jsr     top_to_pos
         ldx     #0
 @char:
         lda     pos
@@ -828,10 +807,7 @@ rows_to_cursor:
 ; ------------------------------------------------------------------------
 draw_memo:
         jsr     load_fields
-        lda     top
-        sta     pos
-        lda     top + 1
-        sta     pos + 1
+        jsr     top_to_pos
         lda     #0
         sta     row
 @row:

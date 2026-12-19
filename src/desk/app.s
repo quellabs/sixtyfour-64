@@ -44,6 +44,7 @@
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
         .import error_page, error_halt, mem_owner_of, shell_name, redraw
+        .import first_to_target
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
@@ -58,7 +59,8 @@ NAME_MAX        = 16
 
 start_load: jmp     $0000         ; kxt_load while the system starts, or 0
 desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
-desk_handler: .word 0           ; its routine for the desk's commands, or 0
+desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
+                                ; (a JMP: no jmp (abs) across a page)
 
 ; The requests: open the file, read it, close it; the drive's status.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, open_name, 0, 0
@@ -696,9 +698,9 @@ desk_menus:
         stx     default_menus + 1
         sty     desk_owner
         lda     r1
-        sta     desk_handler
-        lda     r1 + 1
         sta     desk_handler + 1
+        lda     r1 + 1
+        sta     desk_handler + 2
         jmp     redraw_menu_bar
 
 ; ------------------------------------------------------------------------
@@ -723,9 +725,9 @@ app_handle_event:
         bcc     @bring
 
         ; Any other the shell's, for its menus.
-        lda     desk_handler + 1
+        lda     desk_handler + 2
         beq     @done
-        jmp     (desk_handler)
+        jmp     desk_handler
 @done:
         rts
 
@@ -953,12 +955,7 @@ remove_app:
 remove_owned_views:
         jsr     desktop_to_self
 @first:
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target + 1
+        jsr     first_to_target
 @view:
         lda     target
         ora     target + 1
@@ -990,8 +987,8 @@ remove_owned_views:
 forget_desk:
         lda     #0
         sta     desk_owner
-        sta     desk_handler
         sta     desk_handler + 1
+        sta     desk_handler + 2
         sta     default_menus
         sta     default_menus + 1
         rts
@@ -1191,12 +1188,7 @@ end_owner:
 ; ------------------------------------------------------------------------
 remove_modal:
         jsr     desktop_to_self
-        ldy     #G_FIRST
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target + 1
+        jsr     first_to_target
 @view:
         lda     target
         ora     target + 1
