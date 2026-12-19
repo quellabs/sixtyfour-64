@@ -5,7 +5,7 @@
 ; forward that drive's window. It ends when its last window closes.
 ;
 ; A window a drive, the drive's directory in a list box (LISTBOX, read
-; with FILEDLG's FD_READ); a double click on an application (a USR file),
+; with the DIRECTORY library); a double click on an application (a USR file),
 ; SPACE, or File's Open starts it. File's Rename, Delete and Copy work on
 ; the focused file: through the drive's DOS commands (R, S, C), or,
 ; copying to another drive, reading it and writing it a block at a time;
@@ -22,7 +22,7 @@
         .include "controls.inc"
         .include "scrollbar.inc"
         .include "listbox.inc"
-        .include "filedlg.inc"
+        .include "directory.inc"
         .include "request.inc"
 
 WINDOWS         = 4             ; drives 8 to 11
@@ -44,7 +44,7 @@ COPY_BLOCK      = 254           ; bytes copied at a time
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, "FILER", "FILEDLG", "LISTBOX", "SCROLLBAR"
+        APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
 ; A drive's window: its list box and scroll bar.
 .macro DRIVE_WINDOW number
@@ -67,12 +67,12 @@ BAR         = DRIVE_SIZE - SCROLLBAR_SIZE                       ; its bar
 ; The dialogs: a new name; a name and the drive to copy to.
 name_dialog: DIALOG 6, 7, 28, 8, 0
 name_label: LABEL  2, 2, 5, name_text, name_input
-name_input: INPUT_LINE 8, 2, 18, FD_NAME_MAX
+name_input: INPUT_LINE 8, 2, 18, DIR_NAME_MAX
 name_ok:    BUTTON 3, 5, 10, ok_text, CM_OK, BF_DEFAULT
 name_cancel: BUTTON 15, 5, 10, cancel_text, CM_CANCEL, 0
 copy_dialog: DIALOG 6, 5, 28, 13, copy_title
 copy_label: LABEL  2, 2, 5, name_text, copy_input
-copy_input: INPUT_LINE 8, 2, 18, FD_NAME_MAX
+copy_input: INPUT_LINE 8, 2, 18, DIR_NAME_MAX
 to_label:   LABEL  2, 4, 9, to_text, to_drive
 to_drive:   RADIO_BUTTONS 2, 5, 14, 4, drive_items
 copy_ok:    BUTTON 3, 10, 10, ok_text, CM_OK, BF_DEFAULT
@@ -89,7 +89,7 @@ title1:     .byte " Drive 9 ", 0
 title2:     .byte " Drive 10 ", 0
 title3:     .byte " Drive 11 ", 0
 
-fd_read:    jmp     $0000           ; FILEDLG's FD_READ, found at init
+dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found at init
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST
 
         .segment "RODATA"
@@ -144,7 +144,7 @@ drive10_text:   .byte "Drive 10", 0
 drive11_text:   .byte "Drive 11", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
-fd_name         = need_1        ; the tag's names
+dir_name        = need_1        ; the tag's names
 list_name       = need_2
 bar_name        = need_3
 
@@ -216,16 +216,16 @@ quit:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the widgets the system read for its tag: FILEDLG's FD_READ,
+; Finds the widgets the system read for its tag: DIRECTORY's DIR_READ,
 ; LISTBOX's class and LB_NEW_LIST, SCROLLBAR's class (r2 its classes).
 ; ------------------------------------------------------------------------
 find_widgets:
-        lda     #<fd_name
-        ldx     #>fd_name
+        lda     #<dir_name
+        ldx     #>dir_name
         jsr     widget_find
         sta     r2
         stx     r2 + 1
-        WIDGET_ENTRY fd_read, FD_READ
+        LIB_ENTRY dir_read, DIR_READ
         lda     #<list_name
         ldx     #>list_name
         jsr     widget_find
@@ -434,8 +434,8 @@ read_list:
         clc
         adc     #FIRST_DRIVE
         ldx     owner
-        ldy     #FD_ALL
-        jsr     fd_read
+        ldy     #DIR_ALL
+        jsr     dir_read
         sty     count
         bcs     @empty
         ldy     index
@@ -551,7 +551,7 @@ start_focused:
         jsr     focused_file
         bcs     @done
         lda     type
-        cmp     #FD_USR
+        cmp     #DIR_USR
         bne     @done
         PUSH_SELF
         lda     file
@@ -905,7 +905,7 @@ file_to_input:
         sec
         sbc     #IL_DATA - 1
         tay
-        cpy     #FD_NAME_MAX
+        cpy     #DIR_NAME_MAX
         bcc     @char
 @end:
         tya

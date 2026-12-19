@@ -7,7 +7,7 @@
 ; take effect at the next start, when the system reads the list.
 ;
 ; A click on a line's box, SPACE or a double click checks or clears it.
-; The directory is read here, as LOAD"$" gives it: no file dialog needed.
+; The directory is read with the DIRECTORY library: no file dialog needed.
 ;
 ; The list is written as EXTENSIONS.TMP first, and only then put in the
 ; old one's place (scratched, then the new one renamed): a list cut short
@@ -24,6 +24,7 @@
         .include "scrollbar.inc"
         .include "listbox.inc"
         .include "request.inc"
+        .include "directory.inc"
 
 EXTENSIONS_MAX  = 8             ; as many as the system loads (BOOT_KXT_MAX)
 FOUND_MAX       = 16            ; USR files looked at, extensions shown
@@ -32,15 +33,9 @@ NAME_SIZE       = NAME_MAX + 1
 MARK_AT         = 1             ; the check mark's place in a line: "[x] "
 TEXT_AT         = 4             ; and the name's
 TEXT_SIZE       = TEXT_AT + NAME_SIZE
-DIR_UNIT        = 0             ; the directory's channel
-CHUNK           = 64            ; the directory, read a piece at a time
 LIST_W          = 22            ; the list's columns, its bar after them
 LIST_H          = 8
 
-; Where read_directory is in a line.
-DS_BEFORE       = 0             ; before the name's quote
-DS_NAME         = 1             ; in the name
-DS_AFTER        = 2             ; after it: the type
 DEVICE          = 8
 UNIT            = 2             ; the channel files go through
 COMMAND_MAX     = 40
@@ -56,7 +51,7 @@ TAG_AT          = 28
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, "EXTMANAGER", "LISTBOX", "SCROLLBAR"
+        APPLICATION 1, init, quit, "EXTMANAGER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
         .segment "DATA"
 
@@ -75,6 +70,7 @@ write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
 
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST, found at init
+dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found when read
 
         .segment "RODATA"
 
@@ -94,12 +90,11 @@ saved_text: .byte "Saved. The changes take", KEY_RETURN
             .byte "effect at the next start.", 0
 no_storage: .byte "Without a storage extension", KEY_RETURN
             .byte "the system cannot read its disk.", 0
-list_name   = need_1           ; the tag's names
-bar_name    = need_2
-dir_read:   .byte "$"
+dir_name    = need_1           ; the tag's names
+list_name   = need_2
+bar_name    = need_3
 too_many:   .byte "At most 8 extensions are", KEY_RETURN
             .byte "loaded at start.", 0
-usr_type:   .byte "USR"
 list_read:  .byte "EXTENSIONS,S,R"
 LIST_READ   = * - list_read
 tmp_write:  .byte "EXTENSIONS.TMP,S,W"
@@ -124,15 +119,8 @@ checked:    .res FOUND_MAX      ; 1 when its box is checked
 texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and the name
 items:      .res FOUND_MAX * 2  ; the list's table of them
 file_head:  .res HEAD_SIZE      ; a file's first bytes
-chunk:      .res CHUNK          ; the directory, as read
-chunk_len:  .res 1
-chunk_at:   .res 1
-line:       .res 1              ; the directory's line being read
-dir_state:  .res 1              ; where in it: DS_
-cur_name:   .res NAME_MAX       ; its name
-name_len:   .res 1
-cur_type:   .res 3              ; and its type
-type_len:   .res 1
+block:      .res 2              ; DIRECTORY's block, while names are copied
+found:      .res 1              ; the USR files in it
 box_click:  .res 1              ; 1 while a press on a box is handled
 click_row:  .res 1              ; its row in the list
 list_text:  .res LIST_MAX + 1   ; the list, as read or as written
@@ -468,10 +456,6 @@ name_place:
         rts
 
 ; ------------------------------------------------------------------------
-; Points all the requests for files at a unit.
-;
-; @param A  the unit
-; ------------------------------------------------------------------------
 set_unit:
         sta     open_rq + RQ_UNIT
         sta     read_rq + RQ_UNIT
@@ -479,161 +463,68 @@ set_unit:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads drive 8's directory, as LOAD"$" gives it: after the load address,
-; a line each (its link, 0 at the end, and number, then its text up to a
-; 0), the disk's name first. The names of the USR files go into names,
-; up to FOUND_MAX.
+; Reads drive 8's directory with DIRECTORY: the names of the USR files go
+; into names, up to FOUND_MAX; the directory's block is given back.
 ; ------------------------------------------------------------------------
 read_directory:
-        lda     #DIR_UNIT
-        jsr     set_unit
-        lda     #<dir_read
-        ldx     #>dir_read
-        ldy     #1
-        jsr     command_copy
         lda     #0
-        sta     chunk_len
-        sta     chunk_at
-        sta     line
-        jsr     open_unit
-        bcs     @close
-        jsr     dir_byte                ; the load address
-        jsr     dir_byte
-@line:
-        jsr     dir_byte                ; the link
-        bcs     @close
-        jsr     dir_byte
-        bcs     @close
-        cmp     #0
-        beq     @close
-        jsr     dir_byte                ; the line's number
-        jsr     dir_byte
-        lda     #DS_BEFORE
-        sta     dir_state
-        lda     #0
-        sta     name_len
-        sta     type_len
-@char:
-        jsr     dir_byte
-        bcs     @close
-        cmp     #0
-        beq     @end
-        jsr     dir_char
-        jmp     @char
-@end:
-        jsr     line_done
-        inc     line
-        jmp     @line
-@close:
-        jsr     close_unit
-        lda     #UNIT
-        jmp     set_unit
-
-; ------------------------------------------------------------------------
-; Takes a character of a directory line: the name between the quotes,
-; then the type, its first three characters after spaces.
-;
-; @param A  the character
-; ------------------------------------------------------------------------
-dir_char:
-        ldx     dir_state
-        cpx     #DS_BEFORE
-        bne     @name
-        cmp     #'"'
-        bne     @done
-        inc     dir_state
-        rts
+        sta     files
+        lda     #<dir_name
+        ldx     #>dir_name
+        jsr     lib_find
+        sta     r2
+        stx     r2 + 1
+        LIB_ENTRY dir_read, DIR_READ
+        lda     #DEVICE
+        ldx     owner
+        ldy     #DIR_USR
+        jsr     dir_read
+        bcs     @done
+        sta     block
+        stx     block + 1
+        sty     found
 @name:
-        cpx     #DS_NAME
-        bne     @type
-        cmp     #'"'
-        beq     @quote
-        ldy     name_len
-        cpy     #NAME_MAX
-        bcs     @done
-        sta     cur_name,y
-        inc     name_len
-        rts
-@quote:
-        inc     dir_state
-        rts
-@type:
-        cmp     #' '
-        beq     @done
-        ldy     type_len
-        cpy     #3
-        bcs     @done
-        sta     cur_type,y
-        inc     type_len
+        lda     files
+        cmp     found
+        bcs     @given
+        cmp     #FOUND_MAX
+        bcs     @given
+        jsr     copy_found
+        inc     files
+        bne     @name
+@given:
+        lda     block
+        ldx     block + 1
+        jmp     mem_dispose_block
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; At a directory line's end: a USR file's name (not the disk's, on the
-; first line) goes into names.
+; Copies name files of DIRECTORY's table (r1) into names, cut to NAME_MAX.
 ; ------------------------------------------------------------------------
-line_done:
-        lda     line
-        beq     @done
-        lda     type_len
-        cmp     #3
-        bne     @done
-        ldx     #2
-@type:
-        lda     cur_type,x
-        cmp     usr_type,x
-        bne     @done
-        dex
-        bpl     @type
-        lda     files
-        cmp     #FOUND_MAX
-        bcs     @done
-
+copy_found:
+        asl     a
+        tay
+        lda     (r1),y
+        sta     r2
+        iny
+        lda     (r1),y
+        sta     r2 + 1
         lda     files
         jsr     name_place
         sta     r0
         sty     r0 + 1
         ldy     #0
 @char:
-        cpy     name_len
-        bcs     @end
-        lda     cur_name,y
+        lda     (r2),y
+        cpy     #NAME_MAX
+        bcc     @keep
+        lda     #0
+@keep:
         sta     (r0),y
         iny
+        cmp     #0
         bne     @char
-@end:
-        lda     #0
-        sta     (r0),y
-        inc     files
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Gives the directory's next byte, reading the next CHUNK when the last
-; is used up.
-;
-; @return A  the byte; C set at the end
-; ------------------------------------------------------------------------
-dir_byte:
-        ldx     chunk_at
-        cpx     chunk_len
-        bcc     @have
-        lda     #<chunk
-        ldx     #>chunk
-        ldy     #CHUNK
-        jsr     read_unit
-        lda     read_rq + RQ_ACTUAL
-        sta     chunk_len
-        lda     #0
-        sta     chunk_at
-        lda     chunk_len
-        bne     dir_byte
-        sec
-        rts
-@have:
-        lda     chunk,x
-        inc     chunk_at
-        clc
         rts
 
 ; ------------------------------------------------------------------------

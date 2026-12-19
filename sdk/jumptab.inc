@@ -76,10 +76,10 @@
         J       app_quit                ; Y the owner: quit, when its windows agree
         J       memo_reset              ; self a memo: new text put in
 
-        ; Widgets (widget.s).
-        J       widget_find             ; A/X a name: A/X its entries, r1 its classes
-        J       widget_use              ; A/X a name: the same, read if need be; C failed
-        J       widget_release          ; A/X a name
+        ; Libraries and widgets (library.s); also named widget_find, ...
+        J       lib_find                ; A/X a name: A/X its entries, r1 its classes
+        J       lib_use                 ; A/X a name: the same, read if need be; C failed
+        J       lib_release             ; A/X a name
 
         ; For views of programs' own: drawing, the mouse, messages.
         J       buf_fill                ; A code, X colour, Y count: from buf_at on

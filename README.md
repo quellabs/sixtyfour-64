@@ -115,13 +115,14 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `pack/unpack.s` | the packed system: unpacks itself with exomizer's decruncher |
 | `cfg/` | the linker files: `system.cfg` the system, `program.cfg` loaded programs (o65), `boot.cfg` and `pack.cfg` |
 | `src/kernel/` | the kernel: start-up (`start.s`, `system.s`), the jump table at `$0400` (`jumptab.s`), the memory manager (`memory.s`), the raster IRQ (`irq.s`), the event queue, keyboard and pointer, the character set, arithmetic (`math.s`), the error page, the zero page and the shared variables |
-| `src/io/` | input and output: requests (`io.s`), the extensions and their chains (`ext.s`), loading them at start (`kxt.s`), the o65 loader (`o65.s`) |
+| `src/io/` | input and output: requests (`io.s`), the extensions and their chains (`ext.s`), loading them at start (`kxt.s`), the o65 loader (`o65.s`), which unpacks packed files with exomizer's decruncher (`decrunch.s`) |
 | `src/tv/` | Turbo Vision: rectangles, drawing and the dirty parts, views, groups, the program, windows, the desktop, menus, dialogs, the controls, the memo |
-| `src/desk/` | the desk the shell runs on (`desk.s`), applications (`app.s`), widgets (`widget.s`) |
+| `src/desk/` | the desk the shell runs on (`desk.s`), applications (`app.s`), libraries and widgets (`library.s`) |
 | `src/include/` | the system's own include files: the boot table, the o65 header, rectangles |
-| `sdk/` | what programs build against: the jump table, the zero page, the tag, the records of views, windows, menus and controls, the commands, requests and widgets |
+| `sdk/` | what programs build against: the jump table, the zero page, the tag, the records of views, windows, menus and controls, the commands, requests, libraries and widgets |
 | `ext/` | the extensions: `1351` the 1351 mouse, `JOY` a joystick in port 2, `IEC` the serial bus, for any drive |
-| `widgets/` | the widgets: `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `EXTMANAGER`, `CALCULATOR` |
+| `libraries/` | the libraries: `DIRECTORY`, the directory reader (packed on the disk) |
+| `widgets/` | the widgets, libraries with view classes: `SCROLLBAR`, `LISTBOX`, `FILEDLG` (packed on the disk) |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `EXTMANAGER`, `CALCULATOR` (packed on the disk) |
 | `docs/` | the plan, and how to write applications |
 | `tests/` | unit tests, run under sim65; `demo.s` and `directory.s` the old test screen; `tests/files` the programs they load |

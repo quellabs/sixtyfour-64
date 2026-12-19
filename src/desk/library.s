@@ -1,6 +1,8 @@
-; Widgets (docs/plan.md, "Widgets", "Step 7f"): controls in files of
-; their own, loaded when an application needs them and shared by all that
-; do.
+; Libraries (docs/plan.md, "Libraries", "Widgets"): code in files of its
+; own, loaded when a program needs it and shared by all that do. A widget
+; is a library that also gives view classes (controls); below, "widget"
+; stands for both kinds, as the loader takes both (KIND_LIBRARY asked
+; for, KIND_WIDGET taken too).
 ;
 ; A widget's tag names its class tables (TAG_CLASSES, 12 bytes each, as
 ; the system's) and its entry table (TAG_ENTRIES, a JMP each), then its
@@ -8,8 +10,8 @@
 ; widgets it needs after its own name: app_start has each in use before
 ; init (use_list), and gives them back when the application ends
 ; (release_list). An application finds a widget it uses with
-; widget_find, and may take one while it runs with widget_use and give it
-; back with widget_release (jump table).
+; lib_find, and may take one while it runs with lib_use and give it
+; back with lib_release (jump table).
 ;
 ; A widget is read from drive 8 (app.s's load_file) into memory of the
 ; system's, the first time one asks for it, and counts its users: its
@@ -21,7 +23,7 @@
 ; its variables as the last user left them, not as its file has them; and
 ; a widget it needs may meanwhile have been thrown away and read again at
 ; another address. A widget therefore sets up its variables on each call,
-; and finds the widgets it uses (widget_find) each time, never keeping
+; and finds the widgets it uses (lib_find) each time, never keeping
 ; their addresses between users.
 ;
 ; Widgets needing widgets make a tree: each needed one counts the one
@@ -34,7 +36,7 @@
         .include "memory.inc"
         .include "tag.inc"
 
-        .export widget_find, widget_use, widget_release
+        .export lib_find, lib_use, lib_release
         .export use_list, release_list, skip_name
 
         .importzp r0, r1, r2
@@ -67,7 +69,7 @@ handle:     .res 2              ; hold's and drop's
 ; @return A  its entry table, low byte (X high byte), and r1 its class
 ;            tables; C set when it is not loaded
 ; ------------------------------------------------------------------------
-widget_find:
+lib_find:
         jsr     find
         bcs     done
         ; fall through
@@ -107,7 +109,7 @@ done_failed:
 ; @return A  its entry table, low byte (X high byte), and r1 its class
 ;            tables; C set when it could not be read
 ; ------------------------------------------------------------------------
-widget_use:
+lib_use:
         jsr     find
         bcs     @read
 
@@ -131,7 +133,7 @@ widget_use:
         sta     r1
         lda     name + 1
         sta     r1 + 1
-        lda     #KIND_WIDGET
+        lda     #KIND_LIBRARY           ; or a widget
         ldy     #OWNER_SYSTEM
         jsr     load_file
         bcs     done
@@ -154,7 +156,7 @@ widget_use:
 ; tables; if one cannot be read, it is let go again.
 ;
 ; @param X  its slot
-; @return as widget_use
+; @return as lib_use
 ; ------------------------------------------------------------------------
 needs:
         lda     #1
@@ -181,7 +183,7 @@ needs:
 ;
 ; @param A  its name, ending in 0, low byte (X high byte)
 ; ------------------------------------------------------------------------
-widget_release:
+lib_release:
         jsr     find
         bcs     @done
         lda     users,x
@@ -264,7 +266,7 @@ use_list:
         lda     r1
         pha
         ldx     r1 + 1
-        jsr     widget_use
+        jsr     lib_use
         pla
         sta     r1
         pla
@@ -344,7 +346,7 @@ release_before:
         pha
         lda     r1
         ldx     r1 + 1
-        jsr     widget_release
+        jsr     lib_release
         pla
         sta     r1
         pla

@@ -4,9 +4,9 @@
 ; fixed by the loader with the rest.
 ;
 ; Five bytes every file has, then its kind's own fields, then its name,
-; ending in 0; an application's and a widget's then name the widgets
+; ending in 0; an application's and a library's then name the libraries
 ; they need, each name ending in 0 and the list in another 0. Write it
-; with the EXTENSION, APPLICATION or WIDGET macro.
+; with the EXTENSION, APPLICATION, LIBRARY or WIDGET macro.
 
 API_VERSION     = 3             ; the jump table's version this system has
 
@@ -33,10 +33,11 @@ TAG_INIT        = 5             ; 2: make its windows and menus
 TAG_QUIT        = 7             ; 2: close them
 TAG_APPLICATION = 9             ; its name, then the widgets it needs
 
-; A widget's.
+; A library's; a widget is a library with class tables, a plain one has 0.
 TAG_CLASSES     = 5             ; 2: its class tables, 12 bytes each, or 0
 TAG_ENTRIES     = 7             ; 2: its entry table: a JMP each, or 0
-TAG_WIDGET      = 9             ; its name, then the widgets it needs
+TAG_LIBRARY     = 9             ; its name, then the libraries it needs
+TAG_WIDGET      = TAG_LIBRARY
 
 ; Kinds: the extensions' first, then the others.
 KIND_POINTER    = 1
@@ -46,7 +47,13 @@ KIND_CLOCK      = 4
 KIND_PRINTER    = 5
 KIND_SERIAL     = 6
 KIND_APPLICATION = 16
-KIND_WIDGET     = 17
+KIND_WIDGET     = 17            ; a library with view classes
+KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken
+
+; In the kind the build copies into a file's header (O65_TAG), bit 7 says
+; that its text is packed (exomizer's "raw -f", unpacked as it is read).
+; The tag in memory never has it.
+KIND_PACKED     = $80
 
 ; The part every file has.
 .macro TAG kind, version
@@ -62,7 +69,7 @@ KIND_WIDGET     = 17
         .byte   name, 0
 .endmacro
 
-; The names of the widgets needed, up to four, and the list's end. Each
+; The names of the libraries (or widgets) needed, up to four, and the list's end. Each
 ; name is labelled need_1 to need_4, so the program can hand it to
 ; widget_find without a copy of its own (fd_name = need_1).
 .macro NEEDS w1, w2, w3, w4
@@ -81,7 +88,7 @@ need_4: .byte   w4, 0
         .byte   0
 .endmacro
 
-; An application's tag, with the widgets it needs.
+; An application's tag, with the libraries it needs.
 .macro APPLICATION version, init, quit, name, w1, w2, w3, w4
         TAG     KIND_APPLICATION, version
         .word   init, quit
@@ -89,10 +96,18 @@ need_4: .byte   w4, 0
         NEEDS   w1, w2, w3, w4
 .endmacro
 
-; A widget's tag, with the widgets it needs.
+; A widget's tag, with the libraries it needs.
 .macro WIDGET version, classes, entries, name, w1, w2, w3, w4
         TAG     KIND_WIDGET, version
         .word   classes, entries
+        .byte   name, 0
+        NEEDS   w1, w2, w3, w4
+.endmacro
+
+; A plain library's tag: a widget's with no class tables.
+.macro LIBRARY version, entries, name, w1, w2, w3, w4
+        TAG     KIND_LIBRARY, version
+        .word   0, entries
         .byte   name, 0
         NEEDS   w1, w2, w3, w4
 .endmacro

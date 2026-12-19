@@ -5,7 +5,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: o65 memory zp
+; links: o65 decrunch memory zp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -15,6 +15,7 @@
         .export _main
         .import _exit
         .import o65_load, o65_handle, o65_text, o65_data, o65_icon
+        .import o65_give_back
         .import mem_init, mem_largest, mem_dispose_owner
         .import mem_new_handle, mem_dispose_handle
         .importzp r0, r1
@@ -36,6 +37,7 @@ check:  .res 1
 left:   .res 2                  ; the bytes the reading routine still gives
 save_y: .res 1
 free:   .res 2                  ; mem_largest before a load that fails
+before: .res 2                  ; packed_checks' (loaded_checks uses free)
 data:   .res 2                  ; o65_data of the sample
 icon:   .res ICON_SIZE + 1      ; the sample's icon, and a byte after it
 
@@ -47,6 +49,8 @@ notag:  .incbin "notag.o65"
 notag_end:
 newer:  .incbin "newer.o65"
 newer_end:
+packed: .incbin "packed.o65"    ; the sample, packed (KIND_PACKED)
+packed_end:
 
         .segment "DATA"
 
@@ -122,6 +126,7 @@ _main:
         jsr     refusal_checks
         jsr     no_room_checks
         jsr     icon_checks
+        jsr     packed_checks
 
         lda     #0
         tax
@@ -175,6 +180,12 @@ sample_checks:
         ; 1-2: it loads, its text (the tag) starting a page.
         LOAD    sample, sample_end, 0
         EXPECT_CC
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Checks a sample just loaded: where its parts went, its addresses fixed.
+; ------------------------------------------------------------------------
+loaded_checks:
         lda     o65_text
         EXPECT_A 0
         lda     o65_data
@@ -283,6 +294,46 @@ refusal_checks:
         lda     #<(2048 - MP_GROUP_SIZE - 2 * HEADER)
         ldx     #>(2048 - MP_GROUP_SIZE - 2 * HEADER)
         EXPECT_AX_VAR free
+        rts
+
+; ------------------------------------------------------------------------
+; The sample packed: unpacked as it loads, the same as the sample, and the
+; block it was unpacked into given back; cut short, refused, nothing kept.
+; ------------------------------------------------------------------------
+packed_checks:
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+        lda     #1                      ; the master pointers' group, which
+        ldx     #0                      ; stays once made, made first
+        ldy     #OWNER
+        jsr     mem_new_handle
+        jsr     mem_dispose_handle
+        jsr     mem_largest
+        sta     before
+        stx     before + 1
+
+        ; 32: the file says it is packed.
+        lda     packed + 26 + 2 + TAG_KIND
+        and     #KIND_PACKED
+        EXPECT_A KIND_PACKED
+
+        ; 33-41: it loads, as the sample does.
+        LOAD    packed, packed_end, 0
+        EXPECT_CC
+        jsr     loaded_checks
+
+        ; 42: given back, all is free again: no unpacking block is left.
+        jsr     o65_give_back
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+
+        ; 43-45: cut short in the packed bytes: refused, nothing kept.
+        LOAD    packed, packed_end, 20
+        EXPECT_CS
+        EXPECT_A O65_BAD
+        jsr     mem_largest
+        EXPECT_AX_VAR before
         rts
 
 ; ------------------------------------------------------------------------

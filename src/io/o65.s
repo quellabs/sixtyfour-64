@@ -20,6 +20,14 @@
 ; The build also copies the start of the tag into the first header option
 ; (O65_TAG): when o65_want asks for a kind, a file of another is turned
 ; away there, its first 33 bytes read, before any memory is taken.
+;
+; A packed file (the kind in that copy with KIND_PACKED, bit 7) has all
+; after its header packed by exomizer ("level -f", less the address it
+; starts with), and its size unpacked in a header option (O65_PACKED).
+; Once the parts' room is taken, it is unpacked as it is read
+; (decrunch.s) into a block of that size, then read on from there, and
+; the block given back. So a library on the disk is a third smaller and
+; is read that much faster.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -27,11 +35,15 @@
         .include "boot.inc"
 
         .export o65_load, o65_handle, o65_text, o65_data, o65_icon
-        .export o65_want, o65_give_back
+        .export o65_want, o65_give_back, get_crunched_byte
 
         .import mem_new_code, mem_new_block
-        .import mem_dispose_handle, mem_dispose_block
+        .import mem_dispose_handle, mem_dispose_block, decrunch
         .importzp r0
+
+; The decruncher's zero page that a reader may use too (the boot loader's
+; $FB to $FE): its bit buffer and the low byte of where it writes.
+DECRUNCH_ZP     = $FD
 
 ; The header's fields after the marker and version, as kept in head.
 O_MODE          = 0
@@ -71,6 +83,11 @@ left:       .res 2              ; bytes still to copy or clear
 kind:       .res 1              ; a relocation entry's
 delta_low:  .res SEG_BSS + 1    ; what each segment moved by
 delta_high: .res SEG_BSS + 1
+packed_size: .res 2             ; O65_PACKED's: the file's size unpacked
+unpacked:   .res 2              ; the block it was unpacked into, or 0
+address_left: .res 1            ; bytes of the address still to give
+stack_at:   .res 1              ; the stack before decrunch, to fail out
+got:        .res 1
 
         .segment "RODATA"
 
@@ -101,10 +118,13 @@ o65_load:
         sta     o65_data
         sta     o65_data + 1
         sta     tag_seen
+        sta     unpacked + 1
 
         jsr     read_header
         bcs     @fail
         jsr     take_room
+        bcs     @fail
+        jsr     unpack
         bcs     @fail
         jsr     read_parts
         bcs     @fail
@@ -112,12 +132,13 @@ o65_load:
         bcs     @fail
         jsr     check_tag
         bcs     @fail
-        rts
+        jmp     drop_unpacked
 
 @fail:
         ; Nothing of a file that did not load is kept.
         pha
         jsr     o65_give_back
+        jsr     drop_unpacked
         pla
         sec
         rts
@@ -177,8 +198,12 @@ skip_options:
         bcs     bad
         dex
         cmp     #O65_TAG
-        bne     @icon_option
+        bne     @packed_option
         jmp     read_tag_option
+@packed_option:
+        cmp     #O65_PACKED
+        bne     @icon_option
+        jmp     read_size_option
 @icon_option:
         cmp     #O65_ICON
         bne     @skip
@@ -249,6 +274,25 @@ read_tag_option:
         jmp     skip_options
 
 ; ------------------------------------------------------------------------
+; Reads the O65_PACKED option's two bytes into packed_size, and goes on
+; with the next option.
+;
+; @param X  its bytes left: 2
+; ------------------------------------------------------------------------
+read_size_option:
+        cpx     #2
+        bne     @bad
+        jsr     read_byte
+        bcs     @bad
+        sta     packed_size
+        jsr     read_byte
+        bcs     @bad
+        sta     packed_size + 1
+        jmp     skip_options
+@bad:
+        jmp     bad
+
+; ------------------------------------------------------------------------
 ; Tells whether the file is of the kind o65_want asks for, by its tag's
 ; copy in the header (as the build adds it).
 ;
@@ -266,8 +310,10 @@ check_want:
         cmp     magic + 1
         bne     @no_tag
 
-        ; An extension is any kind below the applications'.
+        ; An extension is any kind below the applications'; a library
+        ; asked for may be a widget.
         lda     tag_head + TAG_KIND
+        and     #<~KIND_PACKED
         ldx     o65_want
         cpx     #WANT_EXTENSION
         bne     @exact
@@ -276,6 +322,10 @@ check_want:
         bcc     @yes
 @exact:
         cmp     o65_want
+        beq     @yes
+        cpx     #KIND_LIBRARY
+        bne     @wrong
+        cmp     #KIND_WIDGET
         bne     @wrong
 @yes:
         clc
@@ -341,6 +391,131 @@ take_room:
         lda     #O65_NO_ROOM
         sec
         rts
+
+        .segment "CODE"                 ; HICODE is full
+
+; ------------------------------------------------------------------------
+; Unpacks a packed file's rest into a block of its own, and points
+; read_byte at it; a file not packed is left to be read as it is.
+;
+; @return C  set when there is no room (A = O65_NO_ROOM) or the file
+;            ends first or has no size (A = O65_BAD)
+; ------------------------------------------------------------------------
+unpack:
+        lda     tag_seen
+        beq     @plain
+        lda     tag_head + TAG_KIND
+        bmi     @packed
+@plain:
+        clc
+        rts
+
+@packed:
+        lda     packed_size
+        ora     packed_size + 1
+        beq     @bad                    ; no O65_PACKED
+        lda     packed_size
+        ldx     packed_size + 1
+        ldy     owner
+        jsr     mem_new_block
+        bcs     @no_room
+        sta     unpacked
+        stx     unpacked + 1
+
+        ; The decruncher reads through the caller's routine, given the
+        ; block's address first; a read that fails ends it (in
+        ; get_crunched_byte, back to this routine's caller).
+        lda     read_byte + 1
+        sta     read_packed + 1
+        lda     read_byte + 2
+        sta     read_packed + 2
+        lda     #2
+        sta     address_left
+        tsx
+        stx     stack_at
+        jsr     decrunch
+
+        ; From now on the file is read from the block.
+        lda     unpacked
+        sta     mem_at + 1
+        lda     unpacked + 1
+        sta     mem_at + 2
+        lda     #<mem_byte
+        sta     read_byte + 1
+        lda     #>mem_byte
+        sta     read_byte + 2
+        clc
+        rts
+
+@bad:
+        jmp     bad
+@no_room:
+        lda     #O65_NO_ROOM
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the decruncher its next byte: the high byte of where it writes,
+; then the low byte, then the packed bytes, read through the caller's
+; routine round which the decruncher's zero page it may share is kept.
+; A read that fails returns from unpack with O65_BAD.
+;
+; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
+; ------------------------------------------------------------------------
+get_crunched_byte:
+        php
+        lda     address_left
+        beq     @read
+        dec     address_left
+        beq     @low
+        lda     unpacked + 1
+        plp
+        rts
+@low:
+        lda     unpacked
+        plp
+        rts
+
+@read:
+        lda     DECRUNCH_ZP
+        pha
+        lda     DECRUNCH_ZP + 1
+        pha
+        jsr     read_packed
+        sta     got
+        pla
+        sta     DECRUNCH_ZP + 1
+        pla
+        sta     DECRUNCH_ZP
+        bcs     @failed
+        lda     got
+        plp
+        rts
+@failed:
+        ldx     stack_at
+        txs
+        jmp     bad
+
+; ------------------------------------------------------------------------
+; Gives back the block a packed file was unpacked into, if there is one.
+; Keeps C and A.
+; ------------------------------------------------------------------------
+drop_unpacked:
+        php
+        pha
+        lda     unpacked + 1
+        beq     @done
+        tax
+        lda     unpacked
+        jsr     mem_dispose_block
+        lda     #0
+        sta     unpacked + 1
+@done:
+        pla
+        plp
+        rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Reads the text and the data into their places and clears the bss after
@@ -728,6 +903,23 @@ o65_give_back:
 ; ------------------------------------------------------------------------
 read_byte:
         jmp     $0000
+
+; Reads a packed file's next byte, through the caller's routine (unpack
+; writes its address here).
+read_packed:
+        jmp     $0000
+
+; Reads an unpacked file's next byte from its block: its length is not
+; checked, as the file's own lengths and ends stop the reading.
+mem_byte:
+mem_at:
+        lda     a:$0000                 ; a: absolute, as unpack writes it
+        inc     mem_at + 1
+        bne     @done
+        inc     mem_at + 2
+@done:
+        clc
+        rts
 
 ; Stores A as byte Y of the icon; o65_icon is where the icon goes, 0 (its
 ; high byte) for nowhere.
