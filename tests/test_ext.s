@@ -8,7 +8,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 decrunch memory pointer keyboard queue zp io program view group draw rect math dirty shared deskzp
+; links: ext o65 decrunch memory devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -24,8 +24,7 @@
         .import ext_count, ext_tag, chain, ext_idle, device_ext, drive_message
         .import begin_io, do_io, io_deliver
         .import mem_init, mem_largest
-        .import pointer_init, pointer_update, mouse_x, mouse_y
-        .import queue_init, queue_get
+        .import devices_init, input_frame, input_read
         .importzp r0, r1, event, self
 
 TEST_HEAP = $8003
@@ -50,6 +49,7 @@ fake_view:  .word fake_class
         .segment "BSS"
 
 check:  .res 1
+got_y:  .res 1                  ; move_checks'
 left:   .res 2
 save_y: .res 1
 free:   .res 2
@@ -177,8 +177,7 @@ _main:
         lda     #>TEST_END
         sta     r1+1
         jsr     mem_init
-        jsr     queue_init
-        jsr     pointer_init
+        jsr     devices_init
         lda     #MOUSE_THERE
         sta     SID_POT_X
         sta     SID_POT_Y
@@ -264,15 +263,11 @@ start_checks:
         jmp     fail
 
 ; ------------------------------------------------------------------------
-; The pointer moved by both: the mouse's readings, the stick's lines; and
-; the fire button as the left button.
+; The devices' state (devices.s) moved by both: the mouse's readings, the
+; stick's lines; and the fire button as the left button.
 ; ------------------------------------------------------------------------
 move_checks:
-        lda     #100
-        sta     mouse_x
-        sta     mouse_y
-        lda     #0
-        sta     mouse_x + 1
+        jsr     input_read              ; nothing from before
 
         ; 13: the mouse's X reading up by 4 steps of 2: 2 pixels right
         ; (the stick not pushed: the 1351's start left port A at $7F).
@@ -280,45 +275,36 @@ move_checks:
         sta     SID_POT_X
         lda     #1
         jsr     ext_interrupt
-        lda     mouse_x
-        EXPECT_A 102
+        jsr     input_read
+        EXPECT_A 2
 
         ; 14: the stick right: a pixel.
         lda     #%01110111
         sta     CIA1_PRA
         lda     #1
         jsr     ext_interrupt
-        lda     mouse_x
-        EXPECT_A 103
+        jsr     input_read
+        EXPECT_A 1
 
         ; 15-16: up and left.
         lda     #%01111010
         sta     CIA1_PRA
         lda     #1
         jsr     ext_interrupt
-        lda     mouse_x
-        EXPECT_A 102
-        lda     mouse_y
-        EXPECT_A 99
+        jsr     input_read
+        sty     got_y
+        EXPECT_A $FF
+        lda     got_y
+        EXPECT_A $FF
 
-        ; 17: fire, in the frame's round: a left button press.
+        ; 17: fire, in the frame's round: the left button held.
         lda     #%01101111
         sta     CIA1_PRA
         lda     #0
         jsr     ext_interrupt
-        lda     #0
-        jsr     pointer_update
-@event:
-        inc     check
-        jsr     queue_get
-        bcc     @got
-        jmp     fail
-@got:
-        dec     check
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_DOWN
-        bne     @event
-        lda     event + EVENT_BUTTONS
+        jsr     input_frame
+        jsr     input_read
+        txa
         EXPECT_A BUTTON_LEFT
         rts
 

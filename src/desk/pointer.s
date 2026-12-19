@@ -1,24 +1,24 @@
-; The pointer (docs/plan.md, "KERNAL extensions"): its sprite, its place
-; and its buttons, and the mouse events they make. The devices that move
-; it are extensions (1351, JOY): from the interrupt chain each
-; frame they call pointer_move with how far it moved and pointer_buttons
-; with the buttons they hold. Then the IRQ calls pointer_update, which
-; moves the sprite, sends EV_MOUSE_MOVE when the pointer comes into
-; another cell, and EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO (as Turbo
-; Vision's evMouseAuto) when the buttons of all devices together change
-; or stay down.
+; The desktop's pointer (docs/plan.md, "Input, not a pointer", step 10c):
+; its sprite, its place and its buttons, and the mouse events they make.
+; The kernel keeps only what the devices report (src/kernel/devices.s):
+; a frame hook here, in both rounds of the kernel's interrupt, takes
+; their movement and buttons (input_read), moves the sprite, sends
+; EV_MOUSE_MOVE when the pointer comes into another cell, and once a
+; frame EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO (as Turbo Vision's
+; evMouseAuto) when the buttons change or stay down. The events go into
+; the EVENTS library's queue (queue_put).
 ;
-; Everything here runs in the IRQ, or before it starts, and uses no zero
-; page: extensions call it from their interrupt routines.
+; Everything here but pointer_init runs in the interrupt, and uses no
+; zero page.
 
         .include "hw.inc"
         .include "event.inc"
 
-        .export pointer_init, pointer_update
-        .export pointer_move, pointer_buttons, pointer_port1
-        .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
+        .include "tag.inc"
 
-        .import queue_put, irq_event, port1_lines
+        .export pointer_init, pointer_frame
+        .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
+        .import queue_put, input_read, frame_hook
         .importzp ticks
 
 WIDTH           = 320           ; the pointer's range, in pixels
@@ -37,7 +37,8 @@ scratch:     .res 1
 column:      .res 1             ; the cell the pointer is in
 cell_row:    .res 1
 buttons:     .res 1             ; BUTTON_ bits held
-held:        .res 1             ; BUTTON_ bits the devices hold this frame
+held:        .res 1             ; BUTTON_ bits the devices held last frame
+mouse_event: .res EVENT_SIZE    ; the mouse event being sent
 auto_wait:   .res 1             ; frames until the next EV_MOUSE_AUTO
 double:      .res 1             ; BUTTON_DOUBLE for the press being sent, or 0
 last_down:   .res 1             ; ticks at the last press
@@ -56,7 +57,8 @@ pointer_shape:
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Puts the pointer in the middle of the screen and turns its sprite on.
+; Puts the pointer in the middle of the screen, turns its sprite on, and
+; hooks it into both rounds of the kernel's frame.
 ; ------------------------------------------------------------------------
 pointer_init:
         ldx     #63 - 1
@@ -83,18 +85,41 @@ pointer_init:
         lda     #%00000001
         sta     VIC_SPR_ENABLE
         jsr     place_sprite
-        jmp     find_cell
+        jsr     find_cell
+        lda     #<pointer_frame
+        ldx     #>pointer_frame
+        ldy     #HOOK_BOTH
+        jmp     frame_hook
 
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Moves the pointer (jump table): a device's movement since its last call.
+; The frame hook: the devices' movement and buttons since the last round
+; move the sprite and send the events.
+;
+; @param A  0 for the frame's round (buttons too), else the half-way one
+; ------------------------------------------------------------------------
+pointer_frame:
+        pha
+        jsr     input_read
+        stx     held
+        jsr     move_by
+        jsr     place_sprite
+        jsr     cell_event
+        pla
+        bne     @done
+        ldx     held
+        jmp     button_events
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the pointer by a movement.
 ;
 ; @param A  across, signed: right is positive
 ; @param Y  down, signed: down is positive
-; Keeps nothing but the pointer's place; uses no zero page.
 ; ------------------------------------------------------------------------
-pointer_move:
+move_by:
         tax
         beq     @down
         jsr     sign_of_a
@@ -123,45 +148,6 @@ sign_of_a:
         cmp     #$80
         bcc     @done
         ldx     #$FF
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Adds a device's buttons for this frame (jump table): those of all
-; devices together count.
-;
-; @param A  the BUTTON_ bits it holds
-; ------------------------------------------------------------------------
-pointer_buttons:
-        ora     held
-        sta     held
-        rts
-
-; ------------------------------------------------------------------------
-; Gives control port 1's lines as the keyboard scan last read them (jump
-; table): the 1351's buttons share them with the keyboard.
-;
-; @return A  the lines, 1 = active: fire is bit 4, up bit 0
-; ------------------------------------------------------------------------
-pointer_port1:
-        lda     port1_lines
-        rts
-
-; ------------------------------------------------------------------------
-; After the devices had their say: moves the sprite and sends the events.
-;
-; @param A  0 for the frame's round (buttons too), else the half-way one
-; ------------------------------------------------------------------------
-pointer_update:
-        pha
-        jsr     place_sprite
-        jsr     cell_event
-        pla
-        bne     @done
-        ldx     held
-        lda     #0
-        sta     held
-        jmp     button_events
 @done:
         rts
 
@@ -298,7 +284,7 @@ add_x:
 
 ; ------------------------------------------------------------------------
 ; Moves mouse_y by a movement, inverted: a movement up (positive, as
-; pointer_move hands it on) is towards row 0. Kept from 0 to HEIGHT - 1.
+; move_by hands it on) is towards row 0. Kept from 0 to HEIGHT - 1.
 ;
 ; @param A  the movement, signed
 ; @param X  its high byte
@@ -380,14 +366,16 @@ find_cell:
 ; @param A  the event's type
 ; ------------------------------------------------------------------------
 send:
-        sta     irq_event + EVENT_TYPE
+        sta     mouse_event + EVENT_TYPE
         lda     column
-        sta     irq_event + EVENT_COLUMN
+        sta     mouse_event + EVENT_COLUMN
         lda     cell_row
-        sta     irq_event + EVENT_ROW
+        sta     mouse_event + EVENT_ROW
         lda     buttons
         ora     double
-        sta     irq_event + EVENT_BUTTONS
+        sta     mouse_event + EVENT_BUTTONS
         lda     #0
         sta     double
+        lda     #<mouse_event
+        ldx     #>mouse_event
         jmp     queue_put

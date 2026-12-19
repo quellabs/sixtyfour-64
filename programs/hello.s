@@ -5,13 +5,15 @@
 ; the kernel starts it again from the disk. The count is kept in its
 ; zero page (MAIN_ZP), which the kernel leaves alone. Two characters
 ; change: one each frame from a frame hook, in the interrupt; one each
-; frame from its own loop, after frame_wait (step 10c).
+; frame from its own loop, after frame_wait (step 10c). It has no event
+; queue (it does not take EVENTS): it reads the keyboard's state.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
-        .include "event.inc"
 
 runs            = MAIN_ZP       ; how often run was called, from 0
+matrix          = MAIN_ZP + 1   ; the keyboard's state (key_matrix)
+let_go          = MAIN_ZP + 3   ; 1 once no key was held
 ROW             = 12            ; where the text goes
 SPIN_ROW        = 14            ; where the two changing characters go
 WHITE           = 1
@@ -50,15 +52,40 @@ run:
         ldy     #HOOK_FRAME
         jsr     frame_hook
 
-        ; Each frame, the loop's character; until a key.
+        jsr     key_matrix
+        sta     matrix
+        stx     matrix + 1
+        lda     #0
+        sta     let_go
+
+        ; Each frame, the loop's character; until a key goes down (the
+        ; one that ended the last run let go first).
 @wait:
         jsr     frame_wait
         inc     SCREEN + SPIN_ROW * 40 + 2
-        jsr     queue_get
-        bcs     @wait
-        lda     event + EVENT_TYPE
-        cmp     #EV_KEY_DOWN
+        jsr     any_key
+        bne     @held
+        lda     #1
+        sta     let_go
         bne     @wait
+@held:
+        lda     let_go
+        beq     @wait
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether any key is down, from the keyboard's state.
+;
+; @return Z  clear when one is
+; ------------------------------------------------------------------------
+any_key:
+        ldy     #7
+        lda     #0
+@row:
+        ora     (matrix),y
+        dey
+        bpl     @row
+        tax
         rts
 
 ; ------------------------------------------------------------------------

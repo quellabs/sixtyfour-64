@@ -1,20 +1,22 @@
-; Unit test of the event queue (src/kernel/queue.s), run under sim65.
+; Unit test of the event queue (the EVENTS library, libraries/events.s),
+; run under sim65.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: queue zp
+; links: ../libraries/events zp
 
         .include "event.inc"
 
         .export _main
         .import _exit
-        .import queue_init, queue_put, queue_get, irq_event
+        .import queue_init, queue_put, queue_get
         .importzp event
 
         .segment "BSS"
 
 check:  .res 1                  ; the number of the check running
+an_event: .res EVENT_SIZE       ; put_event's
 
         .segment "CODE"
 
@@ -104,10 +106,12 @@ fail:
 put_event:
         ldx     #0
 @byte:
-        sta     irq_event,x
+        sta     an_event,x
         clc
         adc     #1
         inx
         cpx     #EVENT_SIZE
         bne     @byte
+        lda     #<an_event
+        ldx     #>an_event
         jmp     queue_put

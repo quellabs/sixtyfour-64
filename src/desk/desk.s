@@ -24,6 +24,7 @@
         .export desk_program, desk_handle_event, shell_name, desk_add
 
         .importzp self, target, event
+        .import events_link, pointer_init
         .import view_shutdown, program_handle_event, group_set_state
         .import group_change_bounds, group_valid, group_class
         .import background_class, window_init, window_class, frame_class
@@ -74,11 +75,14 @@ desk_boot:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the desk together, starts the shell and runs the program. Never
+; Starts EVENTS and the pointer, puts the desk together, starts the shell
+; and runs the program. Never
 ; returns. A shell not read at start is read again now, which
 ; says why it cannot start.
 ; ------------------------------------------------------------------------
 desk_start:
+        jsr     events_link             ; events, then the pointer that makes some
+        jsr     pointer_init
         jsr     desk_setup
         jsr     desk_put
 

@@ -20,8 +20,8 @@
 
         .export error_page, error_halt, system_crash
 
-        .importzp r0, r1, event, ticks
-        .import queue_get
+        .importzp r0, r1, ticks
+        .import key_any, input_read
 
 COLOR_RED       = 2
 
@@ -41,6 +41,7 @@ reverse:    .res 1              ; REVERSED, or 0
 border:     .res 1              ; the border's colour before the page
 times_8:    .res 1              ; cell_at's
 cursor:     .res 2              ; wait_key's: the cursor's cell
+let_go:     .res 1              ; 1 once nothing was held
 blink_at:   .res 1              ; ticks when last looked
 blink_left: .res 1              ; and frames before the cursor changes
 
@@ -289,10 +290,14 @@ cell_at:
 
 ; ------------------------------------------------------------------------
 ; Waits for a key or a mouse button, with a cursor at r0 blinking as
-; C64 BASIC's does: the cell reversed and back every BLINK frames. Its
-; address is kept apart: queue_get uses r0.
+; C64 BASIC's does: the cell reversed and back every BLINK frames. It
+; reads the keyboard's and the devices' state (no event queue): first
+; until nothing is held (the key that led here may still be down), then
+; until something is.
 ; ------------------------------------------------------------------------
 wait_key:
+        lda     #0
+        sta     let_go
         lda     r0
         sta     cursor
         lda     r0 + 1
@@ -322,11 +327,27 @@ wait_key:
         eor     #REVERSED
         sta     (r0),y
 @key:
-        jsr     queue_get
-        bcs     @wait
-        lda     event + EVENT_TYPE
-        and     #EV_KEY_DOWN | EV_MOUSE_DOWN
+        jsr     anything_held
+        bne     @held
+        lda     #1
+        sta     let_go
+        bne     @wait
+@held:
+        lda     let_go
         beq     @wait
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether a key or a pointing device's button is held.
+;
+; @return Z  clear when one is
+; ------------------------------------------------------------------------
+anything_held:
+        jsr     key_any
+        bne     @done
+        jsr     input_read
+        txa
+@done:
         rts
 
         .segment "RODATA"

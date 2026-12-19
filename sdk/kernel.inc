@@ -24,8 +24,8 @@
         J       mem_dispose_owner       ; Y an owner: all its blocks and handles
         J       mem_owner_of            ; A/X an address: A its block's owner; C none
 
-        ; The pointer (src/kernel/pointer.s), for pointer extensions' interrupt
-        ; routines: they use no zero page and keep nothing but the pointer.
+        ; The pointing devices (src/kernel/devices.s), for pointer extensions'
+        ; interrupt routines: they use no zero page and report their device.
         J       pointer_move            ; A across, Y down, signed
         J       pointer_buttons         ; A the BUTTON_ bits a device holds
         J       pointer_port1           ; A control port 1's lines, 1 = active
@@ -51,9 +51,6 @@
         J       release_list            ; r1 a list of names: each released
         J       skip_name               ; r1 a tag, Y where a name is: r1 past it
 
-        ; Events (src/kernel/queue.s): keys and the mouse, as the IRQ puts them.
-        J       queue_get               ; the oldest into event; C none
-
         ; The error page (src/kernel/error.s).
         J       error_page              ; A/X a text: shown until a key
         J       error_halt              ; A/X a text: shown, the machine stopped
@@ -68,3 +65,10 @@
         J       frame_wait              ; returns at the next frame
         J       frame_hook              ; A/X a routine, Y HOOK_FRAME or HOOK_BOTH: C no room
         J       frame_unhook            ; A/X a routine
+
+        ; Input (src/kernel/keyboard.s, devices.s), from API_VERSION 6: the
+        ; state, as the IRQ last read it; events are the EVENTS library's.
+        J       key_down                ; A a key (row * 8 + column): Z clear when down
+        J       key_char                ; A a key, X MOD_ bits: A its code, Z KEY_NONE
+        J       key_matrix              ; A/X the 8 rows (1 = down), then the MOD_ bits
+        J       input_read              ; A across, Y down (signed, since last read), X BUTTON_

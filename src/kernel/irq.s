@@ -4,8 +4,8 @@
 ;
 ; The IRQ comes from the VIC-II's raster, twice a frame: below the text
 ; area for the whole round (the extensions' interrupt chain, the
-; keyboard, the pointer and its buttons), and half a frame later for the
-; chain and the pointer alone. The 1351 gives its position modulo 64, so
+; keyboard, the devices' buttons, the frame hooks), and half a frame
+; later for the chain and the hooks of both rounds. The 1351 gives its position modulo 64, so
 ; a mouse moved more than 31 steps between two readings seems to move the
 ; other way; calling the chain twice a frame halves the steps.
 ;
@@ -26,7 +26,7 @@
         .export irq_init, irq_off
         .importzp ticks
 
-        .import ext_interrupt, pointer_update, keyboard_scan, hooks_run
+        .import ext_interrupt, input_frame, keyboard_scan, hooks_run
         .export nmi_ignore, reset
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
@@ -86,11 +86,11 @@ irq_init:
 
 ; ------------------------------------------------------------------------
 ; The IRQ. At FRAME_LINE: the interrupt chain first, while port 1's
-; paddle lines are still picked for the 1351, then the keyboard, then the
-; pointer, then the frame hooks (frame.s). At MOUSE_LINE: the chain, the
-; pointer and the hooks of both rounds. Each sets the
-; line of the other. The chain and the pointer get the round in A: 0 for
-; the frame's, 1 for the half-way one.
+; paddle lines are still picked for the 1351, then the keyboard, the
+; devices' buttons (devices.s), then the frame hooks (frame.s). At
+; MOUSE_LINE: the chain and the hooks of both rounds. Each sets the line
+; of the other. The chain and the hooks get the round in A: 0 for the
+; frame's, 1 for the half-way one.
 ; ------------------------------------------------------------------------
 irq:
         pha
@@ -122,8 +122,6 @@ irq:
         lda     #1
         jsr     ext_interrupt
         lda     #1
-        jsr     pointer_update
-        lda     #1
         jsr     hooks_run
         jmp     @done
 
@@ -135,8 +133,7 @@ irq:
         lda     #0
         jsr     ext_interrupt
         jsr     keyboard_scan
-        lda     #0
-        jsr     pointer_update
+        jsr     input_frame
         lda     #0
         jsr     hooks_run
 

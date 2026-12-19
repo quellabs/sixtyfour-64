@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/demo desk main app dos file library memo dialog controls cluster input menu window desktop view group program draw rect math dirty queue zp io ext o65 decrunch memory error ../tests/directory shared deskzp
+; links: ../tests/demo desk main app dos file library memo dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame zp io ext o65 decrunch memory error ../tests/directory shared deskzp
 
         .include "hw.inc"
         .include "charset.inc"
@@ -16,7 +16,7 @@
 
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method
-        .import queue_init, queue_put, queue_peek, irq_event
+        .import queue_init, queue_put, queue_peek
         .import redraw, dirty_count, menu_idle
         .import name_input, options, colours, cancel_button
         .importzp self
@@ -26,19 +26,22 @@
 check:    .res 1
 program:  .res 2
 snapshot: .res 4
+an_event: .res EVENT_SIZE       ; QUEUE's
 
         .segment "CODE"
 
 ; Puts an event in the queue.
 .macro QUEUE type, b1, b2, b3
         lda     #type
-        sta     irq_event
+        sta     an_event
         lda     #b1
-        sta     irq_event + 1
+        sta     an_event + 1
         lda     #b2
-        sta     irq_event + 2
+        sta     an_event + 2
         lda     #b3
-        sta     irq_event + 3
+        sta     an_event + 3
+        lda     #<an_event
+        ldx     #>an_event
         jsr     queue_put
 .endmacro
 
