@@ -1723,6 +1723,53 @@ libraries step; the `cld` in the interrupt handlers it needed is in.
   started than fit, switching between them, a swapped-out window
   uncovered and drawn from its snapshot.
 
+**Other uses: ideas, not decided.** Talked over on 2026-12-20; none of
+this is approved design yet, nor is the order. Each needs its own
+design, and the user's yes, before it is built. An REU is large (128 KiB to
+16 MiB, against a heap of 43 KiB) and copies by DMA at about a byte a
+cycle, where the 6510 needs 8 to 10 cycles a byte; so it helps as a
+copier inside the C64 too. Every use needs a way to work without one:
+reading from the disk again, or going without. Roughly by what they
+would gain:
+
+1. **A cache of loaded files.** Each file the system reads (the
+   extensions, the desktop, libraries, widgets, applications) is kept
+   in the REU as it is on the disk, and read from there the next time:
+   milliseconds instead of the 14 s FILER takes now. The boot fills it
+   with what it reads. A file written, or a disk changed, drops what is
+   cached of that drive. Loading is the slowest part of the system, so
+   this comes first.
+2. **A clipboard.** Copy and paste between applications (Notepad, the
+   spreadsheet), large, and kept after the application that copied
+   has quit. Without an REU, a small one in a block of the system's.
+3. **Swapping applications** (above), which needs moving code first.
+4. **Fast fills and scrolling.** The REU fills memory with one value
+   (its address held fixed) and copies blocks, faster than the 6510:
+   clearing a window, scrolling a text view (Notepad, the memo, list
+   boxes) by copying its rows through the REU. Worth measuring against
+   the drawing code (`src/tv`), which writes rows itself today.
+5. **Moving memory** through the REU: closing gaps in the heap and
+   moving code, both faster than with the 6510.
+6. **Undo** for Notepad and the spreadsheet, and **documents larger
+   than memory** (a long text, a big sheet, with only the part shown in
+   the C64), through the calls for an application's own data.
+7. **Resources:** character sets, icons, help texts, read once and
+   fetched when needed.
+8. **Restarting fast:** an REU keeps its contents through a reset while
+   the power stays on, so the boot loader could find a copy of the
+   system there and start from it.
+9. **Rarely used parts of the system** (the error page, checking the
+   drives) kept in the REU and brought in when needed.
+10. **Several desktops,** switched by copying whole screens.
+
+Left out: saving and restoring screen areas (behind menus and dialogs)
+through the REU: not worth it (the user's judgement).
+
+**Later, also an idea: a RAM disk.** The REU as a drive of its own, through a storage
+extension like IEC.KXT, with a drive icon and the filer working on it.
+It needs other things in place first: the clipboard, a trash can, and
+whatever else makes working with files on it comfortable.
+
 ## Step 10: the kernel on its own
 
 As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
