@@ -1022,6 +1022,30 @@ of the programs that run on it.
   heap. With the shell, the desktop costs what the system costs now,
   plus a library header.
 
+- **The boot loader stays, its look is the program's** (the user's
+  point, 2026-12-19). A game is booted as the desktop is: the first
+  stage, the fast loader, the directory read once, the system (here the
+  kernel with the game's build) loaded packed, the extensions after it.
+  What it shows is the game's own: a title screen instead of the logo
+  and the icon parade. So the boot loader is split in two:
+  - **the mechanism**, the same for every build: `stage1.s`'s loading,
+    `fast.s`, reading the directory and `EXTENSIONS`, loading `SYSTEM`,
+    and the table at `$B000`'s reading routines (`BOOT_OPEN`,
+    `BOOT_BYTE`, `BOOT_CLOSE`, `BOOT_KXTS`);
+  - **the splash**, chosen by the build: what stage 1 shows right after
+    RUN, the screen while loading, and the table's showing routines
+    (`BOOT_NAME`, `BOOT_TICK`, `BOOT_ICON`, `BOOT_FINISH`), which the
+    kernel already calls and nothing else does. The desktop's splash is
+    today's; a game's draws its title, a bar of its own or none, and may
+    ignore the icons.
+
+  The splash has the room the loader has: `$B000`-`$BFFF` less the
+  fast loader, and the screen and characters at `$C000`. A title in
+  bitmap or multicolour graphics needs more (8 KiB for a bitmap); the
+  splash may then take a part of the heap's room below `$B000` until
+  `boot_end`, as long as the kernel's start-up is told where (the
+  table, a field of its own).
+
 What a C64 can do bounds the games: an isometric world moves well a
 screen at a time (flip-screen), as the C64's isometric games did, not
 in a smooth scroll of the whole screen, which costs more time than a
@@ -1615,7 +1639,12 @@ decided.
   `sprite_take` and `pointer_hide`.
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   `ext_find` (by kind), and a SID extension (decision 4).
-- **10e: the demo** (wanted, not required). A `KIND_PROGRAM` using only the kernel: a frame
+- **10e: the boot loader in two.** The mechanism and the splash apart
+  (*The kernel on its own*); the build takes a splash per product,
+  today's for the desktop; the table's field for room a splash takes
+  below `$B000`. A second splash, plain (a title and a bar), proves the
+  split.
+- **10f: the demo** (wanted, not required). A `KIND_PROGRAM` using only the kernel: a frame
   loop, a raster split, a sprite moved by the joystick, a sound; its
   graphics read packed. Measured: the heap it has, the time a frame
   leaves it.
