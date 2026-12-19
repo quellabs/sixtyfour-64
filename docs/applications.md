@@ -23,7 +23,11 @@ Put the source in `apps/`: `build.ps1` assembles every `apps/*.s` with
 the SDK (`sdk/`) on the include path, links it with `cfg/program.cfg`
 and writes it to the disk under its file name in lower case (the C64
 shows it in capitals). An `.icn` beside it, of the same name, becomes
-its icon.
+its icon. A file the system reads while it starts (an extension, the
+main program, the libraries it needs, the shell) gets its icon in the
+row on the splash screen, or a default one without an `.icn`; with
+`NO_ICON = 1` before its tag it gets none (`KIND_NO_ICON`, `tag.inc`:
+the build puts the bit in the file's header only, as `KIND_PACKED`).
 
 The segments are `TAG` (first, always), `CODE`, `RODATA`, `DATA` and
 `BSS`. A program has no zero page of its own: it shares the system's

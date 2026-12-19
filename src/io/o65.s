@@ -15,7 +15,8 @@
 ;
 ; An extension's icon rides in a header option of its own (O65_ICON,
 ; added by build.ps1): when o65_icon holds an address, the icon is copied
-; there as it is read, for the splash screen; it is never kept.
+; there as it is read, for the splash screen; it is never kept. One whose
+; tag's copy has KIND_NO_ICON gets none on the splash screen (o65_no_icon).
 ;
 ; The build also copies the start of the tag into the first header option
 ; (O65_TAG): when o65_want asks for a kind, a file of another is turned
@@ -35,6 +36,7 @@
         .include "boot.inc"
 
         .export o65_load, o65_handle, o65_text, o65_data, o65_icon, o65_kind
+        .export o65_no_icon
         .export o65_want, o65_give_back, get_crunched_byte
 
         .import mem_new_code, mem_new_block
@@ -314,7 +316,7 @@ check_want:
         ; An extension is any kind below the applications'; a library
         ; asked for may be a widget.
         lda     tag_head + TAG_KIND
-        and     #<~KIND_PACKED
+        and     #<~(KIND_PACKED | KIND_NO_ICON)
         ldx     o65_want
         cpx     #WANT_EXTENSION
         bne     @exact
@@ -395,6 +397,24 @@ take_room:
         rts
 
         .segment "CODE"                 ; HICODE is full
+
+; ------------------------------------------------------------------------
+; Says whether the file read last asked for no icon on the splash screen
+; (KIND_NO_ICON in its tag's copy).
+;
+; @return C  set when it did
+; ------------------------------------------------------------------------
+o65_no_icon:
+        lda     tag_seen
+        beq     @show
+        lda     tag_head + TAG_KIND
+        and     #KIND_NO_ICON
+        beq     @show
+        sec
+        rts
+@show:
+        clc
+        rts
 
 ; ------------------------------------------------------------------------
 ; Unpacks a packed file's rest into a block of its own, and points

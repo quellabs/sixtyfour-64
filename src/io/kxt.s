@@ -41,7 +41,7 @@
         .export kxt_identify
 
         .import o65_load, o65_want, ext_add, mem_new_block, drive_message
-        .import o65_icon
+        .import o65_icon, o65_no_icon
         .importzp r0, r1
 
 ; The KERNAL's routines and variables.
@@ -617,7 +617,7 @@ load_file:
         bcs     @done                   ; left out
         jsr     ext_add
         bcs     @done
-        jmp     BOOT_ICON
+        jmp     show_icon
 @done:
         rts
 
@@ -685,9 +685,20 @@ kxt_load:
         sta     o65_want
         plp
         bcs     @done
-        jsr     BOOT_ICON
+        jsr     show_icon
         clc
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Has the splash screen show the icon of the file read last, unless its
+; tag asked for none (KIND_NO_ICON).
+; ------------------------------------------------------------------------
+show_icon:
+        jsr     o65_no_icon
+        bcs     @none
+        jmp     BOOT_ICON
+@none:
         rts
 
 ; ------------------------------------------------------------------------
@@ -820,5 +831,5 @@ close_channel:
 
         .segment "RODATA"
 
-looking: .byte  "LOOKING FOR DRIVES", 0
+looking: .byte  "CHECKING DRIVES", 0
 bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80

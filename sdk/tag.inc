@@ -93,14 +93,22 @@ KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken
 KIND_PROGRAM    = 19            ; a main program (the desktop, a game)
 
 ; In the kind the build copies into a file's header (O65_TAG), bit 7 says
-; that its text is packed (exomizer's "raw -f", unpacked as it is read).
-; The tag in memory never has it.
+; that its text is packed (exomizer's "raw -f", unpacked as it is read),
+; and bit 6 that the splash screen shows no icon for it while the system
+; starts. The tag in memory never has either: a file asks for no icon
+; with NO_ICON = 1 before its tag (TAG puts KIND_NO_ICON in its kind),
+; and the build moves the bit into the header.
 KIND_PACKED     = $80
+KIND_NO_ICON    = $40
 
 ; The part every file has.
 .macro TAG kind, version
         .byte   $36, $34                ; "64", whatever the character set
+    .ifdef NO_ICON
+        .byte   API_VERSION, kind | KIND_NO_ICON, version
+    .else
         .byte   API_VERSION, kind, version
+    .endif
 .endmacro
 
 ; An extension's tag; the routines it has not are 0.

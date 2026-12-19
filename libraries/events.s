@@ -34,6 +34,7 @@ ROWS            = 8
 
         .segment "TAG"
 
+NO_ICON = 1                             ; none on the splash screen
         LIBRARY 1, entries, "EVENTS"
 
         .segment "CODE"
