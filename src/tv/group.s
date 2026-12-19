@@ -17,6 +17,7 @@
         .export link_front, unlink, insert, remove, reset_current
         .export set_current
         .export set_state_of, select_next, first_to_target
+        .export target_call, draw_view_of
 
         .importzp r0, r1, self, target, event
         .import call_method, view_draw, view_handle_event, view_set_state
@@ -112,6 +113,18 @@ target_method:
         sta     on_target + 2
         pla
         jmp     as_target
+
+; ------------------------------------------------------------------------
+; Draws a view again (draw_view on it), self kept. Changes target.
+;
+; @param A  the view, low byte (X high byte)
+; ------------------------------------------------------------------------
+draw_view_of:
+        sta     target
+        stx     target+1
+        lda     #<draw_view
+        ldx     #>draw_view
+        ; Falls through to target_call.
 
 ; ------------------------------------------------------------------------
 ; Calls a routine with self target meanwhile; self is kept, and what the

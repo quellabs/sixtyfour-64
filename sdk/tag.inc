@@ -8,7 +8,7 @@
 ; they need, each name ending in 0 and the list in another 0. Write it
 ; with the EXTENSION, APPLICATION or WIDGET macro.
 
-API_VERSION     = 1             ; the jump table's version this system has
+API_VERSION     = 2             ; the jump table's version this system has
 
 ; The part every file has.
 TAG_MAGIC       = 0             ; 2: "64"
@@ -62,19 +62,21 @@ KIND_WIDGET     = 17
         .byte   name, 0
 .endmacro
 
-; The names of the widgets needed, up to four, and the list's end.
+; The names of the widgets needed, up to four, and the list's end. Each
+; name is labelled need_1 to need_4, so the program can hand it to
+; widget_find without a copy of its own (fd_name = need_1).
 .macro NEEDS w1, w2, w3, w4
         .ifnblank w1
-        .byte   w1, 0
+need_1: .byte   w1, 0
         .endif
         .ifnblank w2
-        .byte   w2, 0
+need_2: .byte   w2, 0
         .endif
         .ifnblank w3
-        .byte   w3, 0
+need_3: .byte   w3, 0
         .endif
         .ifnblank w4
-        .byte   w4, 0
+need_4: .byte   w4, 0
         .endif
         .byte   0
 .endmacro

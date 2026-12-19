@@ -43,9 +43,7 @@ DS_NAME         = 1             ; in the name
 DS_AFTER        = 2             ; after it: the type
 DEVICE          = 8
 UNIT            = 2             ; the channel files go through
-UNIT_COMMANDS   = 15            ; the drive's command channel
 COMMAND_MAX     = 40
-STATUS_MAX      = 40
 LIST_MAX        = EXTENSIONS_MAX * NAME_SIZE ; at most that many checked
 
 ; A file's first bytes, as build.ps1 writes them: the o65 header (26
@@ -75,7 +73,6 @@ open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST DEVICE, UNIT, IO_READ, 0, 0, 0
 write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
-status_rq:  REQUEST DEVICE, UNIT_COMMANDS, IO_READ, status, STATUS_MAX, 0
 
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST, found at init
 
@@ -97,8 +94,8 @@ saved_text: .byte "Saved. The changes take", KEY_RETURN
             .byte "effect at the next start.", 0
 no_storage: .byte "Without a storage extension", KEY_RETURN
             .byte "the system cannot read its disk.", 0
-list_name:  .byte "LISTBOX", 0
-bar_name:   .byte "SCROLLBAR", 0
+list_name   = need_1           ; the tag's names
+bar_name    = need_2
 dir_read:   .byte "$"
 too_many:   .byte "At most 8 extensions are", KEY_RETURN
             .byte "loaded at start.", 0
@@ -144,7 +141,6 @@ at:         .res 1              ; where in the list or a name
 item:       .res 1              ; the check box worked on
 command:    .res COMMAND_MAX    ; a DOS command, or a name to open
 command_len: .res 1
-status:     .res STATUS_MAX + 1 ; the drive's answer
 
         .segment "CODE"
 
@@ -280,9 +276,11 @@ ext_handle_event:
         jsr     write_list
         bcs     @done
         lda     #<saved_text
-        ldx     #>saved_text
-        ldy     #MB_OK | MB_INFORMATION
-        jsr     say
+        sta     r1
+        lda     #>saved_text
+        sta     r1 + 1
+        lda     #MB_OK | MB_INFORMATION
+        jsr     message_box
         ldy     owner
         jmp     app_quit
 
@@ -883,13 +881,11 @@ write_list:
 @no_storage:
         lda     #<no_storage
         ldx     #>no_storage
-        ldy     #MB_OK | MB_ERROR
-        jmp     say
+        jmp     error_box
 @too_many:
         lda     #<too_many
         ldx     #>too_many
-        ldy     #MB_OK | MB_ERROR
-        jmp     say
+        jmp     error_box
 @close:
         jsr     close_unit
 @failed:
@@ -1097,17 +1093,11 @@ close_unit:
 ; @return C  set when it was an error (shown)
 ; ------------------------------------------------------------------------
 send_command:
-        sta     write_rq + RQ_DATA
-        stx     write_rq + RQ_DATA + 1
-        sty     write_rq + RQ_LENGTH
-        lda     #0
-        sta     write_rq + RQ_LENGTH + 1
-        lda     #UNIT_COMMANDS
-        sta     write_rq + RQ_UNIT
-        lda     #<write_rq
-        ldx     #>write_rq
-        jsr     do_io
-        ; fall through
+        sta     r1
+        stx     r1 + 1
+        lda     #DEVICE
+        jsr     dos_command
+        jmp     status_seen
 
 ; ------------------------------------------------------------------------
 ; Reads the drive's status; when it is an error (20 and up, other than
@@ -1116,52 +1106,21 @@ send_command:
 ; @return C  set when it was an error
 ; ------------------------------------------------------------------------
 check_status:
-        lda     #<status_rq
-        ldx     #>status_rq
-        jsr     do_io
-        cmp     #IO_END + 1
-        bcs     @done                   ; C set: failed
-
-        ; Ended in 0 instead of RETURN.
-        ldx     status_rq + RQ_ACTUAL
-@end:
-        lda     #0
-        sta     status,x
-        dex
-        bmi     @check
-        lda     status,x
-        cmp     #KEY_RETURN
-        beq     @end
-@check:
-        lda     status
-        cmp     #'2'
+        lda     #DEVICE
+        jsr     dos_status
+status_seen:
         bcc     @done
+        ldy     #0
+        lda     (r1),y
         cmp     #'6'
         bne     @error
-        lda     status + 1
+        iny
+        lda     (r1),y
         cmp     #'2'
-        beq     @not_found
+        beq     @done                   ; C set (equal): not found
 @error:
-        lda     #<status
-        ldx     #>status
-        ldy     #MB_OK | MB_ERROR
-        jmp     say
-@not_found:
-        sec
+        lda     r1
+        ldx     r1 + 1
+        jmp     error_box
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Shows a text in a message box.
-;
-; @param A  the text, low byte (X high byte)
-; @param Y  the MB_ bits
-; @return C  set
-; ------------------------------------------------------------------------
-say:
-        sta     r1
-        stx     r1 + 1
-        tya
-        jsr     message_box
-        sec
         rts

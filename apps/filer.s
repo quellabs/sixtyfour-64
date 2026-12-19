@@ -39,9 +39,7 @@ CM_COPY         = CM_USER + 8
 
 UNIT_FROM       = 2             ; the channels files are read and written through
 UNIT_TO         = 3
-UNIT_COMMANDS   = 15            ; a drive's command channel
 COMMAND_MAX     = 40
-STATUS_MAX      = 40
 COPY_BLOCK      = 254           ; bytes copied at a time
 
         .segment "TAG"
@@ -85,7 +83,6 @@ open_rq:    REQUEST 8, 0, IO_OPEN, command, 0, 0
 read_rq:    REQUEST 8, UNIT_FROM, IO_READ, 0, COPY_BLOCK, 0
 write_rq:   REQUEST 8, 0, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
-status_rq:  REQUEST 8, UNIT_COMMANDS, IO_READ, status, STATUS_MAX, 0
 
 title0:     .byte " Drive 8 ", 0
 title1:     .byte " Drive 9 ", 0
@@ -147,9 +144,9 @@ drive10_text:   .byte "Drive 10", 0
 drive11_text:   .byte "Drive 11", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
-fd_name:        .byte "FILEDLG", 0
-list_name:      .byte "LISTBOX", 0
-bar_name:       .byte "SCROLLBAR", 0
+fd_name         = need_1        ; the tag's names
+list_name       = need_2
+bar_name        = need_3
 
         .segment "BSS"
 
@@ -166,7 +163,6 @@ file:       .res 2              ; its name, in its window's directory
 type:       .res 1              ; its type's first letter
 command:    .res COMMAND_MAX    ; a DOS command, or a name to open
 command_len: .res 1
-status:     .res STATUS_MAX + 1 ; the drive's answer
 buffer:     .res 2              ; the copy's block
 at:         .res 1              ; where in a table or a name
 result:     .res 1              ; copy_block's
@@ -766,7 +762,7 @@ copy_across:
         bcc     @there
         lda     #<not_there
         ldx     #>not_there
-        jmp     say
+        jmp     error_box
 @there:
         lda     #<COPY_BLOCK
         ldx     #>COPY_BLOCK
@@ -1057,23 +1053,13 @@ close_unit:
 ; ------------------------------------------------------------------------
 send_command:
         pha
-        sta     write_rq + RQ_DEVICE
-        lda     #UNIT_COMMANDS
-        sta     write_rq + RQ_UNIT
-        lda     #<command
-        sta     write_rq + RQ_DATA
-        lda     #>command
-        sta     write_rq + RQ_DATA + 1
-        lda     command_len
-        sta     write_rq + RQ_LENGTH
-        lda     #0
-        sta     write_rq + RQ_LENGTH + 1
-        lda     #<write_rq
-        ldx     #>write_rq
-        jsr     do_io
-        pla
-        pha
-        jsr     check_status
+        ldx     #<command
+        stx     r1
+        ldx     #>command
+        stx     r1 + 1
+        ldy     command_len
+        jsr     dos_command
+        jsr     show_error
         pla
         ; fall through
 
@@ -1107,47 +1093,20 @@ refresh_drive:
 ; @return C  set when it was an error
 ; ------------------------------------------------------------------------
 check_status:
-        sta     status_rq + RQ_DEVICE
-        lda     #<status_rq
-        ldx     #>status_rq
-        jsr     do_io
-        cmp     #IO_END + 1
-        bcs     @no_answer
-
-        ; Ended in 0 instead of RETURN.
-        ldx     status_rq + RQ_ACTUAL
-@end:
-        lda     #0
-        sta     status,x
-        dex
-        bmi     @check
-        lda     status,x
-        cmp     #KEY_RETURN
-        beq     @end
-@check:
-        lda     status
-        cmp     #'2'
-        bcs     @error
-        rts
-@error:
-        lda     #<status
-        ldx     #>status
-        jmp     say
-@no_answer:
-        lda     #<not_there
-        ldx     #>not_there
-        ; fall through
+        jsr     dos_status
+        ; Falls through to show_error.
 
 ; ------------------------------------------------------------------------
-; Shows an error in a message box.
+; Shows the status dos_status or dos_command gave, when it is an error.
 ;
-; @param A  the text, low byte (X high byte)
-; @return C  set
+; @param r1  the status
+; @param C   set when it is an error
+; @return C  as it was
 ; ------------------------------------------------------------------------
-say:
-        sta     r1
-        stx     r1 + 1
-        lda     #MB_OK | MB_ERROR
-        jsr     message_box
-        sec
+show_error:
+        bcc     @done
+        lda     r1
+        ldx     r1 + 1
+        jmp     error_box
+@done:
         rts

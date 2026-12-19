@@ -44,15 +44,13 @@
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
         .import error_page, error_halt, mem_owner_of, shell_name, redraw
-        .import first_to_target
+        .import first_to_target, dos_status
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
 DEVICE          = 8             ; where applications are read from
 UNIT            = 2             ; the channel they are read through
-UNIT_STATUS     = 15            ; the drive's command channel
 CHUNK           = 64            ; bytes read at a time
-STATUS_MAX      = 40            ; the drive's status message
 NAME_MAX        = 16
 
         .segment "DATA"
@@ -62,11 +60,10 @@ desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
 desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
                                 ; (a JMP: no jmp (abs) across a page)
 
-; The requests: open the file, read it, close it; the drive's status.
+; The requests: open the file, read it, close it.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, open_name, 0, 0
 read_rq:    REQUEST DEVICE, UNIT, IO_READ, chunk, CHUNK, 0
 close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
-status_rq:  REQUEST DEVICE, UNIT_STATUS, IO_READ, status, STATUS_MAX, 0
 
         .segment "HIBSS"
 
@@ -84,7 +81,6 @@ argument:   .res 1              ; init gets it in X: app_open's, or 0
 saved_y:    .res 1
 saved_r:    .res 8              ; r0 to r3, while a request is waited for
 saved_event: .res EVENT_SIZE    ; post's
-status:     .res STATUS_MAX
 cannot:     .res 2 * NAME_MAX + 34 ; the message when one cannot start
 load_owner: .res 1              ; load_file's
 nmi_a:      .res 1              ; app_nmi's
@@ -469,20 +465,11 @@ open_file:
         clc                             ; read fast: no status to ask
         rts
 
-        ; The status starts "00" when all is well.
+        ; The drive's status says whether it was found.
 @status:
-        lda     #<status_rq
-        ldx     #>status_rq
-        jsr     do_io
-        cmp     #IO_END + 1
+        lda     #DEVICE
+        jsr     dos_status
         bcs     @close
-        lda     status
-        cmp     #'0'
-        bne     @close
-        lda     status + 1
-        cmp     #'0'
-        bne     @close
-        clc
         rts
 @close:
         jsr     close_file

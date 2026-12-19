@@ -474,27 +474,8 @@ changed:
         jsr     draw_view
 
         ; CM_SCROLLBAR_CHANGED to the owner, with the bar as the info.
-        lda     self
-        sta     r1
-        lda     self + 1
-        sta     r1 + 1
-        lda     self + 1
-        pha
-        lda     self
-        pha
-        ldy     #V_OWNER
-        lda     (r1),y
-        sta     self
-        iny
-        lda     (r1),y
-        sta     self + 1
-        lda     #EV_BROADCAST
-        ldx     #CM_SCROLLBAR_CHANGED
-        jsr     send_message
-        pla
-        sta     self
-        pla
-        sta     self + 1
+        lda     #CM_SCROLLBAR_CHANGED
+        jmp     message_owner
 @same:
         rts
 
