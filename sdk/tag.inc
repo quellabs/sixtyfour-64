@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 4             ; the jump tables' version this system has
+API_VERSION     = 5             ; the jump tables' version this system has
 API_OLDEST      = 4             ; the oldest it runs: 4 numbered the kernel's
                                 ; table afresh, without the desktop's entries
 
@@ -31,6 +31,11 @@ MAIN_BRK        = MAIN_ROOM + 3
 ; libraries are. Always a drive: programs take it as it is.
 ; A byte at a fixed place, after the kernel's jump table.
 SYSTEM_DRIVE    = $04FF
+
+; frame_hook's rounds (src/kernel/frame.s): the frame's alone (below the
+; text area), or both, the frame's and the half-way one.
+HOOK_FRAME      = 0
+HOOK_BOTH       = 1
 
 ; The zero page the main program has, as it likes (the desktop: self,
 ; target and vector): $0A to $0F and $16 to $1F. The kernel's is $02 to

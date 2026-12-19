@@ -63,3 +63,8 @@
         J       mul8                    ; A times X: A/X the product
         J       mul32                   ; r0r1 times r2r3: r0r1; C too large
         J       div32                   ; r0r1 by r2r3: r0r1, r2r3 the rest; C by 0
+
+        ; Frames (src/kernel/frame.s), from API_VERSION 5.
+        J       frame_wait              ; returns at the next frame
+        J       frame_hook              ; A/X a routine, Y HOOK_FRAME or HOOK_BOTH: C no room
+        J       frame_unhook            ; A/X a routine

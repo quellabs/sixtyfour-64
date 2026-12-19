@@ -1828,6 +1828,22 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   queue moved into the `EVENTS` library, which the desktop takes
   (*Events, a library*). The pointer and `EVENTS` both run from frame
   hooks, so they come together.
+
+  Built 2026-12-19, part 1 (frames):
+  - `src/kernel/frame.s`: `frame_wait` (until `ticks` changes) and frame
+    hooks, 8 at most: `frame_hook` (A/X the routine, Y `HOOK_FRAME` or
+    `HOOK_BOTH`, tag.inc; C when full) and `frame_unhook` (A/X). The
+    IRQ calls them after its own work in each round (`hooks_run`), with
+    the round in A. An entry is written before it is counted, and one
+    taken out moves the rest with interrupts off, so the IRQ never
+    calls half of one. When the main program ends its hooks go first
+    (`hooks_forget`, mainprog.s), before its memory.
+  - The three are the kernel's table's entries 40 to 42;
+    `API_VERSION` 5 (`API_OLDEST` stays 4).
+  - Unit test `test_frame`: the rounds, taking out, the ninth refused.
+    Checked in VICE: `HELLO` changes one character from a hook and one
+    after `frame_wait`, both once a frame, and after it is started
+    again still once (its old hook gone); the desktop as before.
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   `ext_find` (by kind), and a SID extension (decision 4).
 - **10e: the boot loader in two.** The mechanism and the splash apart
