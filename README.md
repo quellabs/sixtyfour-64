@@ -50,9 +50,10 @@ filer (`FILER`), which shows each drive's directory in a window (its
 Drives menu opens the others). A double click on an application (or
 SPACE, or File's Open) starts it. File's Rename, Delete and Copy work on
 the file chosen in the list; Copy can copy to another drive. The
-shell's Special menu starts the extension manager (`EXTMANAGER`): check
-the extensions the system should load and Save; the change takes effect
-at the next start. The other applications:
+shell's Special menu starts the extension manager (`EXTMANAGER`): it
+lists the extensions on drive 8, a check box on each line; check those
+the system should load (click the box, or SPACE) and Save; the change
+takes effect at the next start. The other applications:
 
 - `NOTEPAD`: a text editor; its File menu opens and saves SEQ files on
   drive 8 through the file dialog, and it asks before unsaved changes

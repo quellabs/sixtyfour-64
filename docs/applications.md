@@ -4,9 +4,10 @@ How to write an application for SIXTYFOUR/64: what a file needs, how it
 starts and ends, how its windows, controls, menus and commands work, how
 it reaches drives, and every jump table entry it may call. The examples
 are the applications in `apps/`: `calculator.s` is the shortest whole
-one; `notepad.s` reads and writes files; `extmanager.s` reads tags and
-writes a list; `filer.s` uses widgets and the drive's DOS commands;
-`shell.s` draws views of its own on the desktop.
+one; `notepad.s` reads and writes files; `extmanager.s` reads the
+directory and tags, shows a list box and writes a list; `filer.s` uses
+widgets and the drive's DOS commands; `shell.s` draws views of its own
+on the desktop.
 
 ## The file
 
