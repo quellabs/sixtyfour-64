@@ -26,7 +26,7 @@
         .export irq_init, irq_off
         .importzp ticks
 
-        .import ext_interrupt, pointer_update, keyboard_scan
+        .import ext_interrupt, pointer_update, keyboard_scan, hooks_run
         .export nmi_ignore, reset
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
@@ -87,7 +87,8 @@ irq_init:
 ; ------------------------------------------------------------------------
 ; The IRQ. At FRAME_LINE: the interrupt chain first, while port 1's
 ; paddle lines are still picked for the 1351, then the keyboard, then the
-; pointer. At MOUSE_LINE: the chain and the pointer alone. Each sets the
+; pointer, then the frame hooks (frame.s). At MOUSE_LINE: the chain, the
+; pointer and the hooks of both rounds. Each sets the
 ; line of the other. The chain and the pointer get the round in A: 0 for
 ; the frame's, 1 for the half-way one.
 ; ------------------------------------------------------------------------
@@ -113,7 +114,7 @@ irq:
         lda     phase
         beq     @frame
 
-        ; Half way: the mouse only.
+        ; Half way: the mouse, and the hooks of both rounds.
         lda     #0
         sta     phase
         lda     #FRAME_LINE
@@ -122,6 +123,8 @@ irq:
         jsr     ext_interrupt
         lda     #1
         jsr     pointer_update
+        lda     #1
+        jsr     hooks_run
         jmp     @done
 
 @frame:
@@ -134,6 +137,8 @@ irq:
         jsr     keyboard_scan
         lda     #0
         jsr     pointer_update
+        lda     #0
+        jsr     hooks_run
 
         inc     ticks
         bne     @done

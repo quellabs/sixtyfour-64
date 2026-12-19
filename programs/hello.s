@@ -3,7 +3,9 @@
 ; desktop: ./build.ps1 -Main HELLO. It uses the kernel alone: it clears
 ; the screen, says how often it has run, and ends at a key, after which
 ; the kernel starts it again from the disk. The count is kept in its
-; zero page (MAIN_ZP), which the kernel leaves alone.
+; zero page (MAIN_ZP), which the kernel leaves alone. Two characters
+; change: one each frame from a frame hook, in the interrupt; one each
+; frame from its own loop, after frame_wait (step 10c).
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -11,6 +13,7 @@
 
 runs            = MAIN_ZP       ; how often run was called, from 0
 ROW             = 12            ; where the text goes
+SPIN_ROW        = 14            ; where the two changing characters go
 WHITE           = 1
 COUNT_AT        = 11            ; the digit's column in text
 
@@ -42,14 +45,27 @@ run:
         inc     runs
         jsr     clear
         jsr     show
+        lda     #<spin
+        ldx     #>spin
+        ldy     #HOOK_FRAME
+        jsr     frame_hook
 
-        ; Waits for a key.
+        ; Each frame, the loop's character; until a key.
 @wait:
+        jsr     frame_wait
+        inc     SCREEN + SPIN_ROW * 40 + 2
         jsr     queue_get
         bcs     @wait
         lda     event + EVENT_TYPE
         cmp     #EV_KEY_DOWN
         bne     @wait
+        rts
+
+; ------------------------------------------------------------------------
+; The frame hook: changes its character each frame, in the interrupt.
+; ------------------------------------------------------------------------
+spin:
+        inc     SCREEN + SPIN_ROW * 40
         rts
 
 ; ------------------------------------------------------------------------

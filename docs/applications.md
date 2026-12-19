@@ -358,6 +358,18 @@ clears the screen, counts its runs in its zero page and ends at a key.
 Its source goes in `programs/`; `build.ps1` links each with
 `cfg/desktop.cfg` and writes all of them to the disk.
 
+## Frames
+
+`ticks` counts frames, and `frame_wait` returns at the next one, for a
+main loop that runs once a frame. A **frame hook** is a routine the
+kernel's raster interrupt calls itself, after its own work: in the
+frame's round (below the text area, `HOOK_FRAME`) or in both, the
+frame's and the one half a frame later (`HOOK_BOTH`), with the round in
+A (0 or 1). It runs in the interrupt: keep it short, never wait, and
+use no zero page the main loop uses. A main program's hooks, and its
+libraries', are taken out when it ends. A program gets no raster line
+of its own: no splits (docs/plan.md, "No raster splits").
+
 ## The jump tables
 
 Programs call the system through two jump tables, each a JMP for every
@@ -429,6 +441,10 @@ afresh without the desktop's entries): an older file is refused.
 | `mul8` | A times X | A/X the product |
 | `mul32` | r0/r1 times r2/r3 | r0/r1; C too large |
 | `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
+| **Frames** (from `API_VERSION` 5) | | |
+| `frame_wait` | | returns at the next frame |
+| `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (8 hooks) |
+| `frame_unhook` | A/X a routine | |
 
 **The desktop's** (`$0500`); its first two entries, `app_nmi` and
 `app_brk`, are the kernel's to call (RUN/STOP+RESTORE, a BRK):
