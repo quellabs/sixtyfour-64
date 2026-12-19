@@ -17,9 +17,9 @@ Borland's Turbo Vision: it shows the menus of the window that is active,
 and changes when another window becomes active. With no window active it
 shows the system's own menus.
 
-The C and BASIC ports in [SIXTYFOUR OS](https://github.com/quellabs/C64OS)
+The C and BASIC ports in [SIXTYFOUR OS](https://github.com/quellabs/sixtyfour-pc)
 (`src/tvision`, `disk/BASIC/TVISION`,
-[docs/tvision.md](https://github.com/quellabs/C64OS/blob/master/docs/tvision.md)) are the reference for how views, groups,
+[docs/tvision.md](https://github.com/quellabs/sixtyfour-pc/blob/master/docs/tvision.md)) are the reference for how views, groups,
 events and commands behave. The C64 version keeps that design and cuts
 everything a 1 MHz machine with 64 KiB cannot afford. Nothing of the C
 code is translated line by line: the data layouts and the drawing are
@@ -595,7 +595,7 @@ the same wherever its code is:
 The hardware around a C64 varies: a 1351 mouse or a joystick, a 1541, an
 SD2IEC or a CMD hard drive, an REU or a GeoRAM, a real-time clock, an
 RS-232 cartridge. The support for each is an **extension**, a USR file
-with no suffix (`1351`, `JOY`, `IEC`), designed as SIXTYFOUR OS's are ([docs/extensions.md](https://github.com/quellabs/C64OS/blob/master/docs/extensions.md)): from the
+with no suffix (`1351`, `JOY`, `IEC`), designed as SIXTYFOUR OS's are ([docs/extensions.md](https://github.com/quellabs/sixtyfour-pc/blob/master/docs/extensions.md)): from the
 Amiga a tag in the file, a table of entry points into the system and
 requests answered when done; from macOS's kexts matching each extension
 to the hardware it is for. Only the parts the 6510 cannot afford, or the

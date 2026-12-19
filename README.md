@@ -13,7 +13,7 @@ loadable KERNAL extensions; with a RAM Expansion Unit, applications not
 in use are swapped out.
 
 It is the C64 member of the SIXTYFOUR family, next to
-[SIXTYFOUR OS](https://github.com/quellabs/C64OS) for modern PCs, whose
+[SIXTYFOUR OS](https://github.com/quellabs/sixtyfour-pc) for modern PCs, whose
 Turbo Vision ports are the reference for how views, groups, events and
 commands behave. It shares the design, not the code.
 
