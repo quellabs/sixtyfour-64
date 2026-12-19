@@ -2080,8 +2080,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
 
 ## Idea: networking
 
-**An idea, not decided** (talked over on 2026-12-20, after the user's
-notes in `f:\c64-internet-options-20261220-0007.md`). Nothing here is
+**An idea, not decided** (talked over on 2026-12-20). Nothing here is
 approved design; it needs its own design, and the user's yes, before
 it is built.
 
