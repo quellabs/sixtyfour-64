@@ -5,12 +5,13 @@
 ; when four are waiting, with the one that wastes fewest cells.
 
         .include "rect.inc"
+        .include "view.inc"
 
         .export mark_dirty, redraw, root_view, dirty, dirty_count
 
         .importzp r0, r1, self
         .import rect_intersect, rect_union, rect_empty, rect_area
-        .import paint, paint_area, full_paint_area
+        .import paint, paint_area, full_paint_area, full_screen
 
 PARTS = 4
 
@@ -30,11 +31,6 @@ best:        .res 1             ; the part that wastes least, or $FF
 best_waste:  .res 2
 part_area:   .res 2             ; the waiting part's cells
 
-        .segment "RODATA"
-
-screen_rect:
-        .byte   0, 0, 40, 25
-
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
@@ -52,9 +48,9 @@ mark_dirty:
 
         ; Only what is on the screen.
         jsr     point_at_new_part
-        lda     #<screen_rect
+        lda     #<full_screen
         sta     r1
-        lda     #>screen_rect
+        lda     #>full_screen
         sta     r1+1
         jsr     rect_intersect
         jsr     rect_empty
@@ -262,9 +258,10 @@ keep_if_best:
 
 ; ------------------------------------------------------------------------
 ; Draws each waiting part again, by painting the root view into it, and
-; empties the list. Changes self.
+; empties the list. Keeps self.
 ; ------------------------------------------------------------------------
 redraw:
+        PUSH_SELF
         lda     #0
         sta     part
 @part:
@@ -299,4 +296,6 @@ redraw:
 @done:
         lda     #0
         sta     dirty_count
-        jmp     full_paint_area
+        jsr     full_paint_area
+        POP_SELF
+        rts

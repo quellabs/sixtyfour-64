@@ -119,8 +119,8 @@ put_arrows:
         rts
 
 ; ------------------------------------------------------------------------
-; An input line's state: with the focus its cursor blinks, without it
-; there is none.
+; An input line's state, and a memo's (classes.inc): with the focus its
+; cursor blinks, without it there is none.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -181,8 +181,8 @@ input_handle_event:
         and     #MOD_CBM
         bne     @done
         jsr     edit_key
-        bcc     @done
-        jmp     @changed
+        bcs     @changed
+        rts
 
 @click:
         ; The cursor at the cell clicked, but not past the end.

@@ -23,7 +23,7 @@
 
         .importzp self, target, event
         .import view_shutdown, program_handle_event, group_set_state
-        .import group_change_bounds, group_valid, desktop_class
+        .import group_change_bounds, group_valid, group_class
         .import background_class, window_init, window_class, frame_class
         .import insert, select, clear_event, execute
         .import menu_bar_class, the_menu_bar, the_desktop, root_view
@@ -34,7 +34,7 @@
 
 desk_program: GROUP desk_class, 0, 0, 40, 25, SF_VISIBLE | SF_SELECTED | SF_FOCUSED | SF_MODAL, 0, $FF
 menu_bar:   VIEW  menu_bar_class, 0, 0, 40, 1, SF_VISIBLE, OF_PRE_PROCESS, EV_MOUSE_DOWN | EV_KEY_DOWN
-desktop:    GROUP desktop_class, 0, 1, 40, 24, SF_VISIBLE, OF_SELECTABLE, $FF
+desktop:    GROUP group_class,   0, 1, 40, 24, SF_VISIBLE, OF_SELECTABLE, $FF
 background: VIEW  background_class, 0, 0, 40, 24, SF_VISIBLE, 0, 0
 about:      WINDOW 9, 8, 22, 6, about_title, 0, WF_MOVE | WF_CLOSE, 0
 about_text: STATIC_TEXT 2, 1, 18, 2, about_lines

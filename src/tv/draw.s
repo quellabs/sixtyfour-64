@@ -26,11 +26,12 @@
         .export buf_fill, buf_text
         .import buf_code, buf_color, buf_at     ; shared.s
         .export write_row, view_origin, origin_x, origin_y
-        .export view_area, area_rect, paint, paint_area, full_paint_area
+        .export self_rect, vrect, paint, paint_area, full_paint_area
+        .export full_screen
         .export outline, invert_outline, row_low, row_high
 
         .importzp r0, r1, r2, r3, self, vector
-        .import rect_intersect, rect_empty
+        .import rect_intersect, rect_empty, call_method
 
 SCREEN_COLUMNS  = 40
 SCREEN_ROWS     = 25
@@ -44,7 +45,6 @@ FRONT_MAX       = 24            ; views in front of one, at most
 
 
 paint_area: .res RECT_SIZE      ; the part being drawn
-area_rect:  .res RECT_SIZE      ; view_area's result
 clip:       .res RECT_SIZE      ; where write_row may write
 vrect:      .res RECT_SIZE      ; a view's rectangle on the screen
 
@@ -741,28 +741,6 @@ self_rect:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets area_rect to the cells self may change on the screen: its own and
-; its shadow's.
-; ------------------------------------------------------------------------
-view_area:
-        jsr     self_rect
-        ldx     #RECT_SIZE - 1
-@copy:
-        lda     vrect,x
-        sta     area_rect,x
-        dex
-        bpl     @copy
-
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_SHADOW
-        beq     @done
-        inc     area_rect + RECT_BX
-        inc     area_rect + RECT_BY
-@done:
-        rts
-
-; ------------------------------------------------------------------------
 ; Draws self, if it is visible and touches the part being drawn: a group
 ; by painting its views, any other view by its class's draw. Keeps self.
 ; ------------------------------------------------------------------------
@@ -794,19 +772,8 @@ paint:
         ; Its class's draw, once where it may write is known.
         jsr     prepare_view
         bcs     @done
-        ldy     #V_CLASS
-        lda     (self),y
-        sta     r0
-        iny
-        lda     (self),y
-        sta     r0+1
         ldy     #CLASS_DRAW
-        lda     (r0),y
-        sta     vector
-        iny
-        lda     (r0),y
-        sta     vector+1
-        jmp     (vector)
+        jmp     call_method
 @done:
         rts
 

@@ -29,7 +29,7 @@
         .import view_handle_event, view_set_state
         .import view_change_bounds, view_valid, view_shutdown
         .import program_handle_event, group_set_state, group_change_bounds
-        .import group_valid, desktop_class, background_class
+        .import group_valid, group_class, background_class
         .import window_class, frame_class, window_init
         .import insert, select, clear_event, draw_view
         .import enable_all_commands, enable_command, disable_command

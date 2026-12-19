@@ -22,6 +22,7 @@
         .include "menu.inc"
 
         .export menu_bar_class, the_menu_bar, the_desktop, default_menus
+        .export text_length
         .export system_menu, quit_text
         .export redraw_menu_bar, menu_idle
 
@@ -485,12 +486,10 @@ shortcut:
 run_menu:
         stx     keyboard
         pha
-        PUSH_SELF
         lda     dirty_count
         beq     @drawn
         jsr     redraw
 @drawn:
-        POP_SELF
         lda     keyboard
         eor     #1
         sta     fresh
@@ -888,10 +887,7 @@ close_menu:
 ; ------------------------------------------------------------------------
 draw_bar_now:
         jsr     redraw_menu_bar
-        PUSH_SELF
-        jsr     redraw
-        POP_SELF
-        rts
+        jmp     redraw
 
 ; ------------------------------------------------------------------------
 ; Works out the open menu's box: as wide as its widest item, with room

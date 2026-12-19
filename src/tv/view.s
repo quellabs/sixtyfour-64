@@ -9,13 +9,13 @@
         .include "commands.inc"
 
         .export call_method
-        .export view_draw, view_handle_event, view_set_state
+        .export view_draw, fill_view, view_handle_event, view_set_state
         .export view_change_bounds, view_valid, view_shutdown
         .export draw_view, contains_mouse, clear_event, select, make_first
-        .export move_to
+        .export move_to, owner_to_self
 
         .importzp r0, self, vector, target, event
-        .import buf_at, buf_fill, write_row, view_area, area_rect, view_origin
+        .import buf_at, buf_fill, write_row, self_rect, vrect, view_origin
         .import origin_x, origin_y, mark_dirty
         .import link_front, unlink, reset_current, set_current, message_owner
 
@@ -68,13 +68,24 @@ call_method:
 ; Draws self as blanks (TView::draw).
 ; ------------------------------------------------------------------------
 view_draw:
-        lda     #0
-        sta     buf_at
+        lda     #' '
+        ldx     #COLOR_LIGHTBLUE
+        ; Falls through to fill_view.
+
+; ------------------------------------------------------------------------
+; Fills self with one character in one colour.
+;
+; @param A  the character's code
+; @param X  its colour
+; ------------------------------------------------------------------------
+fill_view:
+        ldy     #0
+        sty     buf_at
+        pha
         ldy     #V_W
         lda     (self),y
         tay
-        lda     #' '
-        ldx     #COLOR_LIGHTBLUE
+        pla
         jsr     buf_fill
 
         lda     #0
@@ -186,7 +197,7 @@ reset_owner_current:
         rts
 
 ; ------------------------------------------------------------------------
-; Points self at its owner. Changes A and Y.
+; Points self at its owner. Changes A, X and Y.
 ;
 ; @return Z  set when there is none (self is then 0)
 ; ------------------------------------------------------------------------
@@ -284,17 +295,12 @@ view_shutdown:
 draw_view:
         txa
         pha
-        jsr     view_area
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_SHADOW
-        bne     @mark
-        inc     area_rect + RECT_BX
-        inc     area_rect + RECT_BY
-@mark:
-        lda     #<area_rect
+        jsr     self_rect
+        inc     vrect + RECT_BX
+        inc     vrect + RECT_BY
+        lda     #<vrect
         sta     r0
-        lda     #>area_rect
+        lda     #>vrect
         sta     r0+1
         jsr     mark_dirty
         pla

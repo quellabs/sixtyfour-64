@@ -20,6 +20,7 @@
         .import view_shutdown, clear_event, draw_view, select
         .import buf_at, buf_fill, buf_code, write_row
         .import put_marked, key_matches, owner_phase, mouse_rel, rel_y
+        .import field_to_r1
         .import mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
 
         .segment "RODATA"
@@ -151,11 +152,7 @@ checked:
 ; ------------------------------------------------------------------------
 item_text:
         ldy     #CL_ITEMS
-        lda     (self),y
-        sta     r1
-        iny
-        lda     (self),y
-        sta     r1+1
+        jsr     field_to_r1
         lda     item
         asl     a
         tay
