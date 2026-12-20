@@ -18,7 +18,7 @@
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import kxt_identify, main_load, main_run
-        .import mem_grow, mem_grow_fixed, mem_grow_down
+        .import mem_grow, mem_grow_fixed, mem_grow_down, mem_fixed_high
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
         .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOT_RUN__
@@ -178,8 +178,8 @@ clear_area:
 ; ------------------------------------------------------------------------
 ; Ends the start: BOOT and the loader's memory join the heap, which goes
 ; on round the screen and the pointer's sprite (a fixed block of the
-; system's) up to the character set, and down to $0200; then the main
-; program runs.
+; system's) up to the character set, and down to $0200; fixed blocks are
+; taken from its top from now on; then the main program runs.
 ; ------------------------------------------------------------------------
 boot_done:
         lda     #<(SCREEN - HEADER)
@@ -208,6 +208,9 @@ boot_done:
         lda     #BK_FREE
         tax
         jsr     mem_grow_down
+
+        ; The heap is whole: fixed blocks from its top from now on.
+        jsr     mem_fixed_high
         jmp     main_run
 
 grow_to:

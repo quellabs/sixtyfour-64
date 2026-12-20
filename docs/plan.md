@@ -1748,11 +1748,16 @@ application's views and variables must come back to the very address
 they had, and a block that can never move, sitting in those pages,
 keeps it out for good. Four changes, made before any REU code:
 
-1. **Blocks that never move at the bottom.** The system's fixed blocks
-   made after the start, and the master pointers, kept low in the heap.
-   The master pointers get a pool made at the start, growing from
-   there, as applications hold their addresses and a group can never
-   move.
+1. **Blocks that never move at the bottom.** (Built 2026-12-20.) What
+   the start loads (the desktop, the extensions, their master pointer
+   groups) is taken first fit, as before, and so lies together at the
+   bottom of the heap, which reaches only up to the boot loader then.
+   Master pointer groups made later are taken first fit too
+   (`new_group`), so they stay low, as applications hold their
+   addresses and a group can never move. The pool planned for them was
+   not needed: with the data zone at the top (item 4), a group low among
+   the handles is in nobody's way but the handles', and they move round
+   it.
 2. **The loader keeps the relocation table.** Code moves by whole pages,
    so a low byte never changes and a word changes only in its high
    byte; addresses into the data block do not change at all, as data
@@ -1807,18 +1812,30 @@ keeps it out for good. Four changes, made before any REU code:
    a rule of placement:
 
    ```
-   low  [blocks that never move][data blocks ->    free    <- code, handles]  high
+   low  [what the start loaded][code, handles ->    free    <- fixed blocks]  high
    ```
 
-   - **Placed low,** just above the blocks that never move, starting a
-     page and rounded to whole pages; code and handles are placed from
-     the top. The walls then lie together at the bottom, and the free
-     room above them stays in one piece; an application coming back
-     (see *Swapping applications*) mostly meets only other data blocks
-     in its pages, and the headers say whose they are.
-   - **Marked:** a flag of its own in the header tells a program's data
-     block from the fixed blocks a program asks for itself, which look
-     the same today.
+   - **Placed at the top.** (Built 2026-12-20.) Once the start is over
+     (`mem_fixed_high`, from `boot_done`), a fixed block is taken from
+     the top of the highest free block that fits (`find_high`): data
+     blocks, and the fixed blocks applications ask for. Handles and code
+     are still taken first fit from the bottom. First planned the other
+     way round, data low; turned when built, as compacting moves handles
+     down: with data low it would pull handles into the gaps between
+     data blocks, with data high it packs them away from the data. The
+     walls then lie together at the top, and the free room below them
+     stays in one piece; an application coming back (see *Swapping
+     applications*) mostly meets only other data blocks in its pages,
+     and the headers say whose they are.
+   - **Starting a page, rounded to whole pages:** left until swapping is
+     built. It costs memory now (up to a page for each program) and
+     gains only once data blocks go out and come back.
+   - **The packed loader's slack:** a packed program's data block is
+     taken 96 bytes longer while it is read and cut afterwards
+     (`mem_cut_block`), which leaves those bytes free just above it.
+   - **Marked:** (built 2026-12-20) `BF_DATA` in the header tells a
+     program's data block from the fixed blocks a program asks for
+     itself; the loader sets it when it cuts the block to size.
    - **Kept small: large buffers in handles.** Everything in the data
      block is fixed; a buffer in a handle can move, and later go to the
      REU by itself. The rule for applications: the data block holds

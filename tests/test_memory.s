@@ -16,7 +16,7 @@
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
         .import mem_grow_down
-        .import mem_reserve, mem_set_size
+        .import mem_reserve, mem_set_size, mem_cut_block, mem_fixed_high
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -143,6 +143,7 @@ _main:
         jsr     reserve_checks
         jsr     grow_checks
         jsr     group_checks
+        jsr     place_checks
 
         lda     #0
         tax
@@ -601,6 +602,94 @@ group_checks:
         jsr     mem_dispose_from
         jsr     mem_largest
         EXPECT_AX 2048 + 512 - 2 * GROUP_BLOCK - HEADER
+        rts
+
+; ------------------------------------------------------------------------
+; Placing once the start is over (mem_fixed_high): fixed blocks from the
+; heap's top down, handles still low, a new group of master pointers low;
+; a program's data block cut and marked.
+; ------------------------------------------------------------------------
+place_checks:
+        jsr     mem_fixed_high
+
+        ; 58-59: the first fixed block ends at the heap's end; the second is just
+        ; below it.
+        lda     #100
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_block
+        sta     b1
+        stx     b1 + 1
+        EXPECT_AX TEST_END + 1536 - 100
+        lda     #100
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_block
+        sta     p1
+        stx     p1 + 1
+        EXPECT_AX TEST_END + 1536 - 100 - (100 + HEADER)
+
+        ; 60: a handle goes low, below the old heap's end.
+        lda     #100
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_handle
+        sta     h1
+        stx     h1 + 1
+        DEREF   h1
+        lda     p + 1
+        cmp     #>TEST_END
+        jsr     expect_below
+
+        ; 61: the first block cut to 50 bytes, as the loader does with a data
+        ; block: where it was, and marked BF_DATA.
+        lda     b1
+        sta     r1
+        lda     b1 + 1
+        sta     r1 + 1
+        lda     #50
+        ldx     #0
+        jsr     mem_cut_block
+        lda     b1
+        sec
+        sbc     #HEADER - H_FLAGS
+        sta     p
+        lda     b1 + 1
+        sbc     #0
+        sta     p + 1
+        ldy     #0
+        lda     (p),y
+        and     #BK_KIND | BF_DATA
+        ldx     #0
+        EXPECT_AX BK_FIXED | BF_DATA
+
+        ; 62-63: 40 more handles bring a third group: it goes low, so the room just
+        ; below the second block stays free.
+        lda     #40
+        jsr     make_handles
+        lda     p1
+        sec
+        sbc     #HEADER + 1
+        tay
+        lda     p1 + 1
+        sbc     #0
+        tax
+        tya
+        jsr     mem_owner_of
+        ldx     #0
+        EXPECT_AX OWNER_NONE
+
+        ldy     #2
+        jmp     mem_dispose_from
+
+; ------------------------------------------------------------------------
+; Fails unless the last compare found A below the value (C clear).
+; ------------------------------------------------------------------------
+expect_below:
+        inc     check
+        bcc     @done
+        jmp     fail
+@done:
         rts
 
 ; ------------------------------------------------------------------------
