@@ -22,13 +22,16 @@
 ; (O65_TAG): when o65_want asks for a kind, a file of another is turned
 ; away there, its first 33 bytes read, before any memory is taken.
 ;
-; A packed file (the kind in that copy with KIND_PACKED, bit 7) has all
-; after its header packed by exomizer ("level -f", less the address it
-; starts with), and its size unpacked in a header option (O65_PACKED).
-; Once the parts' room is taken, it is unpacked as it is read
-; (decrunch.s) into a block of that size, then read on from there, and
-; the block given back. So a library on the disk is a third smaller and
-; is read that much faster.
+; A packed file (the kind in that copy with KIND_PACKED, bit 7) has its
+; text and its data packed by exomizer ("level -f", less the address it
+; starts with), each a stream of its own (none for an empty part), each
+; unpacked as it is read (decrunch.s) straight into its place. What
+; follows them, the references and the relocation tables, is plain, or
+; packed as a third stream when a header option (O65_PACKED) gives its
+; size unpacked: that is unpacked into a block of that size, read on
+; from there and the block given back. So a packed file takes no more
+; memory while it loads than a plain one, or that block more; on the
+; disk it is a third smaller and read that much faster.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -59,6 +62,7 @@ O_ZBASE         = 14
 O_ZLEN          = 16
 O_STACK         = 18
 O_HEAD          = 20
+O_PACKED        = 20            ; packed_size, kept right after head
 
 ; The mode's high byte: what it must not have. A 65816 file, page-wise
 ; relocation, 32-bit sizes, an object file (not linked), a chain.
@@ -82,12 +86,14 @@ tag_seen:   .res 1              ; 1 once the O65_TAG option was read
 tag_head:   .res TAG_COMMON     ; its bytes
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 head:       .res O_HEAD
+packed_size: .res 2             ; O65_PACKED's: the rest's size unpacked,
+                                ; or 0; read as head's field O_PACKED
+        .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
 left:       .res 2              ; bytes still to copy or clear
 kind:       .res 1              ; a relocation entry's
 delta_low:  .res SEG_BSS + 1    ; what each segment moved by
 delta_high: .res SEG_BSS + 1
-packed_size: .res 2             ; O65_PACKED's: the file's size unpacked
-unpacked:   .res 2              ; the block it was unpacked into, or 0
+unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 address_left: .res 1            ; bytes of the address still to give
 stack_at:   .res 1              ; the stack before decrunch, to fail out
 got:        .res 1
@@ -121,13 +127,11 @@ o65_load:
         sta     o65_data
         sta     o65_data + 1
         sta     tag_seen
-        sta     unpacked + 1
+        ; unpacked and packed_size are 0: drop_unpacked ends every load.
 
         jsr     read_header
         bcs     @fail
         jsr     take_room
-        bcs     @fail
-        jsr     unpack
         bcs     @fail
         jsr     read_parts
         bcs     @fail
@@ -277,25 +281,6 @@ read_tag_option:
         jmp     skip_options
 
 ; ------------------------------------------------------------------------
-; Reads the O65_PACKED option's two bytes into packed_size, and goes on
-; with the next option.
-;
-; @param X  its bytes left: 2
-; ------------------------------------------------------------------------
-read_size_option:
-        cpx     #2
-        bne     @bad
-        jsr     read_byte
-        bcs     @bad
-        sta     packed_size
-        jsr     read_byte
-        bcs     @bad
-        sta     packed_size + 1
-        jmp     skip_options
-@bad:
-        jmp     bad
-
-; ------------------------------------------------------------------------
 ; Tells whether the file is of the kind o65_want asks for, by its tag's
 ; copy in the header (as the build adds it).
 ;
@@ -417,25 +402,17 @@ o65_no_icon:
         rts
 
 ; ------------------------------------------------------------------------
-; Unpacks a packed file's rest into a block of its own, and points
-; read_byte at it; a file not packed is left to be read as it is.
+; Unpacks what follows a packed file's parts, when it is packed too
+; (O65_PACKED), into a block of its own, and points read_byte at it; a
+; rest that is plain is left to be read as it is.
 ;
 ; @return C  set when there is no room (A = O65_NO_ROOM) or the file
-;            ends first or has no size (A = O65_BAD)
+;            ends first (A = O65_BAD)
 ; ------------------------------------------------------------------------
-unpack:
-        lda     tag_seen
-        beq     @plain
-        lda     tag_head + TAG_KIND
-        bmi     @packed
-@plain:
-        clc
-        rts
-
-@packed:
+unpack_rest:
         lda     packed_size
         ora     packed_size + 1
-        beq     @bad                    ; no O65_PACKED
+        beq     @plain
         lda     packed_size
         ldx     packed_size + 1
         ldy     owner
@@ -443,29 +420,18 @@ unpack:
         bcs     @no_room
         sta     unpacked
         stx     unpacked + 1
-
-        ; The decruncher reads through the caller's routine, given the
-        ; block's address first; a read that fails ends it (in
-        ; get_crunched_byte, back to this routine's caller).
-        lda     read_byte + 1
-        sta     read_packed + 1
-        lda     read_byte + 2
-        sta     read_packed + 2
-        lda     #2
-        sta     address_left
-        tsx
-        stx     stack_at
-        jsr     decrunch
+        sta     mem_at + 1
+        stx     mem_at + 2
+        ldy     #O_PACKED
+        jsr     read_into
+        bcs     @bad
 
         ; From now on the file is read from the block.
-        lda     unpacked
-        sta     mem_at + 1
-        lda     unpacked + 1
-        sta     mem_at + 2
         lda     #<mem_byte
         sta     read_byte + 1
         lda     #>mem_byte
         sta     read_byte + 2
+@plain:
         clc
         rts
 
@@ -477,10 +443,10 @@ unpack:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the decruncher its next byte: the high byte of where it writes,
-; then the low byte, then the packed bytes, read through the caller's
-; routine round which the decruncher's zero page it may share is kept.
-; A read that fails returns from unpack with O65_BAD.
+; Gives the decruncher its next byte: the high byte of where it writes
+; (r0), then the low byte, then the packed bytes, read through read_byte,
+; round which the decruncher's zero page a reader may share is kept. A
+; read that fails returns from read_into with O65_BAD.
 ;
 ; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
 ; ------------------------------------------------------------------------
@@ -490,11 +456,11 @@ get_crunched_byte:
         beq     @read
         dec     address_left
         beq     @low
-        lda     unpacked + 1
+        lda     r0+1
         plp
         rts
 @low:
-        lda     unpacked
+        lda     r0
         plp
         rts
 
@@ -503,7 +469,7 @@ get_crunched_byte:
         pha
         lda     DECRUNCH_ZP + 1
         pha
-        jsr     read_packed
+        jsr     read_byte
         sta     got
         pla
         sta     DECRUNCH_ZP + 1
@@ -519,7 +485,8 @@ get_crunched_byte:
         jmp     bad
 
 ; ------------------------------------------------------------------------
-; Gives back the block a packed file was unpacked into, if there is one.
+; Gives back the block a packed file's rest was unpacked into, if there
+; is one, and forgets the O65_PACKED option, for the next load.
 ; Keeps C and A.
 ; ------------------------------------------------------------------------
 drop_unpacked:
@@ -530,21 +497,44 @@ drop_unpacked:
         tax
         lda     unpacked
         jsr     mem_dispose_block
+@done:
         lda     #0
         sta     unpacked + 1
-@done:
+        sta     packed_size
+        sta     packed_size + 1
         pla
         plp
         rts
+
+; ------------------------------------------------------------------------
+; Reads the O65_PACKED option's two bytes into packed_size, and goes on
+; with the next option.
+;
+; @param X  its bytes left: 2
+; ------------------------------------------------------------------------
+read_size_option:
+        cpx     #2
+        bne     @bad
+        jsr     read_byte
+        bcs     @bad
+        sta     packed_size
+        jsr     read_byte
+        bcs     @bad
+        sta     packed_size + 1
+        jmp     skip_options
+@bad:
+        jmp     bad
 
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Reads the text and the data into their places and clears the bss after
-; the data; then checks that the file leaves no reference open.
+; the data; unpacks the rest when it is packed; then checks that the file
+; leaves no reference open.
 ;
 ; @return C  set when the file is cut short or has open references
-;            (A = O65_BAD)
+;            (A = O65_BAD), or there is no room to unpack the rest
+;            (A = O65_NO_ROOM)
 ; ------------------------------------------------------------------------
 read_parts:
         lda     o65_text
@@ -558,6 +548,8 @@ read_parts:
         jsr     read_into
         bcs     @bad
         jsr     clear_bss
+        jsr     unpack_rest
+        bcs     @fail
 
         ; The list of references to other files: it must be empty.
         jsr     read_byte
@@ -569,19 +561,38 @@ read_parts:
         cmp     #0
         bne     @bad
         clc
+@fail:
         rts
 @bad:
         jmp     bad
 
 ; ------------------------------------------------------------------------
-; Reads a part of the file into memory.
+; Reads a part of the file into memory: a packed file's unpacked from its
+; stream (none when the part is empty), a plain file's as it is.
 ;
 ; @param A  where to, low byte (X high byte)
 ; @param Y  the field of head with its length
-; @return C  set when the file ends first
+; @return C  set when the file ends first (A = O65_BAD when packed)
 ; ------------------------------------------------------------------------
 read_into:
         jsr     start_part
+        lda     tag_seen
+        beq     @byte
+        lda     tag_head + TAG_KIND
+        bpl     @byte
+        lda     left
+        ora     left + 1
+        beq     @done
+
+        ; The decruncher writes from r0 on; a read that fails ends it (in
+        ; get_crunched_byte, back to this routine's caller).
+        lda     #2
+        sta     address_left
+        tsx
+        stx     stack_at
+        jsr     decrunch
+        clc
+        rts
 @byte:
         jsr     count_down
         bcc     @done
@@ -933,16 +944,12 @@ o65_give_back:
 read_byte:
         jmp     $0000
 
-; Reads a packed file's next byte, through the caller's routine (unpack
-; writes its address here).
-read_packed:
-        jmp     $0000
-
-; Reads an unpacked file's next byte from its block: its length is not
-; checked, as the file's own lengths and ends stop the reading.
+; Reads the next byte of a rest that was unpacked into its block: its
+; length is not checked, as the file's own lengths and ends stop the
+; reading.
 mem_byte:
 mem_at:
-        lda     a:$0000                 ; a: absolute, as unpack writes it
+        lda     a:$0000                 ; a: absolute, as unpack_rest writes it
         inc     mem_at + 1
         bne     @done
         inc     mem_at + 2
