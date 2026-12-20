@@ -61,7 +61,7 @@ RESTART_TICK    = RESTART / DRIVE_UNITS ; tenths of a second a unit
 SHOW_FULL       = 5             ; tenths of a second the full bar stays
 SA_COMMANDS     = $6F
 
-        .segment "BSS"
+        .segment "BOOT"                 ; read with the KERNAL in: not under it
 
 device:     .res 1
 name_count: .res 1              ; the loader's list's (BOOT_KXTS)

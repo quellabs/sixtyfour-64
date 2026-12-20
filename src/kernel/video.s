@@ -28,7 +28,7 @@ D016_MODE       = %00010000     ; MCM
         .segment "BSS"
 
 sprites_taken: .res 1           ; a bit for each sprite taken
-new_bank:   .res 1
+new_bank:   .res 1              ; video_mode's bank, 0 to 3
 saved:      .res 5              ; port A, $D011, $D016, $D018, $D015
 
         .segment "RODATA"
@@ -40,6 +40,16 @@ mode_d016:  .byte   $00, $10, $00, $10, $00
 sprite_bit: .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
         .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Sets the kernel's own text screen: bank 3, the screen at $C000, its
+; characters at $C800.
+; ------------------------------------------------------------------------
+video_kernel:
+        lda     #VM_TEXT
+        ldx     #VIDEO_KERNEL_BANK
+        ldy     #VIDEO_KERNEL_MEMORY
+                                        ; on into video_mode
 
 ; ------------------------------------------------------------------------
 ; Sets the screen's mode (jump table).
@@ -55,11 +65,7 @@ video_mode:
         bcs     @done
         cpx     #4
         bcs     @done
-        pha
-        txa
-        eor     #%00000011              ; port A has bank 0 as %11
-        sta     new_bank
-        pla
+        stx     new_bank
         tax                             ; the mode
         php
         sei
@@ -68,8 +74,8 @@ video_mode:
         ora     #%00000011
         sta     CIA2_DDRA
         lda     CIA2_PRA
-        and     #%11111100
-        ora     new_bank
+        ora     #%00000011
+        eor     new_bank                ; port A has bank 0 as %11
         sta     CIA2_PRA
         sty     VIC_MEMPTR
         lda     VIC_CTRL1
@@ -84,17 +90,6 @@ video_mode:
         clc
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Sets the kernel's own text screen: bank 3, the screen at $C000, its
-; characters at $C800.
-; ------------------------------------------------------------------------
-video_kernel:
-        lda     #VM_TEXT
-        ldx     #VIDEO_KERNEL_BANK
-        ldy     #VIDEO_KERNEL_MEMORY
-        jmp     video_mode
-
 
 ; ------------------------------------------------------------------------
 ; Makes the kernel's text screen ready while the picture is off: $C000
@@ -187,22 +182,19 @@ video_save:
 video_restore:
         php
         sei
-        lda     saved
-        and     #%00000011
-        sta     new_bank
-        lda     CIA2_PRA
+        lda     CIA2_PRA                ; bits 0 and 1 from saved
+        eor     saved
         and     #%11111100
-        ora     new_bank
+        eor     saved
         sta     CIA2_PRA
         plp
         lda     saved + 3
         sta     VIC_MEMPTR
-        lda     VIC_CTRL1
-        and     #%00010000              ; DEN as it is now
-        sta     new_bank
-        lda     saved + 1
-        and     #%01101111
-        ora     new_bank
+        lda     VIC_CTRL1               ; DEN as it is now, the rest saved
+        eor     saved + 1
+        and     #%00010000
+        eor     saved + 1
+        and     #%01111111              ; bit 8 of the raster 0
         sta     VIC_CTRL1
         lda     saved + 2
         sta     VIC_CTRL2

@@ -80,15 +80,14 @@ main_run:
         jsr     prepare
         jmp     main_run
 @cannot:
-        lda     main_why
-        cmp     #O65_NO_ROOM
-        beq     @no_room
         lda     #<no_main
         ldx     #>no_main
-        jmp     error_halt
-@no_room:
+        ldy     main_why
+        cpy     #O65_NO_ROOM
+        bne     @halt
         lda     #<no_room
         ldx     #>no_room
+@halt:
         jmp     error_halt
 
 ; ------------------------------------------------------------------------
@@ -171,10 +170,8 @@ copy_room:
         sta     r1 + 1
 
         ldy     #0                      ; a byte at a time: short, done once
+        beq     @test
 @byte:
-        lda     r2
-        ora     r2 + 1
-        beq     @done
         lda     (r0),y
         sta     (r1),y
         inc     r0
@@ -190,8 +187,10 @@ copy_room:
         dec     r2 + 1
 @low:
         dec     r2
-        jmp     @byte
-@done:
+@test:
+        lda     r2
+        ora     r2 + 1
+        bne     @byte
         rts
 
 ; ------------------------------------------------------------------------

@@ -293,12 +293,12 @@ system puts the screen and its character set in bank 3:
 | `$0200`–`$03FF` | free (the KERNAL's work area; the start-up's copier runs at `$0340`) |
 | `$0400`–`$04FF` | the kernel's jump table (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
-| `$0800`–`$BFFF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 46 KiB. During the start, the kernel's start code (`BOOT`, 2.2 KiB) sits at `$A600`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
-| `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
-| `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then the kernel's variables: `HIBSS` (the event queue, files, libraries) and from `$C506` its `BSS`, to `$C731`; the rest free |
+| `$0800`–`$C7FF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 47 KiB, round the screen and the pointer's sprite (`$C000`–`$C43F`, a fixed block of the system's). During the start, the kernel's start code (`BOOT`, 2.2 KiB) sits at `$A600`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
+| `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`), in the heap's system block |
+| `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data and data, 7.2 KiB, where the KERNAL ROM was (0.8 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (0.2 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -2148,6 +2148,20 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   up, so the heap starts at `$0800`. `memory.s` is 238 bytes shorter,
   `kxt.s` 238 (KERNAL called directly, BOOT being seen with it in).
   Free after boot (desktop, shell): 25,861 bytes (was 23,813).
+
+  The kernel's variables under the ROM (2026-12-20): `HIBSS` and `BSS`
+  follow the data at `$E000`, and the heap runs to `$C7FF`, going round
+  the screen and the pointer's sprite, a fixed block of the system's
+  (`mem_grow_fixed`). Nothing reads them with the KERNAL in: only
+  `kxt.s` banks it in, and its variables are in `BOOT`, below `$C000`;
+  the IRQ then goes through the boot loader's own handler. Free after
+  boot: 26,815 bytes (954 more).
+
+  The kernel's code shortened further (2026-12-20): `o65.s` by 201
+  bytes (its steps chained, the deltas set as each part is placed),
+  `library.s` by 59, `error.s` by 123 (one `print`, the title stored
+  reversed), `video.s`, `file.s`, `io.s` and `mainprog.s` by 39. The
+  kernel now ends at `$FD60`, 665 bytes below the vectors.
 
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,
