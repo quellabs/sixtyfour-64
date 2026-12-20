@@ -18,13 +18,15 @@
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import kxt_identify, main_load, main_run
-        .import mem_grow, mem_grow_fixed
+        .import mem_grow, mem_grow_fixed, mem_grow_down
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
         .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOT_RUN__
 
 ; The heap starts after the jump table and the main program's room.
 HEAP_START      = (__JUMPTAB_RUN__ + __JUMPTAB_SIZE__ + $FF) & $FF00
+LOW_START       = $0200         ; the KERNAL's work area: the heap's after boot
+        .assert HEAP_START = __JUMPTAB_RUN__ + __JUMPTAB_SIZE__, error, "the system's low block must reach the heap"
         .assert __BSS_RUN__ = __HIBSS_RUN__ + __HIBSS_SIZE__, error, "BSS must follow HIBSS"
 
         .segment "BSS"
@@ -193,7 +195,8 @@ clear_area:
 ; ------------------------------------------------------------------------
 ; Ends the start: BOOT and the loader's memory join the heap, which goes
 ; on round the screen and the pointer's sprite (a fixed block of the
-; system's) up to the character set; then the main program runs.
+; system's) up to the character set, and down to $0200; then the main
+; program runs.
 ; ------------------------------------------------------------------------
 boot_done:
         lda     #<(SCREEN - HEADER)
@@ -207,6 +210,24 @@ boot_done:
         lda     #<CHARSET
         ldx     #>CHARSET
         jsr     grow_to
+
+        ; Below it: the jump table and the main program's room (the
+        ; system's), then the KERNAL's work area, free now that the
+        ; KERNAL is never banked in again.
+        lda     #<(__JUMPTAB_RUN__ - HEADER)
+        sta     r1
+        lda     #>(__JUMPTAB_RUN__ - HEADER)
+        sta     r1+1
+        lda     #BK_FIXED
+        ldx     #OWNER_SYSTEM
+        jsr     mem_grow_down
+        lda     #<LOW_START
+        sta     r1
+        lda     #>LOW_START
+        sta     r1+1
+        lda     #BK_FREE
+        tax
+        jsr     mem_grow_down
         jmp     main_run
 
 grow_to:

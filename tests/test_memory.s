@@ -15,6 +15,7 @@
         .import mem_reallocate, mem_lock, mem_unlock
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
+        .import mem_grow_down
         .import mem_reserve, mem_set_size
         .importzp r0, r1
 
@@ -38,6 +39,7 @@ code:   .res 2
 b1:     .res 2
 was:    .res 2
 room:   .res 2
+left:   .res 1
 
         .segment "CODE"
 
@@ -140,6 +142,7 @@ _main:
         jsr     code_checks
         jsr     reserve_checks
         jsr     grow_checks
+        jsr     group_checks
 
         lda     #0
         tax
@@ -555,6 +558,67 @@ grow_checks:
         jsr     mem_new_block
         EXPECT_CC
         EXPECT_AX TEST_END + 768 + HEADER
+
+        ; 35-36: 256 free bytes added below the heap's start: a block
+        ; that fits nowhere else goes there.
+        lda     #<(TEST_HEAP - 256)
+        sta     r1
+        lda     #>(TEST_HEAP - 256)
+        sta     r1+1
+        lda     #BK_FREE
+        tax
+        jsr     mem_grow_down
+        lda     #<240
+        ldx     #>240
+        ldy     #2
+        jsr     mem_new_block
+        EXPECT_CC
+        EXPECT_AX TEST_HEAP - 256 + HEADER
+        rts
+
+; ------------------------------------------------------------------------
+; A second group of master pointers: made when the first is used up, and
+; its master pointers given back and used again (no third group).
+; ------------------------------------------------------------------------
+group_checks:
+        ldy     #2
+        jsr     mem_dispose_owner
+
+        ; 54-55: 20 handles: the 17th brings a second group; given back,
+        ; the two groups stay.
+        lda     #20
+        jsr     make_handles
+        ldy     #2
+        jsr     mem_dispose_owner
+        jsr     mem_largest
+        EXPECT_AX 2048 + 512 - 2 * GROUP_BLOCK - HEADER
+
+        ; 56-57: 32 handles use both groups' master pointers, so the room
+        ; is as before when they are given back (mem_dispose_from).
+        lda     #32
+        jsr     make_handles
+        ldy     #2
+        jsr     mem_dispose_from
+        jsr     mem_largest
+        EXPECT_AX 2048 + 512 - 2 * GROUP_BLOCK - HEADER
+        rts
+
+; ------------------------------------------------------------------------
+; Makes A handles of 10 bytes of owner 2; fails unless all are made.
+; ------------------------------------------------------------------------
+make_handles:
+        sta     left
+        inc     check
+@one:
+        lda     #10
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_handle
+        bcc     @made
+        jmp     fail
+@made:
+        dec     left
+        bne     @one
         rts
 
 ; ------------------------------------------------------------------------

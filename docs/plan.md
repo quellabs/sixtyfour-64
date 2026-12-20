@@ -290,10 +290,10 @@ system puts the screen and its character set in bank 3:
 |---|---|
 | `$0002`–`$00FF` | zero page: the kernel's (`$02`–`$09`, `$10`–`$15`) and the main program's (`$0A`–`$0F`, `$16`–`$1F`) |
 | `$0100`–`$01FF` | the stack |
-| `$0200`–`$03FF` | free (the KERNAL's work area; the start-up's copier runs at `$0340`) |
-| `$0400`–`$04FF` | the kernel's jump table (the old screen at `$0400` is free, as the screen moves to bank 3) |
+| `$0200`–`$03FF` | the KERNAL's work area during the start (the copier runs at `$0340`); after it, the heap's first free block |
+| `$0400`–`$04FF` | the kernel's jump table (with the main program's room a fixed block of the system's, its header at `$03FA`) (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
-| `$0800`–`$C7FF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 47 KiB, round the screen and the pointer's sprite (`$C000`–`$C43F`, a fixed block of the system's). During the start, the kernel's start code (`BOOT`, 2.2 KiB) sits at `$A600`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
+| `$0800`–`$C7FF` | the heap (from `$0200` after the start): the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 48 KiB, round the screen and the pointer's sprite (`$C000`–`$C43F`, a fixed block of the system's). During the start, the kernel's start code (`BOOT`, 2.2 KiB) sits at `$A600`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`), in the heap's system block |
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
@@ -2162,6 +2162,14 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   `library.s` by 59, `error.s` by 123 (one `print`, the title stored
   reversed), `video.s`, `file.s`, `io.s` and `mainprog.s` by 39. The
   kernel now ends at `$FD60`, 665 bytes below the vectors.
+
+  The heap from `$0200` (2026-12-20): after the start the KERNAL is
+  never banked in again, so `boot_done` grows the heap down over its
+  work area (`mem_grow_down`), the jump table and the main program's
+  room a fixed block of the system's. `memory.s` 259 bytes shorter
+  again (`split` for taking and cutting, `first_group`/`next_group`,
+  walks ending in `at_end`). Free after boot: 27,321 bytes (506 more);
+  the kernel ends at `$FC9E`.
 
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,
