@@ -187,7 +187,7 @@ editing:    .res 1              ; 1 while the input line is typed into
 edit_len:   .res 1
 edit_pos:   .res 1              ; the text cursor, 0 to edit_len
 edit_first: .res 1              ; the first character shown
-edit:       .res EDIT_MAX + 2   ; its text, ending in 0; a ' put first
+edit:       .res EDIT_MAX + 2   ; its text, ending in 0; a ' put first
                                 ; (needs_quote) may make it 1 longer
 
 ; Finding and changing cells. want_row to data_len are a new record's
