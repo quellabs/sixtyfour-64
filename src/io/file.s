@@ -44,7 +44,7 @@ device:     .res 1              ; the drive read from
 
 suffix:     .byte ",U,R"
 
-        .segment "CODE"
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Reads a program from a drive: the main program, an application or a

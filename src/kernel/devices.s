@@ -22,7 +22,7 @@ move_y:     .res 1              ; kept from -128 to 127; down positive
 held:       .res 1              ; BUTTON_ bits the devices hold this frame
 buttons:    .res 1              ; and those of the last whole frame
 
-        .segment "HICODE"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
 ; No movement, no buttons.
@@ -34,6 +34,8 @@ devices_init:
         sta     held
         sta     buttons
         rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Adds a device's movement since its last call (jump table).

@@ -41,7 +41,7 @@ booting: .res 1                 ; 1 until boot_end: the splash's frame only
 nmi_keys: .res 1                ; the NMI's: the keyboard's row with RUN/STOP
 brk_at: .res 2                  ; brk_found's: where the BRK was
 
-        .segment "CODE"
+        .segment "BOOT"                 ; only at start
 
 ; ------------------------------------------------------------------------
 ; Turns every source of interrupts off: the CIAs' (the KERNAL's 60 Hz

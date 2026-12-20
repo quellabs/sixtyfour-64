@@ -293,13 +293,12 @@ system puts the screen and its character set in bank 3:
 | `$0200`–`$03FF` | free (the KERNAL's work area; the start-up's copier runs at `$0340`) |
 | `$0400`–`$04FF` | the kernel's jump table (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
-| `$0800`–`$0FFF` | the kernel, first part: code and constant data, 1.9 KiB (its variables moved to `$C506` on 2026-12-20; 2.7 KiB before step 10g) |
-| `$1000`–`$BFFF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 44 KiB |
+| `$0800`–`$BFFF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 46 KiB. During the start, the kernel's start code (`BOOT`, 2.2 KiB) sits at `$A600`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
 | `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then the kernel's variables: `HIBSS` (the event queue, files, libraries) and from `$C506` its `BSS`, to `$C731`; the rest free |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel, second part: 7.8 KiB of code, where the KERNAL ROM was |
+| `$E000`–`$FFF9` | the kernel: its code, constant data and data, 7.2 KiB, where the KERNAL ROM was (0.8 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -322,7 +321,7 @@ writes the second part into the RAM under the KERNAL ROM (writes go to
 the RAM even while the ROM is in), sets the vectors and banks the ROMs
 out.
 
-The area from `$1000` (`$4E00` before step 10, `$1300` before 10g, `$1200` before its variables moved up) is one heap of blocks, as the first Macintosh's
+The area from `$0800` (`$4E00` before step 10, `$1300` before 10g, `$1200` and `$1000` before the kernel's variables, then its code and data, left it) is one heap of blocks, as the first Macintosh's
 (built in step 7a, `src/kernel/memory.s`). Each block has a header of 6 bytes:
 its size, its kind (free, fixed or a handle's), whether it is locked,
 purgeable or never moved, its owner (the system, an extension or an
@@ -2141,6 +2140,15 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   the heap's by then, so reading SHELL again (after it ended) wrote up
   to 73 bytes into whatever block was there. `kxt_finish` clears it.
 
+  The start code freed (2026-12-20, the user's call): code only the
+  start runs is the segment `BOOT` (2.2 KiB) at `$A600`: `kxt.s`, most
+  of `ext.s`, `system_start` and its helpers, and the init routines.
+  `boot_done` gives it and the boot loader's memory to the heap. With
+  2 KiB freed under `$E000`, the overflow and the kernel's data moved
+  up, so the heap starts at `$0800`. `memory.s` is 238 bytes shorter,
+  `kxt.s` 238 (KERNAL called directly, BOOT being seen with it in).
+  Free after boot (desktop, shell): 25,861 bytes (was 23,813).
+
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,
   each its own stream, and its relocation tables may stay plain (*How
@@ -2165,15 +2173,10 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   `IEC.KXT` still adds, how the boot loader's fast reader fits) is
   still to be worked out.
 
-  It bears on the kernel's room. The part under the KERNAL ROM
-  (`$E000`-`$FFF9`, 8 KiB, costing no heap) is full; code that does
-  not fit goes to the low part, which the heap starts after, so it
-  costs heap: 181 bytes of `o65.s`, and `mem_set_size` (336 bytes,
-  CALC64's branch, a stopgap). `kxt.s` is about 1.1 KiB under
-  `$E000` that is needed only at start; whatever 10h makes of it should
-  not stay there for good (in the boot loader, whose memory the heap
-  takes over after start, or given back otherwise), so the overflow can
-  move back up.
+  It bears on the kernel's room less than it did: `kxt.s` and the rest
+  of the start code are in `BOOT` now, given to the heap after start
+  (see 10g's notes), so whatever 10h adds for the start costs no heap
+  either, as long as `BOOT` (2.5 KiB at `$A600`) holds it.
 
 ## Idea: networking
 

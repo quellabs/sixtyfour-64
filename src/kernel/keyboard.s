@@ -70,7 +70,7 @@ keys_shifted:
         .byte   '|', '}', ']', KEY_CLEAR, KEY_NONE, '=', '~', '?'
         .byte   '!', KEY_ARROW, KEY_NONE, '"', ' ', KEY_NONE, 'Q', KEY_RUN
 
-        .segment "HICODE"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
 ; Sets CIA 1's ports for scanning and forgets every key.
@@ -88,6 +88,8 @@ keyboard_init:
         bpl     @clear
         sta     modifiers
         rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Scans the matrix and the modifiers, from the interrupt each frame.

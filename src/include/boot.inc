@@ -36,8 +36,9 @@ BOOT_DEVICE     = BOOT_TABLE + 27 ; 2: where the boot drive's number is (the
                                   ; SYSTEM_DRIVE)
 BOOT_LOW        = BOOT_TABLE + 29 ; 2: the lowest address the splash uses
                                   ; below the table (BOOT_TABLE when none):
-                                  ; the system's heap ends there until the
-                                  ; boot is done
+                                  ; the heap ends there (or at BOOT, if
+                                  ; lower) until the boot is done. Not
+                                  ; below $B000: BOOT is copied there
 BOOT_FRAME      = BOOT_TABLE + 31 ; jmp: once a frame while the boot goes on,
                                   ; in the interrupt (the loader's, then the
                                   ; kernel's until boot_end): for a splash

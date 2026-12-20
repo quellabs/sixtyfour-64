@@ -64,7 +64,7 @@ best_version: .res 1
 ; Calls the routine written into it.
 call:   jmp     $0000
 
-        .segment "HICODE"
+        .segment "BOOT"                 ; up to ext_idle
 
 ; ------------------------------------------------------------------------
 ; Takes the file o65_load just loaded into the list.
@@ -673,6 +673,8 @@ in_message:
 ; do_io: calls each started extension's idle routine, which does a piece
 ; of its work. Changes r0 to r3.
 ; ------------------------------------------------------------------------
+        .segment "HICODE"
+
 ext_idle:
         ldx     #0
 @link:

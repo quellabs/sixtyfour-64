@@ -379,7 +379,7 @@ take_room:
         sec
         rts
 
-        .segment "CODE"                 ; HICODE is full
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
 ; Says whether the file read last asked for no icon on the splash screen
@@ -398,6 +398,8 @@ o65_no_icon:
 @show:
         clc
         rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Unpacks what follows a packed file's parts, when it is packed too

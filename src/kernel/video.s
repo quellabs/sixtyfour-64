@@ -102,8 +102,6 @@ video_kernel:
         ldy     #VIDEO_KERNEL_MEMORY
         jmp     video_mode
 
-; In the low part: the high part is full (docs/plan.md, 10h).
-        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Makes the kernel's text screen ready while the picture is off: the

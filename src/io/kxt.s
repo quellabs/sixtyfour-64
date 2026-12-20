@@ -6,10 +6,10 @@
 ; says it is no extension is left after its first block, without a word.
 ; With no list, none are loaded.
 ;
-; The KERNAL is banked in only for each call (kernal_call) and each byte
-; read (kernal_byte), which therefore sit in the first part of the system;
-; the rest runs at $E000, under the KERNAL's ROM, with it banked out. The
-; KERNAL's zero page from $90 and its work area at $0200 to $03FF are left
+; Start-up only: in BOOT, the heap's after start (system.s). The KERNAL
+; is banked in only for each call (kernal_call) and byte read
+; (kernal_byte), BASIC never, so BOOT stays visible. The KERNAL's zero
+; page from $90 and its work area at $0200 to $03FF are left
 ; as it had them, and interrupts are off while it is used.
 ;
 ; An extension that cannot be loaded (not on the disk, not an extension,
@@ -61,7 +61,6 @@ STATUS_EOF      = $40           ; the byte just read was the last
 BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
 
 CHANNEL         = 2             ; the logical file the loader uses
-NAMES_MAX       = BOOT_KXT_MAX  ; extensions it loads
 NAME_MAX        = 16            ; a name's characters on a 1541
 NAME_SIZE       = BOOT_KXT_SIZE
 COMMANDS        = 15            ; the logical file and channel of a drive's commands
@@ -74,35 +73,10 @@ RESTART_TICK    = RESTART / DRIVE_UNITS ; tenths of a second a unit
 SHOW_FULL       = 5             ; tenths of a second the full bar stays
 SA_COMMANDS     = $6F
 
-; Calls a KERNAL routine through kernal_call, keeping A. The KERNAL's
-; table is at $FFxx, the high byte kernal_jsr keeps, so only the low byte
-; is written; a routine elsewhere (the boot loader's) gets both, and the
-; $FF back after, its results kept.
-.macro KERNAL routine
-        pha
-        lda     #<routine
-        sta     kernal_jsr + 1
-    .if >(routine) <> $FF
-        lda     #>routine
-        sta     kernal_jsr + 2
-    .endif
-        pla
-        jsr     kernal_call
-    .if >(routine) <> $FF
-        php
-        pha
-        lda     #$FF
-        sta     kernal_jsr + 2
-        pla
-        plp
-    .endif
-.endmacro
-
         .segment "BSS"
 
 device:     .res 1
-name_count: .res 1              ; as the loader's list (BOOT_KXTS): the count,
-names:      .res NAMES_MAX * NAME_SIZE  ; then the extensions, each ending in 0
+name_count: .res 1              ; the loader's list's (BOOT_KXTS)
 open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
 open_len:   .res 1
 ended:      .res 1              ; 1 once the last byte was read
@@ -112,9 +86,8 @@ saved_x:    .res 1
 saved_y:    .res 1
 current:    .res 1              ; the name being loaded
 file_name:  .res NAME_MAX + 1   ; and the name itself, ending in 0
-want:       .res 1              ; kxt_load's
-owner:      .res 1
-drive:      .res 1              ; identify_drives': the drive, less 8
+owner:      .res 1              ; read_named's
+drive:      .res 1              ; kxt_identify's: the drive, less 8
 tries:      .res 1
 present:    .res 1              ; a bit for each drive that answered
 counting:   .res 1              ; 1: the bytes read count blocks for the splash
@@ -125,21 +98,20 @@ ticking:    .res 1              ; 1 while the drives' units go by
 message:    .res MESSAGE_MAX + 1
 message_len: .res 1
 
-        .segment "DATA"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
-; Calls the KERNAL routine written into it with the KERNAL banked in,
-; and banks it out again.
-;
-; @return  what the routine gives in A, X, Y and C
+; Banks the KERNAL in (BASIC stays out), keeping A; kernal_out banks it
+; out again, keeping A and C. In between, only the KERNAL, the boot
+; loader and this file (BOOT, its variables) may be used.
 ; ------------------------------------------------------------------------
-kernal_call:
+kernal_in:
         pha
         lda     #BANK_KERNAL
         sta     CPU_PORT
         pla
-kernal_jsr:
-        jsr     $FF00                   ; the high byte stays $FF
+        rts
+kernal_out:
         php
         pha
         lda     #BANK_IO
@@ -147,8 +119,6 @@ kernal_jsr:
         pla
         plp
         rts
-
-        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Reads the next byte from CHANNEL, for the o65 loader and the directory.
@@ -161,7 +131,9 @@ kernal_byte:
         bne     @none
         stx     saved_x
         sty     saved_y
-        KERNAL  CHRIN
+        jsr     kernal_in
+        jsr     CHRIN
+        jsr     kernal_out
         sta     saved_a
         jsr     count_byte
 
@@ -232,18 +204,13 @@ count_byte:
 @done:
         rts
 
-        .segment "HICODE"
-
 ; ------------------------------------------------------------------------
 ; Loads the extensions the boot disk's list names into the list of
 ; extensions (ext_add); those that cannot be loaded are left out.
 ; Interrupts must be off.
 ; ------------------------------------------------------------------------
 kxt_load_all:
-        lda     #WANT_EXTENSION
-        sta     o65_want
         lda     #0
-        sta     name_count
         sta     counting
         lda     BOOT_ICON_DATA
         sta     o65_icon
@@ -263,8 +230,6 @@ kxt_load_all:
         inc     current
         bne     @file
 @done:
-        lda     #WANT_ANY
-        sta     o65_want
         rts
 
 ; ------------------------------------------------------------------------
@@ -277,7 +242,6 @@ kxt_load_all:
 ; hung the second reset (two drives).
 ; ------------------------------------------------------------------------
 kxt_identify:
-identify_drives:
         lda     #<looking
         ldx     #>looking
         jsr     BOOT_NAME
@@ -334,7 +298,7 @@ wait_restart:
         bne     @next
         lda     #RESTART_TICK
         sta     tick_in
-        jsr     splash_tick
+        jsr     BOOT_TICK
 @next:
         dec     tries
         bne     @wait
@@ -362,42 +326,32 @@ find_drive:
 ; for the drive, which is already starting again.
 ; ------------------------------------------------------------------------
 send_uj:
-        lda     device
-        KERNAL  LISTEN
-        lda     #SA_COMMANDS
-        KERNAL  SECOND
+        jsr     listen_commands
         lda     #'U'
-        KERNAL  CIOUT
+        jsr     CIOUT
         lda     #'J'
-        KERNAL  CIOUT
-        KERNAL  UNLSN
-        rts
+        jsr     CIOUT
+        jsr     UNLSN
+        jmp     kernal_out
 
 ; ------------------------------------------------------------------------
-; Reads the start-up message of the device drive + 8 if it was there,
-; trying again while it is not ready.
+; Reads the start-up message of the device, trying again while it is not
+; ready.
 ; ------------------------------------------------------------------------
 identify:
-        ldx     drive
-        lda     present
-        and     bit_of,x
-        beq     @done
-        jsr     set_device
         lda     #TRIES
         sta     tries
 @try:
         jsr     answers
         bcs     @again
         jsr     read_message
-        bcc     @keep
+        bcs     @again
+        jmp     keep_message
 @again:
         jsr     pause
         dec     tries
         bne     @try
-@done:
         rts
-@keep:
-        jmp     keep_message
 
 ; ------------------------------------------------------------------------
 ; Sets device to drive + 8.
@@ -418,14 +372,22 @@ set_device:
 answers:
         lda     #0
         sta     STATUS
-        lda     device
-        KERNAL  LISTEN
-        lda     #SA_COMMANDS
-        KERNAL  SECOND
-        KERNAL  UNLSN
+        jsr     listen_commands
+        jsr     UNLSN
+        jsr     kernal_out
         lda     STATUS
         asl
         rts
+
+; ------------------------------------------------------------------------
+; Banks the KERNAL in and has the device listen on its command channel.
+; ------------------------------------------------------------------------
+listen_commands:
+        jsr     kernal_in
+        lda     device
+        jsr     LISTEN
+        lda     #SA_COMMANDS
+        jmp     SECOND
 
 ; ------------------------------------------------------------------------
 ; Reads the device's status line from its command channel into message.
@@ -433,10 +395,17 @@ answers:
 ; @return C  set when it does not answer
 ; ------------------------------------------------------------------------
 read_message:
+        jsr     kernal_in
         lda     #0
-        jsr     open_commands
+        jsr     SETNAM
+        lda     #COMMANDS
+        ldx     device
+        ldy     #COMMANDS
+        jsr     SETLFS
+        jsr     OPEN
         ldx     #COMMANDS
-        KERNAL  CHKIN
+        jsr     CHKIN
+        jsr     kernal_out
         bcs     @failed
         lda     #0
         sta     ended
@@ -468,27 +437,21 @@ read_message:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the command channel of the device, sending it a command.
-;
-; @param A  the command's length, 0 for none (X, Y: where it is)
-; ------------------------------------------------------------------------
-open_commands:
-        KERNAL  SETNAM
-        lda     #COMMANDS
-        ldx     device
-        ldy     #COMMANDS
-        KERNAL  SETLFS
-        KERNAL  OPEN
-        rts
-
-; ------------------------------------------------------------------------
-; Closes the command channel and sets input back to the keyboard.
+; Closes the command channel, or CHANNEL (close_channel), and sets input
+; back to the keyboard.
 ; ------------------------------------------------------------------------
 close_commands:
-        KERNAL  CLRCHN
         lda     #COMMANDS
-        KERNAL  CLOSE
-        rts
+        bne     close_file_number       ; (always)
+close_channel:
+        lda     #CHANNEL
+close_file_number:
+        jsr     kernal_in
+        pha
+        jsr     CLRCHN
+        pla
+        jsr     CLOSE
+        jmp     kernal_out
 
 ; ------------------------------------------------------------------------
 ; Keeps message, ending in 0, in a block of the system's as drive's
@@ -523,12 +486,6 @@ keep_message:
         rts
 
 ; ------------------------------------------------------------------------
-; A unit of progress on the splash screen.
-; ------------------------------------------------------------------------
-splash_tick:
-        jmp     BOOT_TICK
-
-; ------------------------------------------------------------------------
 ; Fills the splash screen's bar, and leaves it a moment.
 ; ------------------------------------------------------------------------
 kxt_finish:
@@ -560,39 +517,44 @@ pause:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the extensions' names: from the boot loader, which read the list.
+; Takes the extensions' count from the boot loader's list, and points
+; current_name at it, read in place.
 ; ------------------------------------------------------------------------
 find_names:
         lda     BOOT_KXTS
-        sta     @name + 1
+        sta     r0
+        sta     name_char + 1
         lda     BOOT_KXTS + 1
-        sta     @name + 2
-        ldx     #0
-@name:
-        lda     $FFFF,x
-        sta     name_count,x
-        inx
-        cpx     #1 + NAMES_MAX * NAME_SIZE
-        bne     @name
+        sta     r0+1
+        sta     name_char + 2
+        ldy     #0
+        lda     (r0),y
+        sta     name_count
         rts
 
 ; ------------------------------------------------------------------------
-; The offset in names of a name.
-;
-; @param A  its number
-; @return X  the offset
+; Copies the name current, from the boot loader's list, into file_name.
 ; ------------------------------------------------------------------------
-name_offset:
-        tax
-        lda     #0
-@add:
+current_name:
+        ldx     current
+        lda     #1                      ; past the count
+@offset:
         dex
-        bmi     @done
+        bmi     @at
         clc
         adc     #NAME_SIZE
-        bne     @add
-@done:
+        bne     @offset
+@at:
         tax
+        ldy     #0
+name_char:
+        lda     $FFFF,x                 ; the list (find_names)
+        sta     file_name,y
+        beq     @done
+        inx
+        iny
+        bne     name_char
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -601,44 +563,14 @@ name_offset:
 ; ------------------------------------------------------------------------
 load_file:
         jsr     current_name
-        jsr     show_file
-        jsr     open_file
-        bcc     @load
-        lda     #0
-        sta     counting
-        jmp     close_channel
-
-@load:
+        lda     #WANT_EXTENSION
+        sta     o65_want
         ldy     #OWNER_SYSTEM
-        jsr     read_o65
-        php
-        pha
-        lda     #0
-        sta     counting
-        jsr     close_file
-        pla
-        plp
+        jsr     read_named
         bcs     @done                   ; left out
         jsr     ext_add
         bcs     @done
         jmp     show_icon
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Copies the name current into file_name.
-; ------------------------------------------------------------------------
-current_name:
-        lda     current
-        jsr     name_offset
-        ldy     #0
-@char:
-        lda     names,x
-        sta     file_name,y
-        beq     @done
-        inx
-        iny
-        bne     @char
 @done:
         rts
 
@@ -655,7 +587,7 @@ current_name:
 ;            says (an O65_ error, or 0 when it could not be opened)
 ; ------------------------------------------------------------------------
 kxt_load:
-        sta     want
+        sta     o65_want
         sty     owner
         ldy     #0
 @char:
@@ -668,34 +600,49 @@ kxt_load:
         lda     #0
         sta     file_name,y
 @named:
+        ldy     owner
+        jsr     read_named
+        bcs     @done
+        jsr     show_icon
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the o65 file named file_name, of the kind o65_want asks for (then
+; WANT_ANY again), fast or through the KERNAL, with the splash showing it.
+;
+; @param Y  the owner of its memory
+; @return C  set when it could not be read: A then an O65_ error, or 0
+;            when it could not be opened
+; ------------------------------------------------------------------------
+read_named:
+        sty     owner
         jsr     show_file
         jsr     open_file
         bcc     @load
         lda     #0
-        sta     counting
-        jsr     close_channel
-        lda     #0                      ; it could not be opened
-        sec
-        rts
-
+        bcs     @end                    ; (always)
 @load:
-        lda     want
-        sta     o65_want
         ldy     owner
-        jsr     read_o65
+        lda     is_fast
+        bne     @fast
+        lda     #<kernal_byte
+        ldx     #>kernal_byte
+        jsr     o65_load
+        jmp     @end
+@fast:
+        lda     #<fast_byte
+        ldx     #>fast_byte
+        jsr     o65_load
+@end:
         php
         pha                             ; the loader's error, if any
-        lda     #0
-        sta     counting
         jsr     close_file
         lda     #WANT_ANY
         sta     o65_want
         pla
         plp
-        bcs     @done
-        jsr     show_icon
-        clc
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -710,28 +657,8 @@ show_icon:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the o65 file opened, fast or through the KERNAL.
-;
-; @param Y  the owner of its memory
-; @return C  set when it was left out
-; ------------------------------------------------------------------------
-read_o65:
-        lda     #<kernal_byte
-        ldx     #>kernal_byte
-        pha
-        lda     is_fast
-        beq     @reader
-        pla
-        lda     #<fast_byte
-        ldx     #>fast_byte
-        pha
-@reader:
-        pla
-        jmp     o65_load
-
-; ------------------------------------------------------------------------
 ; Opens the file named file_name: fast when the boot loader can, otherwise
-; with the KERNAL.
+; with the KERNAL, on CHANNEL, for reading.
 ;
 ; @return C  set when it cannot be opened
 ; ------------------------------------------------------------------------
@@ -740,38 +667,50 @@ open_file:
         sta     is_fast
         sta     ended
         sta     disk_error
+        jsr     kernal_in
         lda     #<file_name
         ldx     #>file_name
-        KERNAL  BOOT_OPEN
+        jsr     BOOT_OPEN
         bcc     @fast
         cmp     #0
         beq     @kernal
         inc     disk_error              ; the drive could not read it
-        sec
-        rts
+        jmp     kernal_out              ; C set
 @fast:
         inc     is_fast
-        rts
+        jmp     kernal_out              ; C clear
 
 @kernal:
         jsr     make_open_name
         lda     open_len
         ldx     #<open_name
         ldy     #>open_name
-        KERNAL  SETNAM
+        jsr     SETNAM
         lda     #CHANNEL
-        jmp     open_channel
+        tay
+        ldx     device
+        jsr     SETLFS
+        jsr     OPEN
+        bcs     @out
+        ldx     #CHANNEL
+        jsr     CHKIN
+@out:
+        jmp     kernal_out
 
 ; ------------------------------------------------------------------------
-; Closes the file, as it was opened, read to the end or not.
+; Closes the file, as it was opened, read to the end or not, and stops
+; counting its blocks.
 ; ------------------------------------------------------------------------
 close_file:
+        lda     #0
+        sta     counting
         lda     is_fast
         bne     @fast
         jmp     close_channel
 @fast:
-        KERNAL  BOOT_CLOSE              ; it may send UNLISTEN
-        rts
+        jsr     kernal_in
+        jsr     BOOT_CLOSE              ; it may send UNLISTEN
+        jmp     kernal_out
 
 ; ------------------------------------------------------------------------
 ; Shows the name current on the splash screen, and counts its blocks
@@ -806,38 +745,6 @@ make_open_name:
         iny
         sty     open_len
         rts
-
-; ------------------------------------------------------------------------
-; Opens CHANNEL on the device with the name set, and reads from it.
-;
-; @param A  the secondary address
-; @return C  set when it cannot be opened
-; ------------------------------------------------------------------------
-open_channel:
-        tay
-        lda     #0
-        sta     ended
-        sta     disk_error
-        lda     #CHANNEL
-        ldx     device
-        KERNAL  SETLFS
-        KERNAL  OPEN
-        bcs     @done
-        ldx     #CHANNEL
-        KERNAL  CHKIN
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Closes CHANNEL and sets input back to the keyboard.
-; ------------------------------------------------------------------------
-close_channel:
-        KERNAL  CLRCHN
-        lda     #CHANNEL
-        KERNAL  CLOSE
-        rts
-
-        .segment "RODATA"
 
 looking: .byte  "CHECKING DRIVES", 0
 bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80

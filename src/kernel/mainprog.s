@@ -45,7 +45,7 @@ no_main:    .byte "The main program ", MAIN_NAME, 13
 no_room:    .byte "There is not enough memory for the", 13
             .byte "main program ", MAIN_NAME, ".", 0
 
-        .segment "HICODE"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
 ; Reads the main program at start, with the extensions (kxt.s), so that
@@ -64,6 +64,8 @@ main_load:
         lda     #0
         sta     start_load + 2          ; requests from now on
         rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Runs the main program read (prepare): its run entry, on a new stack.
