@@ -26,13 +26,14 @@
 WINDOWS         = 4             ; drives 8 to 11
 FIRST_DRIVE     = 8
 
-; Its own commands.
+; Its own commands, in the order of routines.
 CM_OPEN         = CM_USER       ; start the focused application
 CM_REFRESH      = CM_USER + 1   ; read the directory again
 CM_DRIVE        = CM_USER + 2   ; to CM_DRIVE + 3: open drive 8 to 11's window
 CM_RENAME       = CM_USER + 6
 CM_DELETE       = CM_USER + 7
 CM_COPY         = CM_USER + 8
+COMMANDS        = 9
 
 UNIT_FROM       = 2             ; channels for reading and writing files
 UNIT_TO         = 3
@@ -43,7 +44,8 @@ COPY_BLOCK      = 254           ; bytes copied at a time
 
         APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
-; A drive's window: its list box and scroll bar.
+; A drive's window: its list box and scroll bar. Its number is the
+; window's (W_NUMBER) less 1.
 .macro DRIVE_WINDOW number
         WINDOW_OF filer_class, 1 + 3 * number, 1 + number, 20, 16, .ident(.sprintf("title%d", number)), number + 1, WF_ALL, menu_list, 0
         LIST_BOX 1, 1, 17, 14, .ident(.sprintf("bar%d", number)), GF_GROW_SIZE
@@ -61,8 +63,9 @@ DRIVE_SIZE  = window1 - window0
 LIST        = DRIVE_SIZE - LISTBOX_SIZE - SCROLLBAR_SIZE        ; its list box
 BAR         = DRIVE_SIZE - SCROLLBAR_SIZE                       ; its bar
 
-; The dialogs: a new name; a name and the drive to copy to.
-name_dialog: DIALOG 6, 7, 28, 8, 0
+; The dialogs: a new name; a name and the drive to copy to. Both input
+; lines lie within a page of name_input (file_to_input).
+name_dialog: DIALOG 6, 7, 28, 8, rename_title
 name_label: LABEL  2, 2, 5, name_text, name_input
 name_input: INPUT_LINE 8, 2, 18, DIR_NAME_MAX
 name_ok:    BUTTON 3, 5, 10, ok_text, CM_OK, BF_DEFAULT
@@ -74,13 +77,18 @@ to_label:   LABEL  2, 4, 9, to_text, to_drive
 to_drive:   RADIO_BUTTONS 2, 5, 14, 4, drive_items
 copy_ok:    BUTTON 3, 10, 10, ok_text, CM_OK, BF_DEFAULT
 copy_cancel: BUTTON 15, 10, 10, cancel_text, CM_CANCEL, 0
+.if copy_input - name_input + IL_DATA + DIR_NAME_MAX > 255
+        .error "file_to_input indexes the input lines from name_input"
+.endif
 
-; Drive and unit are filled in each time.
+; Drives are filled in each time; open_rq's unit and length too.
 open_rq:    REQUEST 8, 0, IO_OPEN, command, 0, 0
 read_rq:    REQUEST 8, UNIT_FROM, IO_READ, 0, COPY_BLOCK, 0
-write_rq:   REQUEST 8, 0, IO_WRITE, 0, 0, 0
+write_rq:   REQUEST 8, UNIT_TO, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
 
+; The windows' titles; without their first space, the drives' names in
+; the Drives menu and the copy dialog.
 title0:     .byte " Drive 8 ", 0
 title1:     .byte " Drive 9 ", 0
 title2:     .byte " Drive 10 ", 0
@@ -97,6 +105,12 @@ filer_class:
 
 windows:    .word window0, window1, window2, window3
 
+; The commands' routines, less 1 (filer_handle_event).
+.define ROUTINES start_focused-1, read_list-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, rename_file-1, delete_file-1, copy_file-1
+routines_lo: .lobytes ROUTINES
+routines_hi: .hibytes ROUTINES
+        .assert CM_COPY - CM_USER + 1 = COMMANDS, error, "routines follow the commands"
+
 menu_list:  .byte 2
             .word file_menu, drives_menu
 file_menu:  .word file_title
@@ -111,10 +125,10 @@ file_menu:  .word file_title
             ITEM  CM_CLOSE, 'w', close_text
 drives_menu: .word drives_title
             .byte 4
-            ITEM  CM_DRIVE, 0, drive8_text
-            ITEM  CM_DRIVE + 1, 0, drive9_text
-            ITEM  CM_DRIVE + 2, 0, drive10_text
-            ITEM  CM_DRIVE + 3, 0, drive11_text
+            ITEM  CM_DRIVE, 0, title0 + 1
+            ITEM  CM_DRIVE + 1, 0, title1 + 1
+            ITEM  CM_DRIVE + 2, 0, title2 + 1
+            ITEM  CM_DRIVE + 3, 0, title3 + 1
 
 file_title:     .byte "File", 0
 open_text:      .byte "Open", 0
@@ -129,16 +143,12 @@ name_text:      .byte "~N~ame", 0
 to_text:        .byte "~T~o drive", 0
 ok_text:        .byte "O~K~", 0
 cancel_text:    .byte "Cancel", 0
-drive_items:    .word drive8_text, drive9_text, drive10_text, drive11_text
+drive_items:    .word title0 + 1, title1 + 1, title2 + 1, title3 + 1
 delete_ask:     .byte "Delete this file?", 0
 dialog_views:   .word name_dialog, name_label, name_input, name_ok, name_cancel, 0
                 .word copy_dialog, copy_label, copy_input, to_label, to_drive
                 .word copy_ok, copy_cancel, 0, 0
 drives_title:   .byte "Drives", 0
-drive8_text:    .byte "Drive 8", 0
-drive9_text:    .byte "Drive 9", 0
-drive10_text:   .byte "Drive 10", 0
-drive11_text:   .byte "Drive 11", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
 dir_name        = need_1        ; the tag's names
@@ -148,7 +158,6 @@ bar_name        = need_3
         .segment "BSS"
 
 owner:      .res 1
-first:      .res 1              ; the window init opens
 block_lo:   .res WINDOWS        ; each window's directory: a block, or 0
 block_hi:   .res WINDOWS
 table_lo:   .res WINDOWS        ; and the table of its names
@@ -160,10 +169,9 @@ file:       .res 2              ; its name, in its window's directory
 type:       .res 1              ; its type's first letter
 command:    .res COMMAND_MAX    ; a DOS command, or a name to open
 command_len: .res 1
-buffer:     .res 2              ; the copy's block
-at:         .res 1              ; where in a table or a name
+at:         .res 1              ; where in a list
 result:     .res 1              ; copy_block's
-count:      .res 1              ; read_list's
+count:      .res 1              ; characters left to add, or read_list's
 
         .segment "CODE"
 
@@ -178,32 +186,25 @@ count:      .res 1              ; read_list's
 init:
         sta     owner
         txa
-        bne     @drive
-        lda     #FIRST_DRIVE
-@drive:
+        beq     @first
         sec
         sbc     #FIRST_DRIVE
-        sta     first
+@first:
+        pha                             ; the window to open
         jsr     find_widgets
-        ldx     #0
-@window:
-        stx     index
-        lda     #0
-        sta     block_hi,x
+@window:                                ; index starts at 0 (BSS)
         jsr     put_together
-        ldx     index
-        inx
-        cpx     #WINDOWS
+        inc     index
+        lda     index
+        cmp     #WINDOWS
         bcc     @window
         jsr     put_dialogs
 
-        lda     first
+        pla
         jsr     open_drive
-        bcc     @done
+        bcc     quit
         ldy     owner                   ; no window: nothing to show
         jmp     app_quit
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Ends the filer: the system frees its windows and memory, directory
@@ -244,7 +245,7 @@ find_widgets:
 
         .segment "BSS"
 list_class: .res 2              ; LISTBOX's class tables (LISTBOX_CLASS 0)
-bar_class:  .res 2              ; SCROLLBAR's
+bar_class:  .res 2              ; SCROLLBAR's, right after (put_part)
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
@@ -254,28 +255,38 @@ bar_class:  .res 2              ; SCROLLBAR's
 put_together:
         jsr     window_to_self
         jsr     window_init
-        jsr     list_to_target
-        ldy     #V_CLASS
-        lda     list_class
-        sta     (target),y
-        iny
-        lda     list_class + 1
-        sta     (target),y
-        jsr     insert
-        jsr     bar_to_target
-        ldy     #V_CLASS
-        lda     bar_class
-        sta     (target),y
-        iny
-        lda     bar_class + 1
-        sta     (target),y
-        jsr     insert
+        lda     #LIST
+        ldx     #0
+        jsr     put_part
+        lda     #BAR
+        ldx     #bar_class - list_class
+        jsr     put_part
         lda     #0
         jmp     select_next
 
 ; ------------------------------------------------------------------------
-; Points self at window index.
+; Gives the view A bytes into self its class and inserts it.
+;
+; @param X  0 for the list box's class, 2 for the bar's
 ; ------------------------------------------------------------------------
+put_part:
+        jsr     part_to_target
+        ldy     #V_CLASS
+        lda     list_class,x
+        sta     (target),y
+        iny
+        lda     list_class + 1,x
+        sta     (target),y
+        jmp     insert
+
+; ------------------------------------------------------------------------
+; Points self at window A (the drive less 8), and tells whether it is
+; open; window_to_self does so for window index.
+;
+; @return Z  clear when it is open
+; ------------------------------------------------------------------------
+open_to_self:
+        sta     index
 window_to_self:
         lda     index
         asl     a
@@ -284,6 +295,8 @@ window_to_self:
         sta     self
         lda     windows + 1,x
         sta     self + 1
+        ldy     #V_OWNER + 1
+        lda     (self),y
         rts
 
 ; ------------------------------------------------------------------------
@@ -291,17 +304,10 @@ window_to_self:
 ; ------------------------------------------------------------------------
 list_to_target:
         lda     #LIST
-        bne     part_to_target
-
-; ------------------------------------------------------------------------
-; Points target at self's scroll bar.
-; ------------------------------------------------------------------------
-bar_to_target:
-        lda     #BAR
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Points target at the view A bytes into self.
+; Points target at the view A bytes into self. Keeps X.
 ; ------------------------------------------------------------------------
 part_to_target:
         clc
@@ -313,51 +319,71 @@ part_to_target:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds which drive's window self is.
-;
-; @return  index set; C set when none
+; Sets index to the drive window self is (its number less 1).
 ; ------------------------------------------------------------------------
 self_to_index:
-        ldx     #0
-@window:
-        txa
-        asl     a
-        tay
-        lda     windows,y
-        cmp     self
-        bne     @next
-        lda     windows + 1,y
-        cmp     self + 1
-        beq     @found
-@next:
-        inx
-        cpx     #WINDOWS
-        bcc     @window
-        rts
-@found:
+        ldy     #W_NUMBER
+        lda     (self),y
+        tax
+        dex
         stx     index
-        clc
         rts
 
 ; ------------------------------------------------------------------------
-; The Drives menu: opens or brings forward a drive's window.
-;
-; @return C  clear when the command was taken
+; A drive window's events, after the window's own: the Drives and File
+; menus, CM_APP_OPEN, and a file picked in the list, which starts it.
+; A command's routine returns to arrow.
 ; ------------------------------------------------------------------------
-drive_command:
+filer_handle_event:
+        jsr     window_handle_event
+        jsr     self_to_index
+        lda     event + EVENT_TYPE
+        cmp     #EV_BROADCAST
+        beq     @broadcast
+        cmp     #EV_COMMAND
+        bne     done
         lda     event + EVENT_COMMAND
         sec
-        sbc     #CM_DRIVE
-        cmp     #WINDOWS
-        bcs     @done
+        sbc     #CM_USER
+        cmp     #COMMANDS
+        bcs     done
+        tax
+        lda     #>(arrow - 1)
         pha
+        lda     #<(arrow - 1)
+        pha
+        lda     routines_hi,x
+        pha
+        lda     routines_lo,x
+        pha
+        jmp     clear_event
+
+@broadcast:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_APP_OPEN
+        beq     app_opened
+        cmp     #CM_LIST_ITEM_SELECTED
+        bne     done
         jsr     clear_event
-        pla
-        jsr     open_drive
-        clc
-        rts
-@done:
-        sec
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Starts the focused file, if a USR file, from window index's drive
+; (app_start complains if it is not an application). Keeps self.
+; ------------------------------------------------------------------------
+start_focused:
+        jsr     focused_file
+        bcs     done
+        lda     type
+        cmp     #DIR_USR
+        bne     done
+        PUSH_SELF
+        ldy     drive
+        lda     file
+        ldx     file + 1
+        jsr     app_start
+        POP_SELF
+done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -367,16 +393,21 @@ drive_command:
 app_opened:
         lda     event + EVENT_INFO
         cmp     owner
-        bne     @done
-        lda     event + EVENT_INFO + 1
-        pha
+        bne     done
+        ldx     event + EVENT_INFO + 1  ; clear_event keeps X and C
         jsr     clear_event
-        pla
-        sec
-        sbc     #FIRST_DRIVE
+        txa
+        sbc     #FIRST_DRIVE            ; C set by the cmp
         jmp     open_drive
-@done:
-        rts
+
+; ------------------------------------------------------------------------
+; The Drives menu: opens or brings forward a drive's window.
+; ------------------------------------------------------------------------
+drive_command:
+        lda     event + EVENT_COMMAND   ; clear_event keeps it
+        sec
+        sbc     #CM_DRIVE
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Opens a drive's window and reads its directory, or brings it forward if
@@ -390,36 +421,32 @@ open_drive:
         clc
         adc     #FIRST_DRIVE
         jsr     drive_known
-        bcs     @not_there
+        bcs     not_answered
         PUSH_SELF
         jsr     window_to_self
-        ldy     #V_OWNER + 1
-        lda     (self),y
         beq     @open
         jsr     select
-        POP_SELF
-        clc
-        rts
-
+        jmp     @back
 @open:
         jsr     read_list
         lda     self
         ldx     self + 1
         ldy     owner
         jsr     open_window
+@back:
         POP_SELF
         clc
         rts
 
-@not_there:
+; ------------------------------------------------------------------------
+; Says the drive did not answer at start.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+not_answered:
         lda     #<not_there
-        sta     r1
-        lda     #>not_there
-        sta     r1 + 1
-        lda     #MB_OK | MB_ERROR
-        jsr     message_box
-        sec
-        rts
+        ldx     #>not_there
+        jmp     error_box
 
 ; ------------------------------------------------------------------------
 ; Reads window index's directory (self the window) into its list box,
@@ -434,8 +461,14 @@ read_list:
         ldx     owner
         ldy     #DIR_ALL
         jsr     dir_read
+        bcc     @read
+        lda     #0                      ; none: an empty list
+        tax
+        tay
+        sta     r1
+        sta     r1 + 1
+@read:
         sty     count
-        bcs     @empty
         ldy     index
         sta     block_lo,y
         txa
@@ -444,13 +477,6 @@ read_list:
         sta     table_lo,y
         lda     r1 + 1
         sta     table_hi,y
-        jmp     @list
-@empty:
-        lda     #0
-        sta     count
-        sta     r1
-        sta     r1 + 1
-@list:
         PUSH_SELF
         jsr     list_to_target
         lda     target
@@ -461,7 +487,14 @@ read_list:
         ldx     #0
         jsr     new_list
         POP_SELF
-        jmp     arrow
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Shows the arrow pointer again.
+; ------------------------------------------------------------------------
+arrow:
+        lda     #POINTER_ARROW
+        .byte   $2C                     ; bit abs: skips the lda
 
 ; ------------------------------------------------------------------------
 ; Shows the busy pointer during drive work.
@@ -471,110 +504,22 @@ busy:
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; Shows the arrow pointer again.
-; ------------------------------------------------------------------------
-arrow:
-        lda     #POINTER_ARROW
-        jmp     pointer_set
-
-; ------------------------------------------------------------------------
 ; Frees window index's directory, if any.
 ; ------------------------------------------------------------------------
 give_back:
-        ldx     index
-        lda     block_hi,x
+        ldy     index
+        ldx     block_hi,y
         beq     @done
-        pha
         lda     #0
-        sta     block_hi,x
-        lda     block_lo,x
-        tay
-        pla
-        tax
-        tya
+        sta     block_hi,y
+        lda     block_lo,y
         jmp     mem_dispose_block
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; A drive window's events, after the window's own: the Drives and File
-; menus, CM_APP_OPEN, and a file picked in the list, which starts it.
-; ------------------------------------------------------------------------
-filer_handle_event:
-        jsr     window_handle_event
-        jsr     self_to_index
-        bcs     @done
-        lda     event + EVENT_TYPE
-        cmp     #EV_BROADCAST
-        beq     @broadcast
-        cmp     #EV_COMMAND
-        bne     @done
-        jsr     drive_command
-        bcc     @done
-        lda     event + EVENT_COMMAND
-        cmp     #CM_OPEN
-        beq     @start
-        cmp     #CM_RENAME
-        beq     @rename
-        cmp     #CM_DELETE
-        beq     @delete
-        cmp     #CM_COPY
-        beq     @copy
-        cmp     #CM_REFRESH
-        bne     @done
-        jsr     clear_event
-        jmp     read_list
-@rename:
-        jsr     clear_event
-        jsr     rename_file
-        jmp     arrow
-@delete:
-        jsr     clear_event
-        jsr     delete_file
-        jmp     arrow
-@copy:
-        jsr     clear_event
-        jsr     copy_file
-        jmp     arrow
-@broadcast:
-        lda     event + EVENT_COMMAND
-        cmp     #CM_APP_OPEN
-        bne     @selected
-        jmp     app_opened
-@selected:
-        cmp     #CM_LIST_ITEM_SELECTED
-        bne     @done
-@start:
-        jsr     clear_event
-        jmp     start_focused
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Starts the focused file, if a USR file, from window index's drive
-; (app_start complains if it is not an application). Keeps self.
-; ------------------------------------------------------------------------
-start_focused:
-        jsr     focused_file
-        bcs     @done
-        lda     type
-        cmp     #DIR_USR
-        bne     @done
-        PUSH_SELF
-        lda     index
-        clc
-        adc     #FIRST_DRIVE
-        tay
-        lda     file
-        ldx     file + 1
-        jsr     app_start
-        POP_SELF
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Finds the file focused in window index's list: sets file, type (the
-; letter after the name's end) and drive.
+; Finds the file focused in window index's list: sets file and r2 (its
+; name), type (the letter after the name's end) and drive.
 ;
 ; @return C  set when the list is empty
 ; ------------------------------------------------------------------------
@@ -629,9 +574,7 @@ focused_file:
 ; ------------------------------------------------------------------------
 filer_shutdown:
         jsr     self_to_index
-        bcs     @done
         jsr     give_back
-@done:
         jmp     view_shutdown
 
 ; ------------------------------------------------------------------------
@@ -674,30 +617,33 @@ put_dialogs:
 ; ------------------------------------------------------------------------
 rename_file:
         jsr     focused_file
-        bcs     done
-        lda     #<rename_title
-        sta     name_dialog + W_TITLE
-        lda     #>rename_title
-        sta     name_dialog + W_TITLE + 1
-        lda     #<name_input
-        ldx     #>name_input
+        bcs     no
+        ldx     #0
         jsr     file_to_input
         lda     #<name_dialog
         ldx     #>name_dialog
-        jsr     ask
-        bcs     done
+        jsr     dialog_run
+        cmp     #CM_OK
+        bne     no
         lda     name_input + IL_LEN
-        beq     done
-
+        beq     no
         lda     #'R'
         jsr     command_start
         lda     #<name_input
         ldx     #>name_input
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Adds "new=old" to the command, new an input line's text and old the
+; focused file, and sends it.
+;
+; @param A  the line, low byte (X high byte)
+; ------------------------------------------------------------------------
+new_is_old:
         jsr     add_input
         lda     #'='
         jsr     add_char
         jsr     add_file
-        lda     drive
         jmp     send_command
 
 ; ------------------------------------------------------------------------
@@ -705,7 +651,7 @@ rename_file:
 ; ------------------------------------------------------------------------
 delete_file:
         jsr     focused_file
-        bcs     done
+        bcs     no
         lda     #<delete_ask
         sta     r1
         lda     #>delete_ask
@@ -713,13 +659,12 @@ delete_file:
         lda     #MB_YES_NO | MB_CONFIRMATION
         jsr     message_box
         cmp     #CM_YES
-        bne     done
+        bne     no
         lda     #'S'
         jsr     command_start
         jsr     add_file
-        lda     drive
         jmp     send_command
-done:
+no:
         rts
 
 ; ------------------------------------------------------------------------
@@ -728,56 +673,54 @@ done:
 ; ------------------------------------------------------------------------
 copy_file:
         jsr     focused_file
-        bcs     done
-        lda     #<copy_input
-        ldx     #>copy_input
+        bcs     no
+        ldx     #copy_input - name_input
         jsr     file_to_input
         lda     index
         sta     to_drive + CL_VALUE
         sta     to_drive + CL_SEL
         lda     #<copy_dialog
         ldx     #>copy_dialog
-        jsr     ask
-        bcs     done
+        jsr     dialog_run
+        cmp     #CM_OK
+        bne     no
         lda     copy_input + IL_LEN
-        beq     done
+        beq     no
         lda     to_drive + CL_VALUE
-        clc
-        adc     #FIRST_DRIVE
-        sta     to
-        cmp     drive
+        cmp     index
         bne     copy_across
-
         lda     #'C'
         jsr     command_start
         lda     #<copy_input
         ldx     #>copy_input
-        jsr     add_input
-        lda     #'='
-        jsr     add_char
-        jsr     add_file
-        lda     drive
-        jmp     send_command
+        jmp     new_is_old
 
 ; ------------------------------------------------------------------------
 ; Copies the file to another drive with the same type, a block at a time.
+;
+; @param A  the window of the drive copied to
 ; ------------------------------------------------------------------------
 copy_across:
-        lda     to
+        clc
+        adc     #FIRST_DRIVE
+        sta     to
+        sta     write_rq + RQ_DEVICE
         jsr     drive_known
         bcc     @there
-        lda     #<not_there
-        ldx     #>not_there
-        jmp     error_box
+        jmp     not_answered
 @there:
         jsr     busy
         lda     #<COPY_BLOCK
         ldx     #>COPY_BLOCK
         ldy     owner
         jsr     mem_new_block
-        bcs     done
-        sta     buffer
-        stx     buffer + 1
+        bcs     no
+        sta     read_rq + RQ_DATA
+        sta     write_rq + RQ_DATA
+        stx     read_rq + RQ_DATA + 1
+        stx     write_rq + RQ_DATA + 1
+        lda     drive
+        sta     read_rq + RQ_DEVICE
 
         jsr     command_clear
         jsr     add_file
@@ -810,31 +753,20 @@ copy_across:
         jsr     close_unit
         lda     to
         jsr     check_status
-        lda     to
-        jsr     refresh_drive
+        lda     to_drive + CL_VALUE
+        jsr     refresh_window
 @free:
-        lda     buffer
-        ldx     buffer + 1
+        lda     read_rq + RQ_DATA
+        ldx     read_rq + RQ_DATA + 1
         jmp     mem_dispose_block
 
 ; ------------------------------------------------------------------------
-; Reads a block of the file and writes it to the copy.
+; Reads a block of the file and writes it to the copy. The requests'
+; drives, units and block are set; do_io keeps RQ_LENGTH.
 ;
 ; @return C  set at the end or on failure
 ; ------------------------------------------------------------------------
 copy_block:
-        lda     drive
-        sta     read_rq + RQ_DEVICE
-        lda     buffer
-        sta     read_rq + RQ_DATA
-        sta     write_rq + RQ_DATA
-        lda     buffer + 1
-        sta     read_rq + RQ_DATA + 1
-        sta     write_rq + RQ_DATA + 1
-        lda     #COPY_BLOCK
-        sta     read_rq + RQ_LENGTH
-        lda     #0
-        sta     read_rq + RQ_LENGTH + 1
         lda     #<read_rq
         ldx     #>read_rq
         jsr     do_io
@@ -842,17 +774,9 @@ copy_block:
         cmp     #IO_END + 1
         bcs     @stop
 
-        lda     read_rq + RQ_ACTUAL
-        ora     read_rq + RQ_ACTUAL + 1
+        lda     read_rq + RQ_ACTUAL     ; at most COPY_BLOCK
         beq     @last
-        lda     to
-        sta     write_rq + RQ_DEVICE
-        lda     #UNIT_TO
-        sta     write_rq + RQ_UNIT
-        lda     read_rq + RQ_ACTUAL
         sta     write_rq + RQ_LENGTH
-        lda     read_rq + RQ_ACTUAL + 1
-        sta     write_rq + RQ_LENGTH + 1
         lda     #<write_rq
         ldx     #>write_rq
         jsr     do_io
@@ -867,59 +791,29 @@ copy_block:
         rts
 
 ; ------------------------------------------------------------------------
-; Runs a dialog asking for a name.
-;
-; @param A  the dialog, low byte (X high byte)
-; @return C  set when it was cancelled
-; ------------------------------------------------------------------------
-ask:
-        jsr     dialog_run
-        cmp     #CM_OK
-        bne     @no
-        clc
-        rts
-@no:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
 ; Puts the focused file's name in an input line.
 ;
-; @param A  the line, low byte (X high byte)
+; @param X   the line, less name_input
+; @param r2  the file's name (focused_file)
 ; ------------------------------------------------------------------------
 file_to_input:
-        sta     r0
-        stx     r0 + 1
-        lda     file
-        sta     r2
-        lda     file + 1
-        sta     r2 + 1
+        stx     at
         ldy     #0
 @char:
         lda     (r2),y
         beq     @end
-        pha
-        tya
-        clc
-        adc     #IL_DATA
-        tay
-        pla
-        sta     (r0),y
-        tya
-        sec
-        sbc     #IL_DATA - 1
-        tay
+        sta     name_input + IL_DATA,x
+        inx
+        iny
         cpy     #DIR_NAME_MAX
         bcc     @char
 @end:
         tya
-        ldy     #IL_LEN
-        sta     (r0),y
-        ldy     #IL_POS
-        sta     (r0),y
+        ldx     at
+        sta     name_input + IL_LEN,x
+        sta     name_input + IL_POS,x
         lda     #0
-        ldy     #IL_FIRST
-        sta     (r0),y
+        sta     name_input + IL_FIRST,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -928,9 +822,7 @@ file_to_input:
 ; @param A  the letter
 ; ------------------------------------------------------------------------
 command_start:
-        pha
         jsr     command_clear
-        pla
         jsr     add_char
         lda     #'0'
         jsr     add_char
@@ -938,7 +830,7 @@ command_start:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Adds a character to the command.
+; Adds a character to the command. Keeps A and Y.
 ; ------------------------------------------------------------------------
 add_char:
         ldx     command_len
@@ -950,32 +842,24 @@ add_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Empties the command.
+; Empties the command. Keeps A.
 ; ------------------------------------------------------------------------
 command_clear:
-        lda     #0
-        sta     command_len
+        ldx     #0
+        stx     command_len
         rts
 
 ; ------------------------------------------------------------------------
 ; Adds the focused file's name to the command.
 ; ------------------------------------------------------------------------
 add_file:
-        ldy     #0
-@char:
         lda     file
         sta     r2
         lda     file + 1
         sta     r2 + 1
-        lda     (r2),y
-        beq     @done
-        sty     at
-        jsr     add_char
-        ldy     at
-        iny
-        bne     @char
-@done:
-        rts
+        ldy     #0
+        lda     #$FF                    ; no count: to the name's end
+        bne     add_chars
 
 ; ------------------------------------------------------------------------
 ; Adds an input line's text to the command.
@@ -987,16 +871,23 @@ add_input:
         stx     r2 + 1
         ldy     #IL_LEN
         lda     (r2),y
-        sta     count
         ldy     #IL_DATA
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Adds characters from r2 + Y to the command, up to a 0.
+;
+; @param A  the most to add
+; ------------------------------------------------------------------------
+add_chars:
+        sta     count
 @char:
         lda     count
         beq     @done
         dec     count
         lda     (r2),y
-        sty     at
+        beq     @done
         jsr     add_char
-        ldy     at
         iny
         bne     @char
 @done:
@@ -1050,44 +941,36 @@ close_unit:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Sends the command to a drive, shows any error and rereads its window's
-; directory.
-;
-; @param A  the drive
+; Sends the command to the file's drive, shows any error and rereads its
+; window's directory.
 ; ------------------------------------------------------------------------
 send_command:
-        pha
         jsr     busy
-        ldx     #<command
-        stx     r1
-        ldx     #>command
-        stx     r1 + 1
+        lda     #<command
+        sta     r1
+        lda     #>command
+        sta     r1 + 1
         ldy     command_len
+        lda     drive
         jsr     dos_command
         jsr     show_error
-        pla
+        lda     index
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Rereads a drive's directory, if its window is open. Keeps self.
 ;
-; @param A  the drive
+; @param A  the window: the drive less 8
 ; ------------------------------------------------------------------------
-refresh_drive:
-        sec
-        sbc     #FIRST_DRIVE
-        cmp     #WINDOWS
-        bcs     @done
-        sta     index
+refresh_window:
+        tax
         PUSH_SELF
-        jsr     window_to_self
-        ldy     #V_OWNER + 1
-        lda     (self),y
+        txa
+        jsr     open_to_self
         beq     @closed
         jsr     read_list
 @closed:
         POP_SELF
-@done:
         rts
 
 ; ------------------------------------------------------------------------
