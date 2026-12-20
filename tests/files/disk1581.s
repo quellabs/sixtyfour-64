@@ -6,7 +6,7 @@
 
         .segment "TAG"
 
-        EXTENSION KIND_STORAGE, 1, 3, start, 0, names, 0, 0, work, 0, "DISK1581"
+        EXTENSION KIND_STORAGE, 1, 3, start, 0, names, 0, 0, work, 0, 0, "DISK1581"
 
         .segment "CODE"
 

@@ -22,6 +22,7 @@
         .export mem_fixed_high          ; the start's end's, not in the jump table
 
         .importzp r0, r1, r2, r3
+        .import drivers_ended
 
 AT_TARGET       = $80           ; align: the data at target (mem_reserve)
 
@@ -630,6 +631,7 @@ mem_dispose_owner:
 dispose:
         sta     req_last
         sty     req_owner
+        jsr     drivers_ended           ; what drivers hold for them too
         jsr     first_block
         bcs     @masters
 @block:

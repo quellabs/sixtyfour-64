@@ -8,7 +8,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 decrunch memory devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
+; links: ext o65 decrunch memory driver devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -73,6 +73,8 @@ anydisk: .incbin "anydisk.o65"
 anydisk_end:
 disk1581: .incbin "disk1581.o65"
 disk1581_end:
+predriver: .incbin "predriver.o65"
+predriver_end:
 
 ; What the drives said at start: 8 and 9 are 1541s, 10 a 1571, the rest
 ; did not answer.
@@ -228,6 +230,13 @@ version_checks:
         ADD     sample, sample_end
         EXPECT_CS
         EXPECT_A LOAD_NOT_EXTENSION
+
+        ; 11-13: nor one built before TAG_DRIVER.
+        ADD     predriver, predriver_end
+        EXPECT_CS
+        EXPECT_A O65_TOO_OLD
+        lda     ext_count
+        EXPECT_A 2
         rts
 
 ; ------------------------------------------------------------------------
@@ -237,7 +246,7 @@ version_checks:
 start_checks:
         jsr     ext_start_all
 
-        ; 11: the 1351's interrupt routine first.
+        ; 14: the 1351's interrupt routine first.
         ldx     #2
         jsr     interrupt_of
         inc     check
@@ -248,7 +257,7 @@ start_checks:
         cmp     p + 1
         bne     @fail
 
-        ; 12: then JOY's.
+        ; 15: then JOY's.
         ldx     #0
         jsr     interrupt_of
         inc     check
@@ -269,7 +278,7 @@ start_checks:
 move_checks:
         jsr     input_read              ; nothing from before
 
-        ; 13: the mouse's X reading up by 4 steps of 2: 2 pixels right
+        ; 16: the mouse's X reading up by 4 steps of 2: 2 pixels right
         ; (the stick not pushed: the 1351's start left port A at $7F).
         lda     #MOUSE_THERE + 4
         sta     SID_POT_X
@@ -278,7 +287,7 @@ move_checks:
         jsr     input_read
         EXPECT_A 2
 
-        ; 14: the stick right: a pixel.
+        ; 17: the stick right: a pixel.
         lda     #%01110111
         sta     CIA1_PRA
         lda     #1
@@ -286,7 +295,7 @@ move_checks:
         jsr     input_read
         EXPECT_A 1
 
-        ; 15-16: up and left.
+        ; 18-19: up and left.
         lda     #%01111010
         sta     CIA1_PRA
         lda     #1
@@ -297,7 +306,7 @@ move_checks:
         lda     got_y
         EXPECT_A $FF
 
-        ; 17: fire, in the frame's round: the left button held.
+        ; 20: fire, in the frame's round: the left button held.
         lda     #%01101111
         sta     CIA1_PRA
         lda     #0
@@ -332,7 +341,7 @@ add_storage:
 ; that took none was given back, and only those taken do idle work.
 ; ------------------------------------------------------------------------
 drive_checks:
-        ; 18-21: 8 a 1541's; 9 declined by it, so any drive's; 10 any
+        ; 21-24: 8 a 1541's; 9 declined by it, so any drive's; 10 any
         ; drive's; 11 none.
         lda     device_ext
         EXPECT_A DISK1541_SLOT
@@ -343,12 +352,12 @@ drive_checks:
         lda     device_ext + 3
         EXPECT_A $FF
 
-        ; 22: the 1581's given back.
+        ; 25: the 1581's given back.
         lda     ext_tag + DISK1581_SLOT * 2
         ora     ext_tag + DISK1581_SLOT * 2 + 1
         EXPECT_A 0
 
-        ; 23-25: the idle routines of those taken.
+        ; 26-28: the idle routines of those taken.
         jsr     ext_idle
         lda     WORKED
         EXPECT_A 1
@@ -362,21 +371,21 @@ drive_checks:
 ; Requests: to the extension of their device, or IO_NO_DEVICE.
 ; ------------------------------------------------------------------------
 request_checks:
-        ; 26-27: drive 8's to DISK1541.
+        ; 29-30: drive 8's to DISK1541.
         lda     #8
         jsr     do_request
         EXPECT_A IO_OK
         lda     request + RQ_ACTUAL
         EXPECT_A $41
 
-        ; 28-29: drive 9's to ANYDISK.
+        ; 31-32: drive 9's to ANYDISK.
         lda     #9
         jsr     do_request
         EXPECT_A IO_OK
         lda     request + RQ_ACTUAL
         EXPECT_A $42
 
-        ; 30-32: drive 11 has none, nor has device 3; done all the same.
+        ; 33-35: drive 11 has none, nor has device 3; done all the same.
         lda     #11
         jsr     do_request
         EXPECT_A IO_NO_DEVICE
@@ -391,11 +400,11 @@ request_checks:
 ; Replies: a request naming a view is delivered to it as CM_IO_DONE, once.
 ; ------------------------------------------------------------------------
 reply_checks:
-        ; 33: none waiting.
+        ; 36: none waiting.
         jsr     io_deliver
         EXPECT_CC
 
-        ; 34-38: begin_io to drive 10 for the fake view: delivered once.
+        ; 37-41: begin_io to drive 10 for the fake view: delivered once.
         lda     #<fake_view
         sta     request + RQ_REPLY
         lda     #>fake_view

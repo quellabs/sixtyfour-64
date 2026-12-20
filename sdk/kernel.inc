@@ -82,3 +82,6 @@
 
         ; Memory (src/kernel/memory.s), from API_VERSION 9.
         J       mem_set_size            ; A/X size, r1 handle: contents kept; C no room
+
+        ; Drivers (src/kernel/driver.s), from API_VERSION 10.
+        J       driver_find             ; A a kind: A/X its driver's entry table, Y their version; C none
