@@ -55,7 +55,7 @@ list:       LIST_BOX 3, 4, LIST_W, LIST_H, bar, 0
 bar:        SCROLL_BAR 3 + LIST_W, 4, 1, LIST_H, 0
 note:       STATIC_TEXT 2, 13, 26, 2, note_text
 save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
-cancel:     BUTTON 16, 16, 10, cancel_text, CM_CLOSE, 0
+cancel:     BUTTON 16, 16, 10, cancel_text, CM_CANCEL, 0
 
 ; Drive, name and length are filled in at run time.
 open_rq:    REQUEST 8, UNIT, IO_OPEN, command, 0, 0
@@ -250,7 +250,9 @@ list_to_self:
 ; focused that line; so do SPACE and a double click on a line
 ; (CM_LIST_ITEM_SELECTED), except a double click on a box, whose second
 ; press counts as a click of its own. Save writes the list and ends;
-; Cancel and the close box close the window, which also ends it.
+; Cancel ends without writing; the close box closes the window, which
+; also ends it. (A button's command has the button as its info, so a
+; window takes CM_CLOSE only from its close box or a menu.)
 ; ------------------------------------------------------------------------
 ext_handle_event:
         lda     event + EVENT_TYPE
@@ -272,6 +274,8 @@ ext_handle_event:
         cmp     #EV_COMMAND
         bne     @done
         lda     event + EVENT_COMMAND
+        cmp     #CM_CANCEL
+        beq     @end
         cmp     #CM_OK
         bne     @done
         jsr     clear_event
@@ -287,6 +291,10 @@ ext_handle_event:
         sta     r1 + 1
         lda     #MB_OK | MB_INFORMATION
         jsr     message_box
+        jmp     @quit
+@end:
+        jsr     clear_event
+@quit:
         ldy     owner
         jmp     app_quit
 
