@@ -1684,12 +1684,15 @@ As *Libraries* above; built 2026-12-19.
   the file dialog and the extension manager with DIRECTORY and the
   packed widgets.
 
-### A spreadsheet (planned)
+### A spreadsheet (being built)
 
-Designed in `docs/spreadsheet.md` (2026-12-19, not built): `SHEET`, BCD
-decimal numbers (user's decision) in a `DECIMAL` library, a `GRID`
-widget, formulas worked out in natural order. It comes after the
-libraries step; the `cld` in the interrupt handlers it needed is in.
+Designed in `docs/spreadsheet.md` (2026-12-19): CALC64, BCD decimal
+numbers (user's decision) in a `DECIMAL` library, formulas worked out
+in natural order. A simple first version comes first (2026-12-20): a
+sheet of 26 by 255, `SUM`, `AVG`, `MIN` and `MAX`, one column width.
+`DECIMAL` is built, with its unit tests; the sheet with numbers and
+text, loading and saving, is built and checked in VICE (2026-12-20).
+Next: formulas.
 
 ## Step 8: real hardware
 
@@ -2077,6 +2080,43 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   own instead of the default chip: two overlapping windows
   (`src/desk/main.icn`, which the build adds to DESKTOP's header) and a
   folder (`apps/shell.icn`).
+
+- **10g: the character set to DESKTOP** (planned 2026-12-20, not
+  built). The font is the desktop's, not the kernel's: `charset.s`
+  (191 bytes of code and a 489-byte table, in the kernel's low part,
+  so taken from the heap) moves to DESKTOP, which builds it in its
+  `run`; `screen_reset` no longer sets a font, and a main program
+  brings its own or uses the ROM's. The kernel keeps what its own text
+  screens need (the crash page, "load SIXTYFOUR/64 and RUN it"): the
+  character ROM's second set copied as it is, and the page's ASCII
+  turned into screen codes as it is written. Those texts are letters,
+  digits and punctuation only, so they need none of the desktop's own
+  shapes. The splash screens (`boot/`) write their own characters and
+  do not change.
+
+- **10h: loading without the C64's KERNAL** (planned 2026-12-20, not
+  built). Today the kernel still uses the C64's KERNAL ROM at start:
+  `kxt.s` loads the extensions, the main program and its start-up
+  libraries through the boot loader's table (`BOOT_OPEN`, `BOOT_BYTE`:
+  fast on a 1541, else the ROM's `OPEN` and `CHRIN`), and asks each
+  drive who it is with the ROM's `LISTEN`, `OPEN` and `CHRIN`, banking
+  the ROM in for each call and each byte. That is a major flaw: the
+  kernel must not depend on the C64's KERNAL. The serial bus routines
+  become the kernel's own (from start, before `IEC.KXT` is loaded), and
+  the KERNAL ROM is banked out for good once the boot loader hands
+  over. What this takes (which bus code the kernel keeps, what
+  `IEC.KXT` still adds, how the boot loader's fast reader fits) is
+  still to be worked out.
+
+  It bears on the kernel's room. The part under the KERNAL ROM
+  (`$E000`-`$FFF9`, 8 KiB, costing no heap) is full; code that does
+  not fit goes to the low part, which the heap starts after, so it
+  costs heap: 186 bytes of `o65.s`, and `mem_set_size` (336 bytes,
+  CALC64's branch, a stopgap). `kxt.s` is about 1.1 KiB under
+  `$E000` that is needed only at start; whatever 10h makes of it should
+  not stay there for good (in the boot loader, whose memory the heap
+  takes over after start, or given back otherwise), so the overflow can
+  move back up.
 
 ## Idea: networking
 

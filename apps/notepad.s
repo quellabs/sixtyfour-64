@@ -86,6 +86,7 @@ write_prefix:   .byte "@0:"
 write_suffix:   .byte ",S,W"
 save_question:  .byte "Save the changes?", 0
 not_read:       .byte "The file could not be read.", 0
+not_found:      .byte "There is no file of that name.", 0
 not_written:    .byte "The file could not be written.", 0
 
         .segment "BSS"
@@ -94,6 +95,7 @@ owner:      .res 1              ; init's: the owner the system gave
 commands:   .res 32             ; the window's command set
 name:       .res NAME_MAX       ; the file's name; name_length 0: none yet
 name_length: .res 1
+missing:    .res 1              ; 1 when open_command found no such file
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
 command:    .res NAME_MAX + 8   ; what is opened: "@0:", the name, ",S,W"
 text:       .res TEXT_SIZE
@@ -269,8 +271,14 @@ open_file:
         jsr     reset_memo
         jmp     arrow
 @failed:
+        lda     missing
+        bne     @missing
         lda     #<not_read
         ldx     #>not_read
+        jmp     error_box
+@missing:
+        lda     #<not_found
+        ldx     #>not_found
         jmp     error_box
 @done:
         rts
@@ -370,6 +378,8 @@ put_name:
 ; ------------------------------------------------------------------------
 open_command:
         stx     open_rq + RQ_LENGTH
+        lda     #0
+        sta     missing
         jsr     busy
         lda     #0
         sta     open_rq + RQ_LENGTH + 1
@@ -381,9 +391,28 @@ open_command:
         lda     #DEVICE
         jsr     dos_status
         bcc     @done
+        jsr     not_there
         jsr     close_file
 @failed:
         sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells from the drive's status (r1, dos_status's) whether the file was
+; not there: error 62, FILE NOT FOUND (the 1541's manual), into missing.
+; ------------------------------------------------------------------------
+not_there:
+        ldy     #0
+        lda     (r1),y
+        cmp     #'6'
+        bne     @done
+        iny
+        lda     (r1),y
+        cmp     #'2'
+        bne     @done
+        lda     #1
+        sta     missing
 @done:
         rts
 ; ------------------------------------------------------------------------

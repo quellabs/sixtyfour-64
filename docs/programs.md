@@ -246,7 +246,7 @@ table for the `EVENTS` library): an older file is refused.
 | `mem_dispose_block` | A/X the block | |
 | `mem_new_handle` | A/X size, Y owner | A/X the handle; C no room |
 | `mem_dispose_handle` | A/X the handle | |
-| `mem_reallocate` | A/X new size, r1 the handle | C no room |
+| `mem_reallocate` | A/X new size, r1 the handle | a new block, what it held lost; C no room |
 | `mem_lock`, `mem_unlock` | A/X the handle | |
 | `mem_purgeable`, `mem_unpurgeable` | A/X the handle | |
 | `mem_compact` | | |
@@ -272,7 +272,7 @@ table for the `EVENTS` library): an older file is refused.
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
 | `lib_use` | A/X the name: read if need be | the same; C failed |
 | `lib_release` | A/X the name | |
-| `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which |
+| `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
 | **The error page** | | |
@@ -297,3 +297,5 @@ table for the `EVENTS` library): an older file is refused.
 | `mem_reserve` | A/X an address, Y pages | A/X it, a fixed block of `OWNER_MAIN`; C something fixed there, or not in the heap |
 | `sprite_take` | A a sprite (0 to 7) or `SPRITE_ANY` | A the sprite; C taken |
 | `sprite_give` | A a sprite | free, and off |
+| **Memory** (from `API_VERSION` 9) | | |
+| `mem_set_size` | A/X new size, r1 the handle | what it holds kept (as much as fits); grown where it is if the blocks after it are free, else moved, unless locked; C no room, the handle as it was |
