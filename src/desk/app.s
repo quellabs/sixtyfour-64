@@ -69,7 +69,7 @@ argument:   .res 1              ; init gets it in X: app_open's, or 0
 app_drive:  .res 1              ; the drive the application is read from
 saved_y:    .res 1
 saved_event: .res EVENT_SIZE    ; post's
-cannot:     .res 2 * NAME_MAX + 34 ; the message when one cannot start
+cannot:     .res 2 * NAME_MAX + 48 ; the message when one cannot start
 nmi_a:      .res 1              ; app_nmi's
 nmi_x:      .res 1
 nmi_y:      .res 1
@@ -82,6 +82,10 @@ cannot_text: .byte KEY_RETURN, "could not be started.", 0
 CANNOT_TEXT_SIZE = * - cannot_text
 needs_text: .byte KEY_RETURN, "It needs "
 NEEDS_TEXT_SIZE = * - needs_text
+room_text:  .byte KEY_RETURN, "Not enough memory for "
+ROOM_TEXT_SIZE = * - room_text
+no_room_text: .byte KEY_RETURN, "There is not enough memory.", 0
+NO_ROOM_TEXT_SIZE = * - no_room_text
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
 hex_digits: .byte "0123456789ABCDEF"
@@ -247,8 +251,13 @@ read_app:
         ldx     app_drive
         ldy     owner
         jsr     load_file
-        bcs     @cannot
+        bcc     @widgets
+        cmp     #O65_NO_ROOM
+        bne     @cannot
+        jsr     add_no_room
+        jmp     @cannot
 
+@widgets:
         ; The widgets it needs, all of them or it does not start.
         sta     r1
         stx     r1 + 1
@@ -364,22 +373,24 @@ make_message:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds the widget missing to the message: "It needs" and its name, after
-; the line that says it could not be started.
+; Adds the widget missing to the message, after the line that says it
+; could not be started: "It needs" and its name, or "Not enough memory
+; for" and its name when there was no room for it.
 ;
 ; @param A  the widget's name, low byte (X high byte)
+; @param Y  why it could not be read (use_list's): O65_NO_ROOM, or else
 ; ------------------------------------------------------------------------
 add_needs:
         sta     r1
         stx     r1 + 1
-        ldy     #0
-@end:
-        lda     cannot,y                ; to the message's 0
-        beq     @needs
-        iny
-        bne     @end
-@needs:
+        sty     r3
+        jsr     message_end
+
+        ; The line's start: why.
         ldx     #0
+        lda     r3
+        cmp     #O65_NO_ROOM
+        beq     @room
 @text:
         lda     needs_text,x
         sta     cannot,y
@@ -387,6 +398,15 @@ add_needs:
         inx
         cpx     #NEEDS_TEXT_SIZE
         bcc     @text
+        bcs     @named
+@room:
+        lda     room_text,x
+        sta     cannot,y
+        iny
+        inx
+        cpx     #ROOM_TEXT_SIZE
+        bcc     @room
+@named:
         sty     r2
         ldy     #0
 @name:
@@ -404,6 +424,37 @@ add_needs:
         lda     #0
         ldy     r2
         sta     cannot,y
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Adds "There is not enough memory." to the message, after the line that
+; says it could not be started.
+; ------------------------------------------------------------------------
+add_no_room:
+        jsr     message_end
+        ldx     #0
+@text:
+        lda     no_room_text,x
+        sta     cannot,y
+        iny
+        inx
+        cpx     #NO_ROOM_TEXT_SIZE
+        bcc     @text
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the end of the message so far.
+;
+; @return Y  where its 0 is
+; ------------------------------------------------------------------------
+message_end:
+        ldy     #0
+@end:
+        lda     cannot,y
+        beq     @done
+        iny
+        bne     @end
 @done:
         rts
 

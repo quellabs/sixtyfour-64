@@ -63,6 +63,8 @@ taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
 look_first: .res 1              ; use_list's drive to look on first, or 0
 keep_a:     .res 1              ; use_list's A, while it puts look_first back
+why:        .res 1              ; why the last one could not be read: an
+                                ; O65_ error, or 0
 name:       .res 2              ; the name looked for
 list_name:  .res 2              ; release_before's
 handle:     .res 2              ; hold's and drop's
@@ -145,7 +147,9 @@ lib_use:
 @system:
         ldx     SYSTEM_DRIVE
         jsr     read_from
-        bcs     done
+        bcc     @read_it
+        sta     why                     ; load_file's reason
+        rts
 @read_it:
         ldx     slot
         lda     o65_handle
@@ -295,15 +299,18 @@ read_from:
 ; @param r1  the list: names ending in 0, the list in another 0
 ; @param X   the drive to look on first: the program's own (0: only the
 ;            system drive)
-; @return C  set when one could not be read; A/X then its name
+; @return C  set when one could not be read; A/X then its name, Y why:
+;            an O65_ error (O65_NO_ROOM: no memory for it), or 0
 ; ------------------------------------------------------------------------
 use_list:
+        lda     #0
+        sta     why
         lda     look_first
         pha
         stx     look_first
         jsr     take_list
 
-        ; look_first as it was, A, X and C kept.
+        ; look_first as it was, A, X and C kept; Y why.
         php
         sta     keep_a
         pla
@@ -313,6 +320,7 @@ use_list:
         tya
         pha
         lda     keep_a
+        ldy     why
         plp
         rts
 
