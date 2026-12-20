@@ -1,10 +1,12 @@
 ; The loaded extensions (docs/plan.md, "KERNAL extensions"): the list of
 ; them, starting them, and their interrupt chain.
 ;
-; ext_add keeps the higher version of two with the same name.
+; ext_add probes an extension as it comes (a storage one later, for each
+; drive) and gives it back when its hardware is not there, so it is not
+; shown; it keeps the higher version of two with the same name.
 ; ext_start_all gives each drive a storage extension, then starts the
-; others by priority. One whose probe or start fails is given back, as is
-; a storage extension no drive took; the rest join the interrupt chain
+; others by priority. One whose start fails is given back, as is a
+; storage extension no drive took; the rest join the interrupt chain
 ; (called by the IRQ) and the idle chain (called by the event loop).
 ;
 ; Matching a drive (docs/plan.md, "Matching"): an extension whose match
@@ -68,8 +70,9 @@ call:   jmp     $0000
 ; ------------------------------------------------------------------------
 ; Takes the file o65_load just loaded into the list.
 ;
-; @return C  set when refused and given back (A = LOAD_NOT_EXTENSION or
-;            LOAD_TOO_MANY); clear when kept, or when an equal or newer
+; @return C  set when refused and given back (A = LOAD_NOT_EXTENSION,
+;            O65_TOO_OLD, LOAD_NOT_THERE or LOAD_TOO_MANY); clear when
+;            kept, or when an equal or newer
 ;            copy was there already (this one is given back)
 ; Changes r0 and r1 (and r2, r3 when giving back).
 ; ------------------------------------------------------------------------
@@ -88,6 +91,22 @@ ext_add:
         cmp     #EXT_OLDEST
         bcc     @too_old
 
+        ; Its hardware there? No probe is yes. A storage extension's is
+        ; for a drive, asked once the drives have said who they are.
+        ldy     #TAG_KIND
+        lda     (r0),y
+        cmp     #KIND_STORAGE
+        beq     @probed
+        lda     #0
+        sta     arg
+        ldy     #TAG_PROBE
+        jsr     call_field
+        bcs     @not_there
+        lda     o65_text
+        sta     r0
+        lda     o65_text + 1
+        sta     r0+1
+@probed:
         jsr     find_same
         bcs     keep_higher
         lda     ext_count
@@ -103,6 +122,9 @@ ext_add:
         bne     @refuse
 @too_old:
         lda     #O65_TOO_OLD
+        bne     @refuse
+@not_there:
+        lda     #LOAD_NOT_THERE
         bne     @refuse
 @too_many:
         lda     #LOAD_TOO_MANY
@@ -296,16 +318,12 @@ give_back_slot:
         rts
 
 ; ------------------------------------------------------------------------
-; Probes and starts the extension in slot and joins its chains, or gives
-; it back when either declines.
+; Starts the extension in slot (probed as it came, ext_add) and joins its
+; chains, or gives it back when it declines.
 ; ------------------------------------------------------------------------
 start_one:
         lda     #0
         sta     arg
-        ldy     #TAG_PROBE
-        jsr     call_field
-        bcs     give_back_slot
-        jsr     slot_tag
         ldy     #TAG_START
         jsr     call_field
         bcs     give_back_slot

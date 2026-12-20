@@ -13,5 +13,6 @@ WANT_EXTENSION  = $FF
 
 ; What the start-up loader (kxt.s, ext.s) answers.
 LOAD_NOT_EXTENSION = O65_WRONG_KIND ; a program, not an extension
-LOAD_TOO_MANY   = 6             ; no slot left in the list of extensions
+LOAD_TOO_MANY   = 8             ; no slot left in the list of extensions
 LOAD_DISK       = 7             ; the drive gave an error
+LOAD_NOT_THERE  = 9             ; its probe found no hardware for it
