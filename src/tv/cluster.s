@@ -41,16 +41,9 @@ draw_cluster:
         sta     item
 @item:
         dec     item
-        bmi     @done
-        jsr     draw_item
-        jmp     @item
-@done:
+        bpl     @draw
         rts
-
-; ------------------------------------------------------------------------
-; Draws the item in item.
-; ------------------------------------------------------------------------
-draw_item:
+@draw:
         ; White when it has the cursor and the cluster the focus.
         ldx     #COLOR_LIGHTBLUE
         ldy     #V_STATE
@@ -76,22 +69,8 @@ draw_item:
         lda     #' '
         jsr     buf_fill
 
-        jsr     put_box
-        lda     #5
-        sta     buf_at
-        jsr     item_text
-        jsr     put_marked
-
-        ldy     mark_end                ; self's width
-        lda     #0
-        ldx     item
-        jmp     write_row
-
-; ------------------------------------------------------------------------
-; Puts the item's [X] or (*) in the draw buffer, from column 1: the mark
-; only when the item is checked, or the chosen one.
-; ------------------------------------------------------------------------
-put_box:
+        ; Its [X] or (*) from column 1: the mark only when the item is
+        ; checked, or the chosen one.
         ldy     #CL_KIND
         lda     (self),y
         bne     @radio
@@ -116,13 +95,22 @@ put_box:
 @put:
         stx     buf_code + 1
         sty     buf_code + 3
-        bcs     @done
+        bcs     @text
         sta     buf_code + 2
-@done:
-        rts
+@text:
+        lda     #5
+        sta     buf_at
+        jsr     item_text
+        jsr     put_marked
+
+        ldy     mark_end                ; self's width
+        lda     #0
+        ldx     item
+        jsr     write_row
+        jmp     @item
 
 ; ------------------------------------------------------------------------
-; Points r1 at the item's text.
+; Points r1 at the text of the item in item.
 ; ------------------------------------------------------------------------
 item_text:
         ldy     #CL_ITEMS
@@ -139,7 +127,8 @@ item_text:
         rts
 
 ; ------------------------------------------------------------------------
-; A cluster's events (TCluster::handleEvent).
+; A cluster's events (TCluster::handleEvent). With the focus: up, down
+; and SPACE; else, and for other keys, an item's letter.
 ; ------------------------------------------------------------------------
 cluster_handle_event:
         jsr     view_handle_event
@@ -147,7 +136,7 @@ cluster_handle_event:
         cmp     #EV_MOUSE_DOWN
         beq     @click
         cmp     #EV_KEY_DOWN
-        bne     @done
+        bne     done
 
         jsr     owner_phase
         cmp     #PH_FOCUSED
@@ -155,66 +144,45 @@ cluster_handle_event:
         lda     event + EVENT_MODS
         and     #MOD_CBM
         bne     letters
-        jsr     cursor_key
-        bcc     letters
-@taken:
-        jmp     clear_event
+        ldy     #CL_SEL
+        lda     (self),y
+        tax
+        lda     event + EVENT_CODE
+        cmp     #' '
+        beq     press_shown
+        cmp     #KEY_UP
+        beq     @up
+        cmp     #KEY_DOWN
+        bne     letters
+
+        inx
+        txa
+        ldy     #CL_COUNT
+        cmp     (self),y
+        bcc     @move
+        bcs     taken                   ; always
+@up:
+        dex
+        bmi     taken
+@move:
+        ; The cursor to the item; radio buttons choose it as well.
+        txa
+        ldy     #CL_SEL
+        sta     (self),y
+        ldy     #CL_KIND
+        lda     (self),y
+        beq     shown                   ; check boxes: the cursor only
+        bne     press_shown             ; always
 
 @click:
         jsr     mouse_rel
         lda     rel_y
         ldy     #CL_COUNT
         cmp     (self),y
-        bcs     @taken
+        bcs     taken
         ldy     #CL_SEL
         sta     (self),y
         bcc     press_shown             ; always
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Up, down and SPACE while the cluster has the focus.
-;
-; @return C  set when it was one of them
-; ------------------------------------------------------------------------
-cursor_key:
-        ldy     #CL_SEL
-        lda     (self),y
-        tax
-        lda     event + EVENT_CODE
-        cmp     #' '
-        beq     @space
-        cmp     #KEY_UP
-        beq     @up
-        cmp     #KEY_DOWN
-        beq     @down
-        clc
-        rts
-
-@up:
-        dex
-        bmi     @stay
-        bpl     @move
-@down:
-        inx
-        txa
-        ldy     #CL_COUNT
-        cmp     (self),y
-        bcs     @stay
-@move:
-        txa
-        ldy     #CL_SEL
-        sta     (self),y
-        ldy     #CL_KIND
-        lda     (self),y
-        beq     @drawn                  ; check boxes: the cursor only
-@space:
-        jsr     press
-@drawn:
-        jsr     draw_view
-@stay:
-        sec
-        rts
 
 ; ------------------------------------------------------------------------
 ; An item's letter: focuses the cluster and checks or chooses the item.
@@ -226,16 +194,16 @@ letters:
         ldy     #CL_COUNT
         lda     item
         cmp     (self),y
-        bcs     @done
+        bcs     done
         jsr     item_text
         jsr     key_matches
-        bcs     @found
+        bcs     found
         inc     item
         bne     @item                   ; always
-@done:
+done:
         rts
 
-@found:
+found:
         lda     item
         ldy     #CL_SEL
         sta     (self),y
@@ -243,18 +211,10 @@ letters:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Checks or chooses the item with the cursor, shows it and takes the
-; event.
+; Toggles the check box with the cursor, or chooses the radio button;
+; shows it and takes the event.
 ; ------------------------------------------------------------------------
 press_shown:
-        jsr     press
-        jsr     draw_view
-        jmp     clear_event
-
-; ------------------------------------------------------------------------
-; Toggles the check box with the cursor, or chooses the radio button.
-; ------------------------------------------------------------------------
-press:
         ldy     #CL_SEL
         lda     (self),y
         tax
@@ -268,4 +228,7 @@ press:
         eor     bits,x
 @store:
         sta     (self),y
-        rts
+shown:
+        jsr     draw_view
+taken:
+        jmp     clear_event
