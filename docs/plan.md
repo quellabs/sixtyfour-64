@@ -2171,6 +2171,11 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   walks ending in `at_end`). Free after boot: 27,321 bytes (506 more);
   the kernel ends at `$FC9E`.
 
+  A size pass (2026-12-20): DESKTOP 1,034 bytes smaller on disk (about
+  1.3 KiB of code and data in memory), the kernel's smaller files 190
+  bytes (`ext.s`'s start-only variables into `BOOT`). Free after boot:
+  28,724 bytes (1,403 more).
+
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,
   each its own stream, and its relocation tables may stay plain (*How
