@@ -3,6 +3,11 @@
 ; that, the heap is compacted (handles neither locked nor staying move
 ; down), then purgeable handles go, the one locked longest ago first.
 ;
+; Once the start is over (mem_fixed_high), fixed blocks are taken from the
+; top of the highest free block that fits instead, so they lie together at
+; the heap's top, away from the handles and code that compacting moves
+; down. Master pointer groups, which never move either, stay low.
+;
 ; Every routine changes r0 to r3.
 
         .include "memory.inc"
@@ -14,6 +19,7 @@
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
         .export mem_grow_fixed, mem_grow_down
         .export mem_cut_block           ; the o65 loader's, not in the jump table
+        .export mem_fixed_high          ; the start's end's, not in the jump table
 
         .importzp r0, r1, r2, r3
 
@@ -27,6 +33,7 @@ heap_start: .res 2
 heap_end:   .res 2
 groups:     .res 2              ; the first group of master pointers, or 0
 clock:      .res 1              ; counts locks: the age of a purgeable handle
+fixed_high: .res 1              ; not 0: fixed blocks from the top (mem_fixed_high)
 
 want:       .res 2              ; allocate's arguments: the whole block,
 kind:       .res 1              ; its H_FLAGS, its owner and its master
@@ -48,6 +55,7 @@ best_age:   .res 1
 largest:    .res 2              ; mem_largest's
 target:     .res 2              ; mem_reserve's: the block's address
 old:        .res 2              ; mem_set_size's: the block it had
+last:       .res 2              ; find_high's: the last free block that fits
 
         .segment "HICODE"
 
@@ -70,9 +78,20 @@ mem_init:
         sta     groups
         sta     groups + 1
         sta     clock
+        sta     fixed_high
         jmp     mem_grow                ; from nothing to r1
 
         .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Takes fixed blocks from the heap's top from now on: called when the
+; start is over and the heap has all its memory. Until then they are
+; taken first fit, so what the start loads lies together at the bottom.
+; ------------------------------------------------------------------------
+mem_fixed_high:
+        lda     #1
+        sta     fixed_high
+        rts
 
 ; ------------------------------------------------------------------------
 ; Adds the memory from the heap's end up to a new end, as a free block
@@ -361,8 +380,9 @@ mem_set_size:
         jmp     take
 
 ; ------------------------------------------------------------------------
-; Cuts a fixed block down to a smaller size, where it is, the rest a free
-; block when it can hold a header.
+; Cuts a program's data block (data and bss, the o65 loader's) down to a
+; smaller size, where it is, the rest a free block when it can hold a
+; header, and marks it as a program's data block (BF_DATA).
 ;
 ; @param A   the size, low byte (X high byte)
 ; @param r1  the block (its data)
@@ -376,6 +396,9 @@ mem_cut_block:
         sta     master
         sta     master + 1
         jsr     kind_of_r0
+        lda     kind
+        ora     #BF_DATA
+        sta     kind
         jmp     take
 
 ; ------------------------------------------------------------------------
@@ -1003,6 +1026,14 @@ take:
 ;            the data on a page when align is set
 ; ------------------------------------------------------------------------
 find_fit:
+        lda     fixed_high              ; a plain fixed block once the start
+        beq     @first                  ; is over: from the top
+        lda     align
+        bne     @first
+        lda     kind
+        cmp     #BK_FIXED
+        beq     find_high
+@first:
         jsr     first_block
         bcs     @done
 @block:
@@ -1017,6 +1048,63 @@ find_fit:
         jsr     next_block
         bcc     @block
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the last free block that holds want bytes, joining free blocks on
+; the way, and cuts its top want bytes off: the room before them stays a
+; free block when it can hold a header, else it goes with them.
+;
+; @return C  set when none fits; else r0 is the part to take
+; ------------------------------------------------------------------------
+find_high:
+        lda     #0
+        sta     last + 1                ; none yet
+        jsr     first_block
+        bcs     @chosen
+@block:
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BK_KIND
+        bne     @next
+        jsr     coalesce
+        jsr     size_of_r0
+        jsr     holds_want
+        bcs     @next
+        lda     r0
+        sta     last
+        lda     r0+1
+        sta     last + 1
+@next:
+        jsr     next_block
+        bcc     @block
+
+@chosen:
+        lda     last + 1
+        bne     @found
+        sec                             ; none fits
+        rts
+@found:
+        sta     r0+1
+        lda     last
+        sta     r0
+        jsr     size_of_r0
+        lda     block_size              ; the room before the top want bytes
+        sec
+        sbc     want
+        sta     lead
+        lda     block_size + 1
+        sbc     want + 1
+        sta     lead + 1
+        bne     @cut
+        lda     lead
+        cmp     #HEADER
+        bcc     @done                   ; too little alone: take keeps it
+@cut:
+        ldx     #lead - want
+        jsr     split
+@done:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -1294,7 +1382,13 @@ new_group:
         sta     want + 1
         lda     #OWNER_SYSTEM
         sta     owner
+        lda     fixed_high              ; low, as it never moves: first fit
+        pha
+        lda     #0
+        sta     fixed_high
         jsr     allocate_fixed
+        pla
+        sta     fixed_high              ; keeps C
         bcs     @done
 
         jsr     data_of_r0
