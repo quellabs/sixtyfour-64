@@ -55,11 +55,12 @@ mul8:
 ; @return C   set when the product does not fit in 32 bits
 ; ------------------------------------------------------------------------
 mul32:
+        ldx     #3
         lda     #0
-        sta     high
-        sta     high + 1
-        sta     high + 2
-        sta     high + 3
+@clear:
+        sta     high,x
+        dex
+        bpl     @clear
         ldx     #32
         lsr     r0 + 3
         ror     r0 + 2
@@ -67,7 +68,22 @@ mul32:
         ror     r0
 @bit:
         bcc     @shift
-        jsr     add_second
+
+        ; The second added to the top half: the carry out of it is the
+        ; product's next bit, shifted in below.
+        clc
+        lda     high
+        adc     r2
+        sta     high
+        lda     high + 1
+        adc     r2 + 1
+        sta     high + 1
+        lda     high + 2
+        adc     r2 + 2
+        sta     high + 2
+        lda     high + 3
+        adc     r2 + 3
+        sta     high + 3
 @shift:
         ror     high + 3
         ror     high + 2
@@ -86,27 +102,6 @@ mul32:
         ora     high + 2
         ora     high + 3
         cmp     #1
-        rts
-
-; ------------------------------------------------------------------------
-; Adds the second number (r2, r3) to mul32's top half.
-;
-; @return C  the carry out of the top: the product's next bit
-; ------------------------------------------------------------------------
-add_second:
-        clc
-        lda     high
-        adc     r2
-        sta     high
-        lda     high + 1
-        adc     r2 + 1
-        sta     high + 1
-        lda     high + 2
-        adc     r2 + 2
-        sta     high + 2
-        lda     high + 3
-        adc     r2 + 3
-        sta     high + 3
         rts
 
 ; ------------------------------------------------------------------------
@@ -129,11 +124,12 @@ div32:
         rts
 
 @divide:
+        ldx     #3
         lda     #0
-        sta     rest
-        sta     rest + 1
-        sta     rest + 2
-        sta     rest + 3
+@clear:
+        sta     rest,x
+        dex
+        bpl     @clear
         ldx     #32
 @bit:
         asl     r0
@@ -144,26 +140,10 @@ div32:
         rol     rest + 1
         rol     rest + 2
         rol     rest + 3
-        jsr     try_divisor
-        dex
-        bne     @bit
 
-        ; The remainder goes where the divisor was.
-        ldx     #3
-@rest:
-        lda     rest,x
-        sta     r2,x
-        dex
-        bpl     @rest
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Takes the divisor off the remainder if it fits, and then sets the
-; quotient's new bit. The remainder never outgrows 32 bits: before a
-; shift it is at most the dividend's bits shifted in so far.
-; ------------------------------------------------------------------------
-try_divisor:
+        ; The divisor taken off the remainder if it fits, and the
+        ; quotient's new bit set. The remainder never outgrows 32 bits:
+        ; it is at most the dividend's bits shifted in so far.
         sec
         lda     rest
         sbc     r2
@@ -176,7 +156,7 @@ try_divisor:
         sta     trial + 2
         lda     rest + 3
         sbc     r2 + 3
-        bcc     @done
+        bcc     @next
         sta     rest + 3
         lda     trial + 2
         sta     rest + 2
@@ -185,5 +165,16 @@ try_divisor:
         lda     trial
         sta     rest
         inc     r0
-@done:
+@next:
+        dex
+        bne     @bit
+
+        ; The remainder goes where the divisor was.
+        ldx     #3
+@rest:
+        lda     rest,x
+        sta     r2,x
+        dex
+        bpl     @rest
+        clc
         rts

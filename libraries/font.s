@@ -1,4 +1,9 @@
-; Builds the character set at $C800 (docs/plan.md, "Step 1").
+; The FONT library: builds the desktop's character set at $C800
+; (docs/plan.md, "Step 1"), over the kernel's (video.s's video_font).
+; The font is the desktop's, not the kernel's (step 10g); and a library,
+; so that its code and shapes, used once when the desktop starts, are
+; given back after: DESKTOP takes it in its boot, calls its one entry in
+; desk_start and releases it, and its memory is purgeable from then on.
 ;
 ; Letters, digits and punctuation come from the character ROM's second
 ; set, mapped to their ASCII codes; the frame lines, scroll bar parts,
@@ -6,12 +11,21 @@
 ; upper half is the lower half reversed, which is how a cell is reversed
 ; in text mode (docs/plan.md, "Colours").
 
+        .include "sixtyfour.inc"
         .include "hw.inc"
         .include "charset.inc"
 
-        .export charset_build
+NO_ICON = 1                             ; none on the splash screen
 
-        .importzp r0, r1
+        .segment "TAG"
+
+        LIBRARY 1, entries, "FONT"
+
+        .segment "CODE"
+
+; The one entry: FONT_BUILD (0).
+entries:
+        jmp     charset_build
 
 NONE = $FF                      ; no shape in the ROM: drawn below, or blank
 

@@ -24,7 +24,7 @@
         .export desk_program, desk_handle_event, shell_name, desk_add
 
         .importzp self, target, event
-        .import events_link, pointer_init
+        .import events_link, pointer_init, lib_use, lib_release
         .import view_shutdown, program_handle_event, group_set_state
         .import group_change_bounds, group_valid, group_class
         .import background_class, window_init, window_class, frame_class
@@ -56,14 +56,25 @@ shell_name:     .byte "SHELL", 0
         .segment "DATA"
 
 shell_read: .byte 0             ; 1 when desk_boot read the shell
+font_call:  jmp     $0000       ; FONT's entry, once desk_boot took it
+font_name:  .byte "FONT", 0
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Reads the shell and its widgets while the boot loader reads fast (the
-; main program's boot, main.s); desk_start starts it.
+; Reads the FONT library, the shell and its widgets while the boot loader
+; reads fast (the main program's boot, main.s); desk_start starts them.
 ; ------------------------------------------------------------------------
 desk_boot:
+        ; The font, read now while the boot loader reads fast.
+        lda     #<font_name
+        ldx     #>font_name
+        jsr     lib_use
+        bcs     @shell
+        sta     font_call + 1
+        stx     font_call + 2
+
+@shell:
         lda     #<shell_name
         ldx     #>shell_name
         ldy     SYSTEM_DRIVE
@@ -75,12 +86,28 @@ desk_boot:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts EVENTS and the pointer, puts the desk together, starts the shell
+; Builds the desktop's font with the FONT library desk_boot took, and
+; gives the library back: used once, its memory is the heap's again when
+; room is needed. Without it the kernel's font stays.
+; ------------------------------------------------------------------------
+build_font:
+        lda     font_call + 2
+        beq     @done
+        jsr     font_call
+        lda     #<font_name
+        ldx     #>font_name
+        jmp     lib_release
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Builds the desktop's font, starts EVENTS and the pointer, puts the desk together, starts the shell
 ; and runs the program. Never
 ; returns. A shell not read at start is read again now, which
 ; says why it cannot start.
 ; ------------------------------------------------------------------------
 desk_start:
+        jsr     build_font
         jsr     events_link             ; events, then the pointer that makes some
         jsr     pointer_init
         jsr     desk_setup

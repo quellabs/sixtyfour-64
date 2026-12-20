@@ -19,6 +19,7 @@
         .include "memory.inc"
         .include "tag.inc"
         .include "main.inc"
+        .include "o65.inc"
 
         .export main_load, main_run
 
@@ -30,6 +31,7 @@
         .segment "BSS"
 
 main_tag:   .res 2              ; the main program's tag, or 0
+main_why:   .res 1              ; why it could not be read (load_file's A)
 
         .segment "DATA"
 
@@ -40,6 +42,8 @@ main_call:  jmp     $0000       ; to an entry of the main program's tag
 main_name:  .byte MAIN_NAME, 0
 no_main:    .byte "The main program ", MAIN_NAME, 13
             .byte "could not be read.", 0
+no_room:    .byte "There is not enough memory for the", 13
+            .byte "main program ", MAIN_NAME, ".", 0
 
         .segment "HICODE"
 
@@ -81,8 +85,15 @@ main_run:
         jsr     prepare
         jmp     main_run
 @cannot:
+        lda     main_why
+        cmp     #O65_NO_ROOM
+        beq     @no_room
         lda     #<no_main
         ldx     #>no_main
+        jmp     error_halt
+@no_room:
+        lda     #<no_room
+        ldx     #>no_room
         jmp     error_halt
 
 ; ------------------------------------------------------------------------
@@ -124,6 +135,7 @@ prepare:
         ldx     SYSTEM_DRIVE
         ldy     #OWNER_MAIN
         jsr     load_file
+        sta     main_why
         bcs     @failed
         sta     main_tag
         stx     main_tag + 1
@@ -133,6 +145,7 @@ prepare:
         jsr     skip_name
         ldx     SYSTEM_DRIVE
         jsr     use_list
+        sty     main_why                ; a library's: why
         bcs     @failed
         ldy     #TAG_BOOT
         jmp     main_entry

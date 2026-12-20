@@ -20,9 +20,11 @@
         .include "hw.inc"
         .include "video.inc"
 
-        .export video_mode, video_kernel, video_save, video_restore
+        .export video_mode, video_kernel, video_save, video_restore, video_text
         .export sprite_take, sprite_give, sprites_forget
         .export sprites_taken           ; for the tests
+
+        .importzp r0, r1
 
 D011_MODE       = %01100000     ; ECM, BMM
 D011_KEEP       = %00011111     ; DEN, RSEL, Y scroll (bit 8 of the raster 0)
@@ -99,6 +101,82 @@ video_kernel:
         ldx     #VIDEO_KERNEL_BANK
         ldy     #VIDEO_KERNEL_MEMORY
         jmp     video_mode
+
+; In the low part: the high part is full (docs/plan.md, 10h).
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Makes the kernel's text screen ready while the picture is off: the
+; screen at $C000 empty (spaces; the sprite pointers after it kept), so
+; nothing left there (the splash screen's cells) shows in the new font,
+; and the kernel's font at $C800, for its own text screens (the error
+; page) and a main program that brings none: the character ROM's second
+; set as it is, whose screen codes are ASCII's for capitals, digits and
+; punctuation, with its lowercase letters (screen codes 1 to 26) copied
+; to their ASCII codes (97 to 122), plain and reversed. So text in ASCII
+; reads the same in this font as in the desktop's. Banks the I/O chips
+; out for a moment, with interrupts off. Changes r0 and r1.
+; ------------------------------------------------------------------------
+video_text:
+        ; The picture is turned off first (system.s's screen_off), but the
+        ; VIC-II reads that bit at line $30 of a frame only: a frame begun
+        ; is drawn to its end. Wait for line $31 (bit 8 clear), past it.
+@frame:
+        lda     VIC_RASTER
+        cmp     #$31
+        bne     @frame
+        lda     VIC_CTRL1
+        bmi     @frame
+
+        ; The screen's 1000 cells, spaces.
+        ldx     #0
+        lda     #' '
+@clear:
+        sta     SCREEN,x
+        sta     SCREEN + $0100,x
+        sta     SCREEN + $0200,x
+        sta     SCREEN + 1000 - $0100,x
+        inx
+        bne     @clear
+
+        ; The whole set, 8 pages, from the ROM.
+        php
+        sei
+        lda     #BANK_CHARROM
+        sta     CPU_PORT
+        ldy     #0
+        sty     r0
+        sty     r1
+        lda     #>CHARROM_SET2
+        sta     r0 + 1
+        lda     #>CHARSET
+        sta     r1 + 1
+        ldx     #8
+@copy:
+        lda     (r0),y
+        sta     (r1),y
+        iny
+        bne     @copy
+        inc     r0 + 1
+        inc     r1 + 1
+        dex
+        bne     @copy
+        lda     #BANK_IO
+        sta     CPU_PORT
+        plp
+
+        ; The lowercase letters at their ASCII codes, and reversed.
+        ldx     #26 * 8
+@lower:
+        lda     CHARSET + 1 * 8 - 1,x
+        sta     CHARSET + 97 * 8 - 1,x
+        lda     CHARSET + 129 * 8 - 1,x
+        sta     CHARSET + 225 * 8 - 1,x
+        dex
+        bne     @lower
+        rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Keeps the program's screen (bank, mode, memory, sprites shown), for the

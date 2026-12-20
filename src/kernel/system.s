@@ -18,7 +18,7 @@
 
         .export system_start, screen_reset
 
-        .import charset_build, keyboard_init, devices_init, irq_init
+        .import video_text, keyboard_init, devices_init, irq_init
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import kxt_identify, main_load, main_run
@@ -60,7 +60,7 @@ system_start:
 
         jsr     screen_off
         jsr     screen_init
-        jsr     charset_build
+        jsr     video_text
         jsr     keyboard_init
         jsr     devices_init
         jsr     ext_start_all
@@ -71,7 +71,7 @@ system_start:
         ; Loaded without the boot loader: no extensions, no drive.
 @no_loader:
         jsr     screen_init
-        jsr     charset_build
+        jsr     video_text
         jsr     screen_on
         lda     #<no_loader
         ldx     #>no_loader
@@ -159,7 +159,7 @@ boot_end:
 screen_reset:
         jsr     screen_off
         jsr     screen_init
-        jsr     charset_build
+        jsr     video_text
         jmp     screen_on
 
 ; ------------------------------------------------------------------------

@@ -293,8 +293,8 @@ system puts the screen and its character set in bank 3:
 | `$0200`–`$03FF` | free (the KERNAL's work area; the start-up's copier runs at `$0340`) |
 | `$0400`–`$04FF` | the kernel's jump table (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
-| `$0800`–`$12FF` | the kernel, first part: 2.7 KiB |
-| `$1300`–`$BFFF` | the heap: the main program (`DESKTOP`, 15.5 KiB), extensions, libraries and applications, 43 KiB |
+| `$0800`–`$11FF` | the kernel, first part: 2.4 KiB (2.7 before step 10g) |
+| `$1200`–`$BFFF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 43.5 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
 | `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then variables (`HIBSS`: the event queue, the applications', the widgets') |
 | `$C800`–`$CFFF` | the character set |
@@ -322,7 +322,7 @@ writes the second part into the RAM under the KERNAL ROM (writes go to
 the RAM even while the ROM is in), sets the vectors and banks the ROMs
 out.
 
-The area from `$1300` (`$4E00` before step 10) is one heap of blocks, as the first Macintosh's
+The area from `$1200` (`$4E00` before step 10, `$1300` before 10g) is one heap of blocks, as the first Macintosh's
 (built in step 7a, `src/kernel/memory.s`). Each block has a header of 6 bytes:
 its size, its kind (free, fixed or a handle's), whether it is locked,
 purgeable or never moved, its owner (the system, an extension or an
@@ -706,7 +706,10 @@ writes its program into the drive and loads the second stage, `LOADER`
 (`boot/loader.s`), at `$B000`, under BASIC's ROM. That reads the list
 of extensions (which it hands the system through its table, `BOOT_KXTS`,
 so the system reads it no more) and the directory (the units: the
-blocks of SYSTEM and of the extensions listed), and shows the splash
+blocks of SYSTEM, of the extensions listed, and of the main program and
+what its boot reads, whose names the build writes into the loader,
+`BOOT_NAMES` in `build/main.inc`: DESKTOP, EVENTS, FONT and SHELL in the
+desktop's build), and shows the splash
 screen in the system's VIC bank:
 
 - the logo (`boot/logo.txt`, ANSI Shadow lettering 71 characters wide),
@@ -2093,6 +2096,31 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   digits and punctuation only, so they need none of the desktop's own
   shapes. The splash screens (`boot/`) write their own characters and
   do not change.
+
+  Built 2026-12-20, a little otherwise than planned: the kernel's font
+  (`video.s`'s `video_text`) is the ROM's second set copied as it is,
+  with its 26 lowercase letters copied to their ASCII codes, plain and
+  reversed; the ROM's screen codes are ASCII's already for capitals,
+  digits and punctuation, so the kernel's pages need no conversion and
+  read the same in either font. Before writing it, `video_text` waits
+  for the picture to be off (the VIC-II reads that bit at line `$30`
+  only) and empties the screen, so neither the font half made nor the
+  splash screen's cells show for a frame. The desktop's font
+  (`charset.s`) is a library, `FONT` (`libraries/font.s`, one entry),
+  not part of DESKTOP: DESKTOP takes it in its boot, while the loader
+  reads fast, calls it in `desk_start` and releases it, so its code and
+  shapes, used once, are purgeable after start; without it the kernel's
+  font stays. The kernel's low part is 680
+  bytes smaller less `video_text`'s 59 (which does not fit under
+  `$E000`): the heap starts at `$1200` (was `$1400`). DESKTOP is no
+  longer packed: a packed file is unpacked whole into a block of its
+  own while its parts are taken, about twice its size at once, and
+  with the font in it DESKTOP needed more than the heap has while the
+  boot loader is in memory. Unpacked it is 79 blocks on the disk (was
+  50), a boot some 5 seconds longer, and loading it no longer comes
+  near that limit. With the font a library, a desktop has 512 bytes
+  more heap than before 10g once FONT is purged. A main program that cannot be read for want
+  of memory now says so (`kxt_load` keeps the loader's reason).
 
 - **10h: loading without the C64's KERNAL** (planned 2026-12-20, not
   built). Today the kernel still uses the C64's KERNAL ROM at start:
