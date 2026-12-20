@@ -32,6 +32,11 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 booting: .res 1                 ; 1 until boot_end
 
+        .segment "RODATA"
+
+; The next round's line, by phase after the round.
+next_line: .byte FRAME_LINE, MOUSE_LINE
+
         .segment "BOOT"                 ; only at start
 
 ; ------------------------------------------------------------------------
@@ -144,31 +149,28 @@ irq:
         jmp     @done
 
 @system:
-        lda     phase
-        beq     @frame
-
-        ; Half way.
-        dec     phase                   ; from 1 to 0
-        lda     #FRAME_LINE
+        lda     phase                   ; the round, on the stack
+        pha
+        eor     #1
+        sta     phase
+        tax
+        lda     next_line,x
         sta     VIC_RASTER
-        lda     #1
+        pla
+        pha
         jsr     ext_interrupt
-        lda     #1
-        jsr     hooks_run
-        jmp     @done
-
-@frame:
-        inc     phase                   ; from 0 to 1
-        lda     #MOUSE_LINE
-        sta     VIC_RASTER
-        lda     #0
-        jsr     ext_interrupt
+        pla
+        pha
+        bne     @hooks                  ; half way: the hooks alone
         jsr     keyboard_scan
         jsr     input_frame
-        lda     #0
+@hooks:
+        pla
+        pha
         jsr     hooks_run
-
-        inc     ticks
+        pla
+        bne     @done
+        inc     ticks                   ; the frame's round
         bne     @done
         inc     ticks+1
 @done:

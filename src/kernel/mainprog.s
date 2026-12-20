@@ -163,34 +163,34 @@ copy_room:
         sta     r2
         iny
         lda     (r1),y
-        sta     r2 + 1
+        tax                             ; its pages
         lda     #<MAIN_ROOM
         sta     r1
         lda     #>MAIN_ROOM
         sta     r1 + 1
 
-        ldy     #0                      ; a byte at a time: short, done once
-        beq     @test
+        ldy     #0
+        txa
+        beq     @tail
+@page:
+        lda     (r0),y
+        sta     (r1),y
+        iny
+        bne     @page
+        inc     r0 + 1
+        inc     r1 + 1
+        dex
+        bne     @page
+@tail:
+        ldx     r2                      ; then the rest
+        beq     @done
 @byte:
         lda     (r0),y
         sta     (r1),y
-        inc     r0
-        bne     @to
-        inc     r0 + 1
-@to:
-        inc     r1
-        bne     @count
-        inc     r1 + 1
-@count:
-        lda     r2
-        bne     @low
-        dec     r2 + 1
-@low:
-        dec     r2
-@test:
-        lda     r2
-        ora     r2 + 1
+        iny
+        dex
         bne     @byte
+@done:
         rts
 
 ; ------------------------------------------------------------------------
