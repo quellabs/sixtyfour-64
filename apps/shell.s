@@ -24,8 +24,8 @@ ICON_STEP       = ICON_H + 1
 
 ; An icon's own fields, after the view's.
 ICON_DRIVE      = VIEW_SIZE     ; 1: its drive
-ICON_NAME       = VIEW_SIZE + 1 ; 2: its name, under the picture
-ICON_SIZE       = VIEW_SIZE + 3
+ICON_NAME       = VIEW_SIZE + 1 ; 5: its name, under the picture, and a 0
+ICON_SIZE       = VIEW_SIZE + 6
 
         .segment "TAG"
 
@@ -34,18 +34,22 @@ ICON_SIZE       = VIEW_SIZE + 3
 ; A drive's icon; its row is set when it is put on the desktop.
 .macro DRIVE_ICON drive, name
         VIEW    icon_class, ICON_X, 0, ICON_W, ICON_H, SF_VISIBLE, 0, EV_MOUSE_DOWN
-        .byte   drive
-        .word   name
+        .byte   drive, name, 0
 .endmacro
 
         .segment "DATA"
 
-icons:      DRIVE_ICON 8, name8
-            DRIVE_ICON 9, name9
-            DRIVE_ICON 10, name10
-            DRIVE_ICON 11, name11
+icons:      DRIVE_ICON 8, " #8 "    ; names as wide as the icon
+            DRIVE_ICON 9, " #9 "
+            DRIVE_ICON 10, "#10 "
+            DRIVE_ICON 11, "#11 "
+icons_end:
+.if icons_end - icons <> DRIVES * ICON_SIZE
+        .error "an icon for each drive"
+.endif
 
 picked:     .word 0                 ; the icon picked, or 0
+row:        .byte 1                 ; the next icon's row
 
         .segment "RODATA"
 
@@ -57,17 +61,11 @@ filer_name:     .byte "FILER", 0
 
 ; The picture: a floppy, in the character set's drive shapes.
 picture:    .byte CH_DRIVE_TL, CH_DRIVE_TR, CH_DRIVE_BL, CH_DRIVE_BR
-name8:      .byte " #8 ", 0        ; as wide as the icon
-name9:      .byte " #9 ", 0
-name10:     .byte "#10 ", 0
-name11:     .byte "#11 ", 0
 
         .segment "BSS"
 
 owner:      .res 1
-row:        .res 1              ; the next icon's row
 line:       .res 1              ; picture_row's
-drive:      .res 1
 bits:       .res 1              ; draw_icon's: REVERSED when picked
 
         .segment "CODE"
@@ -87,16 +85,13 @@ init:
         tax
         jsr     desk_menus
 
-        lda     #1
-        sta     row
         lda     #<icons
         sta     target
         lda     #>icons
         sta     target + 1
-        lda     #FIRST_DRIVE
-        sta     drive
 @drive:
-        lda     drive
+        ldy     #ICON_DRIVE
+        lda     (target),y
         jsr     drive_known
         bcs     @next
         jsr     add_icon
@@ -108,10 +103,14 @@ init:
         bcc     @more
         inc     target + 1
 @more:
-        inc     drive
-        lda     drive
-        cmp     #FIRST_DRIVE + DRIVES
-        bcc     @drive
+        cmp     #<icons_end             ; the low bytes differ until then
+        bne     @drive
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Ends the shell: never; RUN/STOP+RESTORE frees its memory by owner.
+; ------------------------------------------------------------------------
+quit:
         rts
 
 ; ------------------------------------------------------------------------
@@ -136,12 +135,6 @@ add_icon:
         jmp     draw_view_of            ; target the icon again
 
 ; ------------------------------------------------------------------------
-; Ends the shell: never; RUN/STOP+RESTORE frees its memory by owner.
-; ------------------------------------------------------------------------
-quit:
-        rts
-
-; ------------------------------------------------------------------------
 ; Draws an icon (self): the floppy and the drive's name under it,
 ; reversed when picked.
 ; ------------------------------------------------------------------------
@@ -159,17 +152,18 @@ draw_icon:
 
         ldx     #0
         jsr     picture_row
-        ldx     #1
+        ldx     #2
         jsr     picture_row
 
         ; The name.
         lda     #0
         sta     buf_at
-        ldy     #ICON_NAME
-        lda     (self),y
+        lda     self
+        clc
+        adc     #ICON_NAME
         sta     r0
-        iny
-        lda     (self),y
+        lda     self + 1
+        adc     #0
         sta     r0 + 1
         lda     bits
         ldx     #COLOR_WHITE
@@ -180,7 +174,7 @@ draw_icon:
 ; ------------------------------------------------------------------------
 ; Draws a row of the picture: two shapes on the desktop's pattern.
 ;
-; @param X  the row: 0 or 1
+; @param X  the row, times 2: 0 or 2
 ; ------------------------------------------------------------------------
 picture_row:
         stx     line
@@ -190,9 +184,7 @@ picture_row:
         ldx     #COLOR_LIGHTBLUE
         ldy     #ICON_W
         jsr     buf_fill
-        lda     line
-        asl     a
-        tax
+        ldx     line
         lda     picture,x
         ora     bits
         sta     buf_code + PICTURE_AT
@@ -202,7 +194,9 @@ picture_row:
         lda     #COLOR_WHITE
         sta     buf_color + PICTURE_AT
         sta     buf_color + PICTURE_AT + 1
-        ldx     line
+        lda     line
+        lsr     a
+        tax
         ; fall through
 
 ; ------------------------------------------------------------------------
