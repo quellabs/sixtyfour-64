@@ -1,7 +1,5 @@
-; Rectangles in signed 8-bit coordinates (docs/plan.md, "Step 2"): the
-; logic of quellabs/c64's IntersectRect, UnionRect and IsRectEmpty, which
-; is Turbo Vision's TRect, cut down to bytes. Each works on the rectangle
-; r0 points to; r1 points to the other one.
+; Rectangles in signed 8-bit coordinates, as Turbo Vision's TRect cut
+; down to bytes. Each works on (r0); r1 points to the other one.
 
         .include "rect.inc"
 

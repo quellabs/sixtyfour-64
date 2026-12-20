@@ -1,16 +1,12 @@
-; The desk (docs/plan.md, "Step 7g"): the program as Turbo Vision builds
-; one, the menu bar in front and the desktop behind it with its pattern;
-; the system menu's About window; and the start of the shell.
+; The desk: the program as Turbo Vision builds one, the menu bar in front
+; of the desktop and its pattern; the About window; and the start of the
+; shell.
 ;
-; The kernel loads the desktop as its main program (main.s) and calls
-; desk_boot while the boot loader still reads fast: it reads the
-; application SHELL (the shell, apps/shell.s) and its widgets, with the
-; splash screen still on. Once the kernel has started everything, it
-; calls desk_start, which puts these together, starts the shell and runs
-; the program for ever. The shell gives the menus
-; shown while no window has its own, and handles their commands, through
-; desk_menus (app.s). Without a SHELL on the disk the desk stays empty but
-; for the system menu.
+; The kernel calls desk_boot while the boot loader still reads fast, to
+; read SHELL (apps/shell.s) and its widgets; then desk_start, which puts
+; the desk together, starts the shell and runs the program for ever. The
+; shell gives the menus shown while no window has its own (desk_menus,
+; app.s). Without a SHELL the desk has only the system menu.
 
         .include "event.inc"
         .include "view.inc"
@@ -63,10 +59,9 @@ font_name:  .byte "FONT", 0
 
 ; ------------------------------------------------------------------------
 ; Reads the FONT library, the shell and its widgets while the boot loader
-; reads fast (the main program's boot, main.s); desk_start starts them.
+; reads fast; desk_start starts them.
 ; ------------------------------------------------------------------------
 desk_boot:
-        ; The font, read now while the boot loader reads fast.
         lda     #<font_name
         ldx     #>font_name
         jsr     lib_use
@@ -86,9 +81,8 @@ desk_boot:
         rts
 
 ; ------------------------------------------------------------------------
-; Builds the desktop's font with the FONT library desk_boot took, and
-; gives the library back: used once, its memory is the heap's again when
-; room is needed. Without it the kernel's font stays.
+; Builds the desktop's font with FONT and gives the library back, as it
+; is used once. Without it the kernel's font stays.
 ; ------------------------------------------------------------------------
 build_font:
         lda     font_call + 2
@@ -101,20 +95,19 @@ build_font:
         rts
 
 ; ------------------------------------------------------------------------
-; Builds the desktop's font, starts EVENTS and the pointer, puts the desk together, starts the shell
-; and runs the program. Never
-; returns. A shell not read at start is read again now, which
-; says why it cannot start.
+; Builds the font, starts EVENTS and the pointer, puts the desk together,
+; starts the shell and runs the program. Never returns. A shell not read
+; at boot is read again now, which says why it cannot start.
 ; ------------------------------------------------------------------------
 desk_start:
         jsr     build_font
-        jsr     events_link             ; events, then the pointer that makes some
+        jsr     events_link             ; events before the pointer that makes some
         jsr     pointer_init
         jsr     desk_setup
         jsr     desk_put
 
-        ; Drawn at once: the splash screen's cells are still in screen
-        ; memory, and the shell first reads the system drive's directory.
+        ; Drawn at once: the splash screen is still in screen memory, and
+        ; the shell first reads the system drive's directory.
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop
@@ -130,8 +123,7 @@ desk_start:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Runs the program for ever; where RUN/STOP+RESTORE starts it again
-; (app.s).
+; Runs the program for ever; RUN/STOP+RESTORE restarts here (app.s).
 ; ------------------------------------------------------------------------
 desk_run:
         lda     #<desk_program
@@ -143,7 +135,7 @@ desk_run:
 
 ; ------------------------------------------------------------------------
 ; Puts the desk's views together: the desktop with its pattern; the About
-; window, not yet on the desktop. desk_put puts them in the program.
+; window, not yet on the desktop.
 ; ------------------------------------------------------------------------
 desk_setup:
         jsr     enable_all_commands     ; the set of windows without one
@@ -160,7 +152,6 @@ desk_setup:
         lda     #>desktop
         sta     the_desktop + 1
 
-        ; The About window, its text in it.
         lda     #<about
         sta     self
         lda     #>about
@@ -170,7 +161,6 @@ desk_setup:
         ldx     #>about_text
         jsr     put_in_self
 
-        ; The desktop's pattern.
         lda     #<desktop
         sta     self
         lda     #>desktop
@@ -180,9 +170,9 @@ desk_setup:
         jmp     put_in_self
 
 ; ------------------------------------------------------------------------
-; Puts a view of the shell's on the desktop (jump table): in front of
-; what is there, so the shell adds its drive icons at start, before any
-; window opens, and windows come in front of them. Keeps self.
+; Puts a view of the shell's on the desktop, in front (jump table). The
+; shell adds its drive icons before any window opens, so windows come in
+; front of them. Keeps self.
 ;
 ; @param target  the view
 ; ------------------------------------------------------------------------
@@ -223,8 +213,8 @@ put_in_self:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; The program's events (desktop.s's first, with the applications' and the
-; shell's): then About shows the About window.
+; The program's events (program_handle_event's first); then About shows
+; the About window.
 ; ------------------------------------------------------------------------
 desk_handle_event:
         jsr     program_handle_event
@@ -240,8 +230,8 @@ desk_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Brings the About window forward, putting it on the desktop if it is not
-; there: with its old selection and focus cleared. Keeps self.
+; Brings the About window forward, putting it on the desktop, its old
+; selection and focus cleared, if it is not there. Keeps self.
 ; ------------------------------------------------------------------------
 show_about:
         PUSH_SELF

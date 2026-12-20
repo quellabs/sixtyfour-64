@@ -1,25 +1,20 @@
-; The memo (docs/plan.md, "Step 7e"), as Turbo Vision's TMemo: text of
-; several lines to edit in a view, for the notepad and whatever needs it
-; after. The text is the program's: a block it gives (M_TEXT, M_SIZE
-; bytes), holding M_LENGTH bytes, lines ended by RETURN (13).
+; The memo, as Turbo Vision's TMemo: multi-line text to edit in a view.
+; The text is the program's: a block of M_SIZE bytes at M_TEXT, holding
+; M_LENGTH bytes, lines ended by RETURN (13).
 ;
-; It shows the text from the line at M_TOP on and from column M_LEFT on,
-; and keeps the cursor (M_CURSOR, an offset in the text) in sight as it
-; moves. Typing inserts at the cursor, DEL takes the character before it
-; away, RETURN breaks the line; the cursor keys move it, HOME to the start
-; of its line, CLR to the start of the text; a click puts it where the
-; pointer is. Each change sets M_CHANGED, which the program clears once
-; it saved the text. After putting new text in, the program calls
-; memo_reset.
+; It shows the text from the line at M_TOP and column M_LEFT, and keeps
+; the cursor (M_CURSOR, an offset in the text) in sight. HOME goes to the
+; start of the line, CLR to the start of the text. Each change sets
+; M_CHANGED, which the program clears once it has saved the text; after
+; putting new text in, the program calls memo_reset.
 ;
-; It may have a vertical scroll bar (M_BAR, a view of the widget
-; SCROLLBAR, which the program then needs), as Turbo Vision's editor:
-; its value is the first line shown, its highest the lines less the rows
-; shown. The memo sets it after each change; moved by the user, it moves
-; the lines shown, and the cursor stays where it was.
+; It may have a vertical scroll bar (M_BAR, a SCROLLBAR widget view, which
+; the program then needs): its value is the first line shown, its highest
+; the lines less the rows shown. Moving it moves the lines shown and
+; leaves the cursor where it was.
 ;
-; The record's fields are copied into the variables below while a key is
-; worked on, and back after.
+; The record's fields are copied into the variables below while an event
+; is worked on, and back after.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -65,8 +60,8 @@ bar_set:    .res 3              ; JMP to SCROLLBAR's SB_SET, as found
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Starts the memo on new text: the cursor, the first line and column at
-; its start, nothing changed; and draws it (jump table).
+; Starts the memo on new text: cursor and view at its start, nothing
+; changed; and draws it (jump table).
 ; ------------------------------------------------------------------------
 memo_reset:
         lda     #0
@@ -81,18 +76,16 @@ memo_reset:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Sets the scroll bar, if the memo has one: its value the first line
-; shown, its highest the lines less the rows shown (or 0), a page the
-; rows less one. The lines are counted in one pass: up to the first shown,
-; then on to the end.
+; Sets the scroll bar, if the memo has one: value the first line shown,
+; highest the lines less the rows (or 0), a page the rows less one.
 ; ------------------------------------------------------------------------
 set_bar:
         lda     bar + 1
         bne     @has
         rts
 @has:
-        ; Found each time: SCROLLBAR may be read again elsewhere after its
-        ; last user, so its address is not kept.
+        ; Found each time: once its last user goes, SCROLLBAR may be
+        ; loaded again at another address.
         lda     #<bar_name
         ldx     #>bar_name
         jsr     lib_find
@@ -128,7 +121,7 @@ set_bar:
         sta     span + 1
         jsr     count_lines
 
-        ; The highest: the lines (RETURNs and one) less the rows.
+        ; Highest: RETURNs plus one, less the rows.
         lda     lines
         sec
         adc     #0
@@ -173,8 +166,7 @@ set_bar:
         rts
 
 ; ------------------------------------------------------------------------
-; Counts the RETURNs in span bytes from r0 on, into lines; r0 is left
-; after them.
+; Adds the RETURNs in span bytes from r0 to lines; r0 is left after them.
 ; ------------------------------------------------------------------------
 count_lines:
         ldy     #0
@@ -203,7 +195,7 @@ count_lines:
         rts
 
 ; ------------------------------------------------------------------------
-; The scroll bar moved: the first line shown becomes the one it says.
+; The scroll bar moved: shows from the line it names.
 ; ------------------------------------------------------------------------
 bar_moved:
         lda     event + EVENT_INFO
@@ -222,7 +214,6 @@ bar_moved:
         lda     (r1),y
         sta     lines + 1
 
-        ; Line by line from the start to it.
         lda     #0
         sta     pos
         sta     pos + 1
@@ -304,9 +295,7 @@ store_fields:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the character at pos.
-;
-; @return A  it; Y 0
+; @return A  the character at pos (r0 points at it, Y is 0)
 ; ------------------------------------------------------------------------
 char_at:
         lda     text
@@ -321,9 +310,7 @@ char_at:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether pos is at the end of the text.
-;
-; @return C  set when it is (or past it)
+; @return C  set when pos is at or past the end of the text
 ; ------------------------------------------------------------------------
 pos_at_end:
         lda     pos
@@ -333,7 +320,7 @@ pos_at_end:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves pos on by one, and back by one.
+; Moves pos on by one, or back by one.
 ; ------------------------------------------------------------------------
 pos_next:
         inc     pos
@@ -408,8 +395,8 @@ along_line:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the cursor's column: its distance from its line's start, at most
-; 255. Leaves pos at that start.
+; Gives the cursor's column, at most 255, and leaves pos at its line's
+; start.
 ;
 ; @return A  the column (also in column)
 ; ------------------------------------------------------------------------
@@ -480,9 +467,7 @@ memo_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Works on a key.
-;
-; @return C  set when it was taken
+; @return C  set when the key was taken
 ; ------------------------------------------------------------------------
 edit_key:
         lda     event + EVENT_CODE
@@ -534,8 +519,7 @@ edit_key:
         rts
 
 ; ------------------------------------------------------------------------
-; Inserts the character in A at the cursor, if there is room, moving the
-; rest of the text up by one.
+; Inserts the character in A at the cursor, if there is room.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
@@ -547,7 +531,7 @@ insert_char:
         sbc     size + 1
         bcs     @full
 
-        ; From the end down to the cursor, each byte one place up.
+        ; Each byte from the end down to the cursor one place up.
         lda     length
         sta     pos
         lda     length + 1
@@ -582,8 +566,7 @@ insert_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the character before the cursor away, moving the rest of the text
-; down by one.
+; Deletes the character before the cursor.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
@@ -662,8 +645,7 @@ cursor_right:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the cursor a line up or down, to the same column or its line's
-; end.
+; Moves the cursor a line up or down, to the same column or the line's end.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
@@ -693,8 +675,7 @@ cursor_down:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the cursor where the pointer is: on the line at that row, at that
-; column or the line's end.
+; Puts the cursor where the pointer is, or at that line's end.
 ; ------------------------------------------------------------------------
 click:
         jsr     mouse_rel
@@ -721,7 +702,7 @@ click:
 ; Moves the first line and column shown so that the cursor is in sight.
 ; ------------------------------------------------------------------------
 into_sight:
-        ; Above the first line: that line becomes its own.
+        ; Above the first line: its line becomes the first.
         lda     cursor
         cmp     top
         lda     cursor + 1
@@ -731,7 +712,7 @@ into_sight:
         jsr     pos_to_top
         jmp     @across
 
-        ; Below the last: the first moves down as far as needed.
+        ; Below the last: the first moves down just enough.
 @below:
         jsr     rows_to_cursor
         cmp     height
@@ -751,7 +732,7 @@ into_sight:
         bne     @down
         jsr     pos_to_top
 
-        ; And the columns, as the input line does.
+        ; The columns, as the input line does.
 @across:
         jsr     cursor_column
         cmp     left
@@ -801,9 +782,8 @@ rows_to_cursor:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the memo: each row the line at it, from the first shown on, cut
-; to the columns shown; the cursor's cell reversed while it has the focus
-; and the cursor is in its shown half.
+; Draws the memo; the cursor's cell is reversed while it has the focus
+; and the blinking cursor is in its shown half.
 ; ------------------------------------------------------------------------
 draw_memo:
         jsr     load_fields
@@ -834,14 +814,13 @@ draw_line:
         ldy     width
         jsr     buf_fill
 
-        ; Past the text's end, after its last line: blank.
+        ; After the last line: blank.
         lda     pos + 1
         cmp     #$FF
         beq     @done
         lda     #0
         sta     column
 @char:
-        ; The character first, then the cursor over it.
         jsr     pos_at_end
         bcs     @last
         jsr     char_at
@@ -880,8 +859,8 @@ put_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Reverses the cell at column when the cursor is at pos, shown, and the
-; memo has the focus.
+; Reverses the cell at column when the cursor is at pos and showing, and
+; the memo has the focus.
 ; ------------------------------------------------------------------------
 put_cursor:
         lda     pos

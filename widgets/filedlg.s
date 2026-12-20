@@ -1,13 +1,12 @@
-; The file dialog widget, FILEDLG (docs/plan.md, "Widgets", "Step 7f"), as
-; Turbo Vision's TFileDialog: what it is and how it is used is in
-; sdk/filedlg.inc. It needs DIRECTORY and LISTBOX (and through it
+; The file dialog widget, FILEDLG, as Turbo Vision's TFileDialog; usage is
+; in sdk/filedlg.inc. It needs DIRECTORY and LISTBOX (and through it
 ; SCROLLBAR).
 ;
-; The dialog is put together the first time it runs, and kept while the
-; widget is in memory. Each run reads drive 8's directory with the
-; DIRECTORY library and lists the names of the type asked for; the block
-; is given back when the dialog closes. FD_READ, the reading for others,
-; is DIRECTORY's now, kept here for programs built before.
+; The dialog is put together on its first run and kept while the widget
+; is in memory. Each run reads drive 8's directory with DIRECTORY and
+; lists the names of the type asked for; the block is given back when the
+; dialog closes. FD_READ just passes on to DIRECTORY's DIR_READ, for older
+; programs.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -58,7 +57,7 @@ bar:        SCROLL_BAR 24, 5, 1, 11
 ok_button:  BUTTON 3, 17, 10, ok_text, CM_OK, BF_DEFAULT
 cancel_button: BUTTON 15, 17, 10, cancel_text, CM_CANCEL, 0
 
-; The views in the order they are put in: the tab order.
+; The views in insertion order, which is the tab order.
 views:      .word name_label, name_input, files_label, files, bar
             .word ok_button, cancel_button
 VIEWS = (* - views) / 2
@@ -118,10 +117,9 @@ run:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the dialog together: the list's and the bar's classes from their
-; widgets each time (they may have been read again elsewhere while this
-; widget waited unused in memory); its views put in the first time, the
-; name's line current.
+; Puts the dialog together. The list's and bar's classes are fetched each
+; time, as their widgets may have been reloaded elsewhere while this one
+; sat unused; the views are inserted only the first time.
 ;
 ; @return C  set when the list box is not there
 ; ------------------------------------------------------------------------
@@ -223,8 +221,7 @@ line_to_name:
         rts
 
 ; ------------------------------------------------------------------------
-; FD_READ: reads a drive's directory for a program, as sdk/filedlg.inc
-; says: DIRECTORY's DIR_READ, kept for programs built before it.
+; FD_READ: DIRECTORY's DIR_READ, for older programs (sdk/filedlg.inc).
 ; ------------------------------------------------------------------------
 read:
         pha
@@ -241,8 +238,8 @@ read:
         jmp     dir_read
 
 ; ------------------------------------------------------------------------
-; Points dir_read at DIRECTORY's DIR_READ, found each time: the library
-; may have been read again elsewhere while this widget waited unused.
+; Points dir_read at DIRECTORY's DIR_READ, found each time as the library
+; may have been reloaded while this widget sat unused.
 ; ------------------------------------------------------------------------
 find_directory:
         lda     #<dir_name
@@ -254,9 +251,8 @@ find_directory:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads drive 8's directory for the dialog: the names of the type asked
-; for, in a block of the system's; none when there is no room. The
-; pointer is the hourglass meanwhile.
+; Reads drive 8's directory into a system block, with the busy pointer;
+; no names when there is no room.
 ; ------------------------------------------------------------------------
 read_files:
         jsr     find_directory
@@ -295,7 +291,7 @@ show_files:
         jmp     new_list
 
 ; ------------------------------------------------------------------------
-; Gives the directory's block back, and empties the list.
+; Empties the list and gives the directory's block back.
 ; ------------------------------------------------------------------------
 give_back:
         lda     #0
@@ -310,9 +306,8 @@ give_back:
         rts
 
 ; ------------------------------------------------------------------------
-; The dialog's events: the list's, then the dialog's own. A file focused
-; in the list puts its name in the line; one picked ends the dialog as OK
-; does.
+; The dialog's events. A file focused in the list puts its name in the
+; line; one picked ends the dialog as OK does.
 ; ------------------------------------------------------------------------
 fd_handle_event:
         lda     event + EVENT_TYPE
@@ -339,7 +334,7 @@ fd_handle_event:
         jmp     (dialog_class + CLASS_HANDLE_EVENT)     ; the system's
 
 ; ------------------------------------------------------------------------
-; Puts the focused file's name in the name's line, and draws the line.
+; Puts the focused file's name in the name's line and draws it.
 ; ------------------------------------------------------------------------
 focused_to_line:
         lda     files + LB_FOCUSED

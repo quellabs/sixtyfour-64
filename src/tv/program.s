@@ -1,7 +1,6 @@
-; Events between views (docs/plan.md, "Step 3"), as Turbo Vision's
-; TProgram and TGroup::execView: getting the next event (and drawing what
-; is waiting while there is none), putting one back, sending a message to
-; a view, the command set, and running a view modally until it ends.
+; Events between views, as Turbo Vision's TProgram and TGroup::execView:
+; getting and putting back events, messages, the command set, and running
+; a view modally.
 
         .include "view.inc"
         .include "event.inc"
@@ -44,9 +43,8 @@ result:           .res 1        ; exec_view's
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Delivers the oldest reply waiting (io.s), if there is one: its view
-; (RQ_REPLY) gets CM_IO_DONE as a broadcast, with the request as the info.
-; Called by get_event when there is no event. Keeps self.
+; Delivers the oldest waiting reply (io.s), if any: its view (RQ_REPLY)
+; gets CM_IO_DONE broadcast, the request as the info. Keeps self.
 ;
 ; @return C  set when there was one
 ; ------------------------------------------------------------------------
@@ -58,7 +56,6 @@ io_deliver:
         stx     r1 + 1
         stx     msg_info + 1
 
-        ; To its view.
         PUSH_SELF
         ldy     #RQ_REPLY
         lda     (r1),y
@@ -75,12 +72,11 @@ io_deliver:
         rts
 
 ; ------------------------------------------------------------------------
-; Waits for the next event and puts it in event (TProgram::getEvent):
-; first one put back with put_event, then the queue's. While there is
-; none, a change of the command set is broadcast (cmCommandSetChanged),
-; replies to requests are delivered to their views (CM_IO_DONE), the
-; extensions do a piece of their work, and the parts of the screen
-; waiting are drawn.
+; Waits for the next event and puts it in event (TProgram::getEvent): one
+; put back first, then the queue's. While there is none, a changed
+; command set is broadcast, replies are delivered (CM_IO_DONE), the
+; extensions do a piece of work, the cursor blinks, and dirty parts are
+; drawn.
 ; ------------------------------------------------------------------------
 get_event:
         lda     pending
@@ -111,8 +107,7 @@ get_event:
         rts
 
 @idle:
-        ; Replies to requests first, each as its own event; then a piece
-        ; of the extensions' work.
+        ; Each reply as its own event.
         jsr     io_deliver
         bcs     get_event
         jsr     ext_idle
@@ -125,8 +120,8 @@ get_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the blinking cursor of self, which has the focus: steadily at
-; first, then blinking while nothing happens. Keeps self.
+; Shows the blinking cursor of self, which has the focus, on at first.
+; Keeps self.
 ; ------------------------------------------------------------------------
 cursor_start:
         lda     self
@@ -163,13 +158,13 @@ cursor_stop:
         rts
 
 ; ------------------------------------------------------------------------
-; Turns the blinking cursor on or off when its time has come, and has its
-; view drawn again: through the dirty parts, so a view in front of it is
-; never drawn over. Keeps self.
+; Toggles the blinking cursor when its time has come and redraws its
+; view through the dirty parts, so a view in front is never drawn over.
+; Keeps self.
 ;
-; The frames since the last change are counted in 16 bits and compared
-; without sign, so a long wait without idling (a slow start, a disk read)
-; only makes the next change come at once.
+; The frames since the last change are counted in 16 bits, unsigned, so a
+; long wait without idling (a disk read) only makes the next change come
+; at once.
 ; ------------------------------------------------------------------------
 blink:
         lda     cursor_view + 1
@@ -200,8 +195,8 @@ blink:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes a command from self the next event get_event gives: EV_COMMAND,
-; with self as its info (a button pressed, a frame's box clicked).
+; Makes EV_COMMAND, with self as its info, the next event get_event gives
+; (a button pressed, a frame's box clicked).
 ;
 ; @param A  the command
 ; ------------------------------------------------------------------------
@@ -230,7 +225,7 @@ put_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends self an event at once, as message does, for the jump table.
+; Sends self an event at once, as message does (jump table).
 ;
 ; @param A   the type: EV_COMMAND or EV_BROADCAST
 ; @param X   the command
@@ -250,8 +245,8 @@ send_message:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends self an event at once, through its handle_event (message()). The
-; event being worked on is kept. Nothing happens when self is 0.
+; Sends self an event at once through its handle_event (message()),
+; keeping event. Does nothing when self is 0.
 ;
 ; @param A         the type: EV_COMMAND or EV_BROADCAST
 ; @param X         the command
@@ -309,8 +304,8 @@ message:
         rts
 
 ; ------------------------------------------------------------------------
-; Broadcasts a command to self's owner, with self as the info: how a view
-; tells its owner it got or lost the focus.
+; Broadcasts a command to self's owner, self as the info (as when a view
+; gets or loses the focus).
 ;
 ; @param A  the command
 ; ------------------------------------------------------------------------
@@ -412,8 +407,8 @@ command_enabled:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a command set in force, as a window does when it becomes the
-; selected one, and notes the change.
+; Puts a command set in force (a window being selected), noting the
+; change.
 ;
 ; @param r1  the set (32 bytes)
 ; ------------------------------------------------------------------------
@@ -429,8 +424,7 @@ load_commands:
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps the command set in force, as a window does when it stops being
-; the selected one.
+; Saves the command set in force (a window being deselected).
 ;
 ; @param r1  where to (32 bytes)
 ; ------------------------------------------------------------------------
@@ -458,8 +452,8 @@ enable_all_commands:
         rts
 
 ; ------------------------------------------------------------------------
-; Runs the modal group self (TGroup::execute): gives it event after event
-; until a view ends it (end_modal) with a command it agrees to.
+; Runs the modal group self (TGroup::execute) until a view ends it
+; (end_modal) with a command it agrees to (valid).
 ;
 ; @return A  that command
 ; ------------------------------------------------------------------------
@@ -481,8 +475,7 @@ execute:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends the modal view that self is in (endModal): the first of self and
-; its owners that runs modally.
+; Ends the first modal view among self and its owners (endModal).
 ;
 ; @param A  the command it ends with; not 0
 ; ------------------------------------------------------------------------
@@ -534,11 +527,10 @@ F_VIEW          = F_OPTIONS + 1
 .endmacro
 
 ; ------------------------------------------------------------------------
-; Runs the view target modally in the group self (TGroup::execView): it
-; becomes the current view and gets every event until it ends. A view in
-; no group is put in self meanwhile. The current view, the command set
-; and target's options are as before afterwards. It waits for the user,
-; so the pointer is the arrow meanwhile, whatever shape it had.
+; Runs the view target modally in the group self (TGroup::execView) as
+; the current view until it ends. A view in no group is put in self
+; meanwhile. The current view, command set and target's options are
+; restored afterwards. It waits for the user, so the pointer is the arrow.
 ;
 ; @return A  the command it ended with
 ; ------------------------------------------------------------------------
@@ -589,7 +581,6 @@ exec_view:
 ; view and the command set on the stack, under the return address.
 ; ------------------------------------------------------------------------
 save_frame:
-        ; The return address, from under what is saved.
         pla
         sta     return_low
         pla
@@ -629,8 +620,8 @@ save_frame:
         rts
 
 ; ------------------------------------------------------------------------
-; exec_view's end: the old current view back, the view no longer modal,
-; its options and the command set back, and the stack as it was.
+; exec_view's end: restores the current view, the view's state and
+; options, the command set and the stack.
 ; ------------------------------------------------------------------------
 restore_frame:
         pla

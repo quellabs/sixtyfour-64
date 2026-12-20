@@ -1,8 +1,6 @@
-; The desktop and the program (docs/plan.md, "Step 4"), as Turbo Vision's
-; TDeskTop, TBackground and TProgram: the desktop holds the windows in
-; front of its pattern; the program turns C=+1 to C=+9 into bringing the
-; window with that number forward (docs/plan.md, "The menu bar"). The
-; other C= keys are the shortcuts of menu items (menu.s).
+; The desktop and the program, as Turbo Vision's TDeskTop, TBackground
+; and TProgram. The program turns C=+1 to C=+9 into bringing that window
+; forward; the other C= keys are menu shortcuts (menu.s).
 
         .include "hw.inc"
         .include "charset.inc"

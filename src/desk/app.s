@@ -1,27 +1,19 @@
-; Applications (docs/plan.md, "Applications", "Step 7e"): starting them
-; from disk, their windows, the system menu's list of them, quitting them,
-; and RUN/STOP+RESTORE.
+; Applications: starting them from disk, their windows, the system menu's
+; list of them, quitting them, and RUN/STOP+RESTORE.
 ;
 ; An application is a USR file whose tag says KIND_APPLICATION. app_start
-; reads it from the drive it is on (the filer's, the shell's: the system
-; drive) through requests, with the widgets it needs (from its own drive
-; first, then the system drive), into memory of an owner of
-; its own (OWNER_FIRST_APP and on), and calls its init with that owner in
-; A: it makes its windows and puts them on the desktop with open_window,
-; which marks each with the owner (W_OWNER).
+; reads it and the widgets it needs (from its own drive first, then the
+; system drive) into memory of its own owner (OWNER_FIRST_APP and on),
+; and calls its init with that owner in A. Its windows go on the desktop
+; through open_window, which marks each with the owner (W_OWNER).
 ;
-; An application ends when it is quit (the system menu's Quit, for the
-; active window's; or app_quit, its own File menu's), after each of its
-; windows agreed (valid with CM_QUIT); and when its last window closed.
-; Either way the ending waits for its command to come round (CM_APP_QUIT,
-; CM_APP_ENDED), so that none of its code is running or on the stack when
-; it goes: its quit is called, its windows are taken off the desktop and
-; its memory is given back, all of it, by owner.
+; An application ends when quit, if its windows agree (valid with
+; CM_QUIT), or when its last window closes. The ending waits for its
+; command to come round (CM_APP_QUIT, CM_APP_ENDED), so none of its code
+; is running or on the stack when its memory is freed.
 ;
-; RUN/STOP+RESTORE (the NMI) ends the active window's application at
-; once, without asking it: for one that hangs. The stack is started
-; again, modal dialogs are taken off, the application ended, the screen
-; drawn again, and the program's event loop goes on (desk_run).
+; RUN/STOP+RESTORE ends the active window's application at once, without
+; asking, for one that hangs.
 
         .include "event.inc"
         .include "view.inc"
@@ -95,8 +87,8 @@ too_many:   .byte "Too many applications are", KEY_RETURN
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Starts the application in the file named, from a drive: loads it and
-; calls its init. Says so in a message box when it cannot. Keeps self.
+; Loads the application named from a drive and calls its init, or says
+; why not in a message box. Keeps self.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the drive it is on (SYSTEM_DRIVE: the system's)
@@ -115,11 +107,11 @@ start_it:
         jmp     say_error
 
 ; ------------------------------------------------------------------------
-; Has the application named open something (jump table): one that runs
-; already gets CM_APP_OPEN, broadcast to the desktop's windows (info: its
-; owner, then the argument; it brings the window forward itself); one
-; that does not is started from the system drive, its init getting the
-; argument in X. Keeps self.
+; Has the application named open something (jump table). One already
+; running gets CM_APP_OPEN broadcast to the desktop (info: its owner, then
+; the argument) and brings its window forward itself; otherwise it is
+; started from the system drive, its init getting the argument in X.
+; Keeps self.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the argument: what to open, as the application understands
@@ -193,10 +185,9 @@ running:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads an application and the widgets it needs, as app_start, without
-; starting it: app_run does. At start (desk.s) the shell is read so, while
-; the boot loader can read it fast. The pointer is the hourglass
-; meanwhile.
+; Reads an application and its widgets without starting it (app_run
+; does), showing the hourglass meanwhile. desk.s reads the shell so at
+; boot, while the boot loader reads fast.
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the drive it is on
@@ -227,11 +218,8 @@ app_load:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads an application and the widgets it needs, for app_load.
-;
-; @param A  the name, ending in 0, low byte (X high byte)
-; @param Y  the drive it is on
-; @return C  set when it cannot be started: A/X then the message saying so
+; Reads an application and its widgets for app_load, with its parameters
+; and result.
 ; ------------------------------------------------------------------------
 read_app:
         sty     app_drive
@@ -246,7 +234,6 @@ read_app:
         sta     owner
         jsr     make_message
 
-        ; Read it, as an application or not at all.
         lda     #KIND_APPLICATION
         ldx     app_drive
         ldy     owner
@@ -258,7 +245,7 @@ read_app:
         jmp     @cannot
 
 @widgets:
-        ; The widgets it needs, all of them or it does not start.
+        ; All its widgets, or it does not start.
         sta     r1
         stx     r1 + 1
         pha
@@ -270,7 +257,6 @@ read_app:
         jsr     use_list
         bcs     @no_widget
 
-        ; Its slot.
         ldx     slot
         pla
         sta     app_tag_hi,x
@@ -297,8 +283,8 @@ read_app:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts the application app_load read last: the system menu, then its
-; init, which opens its windows. Keeps self.
+; Starts the application app_load read last: rebuilds the system menu,
+; then calls its init. Keeps self.
 ;
 ; @return C  clear
 ; ------------------------------------------------------------------------
@@ -347,8 +333,7 @@ free_slot:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the message for when an application cannot be started: its name,
-; then cannot_text.
+; Makes the message that an application could not be started.
 ;
 ; @param r1  the name, ending in 0
 ; ------------------------------------------------------------------------
@@ -373,9 +358,8 @@ make_message:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds the widget missing to the message, after the line that says it
-; could not be started: "It needs" and its name, or "Not enough memory
-; for" and its name when there was no room for it.
+; Adds the missing widget to the message: "It needs" and its name, or
+; "Not enough memory for" and its name.
 ;
 ; @param A  the widget's name, low byte (X high byte)
 ; @param Y  why it could not be read (use_list's): O65_NO_ROOM, or else
@@ -386,7 +370,6 @@ add_needs:
         sty     r3
         jsr     message_end
 
-        ; The line's start: why.
         ldx     #0
         lda     r3
         cmp     #O65_NO_ROOM
@@ -428,8 +411,7 @@ add_needs:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds "There is not enough memory." to the message, after the line that
-; says it could not be started.
+; Adds "There is not enough memory." to the message.
 ; ------------------------------------------------------------------------
 add_no_room:
         jsr     message_end
@@ -481,9 +463,8 @@ call_entry:
         jmp     (vector)
 
 ; ------------------------------------------------------------------------
-; Puts an application's window on the desktop, in front, with every
-; command enabled in its command set, if it has one (jump table). Keeps
-; self.
+; Puts an application's window on the desktop in front, every command
+; enabled in its command set if it has one (jump table). Keeps self.
 ;
 ; @param A  the window, put together (window_init), low byte (X high byte)
 ; @param Y  its application's owner, as init got it
@@ -495,7 +476,6 @@ open_window:
         ldy     #W_OWNER
         sta     (target),y
 
-        ; Its command set: every command enabled.
         ldy     #W_COMMANDS
         lda     (target),y
         sta     r1
@@ -511,7 +491,7 @@ open_window:
         dey
         bpl     @enable
 
-        ; Not yet selected, focused or active: it is put in front.
+        ; Not yet selected, focused or active: insert does that.
 @state:
         ldy     #V_STATE
         lda     (target),y
@@ -524,8 +504,8 @@ open_window:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks for an application to be quit, once its code is done (jump
-; table): its windows are asked, and it ends if they agree.
+; Asks for an application to be quit once its code is done (jump table);
+; it ends if its windows agree.
 ;
 ; @param Y  its owner
 ; ------------------------------------------------------------------------
@@ -534,8 +514,8 @@ app_quit:
         jmp     post
 
 ; ------------------------------------------------------------------------
-; A window of an application was closed (window.s): if it was its last,
-; it ends, once its code is done.
+; A window of an application was closed (window.s): if it was the last,
+; the application ends once its code is done.
 ;
 ; @param A  the application's owner
 ; ------------------------------------------------------------------------
@@ -545,8 +525,8 @@ app_window_closed:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Puts a command for the system in front of the coming events, with an
-; owner as its info; event is kept.
+; Puts a command in front of the coming events, an owner as its info.
+; Keeps event.
 ;
 ; @param A  the command
 ; @param Y  the owner
@@ -578,9 +558,9 @@ post:
         rts
 
 ; ------------------------------------------------------------------------
-; The shell gives the desk's menus (jump table): those shown while no
-; window has its own, and the routine their commands go to when no window
-; took them. Its application never ends, but by RUN/STOP+RESTORE.
+; The shell gives the desk's menus (jump table), shown while no window
+; has its own, and the routine for commands no window took. The shell
+; never ends, except by RUN/STOP+RESTORE.
 ;
 ; @param A   the menu list, low byte (X high byte)
 ; @param r1  the routine, called with the command in event
@@ -598,8 +578,8 @@ desk_menus:
 
 ; ------------------------------------------------------------------------
 ; The system's commands for applications, after the program's views had
-; the event (program_handle_event): Quit, an application's quitting or
-; ending, and bringing one forward from the system menu.
+; the event: Quit, an application's quitting or ending, and bringing one
+; forward from the system menu.
 ; ------------------------------------------------------------------------
 app_handle_event:
         lda     event + EVENT_TYPE
@@ -617,7 +597,7 @@ app_handle_event:
         cmp     #APPS_MAX
         bcc     @bring
 
-        ; Any other the shell's, for its menus.
+        ; Any other goes to the shell.
         lda     desk_handler + 2
         beq     @done
         jmp     desk_handler
@@ -663,8 +643,8 @@ app_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends an application if each of its windows agrees (valid with CM_QUIT;
-; one with unsaved work may ask first).
+; Ends an application if each of its windows agrees (valid with
+; CM_QUIT, which may ask about unsaved work).
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
@@ -698,8 +678,7 @@ ask_to_end:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves self along a link of its own: self becomes the view the field
-; points at.
+; Moves self to the view a field of self points at.
 ;
 ; @param Y  the field: G_FIRST or V_NEXT
 ; @return Z  set when there is none (self is then 0)
@@ -765,9 +744,7 @@ first_window:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends an application: calls its quit, takes its windows off the desktop,
-; gives back its memory and its slot, and takes it off the system menu.
-; Keeps self.
+; Ends an application: calls its quit, then remove_app. Keeps self.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
@@ -791,9 +768,8 @@ end_app:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Ends the application owner without calling it: takes its windows off
-; the desktop, gives back its memory and its slot, and takes it off the
-; system menu. Keeps self.
+; Ends the application owner without calling it: removes its windows,
+; frees its memory and slot, and takes it off the system menu. Keeps self.
 ; ------------------------------------------------------------------------
 remove_app:
         lda     owner
@@ -818,7 +794,7 @@ remove_app:
 @memory:
         jsr     remove_owned_views
 
-        ; Its widgets given back, while its tag is there to name them.
+        ; Its widgets released while its tag is there to name them.
         lda     owner
         sec
         sbc     #OWNER_FIRST_APP
@@ -844,9 +820,9 @@ remove_app:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes off the desktop every view left there that is in the memory of
-; the application owner (the shell's drive icons), as its memory is
-; about to go. Changes self, target and r0 to r2.
+; Removes from the desktop every view in the memory of the application
+; owner (the shell's drive icons), as its memory is about to go. Changes
+; self, target and r0 to r2.
 ; ------------------------------------------------------------------------
 remove_owned_views:
         jsr     desktop_to_self
@@ -877,8 +853,7 @@ remove_owned_views:
         rts
 
 ; ------------------------------------------------------------------------
-; The shell was removed (RUN/STOP+RESTORE, or it stopped): its menus and
-; routine go with its code.
+; Forgets the shell's menus and routine, as its code is removed.
 ; ------------------------------------------------------------------------
 forget_desk:
         lda     #0
@@ -900,9 +875,8 @@ desktop_to_self:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the application whose window is active: the frontmost selected
-; window of an application (one under a modal dialog stays selected).
-; Uses only r0, so the NMI may call it.
+; Finds the owner of the frontmost selected application window (one under
+; a modal dialog stays selected). Uses only r0, so the NMI may call it.
 ;
 ; @return A  its owner; Z set when there is none
 ; ------------------------------------------------------------------------
@@ -939,8 +913,8 @@ active_owner:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the system menu again: About, then each running application
-; (choosing one brings it forward), then Quit; and draws the bar.
+; Rebuilds the system menu: About, each running application (choosing
+; one brings it forward), then Quit; and draws the bar.
 ; ------------------------------------------------------------------------
 build_menu:
         lda     #<(system_menu + MENU_ITEMS + 2 * ITEM_SIZE)
@@ -1019,9 +993,8 @@ next_item:
         rts
 
 ; ------------------------------------------------------------------------
-; The NMI (irq.s), with RUN/STOP held: when an application's window is
-; active, it is ended at once (RUN/STOP+RESTORE); otherwise the NMI only
-; returns. The stack is started again: whatever ran is left.
+; The NMI with RUN/STOP held (irq.s): ends the active window's
+; application at once on a new stack; with none, only returns.
 ; ------------------------------------------------------------------------
 app_nmi:
         sta     nmi_a
@@ -1045,9 +1018,9 @@ app_nmi:
         rti
 
 ; ------------------------------------------------------------------------
-; Ends the application owner, which may hang, from anywhere: a new stack,
-; its modal dialogs off the desktop, the application removed, the screen
-; drawn again, and the program's event loop started again.
+; Ends the application owner, which may hang, from anywhere: resets the
+; stack, removes modal dialogs and the application, redraws and restarts
+; the event loop.
 ; ------------------------------------------------------------------------
 break_app:
         ldx     #$FF
@@ -1067,8 +1040,8 @@ end_owner:
         jsr     redraw_menu_bar
         cli
 
-        ; Without a shell nothing more can be started: it is read again,
-        ; the desk painted first (the loop would paint it only after).
+        ; Without a shell nothing can be started, so read it again,
+        ; painting first (the loop would paint only after).
         lda     desk_owner
         bne     @run
         jsr     redraw
@@ -1080,8 +1053,8 @@ end_owner:
         jmp     desk_run
 
 ; ------------------------------------------------------------------------
-; Takes every modal view off the desktop (the dialogs a broken
-; application left running).
+; Removes every modal view from the desktop (dialogs a broken application
+; left running).
 ; ------------------------------------------------------------------------
 remove_modal:
         jsr     desktop_to_self
@@ -1112,12 +1085,9 @@ remove_modal:
         rts
 
 ; ------------------------------------------------------------------------
-; A BRK (the main program's entry the kernel calls, irq.s, with the
-; stack started again): code was run where there is none. When it was in
-; an application's memory, the error page says which one stopped, and the
-; application is ended as RUN/STOP+RESTORE ends one (the shell then read
-; again); anywhere else the system itself is broken, and the kernel says
-; so (system_crash).
+; A BRK, called by the kernel on a new stack (irq.s). In an application's
+; memory, the error page says which one stopped and it is ended as by
+; RUN/STOP+RESTORE; anywhere else the system is broken (system_crash).
 ;
 ; @param A  where the BRK was, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -1125,7 +1095,6 @@ app_brk:
         sta     crash_at
         stx     crash_at + 1
 
-        ; Whose memory that is.
         jsr     mem_owner_of
         bcs     @system
         cmp     #OWNER_FIRST_APP
@@ -1142,8 +1111,8 @@ app_brk:
         jmp     system_crash
 
 ; ------------------------------------------------------------------------
-; Shows the error page with the message in cannot, the interrupt on (the
-; keys come through it).
+; Shows the error page with the message in cannot, interrupts on (the
+; keys come through them).
 ; ------------------------------------------------------------------------
 show_crash:
         cli
@@ -1169,8 +1138,7 @@ tag_name_to_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the message for an application that stopped: its name, where,
-; and that it was ended.
+; Makes the message that an application stopped, where, and was ended.
 ;
 ; @param r1  the name, ending in 0
 ; ------------------------------------------------------------------------
@@ -1193,8 +1161,7 @@ make_stopped:
         jmp     add_text
 
 ; ------------------------------------------------------------------------
-; Adds a text to the message in cannot, up to and with its 0, or up to
-; its "$" (which is kept).
+; Adds a text to the message in cannot, up to its 0 or "$" inclusive.
 ;
 ; @param A  the text, low byte (X high byte)
 ; @param Y  where in cannot it goes
@@ -1229,7 +1196,7 @@ add_crash_at:
         lda     crash_at + 1
         jsr     add_hex
         lda     crash_at
-        ; Falls through to add_hex.
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Adds a byte to the message in cannot, as two hexadecimal digits.

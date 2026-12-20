@@ -1,15 +1,12 @@
-; The shell (docs/plan.md, "Applications", "Step 7g"): the application the
-; system starts at start (desk.s), which never ends. It keeps small: an
-; icon on the desktop for each drive that answered at start, down its
-; right edge as on the Macintosh, and the desk's menus. A click picks an
-; icon; a double click opens the drive in the filer (FILER, app_open with
-; the drive: a running filer opens another window). Special's Extensions
-; starts the extension manager (EXTMANAGER).
+; The shell: the application started at boot, which never ends. It shows
+; an icon for each drive that answered, down the desktop's right edge, and
+; the desk's menus. A click picks an icon; a double click opens the drive
+; in the filer (a running filer opens another window). Special's
+; Extensions starts the extension manager.
 ;
-; Its menus are the desk's (desk_menus): shown while the active window
-; has none of its own, their commands come to desk_command when no
-; window took them. It needs no widgets, so the boot loader reads it
-; alone.
+; Its menus are the desk's (desk_menus): shown while the active window has
+; none of its own; commands no window took come to desk_command. It needs
+; no widgets, so the boot loader reads it alone.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -90,8 +87,7 @@ bits:       .res 1              ; draw_icon's: REVERSED when picked
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts the shell: its menus the desk's, and an icon for each drive that
-; answered at start.
+; Starts the shell: the desk's menus and an icon for each drive found.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
@@ -134,8 +130,8 @@ init:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the icon target on the desktop at the next row, drawn. Keeps
-; target.
+; Puts the icon target on the desktop at the next row and draws it.
+; Keeps target.
 ; ------------------------------------------------------------------------
 add_icon:
         lda     row
@@ -155,8 +151,7 @@ add_icon:
         jmp     draw_view_of            ; target the icon again
 
 ; ------------------------------------------------------------------------
-; Ends the shell: never, but by RUN/STOP+RESTORE, which gives its memory
-; back by owner.
+; Ends the shell: never; RUN/STOP+RESTORE frees its memory by owner.
 ; ------------------------------------------------------------------------
 quit:
         rts
@@ -177,8 +172,8 @@ desk_command:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws an icon (self): the floppy, on the desktop's pattern, and the
-; drive's name under it; both reversed when it is the one picked.
+; Draws an icon (self): the floppy and the drive's name under it,
+; reversed when picked.
 ; ------------------------------------------------------------------------
 draw_icon:
         lda     #0
@@ -213,8 +208,7 @@ draw_icon:
         jmp     write_icon_row
 
 ; ------------------------------------------------------------------------
-; Draws a row of the picture: two of its shapes, the desktop's pattern
-; either side.
+; Draws a row of the picture: two shapes on the desktop's pattern.
 ;
 ; @param X  the row: 0 or 1
 ; ------------------------------------------------------------------------
@@ -277,8 +271,7 @@ icon_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes self the icon picked: the one picked before drawn plain again,
-; self reversed.
+; Makes self the icon picked, redrawing the previous one plain.
 ; ------------------------------------------------------------------------
 pick:
         lda     picked + 1

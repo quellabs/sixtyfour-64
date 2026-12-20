@@ -1,9 +1,7 @@
-; The kernel, as the desktop sees it (docs/plan.md, "The kernel on its
-; own"): each routine of the kernel's jump table at its entry's address
-; (sdk/kernel.inc), and the kernel's zero page. The desktop is linked
-; with this, not with the kernel, so it calls the kernel only through its
-; jump table, as every program does. Unit tests link the kernel's sources
-; instead.
+; The kernel as the desktop sees it: each jump table routine at its
+; entry's address (sdk/kernel.inc), and the kernel's zero page. The
+; desktop links with this, not the kernel, so it calls the kernel only
+; through its jump table. Unit tests link the kernel's sources instead.
 
         .include "tag.inc"
 

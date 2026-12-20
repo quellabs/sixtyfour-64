@@ -1,13 +1,7 @@
-; Dialogs and message boxes (docs/plan.md, "Step 6"), as Turbo Vision's
-; TDialog and messageBox.
+; Dialogs and message boxes, as Turbo Vision's TDialog and messageBox.
 ;
-; A dialog is a window that runs modally on the desktop (dialog_run): in
-; it RUN/STOP and its close box cancel, RETURN presses the default button,
-; and cmOK, cmCancel, cmYes and cmNo end it with that command.
-;
-; message_box shows a text and one to three buttons in a dialog of the
-; system's, sized to the text and centred on the desktop. There is one,
-; as a message box runs modally: no second can open while it does.
+; There is only one message box dialog, as it runs modally: no second can
+; open while it does.
 
         .include "hw.inc"
         .include "event.inc"
@@ -29,8 +23,7 @@
         .segment "RODATA"
 
 
-; The message box's buttons for each MB_ value: how many, and where their
-; commands start in commands.
+; For each MB_ value: how many buttons, and where their commands start.
 button_counts:  .byte 1, 2, 2, 3
 first_command:  .byte 0, 1, 3, 5
 commands:       .byte CM_OK, CM_OK, CM_CANCEL, CM_YES, CM_NO
@@ -43,7 +36,7 @@ cancel_text:    .byte "Cancel", 0
 yes_text:       .byte "~Y~es", 0
 no_text:        .byte "~N~o", 0
 
-; The titles, by kind.
+; The box titles, by kind.
 box_titles:     .word information, warning, error, confirmation
 information:    .byte " Information ", 0
 warning:        .byte " Warning ", 0
@@ -57,13 +50,13 @@ BUTTON_GAP = 2
 
         .segment "DATA"
 
-; The message box. Sizes and places are set for each message.
+; The message box; sizes and places are set for each message.
 box:            DIALOG 0, 0, 30, 8, information
 box_text:       STATIC_TEXT 3, 2, 24, 1, 0
 box_button1:    BUTTON 0, 0, BUTTON_W, ok_text, CM_OK, BF_DEFAULT
 box_button2:    BUTTON 0, 0, BUTTON_W, cancel_text, CM_CANCEL, 0
 box_button3:    BUTTON 0, 0, BUTTON_W, no_text, CM_NO, 0
-box_made:       .byte 0         ; the views are put together
+box_made:       .byte 0         ; the views are inserted
 
         .segment "BSS"
 
@@ -80,8 +73,7 @@ result:     .res 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Runs a dialog modally on the desktop, as the desktop's execView, and
-; takes it off again. Keeps self.
+; Runs a dialog modally on the desktop (the desktop's execView). Keeps self.
 ;
 ; @param A  the dialog, low byte
 ; @param X  its high byte
@@ -91,7 +83,7 @@ dialog_run:
         sta     target
         stx     target+1
 
-        ; As new: not selected from an earlier run.
+        ; Clear the selection left by an earlier run.
         ldy     #V_STATE
         lda     (target),y
         and     #$FF ^ (SF_SELECTED | SF_FOCUSED | SF_ACTIVE)
@@ -109,9 +101,9 @@ dialog_run:
         rts
 
 ; ------------------------------------------------------------------------
-; A dialog's events (TDialog::handleEvent): the close box of a modal one
-; cancels; then the window's; then RUN/STOP cancels, RETURN presses the
-; default button, and the commands that end a dialog end it.
+; A dialog's events (TDialog::handleEvent): in a modal one, the close box
+; and RUN/STOP cancel, and cmOK to cmNo end it; RETURN presses the
+; default button.
 ; ------------------------------------------------------------------------
 dialog_handle_event:
         lda     event + EVENT_TYPE
@@ -211,7 +203,7 @@ message_box:
         jmp     dialog_run
 
 ; ------------------------------------------------------------------------
-; Counts the lines of the text r1 and finds its longest.
+; Sets lines and longest for the text r1.
 ; ------------------------------------------------------------------------
 measure:
         lda     #1
@@ -241,7 +233,7 @@ measure:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the message box's views together, the first time.
+; Inserts the message box's views, the first time.
 ; ------------------------------------------------------------------------
 make_box:
         lda     box_made
@@ -298,8 +290,7 @@ button_to_r0:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the buttons their commands and titles for the flags, and hides the
-; ones not used.
+; Gives the buttons their commands and titles, and hides those not used.
 ; ------------------------------------------------------------------------
 set_buttons:
         lda     flags
@@ -325,7 +316,6 @@ set_buttons:
         sta     (r0),y
         bcs     @next
 
-        ; Its command, and the title that goes with it.
         txa
         clc
         adc     command_at
@@ -356,9 +346,8 @@ set_buttons:
 ; shadows, the frame.
 ; ------------------------------------------------------------------------
 lay_out:
-        ; The width: the text with 3 cells either side, or the buttons
-        ; with 3 (the frame, a blank, and on the right the shadow),
-        ; whichever is more; at most 38.
+        ; The width: the text or the buttons, whichever is wider, with 3
+        ; cells either side (frame, blank, and the shadow); at most 38.
         ldx     count
         lda     #0
 @buttons:
@@ -387,7 +376,6 @@ lay_out:
         sta     box + V_W
         sta     box + W_FRAME + V_W
 
-        ; The height, and the place.
         lda     lines
         clc
         adc     #6
@@ -404,7 +392,6 @@ lay_out:
         lsr     a
         sta     box + V_Y
 
-        ; The text, and the buttons in the middle of the row under it.
         lda     box + V_W
         sec
         sbc     #6
@@ -414,8 +401,8 @@ lay_out:
         jmp     place_buttons
 
 ; ------------------------------------------------------------------------
-; Puts the buttons in a row, in the middle of the message box, under the
-; text and a blank row. column holds their width.
+; Centres the buttons in a row under the text and a blank row. column
+; holds their width.
 ; ------------------------------------------------------------------------
 place_buttons:
         lda     box + V_W

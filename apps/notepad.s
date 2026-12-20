@@ -1,13 +1,10 @@
-; Notepad (docs/plan.md, "Step 7e"): the example application. One window
-; with a memo in it, and a File menu: Open, Save and Save as ask for a
-; file name in the file dialog (the widget FILEDLG, step 7f) and read or
-; write that SEQ file on drive 8;
-; Quit Notepad ends it (app_quit). Before its window closes, or the
-; system's Quit ends it, it asks whether unsaved changes should be saved.
+; Notepad: the example application. One window with a memo, and a File
+; menu: Open, Save and Save as read or write a SEQ file on drive 8, asking
+; for its name in the file dialog (FILEDLG); Quit Notepad ends it. Before
+; the window closes or the system quits, it offers to save changes.
 ;
-; It is started from the shell (app.s's app_start): init gets
-; its owner and opens the window; quit has nothing left to do, as the
-; system takes the window off and gives its memory back.
+; quit has nothing to do: the system removes the window and frees its
+; memory.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -47,7 +44,6 @@ bar_name    = need_2           ; the tag's names
 
 fd_run:     jmp     $0000           ; FILEDLG's FD_RUN, found at init
 
-; The requests: open, read, write and close a file.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST DEVICE, UNIT, IO_READ, text, TEXT_SIZE, 0
 write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, text, 0, 0
@@ -91,20 +87,20 @@ not_written:    .byte "The file could not be written.", 0
 
         .segment "BSS"
 
-owner:      .res 1              ; init's: the owner the system gave
+owner:      .res 1
 commands:   .res 32             ; the window's command set
 name:       .res NAME_MAX       ; the file's name; name_length 0: none yet
 name_length: .res 1
 missing:    .res 1              ; 1 when open_command found no such file
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
-command:    .res NAME_MAX + 8   ; what is opened: "@0:", the name, ",S,W"
+command:    .res NAME_MAX + 8   ; the open command: "@0:", name, ",S,W"
 text:       .res TEXT_SIZE
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts Notepad: finds the file dialog, puts its window together and
-; opens it.
+; Starts Notepad: builds its window, finds the file dialog and opens the
+; window.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
@@ -132,7 +128,7 @@ init:
         lda     #0
         jsr     select_next
 
-        ; The file dialog's entry (the system read FILEDLG for its tag).
+        ; FILEDLG is loaded already, being named in the tag.
         lda     #<dialog_name
         ldx     #>dialog_name
         jsr     widget_find
@@ -155,13 +151,13 @@ put_in_self:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; Ends Notepad: nothing to do, the system takes its window and memory.
+; Ends Notepad: nothing to do.
 ; ------------------------------------------------------------------------
 quit:
         rts
 
 ; ------------------------------------------------------------------------
-; The window's events: the window's own, then the File menu's commands.
+; The window's events, then the File menu's commands.
 ; ------------------------------------------------------------------------
 notepad_handle_event:
         jsr     window_handle_event
@@ -195,8 +191,8 @@ notepad_handle_event:
         jmp     app_quit
 
 ; ------------------------------------------------------------------------
-; Tells whether the window may close or Notepad end: with unsaved
-; changes, it asks whether to save them first.
+; Tells whether the window may close or Notepad end, offering to save
+; unsaved changes first.
 ;
 ; @param A  the command: CM_CLOSE, CM_QUIT, ...
 ; @return C  set when it may not
@@ -250,7 +246,7 @@ open_file:
         jsr     open_command
         bcs     @failed
 
-        ; As much as the memo holds; the rest is left out.
+        ; As much as the memo holds; the rest is dropped.
         lda     #<TEXT_SIZE
         sta     read_rq + RQ_LENGTH
         lda     #>TEXT_SIZE
@@ -284,8 +280,7 @@ open_file:
         rts
 
 ; ------------------------------------------------------------------------
-; File, Save: writes the memo to its file, or asks for a name first if
-; it has none.
+; File, Save: writes the memo to its file, asking for a name if none.
 ; ------------------------------------------------------------------------
 save_file:
         lda     name_length
@@ -304,8 +299,8 @@ save_as:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Writes the memo to the file named, replacing it ("@0:"); the changes
-; are saved once that worked.
+; Writes the memo to the file named, replacing it ("@0:"); clears the
+; changed flag on success.
 ; ------------------------------------------------------------------------
 write_file:
         ldx     #0
@@ -352,7 +347,7 @@ done:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies the name into command, from X on.
+; Copies the name into command.
 ;
 ; @param X  where in command
 ; @return X  past the name
@@ -371,10 +366,10 @@ put_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file as command says (its length in X), and asks the drive
-; whether it could.
+; Opens the file with command (its length in X) and checks the drive's
+; status.
 ;
-; @return C  set when it could not (the file is closed again)
+; @return C  set when it failed (the file is closed again)
 ; ------------------------------------------------------------------------
 open_command:
         stx     open_rq + RQ_LENGTH
@@ -399,8 +394,8 @@ open_command:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells from the drive's status (r1, dos_status's) whether the file was
-; not there: error 62, FILE NOT FOUND (the 1541's manual), into missing.
+; Sets missing if the drive's status (r1, from dos_status) is 62, FILE
+; NOT FOUND.
 ; ------------------------------------------------------------------------
 not_there:
         ldy     #0
@@ -416,14 +411,14 @@ not_there:
 @done:
         rts
 ; ------------------------------------------------------------------------
-; The pointer as the hourglass, while the drive is read or written.
+; Shows the busy pointer during drive work.
 ; ------------------------------------------------------------------------
 busy:
         lda     #POINTER_BUSY
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; The pointer as the arrow again, once the drive's work is done.
+; Shows the arrow pointer again.
 ; ------------------------------------------------------------------------
 arrow:
         lda     #POINTER_ARROW
@@ -438,8 +433,8 @@ close_file:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Asks for a file name in the file dialog (FILEDLG), the current one put
-; in first, with the SEQ files listed.
+; Asks for a file name in the file dialog, starting from the current one
+; and listing SEQ files.
 ;
 ; @param A  the dialog's title, low byte (X high byte)
 ; @return C  set when it was cancelled
@@ -483,7 +478,7 @@ ask_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the name in the window's title, and draws the window again.
+; Puts the name in the window's title and redraws the window.
 ; ------------------------------------------------------------------------
 show_name:
         lda     #' '
@@ -504,7 +499,7 @@ show_name:
         jmp     draw_view_of
 
 ; ------------------------------------------------------------------------
-; Starts the memo on the text read.
+; Resets the memo onto the text read.
 ; ------------------------------------------------------------------------
 reset_memo:
         lda     #<memo

@@ -1,15 +1,12 @@
-; The FONT library: builds the desktop's character set at $C800
-; (docs/plan.md, "Step 1"), over the kernel's (video.s's video_font).
-; The font is the desktop's, not the kernel's (step 10g); and a library,
-; so that its code and shapes, used once when the desktop starts, are
-; given back after: DESKTOP takes it in its boot, calls its one entry in
-; desk_start and releases it, and its memory is purgeable from then on.
+; The FONT library: builds the desktop's character set at $C800, over the
+; kernel's. It is a library so that its code and shapes, used once, are
+; given back: DESKTOP takes it at boot, calls its one entry in desk_start
+; and releases it.
 ;
 ; Letters, digits and punctuation come from the character ROM's second
-; set, mapped to their ASCII codes; the frame lines, scroll bar parts,
-; marks and the few ASCII characters PETSCII lacks are drawn here. The
-; upper half is the lower half reversed, which is how a cell is reversed
-; in text mode (docs/plan.md, "Colours").
+; set, mapped to their ASCII codes; frame lines, scroll bar parts, marks
+; and the ASCII characters PETSCII lacks are drawn here. The upper half is
+; the lower half reversed, which is how text mode reverses a cell.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -99,8 +96,8 @@ own_shapes:
 
 ; ------------------------------------------------------------------------
 ; Builds the whole character set: the ROM's shapes, our own over them,
-; then the reversed half. Reads the character ROM, so it banks the I/O
-; chips out for a moment, with interrupts off.
+; then the reversed half. The character ROM is banked in over I/O with
+; interrupts off.
 ; ------------------------------------------------------------------------
 charset_build:
         php
@@ -116,8 +113,7 @@ charset_build:
         jmp     reverse_upper_half
 
 ; ------------------------------------------------------------------------
-; Copies each ASCII code's shape from the ROM, or clears it when the ROM
-; has none.
+; Copies each ASCII code's shape from the ROM, or clears it if none.
 ; ------------------------------------------------------------------------
 copy_rom_shapes:
         lda     #<CHARSET
@@ -127,7 +123,6 @@ copy_rom_shapes:
         ldx     #0
 
 @char:
-        ; r0 = the ROM shape: the second set plus the screen code * 8.
         lda     rom_code,x
         cmp     #NONE
         beq     @blank
@@ -174,7 +169,7 @@ rom_shape_address:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves r1 on to the next shape, 8 bytes on.
+; Moves r1 on to the next shape.
 ; ------------------------------------------------------------------------
 next_shape:
         lda     r1
@@ -196,7 +191,7 @@ draw_own_shapes:
         sta     r0+1
 
 @shape:
-        ; r1 = the shape's place in the set: CHARSET + code * 8.
+        ; r1 = CHARSET + code * 8.
         ldy     #0
         lda     (r0),y
         cmp     #NONE
@@ -212,16 +207,14 @@ draw_own_shapes:
         adc     #>CHARSET
         sta     r1+1
 
-        ; Copy its 8 rows, which follow the code.
-        ldy     #8
+        ldy     #8              ; its 8 rows follow the code
 @row:
         lda     (r0),y
         dey
         sta     (r1),y
         bne     @row
 
-        ; On to the next entry, 9 bytes on.
-        lda     r0
+        lda     r0              ; the next entry
         clc
         adc     #9
         sta     r0
