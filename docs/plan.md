@@ -2080,21 +2080,45 @@ before it is built.)
   name to read and write, the directory, and the commands the filer
   sends (rename `R`, scratch `S`, copy `C`), with errors as a drive
   gives them. So the filer and the loader need no change for it.
-- **To settle when designing:**
-  - its device number: one no real drive answered to; the filer has
-    windows for drives 8 to 11 only today;
-  - how much of the REU it takes, and how it shares the REU with the
-    handles in the REU and applications' own memory (the memory
-    driver's units);
-  - how files lie in the REU: its directory, and files in blocks of
-    the memory driver's units;
-  - how much of a drive's DOS it acts as (the directory's format, file
-    types, the error channel);
-  - widgets and libraries: a program looks for them first on its own
-    drive, then on the system drive (*Libraries*), so a program on the
-    RAM disk finds them either way, faster when they are copied too;
-  - keeping it through a reset;
-  - its cost: the extension's size in the heap.
+- **Settled with the user** (2026-12-21):
+  - **A fixed device number, shown as "REU":** the desktop's icon and
+    the filer's window call it REU, with an icon of its own, not "#n".
+    Device 16 (the user's yes), outside the 8 to 15 a real drive can be
+    set to, so it never clashes (nothing on the serial bus is involved);
+    the kernel's tables of drives (`device_ext`, `drive_message`) and
+    the filer's windows grow by one. A storage extension says in its
+    tag that it needs no drive on the bus and takes its number itself,
+    once the drives are matched.
+  - **It grows as needed:** it takes units from the memory driver as
+    files are written and gives them back as files are deleted,
+    sharing the REU with swappable handles (step B). Its free blocks
+    are what the REU has left.
+  - **Not kept through a reset, for now:** a reset starts it empty.
+    Keeping it (the driver finding its old table at start) is a later
+    step.
+- **Design** (approved by the user, 2026-12-21):
+  - **Files in pages:** the RAM disk's units are pages of 256 bytes; a
+    file is a chain of pages, the chain in a table of next pages kept
+    in the REU (2 bytes a page), so files grow while written, any page
+    reached by following the chain, no page wasted but a file's last.
+    Reading and writing go through a buffer of a page in the C64.
+  - **The directory:** entries in the REU: the name (16 characters),
+    the type (PRG, SEQ, USR), the length in bytes, the first page. It
+    is given as a drive gives `$` (a BASIC listing: the disk's name,
+    an entry a line with its blocks, the blocks free), so the filer's
+    directory reading needs no change; a block there is a page.
+  - **As a drive's DOS, as far as the system uses it:** opening by name
+    (`NAME,S,R`, `,W`, `@:` to replace, `$`), reading, writing, closing;
+    on channel 15 the commands the filer sends (`S:` scratch, `R:`
+    rename, `C:` copy) and the status (`00, OK,00,00`, `62,FILE NOT
+    FOUND`, `63,FILE EXISTS`, `72,DISK FULL`, `30,SYNTAX ERROR`). No
+    relative files, no partitions. `UNIT_FAST` is taken away: it is
+    fast anyway.
+  - **Programs on it:** started as from any drive. A program looks for
+    its widgets first on its own drive, then the system drive, so
+    they are found either way; copied too, they load faster.
+  - **Its cost:** the extension in the heap, with an REU only (without
+    one its probe declines, as the REU's driver's does).
 - The plan had it as a later idea, after a clipboard and a trash can
   (*Other uses*); the user put it first.
 
