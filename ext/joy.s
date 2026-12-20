@@ -35,7 +35,21 @@ down:   .res 1
 ; ------------------------------------------------------------------------
 interrupt:
         sta     round
+
+        ; Port 2 shares port A with the keyboard's rows, and row 7 is
+        ; picked (with port 1's paddle lines): a key held in row 7 and
+        ; one in rows 0-4 of its column read as a line of port 2, as 2
+        ; and 0 make fire. Port B tells row 7's keys apart from port 1's
+        ; lines; while one is held, port 2 is not read.
+        jsr     pointer_port1
+        ora     CIA1_PRB
+        cmp     #$FF
+        beq     @read
+        lda     #$FF                    ; none taken as active
+        bne     @lines
+@read:
         lda     CIA1_PRA
+@lines:
         sta     lines
         jsr     move
         lda     round
