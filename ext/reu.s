@@ -10,6 +10,14 @@
 ; is the system's. The table is read only when allocating and freeing,
 ; 256 bytes at a time, into buf. The count of free units is kept here.
 ;
+; For the kernel's allocator (XM_PLACE to XM_IN) a handle's block that
+; goes out lies at a place, its header first, as much of it as the place
+; holds (a block may have taken a few bytes more than asked, unused).
+;
+; Pages (XM_TAKE, XM_GIVE) are the system's: a place of up to a unit's
+; pages lies in a unit of the pool, whose pages in use are bits in a map
+; here; a larger one has units of its own, as a block.
+;
 ; Copying holds the processor while the REU works, interrupts included,
 ; so it goes in pieces of PIECE bytes, between which the raster
 ; interrupt can come in time. Every copy goes through dma, which a unit
@@ -33,7 +41,9 @@ FIX_C64         = %10000000
 
 PIECE           = 512           ; bytes copied at a time
 MORE            = $FF           ; in the table: a block's unit after its first
-UNIT_PAGES      = XM_UNIT / 256
+UNIT_PAGES      = XM_UNIT / XM_PAGE
+POOL            = 64            ; units holding places of up to UNIT_PAGES
+PLACES          = 128           ; swappable handles with a place, at most
 PROBE_LEN       = 8             ; bytes the probe copies there and back
 
         .segment "TAG"
@@ -79,6 +89,25 @@ undo:       .res 1              ; back (counted as saves are)
 
 last:       .res 1              ; x_ended's last owner (owner the first)
 
+pool_lo:    .res POOL           ; each pool unit's number (0: none),
+pool_hi:    .res POOL
+map_lo:     .res POOL           ; and its pages in use, a bit each (page
+map_hi:     .res POOL           ; 0 the lowest)
+pages:      .res 1              ; x_take's and x_give's
+mask:       .res 2              ; those pages' bits, where tried
+first:      .res 1              ; the first of them in the unit
+place:      .res 2              ; x_give's
+
+; The places of swappable handles: each one's master pointer (high byte
+; 0: entry free), its first page, its pages, its owner.
+at_lo:      .res PLACES
+at_hi:      .res PLACES
+place_lo:   .res PLACES
+place_hi:   .res PLACES
+place_pages: .res PLACES
+place_owner: .res PLACES
+slot:       .res 1              ; an entry worked on
+
 MODE_UNIT       = 0             ; free_visit frees the block at want,
 MODE_OWNERS     = 1             ; every block of owner to last
 
@@ -93,6 +122,13 @@ entries:
         jmp     x_free                  ; XM_FREE
         jmp     x_stash                 ; XM_STASH
         jmp     x_fetch                 ; XM_FETCH
+        jmp     x_take                  ; XM_TAKE
+        jmp     x_give                  ; XM_GIVE
+        jmp     x_place                 ; XM_PLACE
+        jmp     x_unplace               ; XM_UNPLACE
+        jmp     x_out                   ; XM_OUT
+        jmp     x_look                  ; XM_LOOK
+        jmp     x_in                    ; XM_IN
 
 ; ------------------------------------------------------------------------
 ; Is an REU there? Reading it is not enough (with nothing there a read
@@ -260,6 +296,18 @@ init_table:
         lda     units + 1
         sbc     #0
         sta     free + 1
+        ldx     #POOL - 1               ; no pool units yet
+        lda     #0
+@pool:
+        sta     pool_lo,x
+        sta     pool_hi,x
+        dex
+        bpl     @pool
+        ldx     #PLACES - 1             ; nor places
+@place:
+        sta     at_hi,x
+        dex
+        bpl     @place
         rts
 
 ; ------------------------------------------------------------------------
@@ -407,6 +455,7 @@ x_free:
 x_ended:
         sty     owner
         sta     last
+        jsr     places_ended            ; their swappable handles' places
         lda     #MODE_OWNERS
 free_walk:
         sta     mode
@@ -639,6 +688,457 @@ next_reu:
 ; @param r2  the offset into the block, with r3's low byte its bits 16-23
 ; @param A   how many bytes, low byte (X high byte)
 ; @return C  clear
+; ------------------------------------------------------------------------
+; Takes a place of pages for the system (XM_TAKE): up to a unit's in a
+; pool unit, the first that has them together; more as units.
+;
+; @param A  how many pages, 1 to 255
+; @return A  the place, its first page, low byte (X high byte); C set
+;            when there is no room
+; ------------------------------------------------------------------------
+x_take:
+        sta     pages
+        cmp     #UNIT_PAGES + 1
+        bcc     @small
+        adc     #UNIT_PAGES - 2         ; C set: + UNIT_PAGES - 1, rounded up
+        ror                             ; the carry back in: 9 bits / 16
+        lsr
+        lsr
+        lsr
+        ldx     #0
+        ldy     #OWNER_SYSTEM
+        jsr     x_alloc
+        bcs     @done
+        sta     place
+        stx     place + 1
+        ldx     #4                      ; a unit's first page: times 16
+@times:
+        asl     place
+        rol     place + 1
+        dex
+        bne     @times
+        lda     place
+        ldx     place + 1
+        clc
+@done:
+        rts
+
+@small:
+        ldx     #0
+@unit:
+        lda     pool_hi,x
+        ora     pool_lo,x
+        beq     @next
+        jsr     fit
+        bcc     found
+@next:
+        inx
+        cpx     #POOL
+        bcc     @unit
+
+        ; None has them: a new pool unit, in the first empty slot.
+        ldx     #0
+@slot:
+        lda     pool_hi,x
+        ora     pool_lo,x
+        beq     @empty
+        inx
+        cpx     #POOL
+        bcc     @slot
+        jmp     no_room
+@empty:
+        stx     first                   ; kept over x_alloc
+        lda     #1
+        ldx     #0
+        ldy     #OWNER_SYSTEM
+        jsr     x_alloc
+        bcs     @done
+        ldy     first
+        sta     pool_lo,y
+        txa
+        sta     pool_hi,y
+        lda     #0
+        sta     map_lo,y
+        sta     map_hi,y
+        tya
+        tax
+        jsr     fit                     ; always, at its first page
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Takes the pages fit found in pool unit X.
+;
+; @return A  the place, low byte (X high byte); C clear
+; ------------------------------------------------------------------------
+found:
+        lda     map_lo,x
+        ora     mask
+        sta     map_lo,x
+        lda     map_hi,x
+        ora     mask + 1
+        sta     map_hi,x
+        lda     pool_lo,x               ; the unit's first page, plus first
+        sta     place
+        lda     pool_hi,x
+        sta     place + 1
+        ldx     #4
+@times:
+        asl     place
+        rol     place + 1
+        dex
+        bne     @times
+        lda     place
+        ora     first
+        ldx     place + 1
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Finds pages free together in pool unit X, the lowest first.
+;
+; @param pages  how many, 1 to UNIT_PAGES
+; @return C  clear when found: mask their bits, first the first's number
+; Keeps X.
+; ------------------------------------------------------------------------
+fit:
+        jsr     make_mask
+        lda     #0
+        sta     first
+@try:
+        lda     mask
+        and     map_lo,x
+        bne     @on
+        lda     mask + 1
+        and     map_hi,x
+        beq     @done                   ; C clear (from make_mask, asl)
+@on:
+        inc     first
+        asl     mask
+        rol     mask + 1
+        bcc     @try                    ; past the unit's last page: none
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sets mask to pages bits from the lowest (UNIT_PAGES at most).
+;
+; @return C  clear
+; ------------------------------------------------------------------------
+make_mask:
+        lda     #0
+        sta     mask
+        sta     mask + 1
+        ldy     pages
+@bit:
+        sec
+        rol     mask
+        rol     mask + 1
+        dey
+        bne     @bit
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Gives a place back (XM_GIVE): its pages in a pool unit, the unit too
+; when that was its last; a larger one's units.
+;
+; @param A  the place, low byte (X high byte)
+; @param Y  its pages, as taken
+; ------------------------------------------------------------------------
+x_give:
+        sty     pages
+        sta     place
+        stx     place + 1
+        and     #UNIT_PAGES - 1
+        sta     first
+        ldx     #4                      ; its unit: the place / 16
+@unit:
+        lsr     place + 1
+        ror     place
+        dex
+        bne     @unit
+        lda     pages
+        cmp     #UNIT_PAGES + 1
+        bcc     @small
+        lda     place
+        ldx     place + 1
+        jmp     x_free
+
+@small:
+        ldx     #0
+@find:
+        lda     pool_lo,x
+        cmp     place
+        bne     @next
+        lda     pool_hi,x
+        cmp     place + 1
+        beq     @in
+@next:
+        inx
+        cpx     #POOL
+        bcc     @find
+        rts                             ; in no pool unit: none
+
+@in:
+        jsr     make_mask
+        ldy     first
+        beq     @placed
+@shift:
+        asl     mask
+        rol     mask + 1
+        dey
+        bne     @shift
+@placed:
+        lda     mask
+        eor     #$FF
+        and     map_lo,x
+        sta     map_lo,x
+        lda     mask + 1
+        eor     #$FF
+        and     map_hi,x
+        sta     map_hi,x
+        ora     map_lo,x
+        bne     @done
+        sta     pool_lo,x               ; its last pages: the unit goes
+        sta     pool_hi,x
+        lda     place
+        ldx     place + 1
+        jmp     x_free
+@done:
+        rts
+; ------------------------------------------------------------------------
+; Gives a swappable handle's block a place (XM_PLACE): its old one given
+; back, one as large as the block taken and kept with its owner.
+;
+; @param r0  the block (its header)
+; @param r1  its master pointer
+; @return C  set when there is no room (it then has none)
+; ------------------------------------------------------------------------
+x_place:
+        jsr     x_unplace
+        ldx     #0                      ; a free entry first
+@slot:
+        lda     at_hi,x
+        beq     @free
+        inx
+        cpx     #PLACES
+        bcc     @slot
+        rts                             ; C set: none
+@free:
+        stx     slot
+        ldy     #H_SIZE                 ; its pages, rounded up
+        lda     (r0),y
+        cmp     #1
+        iny
+        lda     (r0),y
+        adc     #0
+        jsr     x_take
+        bcs     @done
+        ldy     slot
+        sta     place_lo,y
+        txa
+        sta     place_hi,y
+        lda     pages
+        sta     place_pages,y
+        lda     r1
+        sta     at_lo,y
+        lda     r1+1
+        sta     at_hi,y
+        sty     slot
+        ldy     #MP_OWNER
+        lda     (r1),y
+        ldy     slot
+        sta     place_owner,y
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives a handle's place back, if it has one (XM_UNPLACE).
+;
+; @param r1  its master pointer
+; ------------------------------------------------------------------------
+x_unplace:
+        jsr     find_place
+        bcc     give_entry
+        rts
+
+; ------------------------------------------------------------------------
+; Gives back the place of entry X. Keeps X.
+; ------------------------------------------------------------------------
+give_entry:
+        stx     slot
+        lda     #0
+        sta     at_hi,x
+        ldy     place_pages,x
+        lda     place_lo,x
+        pha
+        lda     place_hi,x
+        tax
+        pla
+        jsr     x_give
+        ldx     slot
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the place of a handle.
+;
+; @param r1  its master pointer
+; @return C  clear when it has one, X then its entry
+; ------------------------------------------------------------------------
+find_place:
+        ldx     #0
+@entry:
+        lda     at_hi,x
+        beq     @next
+        cmp     r1+1
+        bne     @next
+        lda     at_lo,x
+        cmp     r1
+        beq     @found
+@next:
+        inx
+        cpx     #PLACES
+        bcc     @entry
+        rts                             ; C set
+@found:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Gives back the places of owner to last (x_ended's).
+; ------------------------------------------------------------------------
+places_ended:
+        ldx     #0
+@entry:
+        lda     at_hi,x
+        beq     @next
+        lda     place_owner,x
+        cmp     owner
+        bcc     @next
+        cmp     last
+        beq     @give
+        bcs     @next
+@give:
+        jsr     give_entry
+@next:
+        inx
+        cpx     #PLACES
+        bcc     @entry
+        rts
+
+; ------------------------------------------------------------------------
+; Copies a handle's block to its place, header and all (XM_OUT), or its
+; data back from there into a block (XM_IN): as much as the place and
+; the block hold.
+;
+; @param r0  the block (its header)
+; @param r1  its master pointer
+; @return C  set when it has no place
+; ------------------------------------------------------------------------
+x_out:
+        lda     #0
+        ldy     #CMD_STASH
+        bne     move                    ; always
+x_in:
+        lda     #HEADER
+        ldy     #CMD_FETCH
+move:
+        sty     command
+        sta     reu                     ; from where in the block
+        clc
+        adc     r0
+        sta     c64
+        lda     r0+1
+        adc     #0
+        sta     c64 + 1
+        jsr     place_reu
+        bcs     @done
+        ldy     #H_SIZE + 1             ; the block's size, if less
+        lda     (r0),y
+        cmp     length + 1
+        bcc     @size
+        bne     @less
+        dey
+        lda     (r0),y
+        cmp     length
+        bcs     @less
+@size:
+        ldy     #H_SIZE
+        lda     (r0),y
+        sta     length
+        iny
+        lda     (r0),y
+        sta     length + 1
+@less:
+        lda     length                  ; less what is skipped
+        sec
+        sbc     reu
+        sta     length
+        bcs     @copy
+        dec     length + 1
+@copy:
+        lda     #0
+        sta     fixed
+        lda     command
+        jsr     transfer
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the header of a handle's block that is out (XM_LOOK).
+;
+; @param r1  its master pointer
+; @return A  the size to take for it, its size or the place's if less,
+;            low byte (X high byte); Y its flags; C set when it has no
+;            place
+; ------------------------------------------------------------------------
+x_look:
+        lda     #0
+        sta     reu
+        jsr     place_reu
+        bcs     @done
+        lda     length + 1              ; the place's pages (buf_io sets
+        sta     pages                   ; length)
+        lda     #CMD_FETCH
+        ldx     #HEADER
+        jsr     buf_io
+        lda     buf + H_SIZE + 1
+        cmp     pages
+        bcs     @place                  ; not less than the place
+        lda     buf + H_SIZE
+        ldx     buf + H_SIZE + 1
+        jmp     @flags
+@place:
+        lda     #0
+        ldx     pages
+@flags:
+        ldy     buf + H_FLAGS
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sets reu's page and bank to the place of the master pointer r1, and
+; length to the place's bytes.
+;
+; @return C  set when it has none
+; ------------------------------------------------------------------------
+place_reu:
+        jsr     find_place
+        bcs     @done
+        lda     place_lo,x
+        sta     reu + 1
+        lda     place_hi,x
+        sta     reu + 2
+        lda     place_pages,x
+        sta     length + 1
+        lda     #0
+        sta     length
+@done:
+        rts
+
 ; ------------------------------------------------------------------------
 x_stash:
         ldy     #CMD_STASH

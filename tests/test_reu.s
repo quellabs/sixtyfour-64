@@ -23,6 +23,8 @@ x_alloc         = entries + 3 * XM_ALLOC
 x_free          = entries + 3 * XM_FREE
 x_stash         = entries + 3 * XM_STASH
 x_fetch         = entries + 3 * XM_FETCH
+x_take          = entries + 3 * XM_TAKE
+x_give          = entries + 3 * XM_GIVE
         .importzp r0, r1, r2, r3
 
 FAKE            = $4000         ; the stand-in's memory
@@ -192,9 +194,67 @@ _main:
         ldx     #0
         EXPECT_AX OWNER_SYSTEM
 
+        jsr     page_checks
+
         lda     #0
         tax
         jmp     _exit
+
+; ------------------------------------------------------------------------
+; Places (XM_TAKE, XM_GIVE): small ones packed in a pool unit, the next
+; where pages are free together; a large one units of its own.
+; ------------------------------------------------------------------------
+page_checks:
+        ; 23-25: 3 pages, then 5: one pool unit (unit 1: pages 16 on).
+        lda     #3
+        jsr     x_take
+        EXPECT_AX 16
+        lda     #5
+        jsr     x_take
+        EXPECT_AX 16 + 3
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 2
+
+        ; 26-27: the 3 given back: 2 pages fit in their room; 9 do not
+        ; fit in the unit's 8 left with them taken: a new pool unit.
+        lda     #16
+        ldx     #0
+        ldy     #3
+        jsr     x_give
+        lda     #2
+        jsr     x_take
+        EXPECT_AX 16
+        lda     #9
+        jsr     x_take
+        EXPECT_AX 32
+
+        ; 28-29: 20 pages: 2 units of their own (units 3 and 4).
+        lda     #20
+        jsr     x_take
+        EXPECT_AX 48
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 5
+
+        ; 30: all given back: every unit free but the table's.
+        lda     #48
+        ldx     #0
+        ldy     #20
+        jsr     x_give
+        lda     #32
+        ldx     #0
+        ldy     #9
+        jsr     x_give
+        lda     #16
+        ldx     #0
+        ldy     #2
+        jsr     x_give
+        lda     #16 + 3
+        ldx     #0
+        ldy     #5
+        jsr     x_give
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Copies COPY_LEN bytes to big at COPY_AT on, after its first unit's

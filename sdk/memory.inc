@@ -20,16 +20,22 @@ BK_FREE         = 0
 BK_FIXED        = 1
 BK_HANDLE       = 2
 BK_KIND         = %00000011
+BF_SWAP         = %00001000     ; may wait in expansion memory (mem_swappable)
 BF_DATA         = %00010000     ; a program's data and bss (the loader's)
 BF_STAYS        = %00100000     ; never moved (code, relocated by pages)
 BF_LOCKED       = %01000000     ; not moved, not purged, while locked
 BF_PURGEABLE    = %10000000     ; may be thrown away when room is needed
 
-; A master pointer.
-MP_ADDRESS      = 0             ; 2: the data of its block, or 0
+; A master pointer. A handle marked swappable (mem_swappable, with
+; expansion memory there) may have its block wait in expansion memory
+; while room is short, its address then MP_OUT: the program locks it
+; before reading the address, and mem_lock brings it back and gives it.
+; Unmarked handles never go out.
+MP_ADDRESS      = 0             ; 2: the data of its block, 0, or MP_OUT
 MP_OWNER        = 2             ; 1: whose it is; OWNER_NONE when unused
 MP_USED         = 3             ; 1: when it was last locked
 MP_SIZE         = 4
+MP_OUT          = 1             ; MP_ADDRESS of a block out (no block is there)
 MP_PER_GROUP    = 16            ; master pointers in a group (a fixed block)
 GROUP_NEXT      = 0             ; 2: the next group, or 0
 GROUP_ENTRIES   = 2

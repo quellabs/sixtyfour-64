@@ -15,7 +15,7 @@
         J       mem_new_handle          ; A/X size, Y owner: A/X handle, C no room
         J       mem_dispose_handle      ; A/X handle
         J       mem_reallocate          ; A/X size, r1 handle: C no room
-        J       mem_lock                ; A/X handle
+        J       mem_lock                ; A/X handle: A/X its address (back from expansion memory); API 11
         J       mem_unlock              ; A/X handle
         J       mem_purgeable           ; A/X handle
         J       mem_unpurgeable         ; A/X handle
@@ -85,3 +85,7 @@
 
         ; Drivers (src/kernel/driver.s), from API_VERSION 10.
         J       driver_find             ; A a kind: A/X its driver's entry table, Y their version; C none
+
+        ; Memory again (step B), from API_VERSION 11.
+        J       mem_swappable           ; A/X handle: may wait in expansion memory (if there, room)
+        J       mem_unswappable         ; A/X handle: back, and stays
