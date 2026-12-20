@@ -15,7 +15,7 @@
         .import mem_reallocate, mem_lock, mem_unlock
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .import mem_compact, mem_largest, mem_grow, mem_owner_of
-        .import mem_reserve
+        .import mem_reserve, mem_set_size
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -133,6 +133,7 @@ _main:
         jsr     mem_largest
         EXPECT_AX 2048 - GROUP_BLOCK - HEADER
 
+        jsr     size_checks
         jsr     block_checks
         jsr     move_checks
         jsr     purge_checks
@@ -142,6 +143,108 @@ _main:
 
         lda     #0
         tax
+        rts
+
+; Gives the handle in var a new size, contents kept (mem_set_size).
+.macro SET_SIZE var, size
+        lda     var
+        sta     r1
+        lda     var + 1
+        sta     r1+1
+        lda     #<(size)
+        ldx     #>(size)
+        jsr     mem_set_size
+.endmacro
+
+; Keeps the data address of the handle in var in was.
+.macro KEEP_DATA var
+        DEREF   var
+        lda     p
+        sta     was
+        lda     p+1
+        sta     was + 1
+.endmacro
+
+; ------------------------------------------------------------------------
+; Changing a handle's size, keeping what it holds (mem_set_size): moved
+; when the block after it is taken, grown and shrunk where it is when it
+; can be; a locked one, and one too large, refused and kept as it was.
+; ------------------------------------------------------------------------
+size_checks:
+        lda     #100
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_handle
+        sta     h2
+        stx     h2 + 1
+        jsr     fill_h2
+        lda     #50
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_handle
+        sta     h1
+        stx     h1 + 1
+
+        ; 4-6: 300 bytes: h1 is in the way, so it moves, its bytes with it.
+        KEEP_DATA h2
+        SET_SIZE h2, 300
+        EXPECT_CC
+        DEREF   h2
+        lda     p
+        cmp     was
+        jsr     expect_not_zero_z
+        jsr     check_h2
+
+        ; 7-9: 400 bytes: free room after it, so it stays.
+        KEEP_DATA h2
+        SET_SIZE h2, 400
+        EXPECT_CC
+        DEREF   h2
+        lda     p
+        ldx     p+1
+        EXPECT_AX_VAR was
+        jsr     check_h2
+
+        ; 10-12: back to 100: where it is, the rest free again.
+        SET_SIZE h2, 100
+        EXPECT_CC
+        DEREF   h2
+        lda     p
+        ldx     p+1
+        EXPECT_AX_VAR was
+        jsr     check_h2
+
+        ; 13-15: h1 locked cannot grow past h2 by moving; h2 cannot be
+        ; larger than the heap. Both stay as they were.
+        WITH    mem_lock, h1
+        KEEP_DATA h1
+        SET_SIZE h1, 1000
+        EXPECT_CS
+        DEREF   h1
+        lda     p
+        ldx     p+1
+        EXPECT_AX_VAR was
+        SET_SIZE h2, 3000
+        EXPECT_CS
+        jsr     check_h2
+
+        ; 16: all given back: all but the group is free.
+        ldy     #2
+        jsr     mem_dispose_owner
+        jsr     mem_largest
+        EXPECT_AX 2048 - GROUP_BLOCK - HEADER
+        rts
+
+; ------------------------------------------------------------------------
+; Fails when Z is set (the last compare found them equal).
+; ------------------------------------------------------------------------
+expect_not_zero_z:
+        php
+        inc     check
+        plp
+        bne     @done
+        jmp     fail
+@done:
         rts
 
 ; ------------------------------------------------------------------------
