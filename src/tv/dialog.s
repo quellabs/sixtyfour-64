@@ -23,11 +23,11 @@
         .segment "RODATA"
 
 
-; For each MB_ value: how many buttons, and where their commands start.
+; For each MB_ value: how many buttons, and where their commands start
+; (OK; OK, Cancel; Yes, No; Yes, No, Cancel).
 button_counts:  .byte 1, 2, 2, 3
-first_command:  .byte 0, 1, 3, 5
-commands:       .byte CM_OK, CM_OK, CM_CANCEL, CM_YES, CM_NO
-                .byte CM_YES, CM_NO, CM_CANCEL
+first_command:  .byte 0, 0, 2, 2
+commands:       .byte CM_OK, CM_CANCEL, CM_YES, CM_NO, CM_CANCEL
 
 ; The buttons' titles, by command from CM_OK on.
 button_titles:  .word ok_text, cancel_text, yes_text, no_text
@@ -43,6 +43,8 @@ warning:        .byte " Warning ", 0
 error:          .byte " Error ", 0
 confirmation:   .byte " Confirm ", 0
 
+; The message box's views, in the order message_box inserts them.
+views:          .word box_text
 buttons:        .word box_button1, box_button2, box_button3
 BUTTONS = 3
 BUTTON_W = 9                    ; a button's width, and the room between two
@@ -68,7 +70,6 @@ count:      .res 1              ; the buttons shown
 command_at: .res 1
 button:     .res 1
 column:     .res 1
-result:     .res 1
 
         .segment "CODE"
 
@@ -156,10 +157,8 @@ dialog_handle_event:
         tax
         jsr     is_modal
         beq     @done
+        jsr     clear_event             ; keeps X
         txa
-        pha
-        jsr     clear_event
-        pla
         jmp     end_modal
 @done:
         rts
@@ -192,20 +191,8 @@ message_box:
         sta     box_text + ST_TEXT
         lda     r1+1
         sta     box_text + ST_TEXT + 1
-        jsr     measure
-        jsr     make_box
-        jsr     set_buttons
-        jsr     lay_out
-        jsr     set_title
-        jsr     focus_first_button
-        lda     #<box
-        ldx     #>box
-        jmp     dialog_run
 
-; ------------------------------------------------------------------------
-; Sets lines and longest for the text r1.
-; ------------------------------------------------------------------------
-measure:
+        ; The text's lines, and its longest one.
         lda     #1
         sta     lines
         lda     #0
@@ -214,7 +201,7 @@ measure:
         tay
 @char:
         lda     (r1),y
-        beq     @done
+        beq     @measured
         iny
         cmp     #KEY_RETURN
         bne     @more
@@ -229,15 +216,11 @@ measure:
         bcc     @char
         sta     longest
         bcs     @char
-@done:
-        rts
+@measured:
 
-; ------------------------------------------------------------------------
-; Inserts the message box's views, the first time.
-; ------------------------------------------------------------------------
-make_box:
+        ; The first time, the box's views are inserted.
         lda     box_made
-        bne     @done
+        bne     @made
         inc     box_made
         PUSH_SELF
         lda     #<box
@@ -245,54 +228,23 @@ make_box:
         lda     #>box
         sta     self+1
         jsr     window_init
-        lda     #<box_text
-        ldx     #>box_text
-        jsr     insert_view
-        ldx     #0
-@button:
-        stx     button
-        jsr     button_to_r0
-        lda     r0
-        ldx     r0+1
-        jsr     insert_view
-        ldx     button
-        inx
-        cpx     #BUTTONS
-        bne     @button
-        POP_SELF
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Inserts a view in the group self.
-;
-; @param A  the view, low byte
-; @param X  its high byte
-; ------------------------------------------------------------------------
-insert_view:
+        ldy     #0
+@insert:
+        lda     views,y
         sta     target
-        stx     target+1
-        jmp     insert
+        lda     views + 1,y
+        sta     target+1
+        sty     button
+        jsr     insert
+        ldy     button
+        iny
+        iny
+        cpy     #2 * (1 + BUTTONS)
+        bne     @insert
+        POP_SELF
+@made:
 
-; ------------------------------------------------------------------------
-; Points r0 at button X of the message box.
-;
-; @param X  0 to 2
-; ------------------------------------------------------------------------
-button_to_r0:
-        txa
-        asl     a
-        tay
-        lda     buttons,y
-        sta     r0
-        lda     buttons + 1,y
-        sta     r0+1
-        rts
-
-; ------------------------------------------------------------------------
-; Gives the buttons their commands and titles, and hides those not used.
-; ------------------------------------------------------------------------
-set_buttons:
+        ; How many buttons, and where their commands start.
         lda     flags
         and     #3
         tax
@@ -300,12 +252,75 @@ set_buttons:
         sta     count
         lda     first_command,x
         sta     command_at
+
+        ; The box is sized to its text and buttons, and centred on the
+        ; desktop: the text from row 2, a blank row, the buttons with
+        ; their shadows, the frame. The width: the text or the buttons,
+        ; whichever is wider, with 3 cells either side (frame, blank, and
+        ; the shadow); at most 38.
+        ldx     count
+        lda     #0
+@buttons:
+        clc
+        adc     #BUTTON_W + BUTTON_GAP
+        dex
+        bne     @buttons
+        sec
+        sbc     #BUTTON_GAP
+        sta     column                  ; the buttons' width
+        cmp     longest
+        bcs     @wide
+        lda     longest
+@wide:
+        clc
+        adc     #6
+        cmp     #38
+        bcc     @width
+        lda     #38
+@width:
+        sta     box + V_W
+        sta     box + W_FRAME + V_W
+        sec
+        sbc     #6
+        sta     box_text + V_W
+
+        lda     lines
+        sta     box_text + V_H
+        clc
+        adc     #6
+        sta     box + V_H
+        sta     box + W_FRAME + V_H
+        lda     #40
+        sec
+        sbc     box + V_W
+        lsr     a
+        sta     box + V_X
+        lda     #24
+        sec
+        sbc     box + V_H
+        lsr     a
+        sta     box + V_Y
+
+        ; The buttons are centred in a row under the text and a blank
+        ; row, less 1 for the shadow on the right.
+        lda     box + V_W
+        clc
+        sbc     column
+        lsr     a
+        sta     column
+
+        ; Each button gets its command, title and place, or is hidden.
         lda     #0
         sta     button
-
 @button:
         ldx     button
-        jsr     button_to_r0
+        txa
+        asl     a
+        tay
+        lda     buttons,y
+        sta     r0
+        lda     buttons + 1,y
+        sta     r0+1
         ldy     #V_STATE
         lda     (r0),y
         and     #$FF ^ (SF_VISIBLE | SF_SELECTED | SF_FOCUSED)
@@ -333,92 +348,7 @@ set_buttons:
         lda     button_titles + 1,x
         iny
         sta     (r0),y
-@next:
-        inc     button
-        lda     button
-        cmp     #BUTTONS
-        bne     @button
-        rts
 
-; ------------------------------------------------------------------------
-; Sizes the message box to its text and buttons, and centres it on the
-; desktop: the text from row 2, a blank row, the buttons with their
-; shadows, the frame.
-; ------------------------------------------------------------------------
-lay_out:
-        ; The width: the text or the buttons, whichever is wider, with 3
-        ; cells either side (frame, blank, and the shadow); at most 38.
-        ldx     count
-        lda     #0
-@buttons:
-        clc
-        adc     #BUTTON_W + BUTTON_GAP
-        dex
-        bne     @buttons
-        sec
-        sbc     #BUTTON_GAP
-        sta     column                  ; the buttons' width
-        clc
-        adc     #6
-        tax
-        lda     longest
-        clc
-        adc     #6
-        stx     button
-        cmp     button
-        bcs     @wide
-        txa
-@wide:
-        cmp     #38
-        bcc     @width
-        lda     #38
-@width:
-        sta     box + V_W
-        sta     box + W_FRAME + V_W
-
-        lda     lines
-        clc
-        adc     #6
-        sta     box + V_H
-        sta     box + W_FRAME + V_H
-        lda     #40
-        sec
-        sbc     box + V_W
-        lsr     a
-        sta     box + V_X
-        lda     #24
-        sec
-        sbc     box + V_H
-        lsr     a
-        sta     box + V_Y
-
-        lda     box + V_W
-        sec
-        sbc     #6
-        sta     box_text + V_W
-        lda     lines
-        sta     box_text + V_H
-        jmp     place_buttons
-
-; ------------------------------------------------------------------------
-; Centres the buttons in a row under the text and a blank row. column
-; holds their width.
-; ------------------------------------------------------------------------
-place_buttons:
-        lda     box + V_W
-        sec
-        sbc     column
-        sec
-        sbc     #1                      ; the shadow, on the right
-        lsr     a
-        sta     column
-        lda     #0
-        sta     button
-@button:
-        ldx     button
-        cpx     count
-        beq     @done
-        jsr     button_to_r0
         ldy     #V_X
         lda     column
         sta     (r0),y
@@ -430,15 +360,13 @@ place_buttons:
         adc     #3
         iny
         sta     (r0),y                  ; V_Y
+@next:
         inc     button
-        jmp     @button
-@done:
-        rts
+        lda     button
+        cmp     #BUTTONS
+        bne     @button
 
-; ------------------------------------------------------------------------
-; Gives the message box the title of its kind.
-; ------------------------------------------------------------------------
-set_title:
+        ; The title of its kind.
         lda     flags
         lsr     a
         lsr     a
@@ -449,12 +377,8 @@ set_title:
         sta     box + W_TITLE
         lda     box_titles + 1,x
         sta     box + W_TITLE + 1
-        rts
 
-; ------------------------------------------------------------------------
-; Makes the first button the message box's current view. Keeps self.
-; ------------------------------------------------------------------------
-focus_first_button:
+        ; The first button is the current view.
         PUSH_SELF
         lda     #<box_button1
         sta     self
@@ -462,4 +386,7 @@ focus_first_button:
         sta     self+1
         jsr     select
         POP_SELF
-        rts
+
+        lda     #<box
+        ldx     #>box
+        jmp     dialog_run

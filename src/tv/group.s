@@ -21,6 +21,11 @@
 
         .segment "RODATA"
 
+        ; grow_view's loop takes GF_ bit n for rectangle byte n.
+        .assert GF_GROW_LO_X = 1 << RECT_AX && GF_GROW_LO_Y = 1 << RECT_AY, error
+        .assert GF_GROW_HI_X = 1 << RECT_BX && GF_GROW_HI_Y = 1 << RECT_BY, error
+        .assert RECT_AX = 0 && RECT_BY = 3, error
+
         .segment "BSS"
 
 method_a:   .res 1              ; target_method's A
@@ -29,7 +34,7 @@ state_on:   .res 1              ; arguments, while they are passed on
 command:    .res 1              ; group_valid's
 child_rect: .res RECT_SIZE      ; a view's new rectangle, as it grows
 grow_bits:  .res 1
-delta_x:    .res 1
+delta_x:    .res 1              ; delta_y must follow delta_x (grow_view)
 delta_y:    .res 1
 backwards:  .res 1              ; select_next's
 start:      .res 2
@@ -56,20 +61,16 @@ link_front:
         sta     (target),y
         ldy     #G_FIRST
         lda     (self),y
+        sta     vector_tmp
         ldy     #V_NEXT
         sta     (target),y
         ldy     #G_FIRST + 1
         lda     (self),y
+        sta     vector_tmp + 1
         ldy     #V_NEXT + 1
         sta     (target),y
 
         ; The old first's prev is target.
-        ldy     #V_NEXT
-        lda     (target),y
-        sta     vector_tmp
-        iny
-        lda     (target),y
-        sta     vector_tmp + 1
         ora     vector_tmp
         beq     @first
         ldy     #V_PREV
@@ -104,12 +105,14 @@ target_method:
 
 ; ------------------------------------------------------------------------
 ; Draws a view again (draw_view on it), self kept. Changes target.
+; draw_target does the same for target.
 ;
 ; @param A  the view, low byte (X high byte)
 ; ------------------------------------------------------------------------
 draw_view_of:
         sta     target
         stx     target+1
+draw_target:
         lda     #<draw_view
         ldx     #>draw_view
         ; Falls through to target_call.
@@ -143,11 +146,35 @@ on_target:
 ; ------------------------------------------------------------------------
 first_to_target:
         ldy     #G_FIRST
+        ; Falls through to field_to_target.
+
+; ------------------------------------------------------------------------
+; Points target at the view at offset Y of self (G_FIRST, G_CURRENT).
+;
+; @return Z  set when there is none (target is then 0)
+; ------------------------------------------------------------------------
+field_to_target:
         lda     (self),y
         sta     target
         iny
         lda     (self),y
         sta     target+1
+        ora     target
+        rts
+
+; ------------------------------------------------------------------------
+; Points target at the view behind it. Changes X.
+;
+; @return Z  set when there is none (target is then 0)
+; ------------------------------------------------------------------------
+next_to_target:
+        ldy     #V_NEXT
+        lda     (target),y
+        tax
+        iny
+        lda     (target),y
+        sta     target+1
+        stx     target
         ora     target
         rts
 
@@ -172,7 +199,7 @@ unlink:
         lda     (target),y
         ldy     #G_FIRST + 1
         sta     (self),y
-        jmp     @front_of_next
+        bne     @front_of_next          ; always, as Y is not 0
 @behind_prev:
         ldy     #V_NEXT
         lda     (target),y
@@ -209,62 +236,21 @@ unlink:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts target in front of self's views (TGroup::insert), draws it, and
-; may make it current.
-; ------------------------------------------------------------------------
-insert:
-        jsr     link_front
-
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_ACTIVE
-        beq     @shown
-        lda     #SF_ACTIVE
-        ldx     #1
-        jsr     set_state_of
-
-@shown:
-        ldy     #V_STATE
-        lda     (target),y
-        and     #SF_VISIBLE
-        beq     @done
-        lda     #<draw_view
-        ldx     #>draw_view
-        jsr     target_call
-        ldy     #V_OPTIONS
-        lda     (target),y
-        and     #OF_SELECTABLE
-        beq     @done
-        jmp     reset_current
-@done:
-        rts
-
-; ------------------------------------------------------------------------
 ; Takes target out of self (TGroup::remove). It keeps its state and has
 ; no owner afterwards.
 ; ------------------------------------------------------------------------
 remove:
-        lda     target+1
-        pha
-        lda     target
-        pha
-
         ; Hidden first, so that it is not chosen as the current view.
         ldy     #V_STATE
         lda     (target),y
         pha
-        and     #SF_VISIBLE
+        and     #SF_VISIBLE             ; A is SF_VISIBLE if it is
         beq     @hidden
-        lda     #SF_VISIBLE
         ldx     #0
         jsr     set_state_of
 @hidden:
         pla
         tax
-        pla
-        sta     target
-        pla
-        sta     target+1
 
         ldy     #G_CURRENT
         lda     (self),y
@@ -304,7 +290,34 @@ set_state_of:
         sta     target
         pla
         sta     target+1
+state_of_done:
         rts
+
+; ------------------------------------------------------------------------
+; Puts target in front of self's views (TGroup::insert), draws it, and
+; may make it current.
+; ------------------------------------------------------------------------
+insert:
+        jsr     link_front
+
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_ACTIVE              ; A is SF_ACTIVE if it is
+        beq     @shown
+        ldx     #1
+        jsr     set_state_of
+
+@shown:
+        ldy     #V_STATE
+        lda     (target),y
+        and     #SF_VISIBLE
+        beq     state_of_done
+        jsr     draw_target
+        ldy     #V_OPTIONS
+        lda     (target),y
+        and     #OF_SELECTABLE
+        beq     state_of_done
+        ; Falls through to reset_current.
 
 ; ------------------------------------------------------------------------
 ; Makes the frontmost of self's views that is visible, enabled and
@@ -312,11 +325,8 @@ set_state_of:
 ; ------------------------------------------------------------------------
 reset_current:
         jsr     first_to_target
-
-@view:
-        lda     target
-        ora     target+1
         beq     @found
+@view:
         ldy     #V_STATE
         lda     (target),y
         and     #SF_VISIBLE | SF_DISABLED
@@ -327,14 +337,8 @@ reset_current:
         and     #OF_SELECTABLE
         bne     @found
 @next:
-        ldy     #V_NEXT
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y
-        sta     target+1
-        stx     target
-        jmp     @view
+        jsr     next_to_target
+        bne     @view
 
 @found:
         lda     #SELECT_NORMAL
@@ -466,11 +470,11 @@ group_focused:
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
 group_set_state:
-        sta     state_bit
         pha
+        tay
         txa
         pha
-        lda     state_bit
+        tya
         jsr     view_set_state
         pla
         sta     state_on
@@ -483,12 +487,7 @@ group_set_state:
         bne     @done
 
         ldy     #G_CURRENT
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
-        ora     target
+        jsr     field_to_target
         beq     @done
         lda     state_bit
         ldx     state_on
@@ -496,28 +495,20 @@ group_set_state:
 
 @all:
         jsr     first_to_target
-@view:
-        lda     target
-        ora     target+1
         beq     @done
+@view:
         lda     state_on
         pha
+        tax
         lda     state_bit
         pha
-        ldx     state_on
         jsr     set_state_of
         pla
         sta     state_bit
         pla
         sta     state_on
-        ldy     #V_NEXT
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y
-        sta     target+1
-        stx     target
-        jmp     @view
+        jsr     next_to_target
+        bne     @view
 @done:
         rts
 
@@ -539,11 +530,7 @@ group_handle_event:
         lda     #PH_FOCUSED
         jsr     set_phase
         ldy     #G_CURRENT
-        lda     (self),y
-        sta     target
-        iny
-        lda     (self),y
-        sta     target+1
+        jsr     field_to_target
         jsr     pass_event
         lda     #PH_POST_PROCESS
         jsr     set_phase
@@ -575,11 +562,8 @@ set_phase:
 ; ------------------------------------------------------------------------
 pass_to_all:
         jsr     first_to_target
-
-@view:
-        lda     target
-        ora     target+1
         beq     @done
+@view:
         ; Next taken first, as passing may move target.
         ldy     #V_NEXT + 1
         lda     (target),y
@@ -592,7 +576,8 @@ pass_to_all:
         sta     target
         pla
         sta     target+1
-        jmp     @view
+        ora     target
+        bne     @view
 @done:
         rts
 
@@ -601,11 +586,8 @@ pass_to_all:
 ; ------------------------------------------------------------------------
 view_under_mouse:
         jsr     first_to_target
-
-@view:
-        lda     target
-        ora     target+1
         beq     @done
+@view:
         ldy     #V_STATE
         lda     (target),y
         and     #SF_VISIBLE
@@ -615,14 +597,8 @@ view_under_mouse:
         jsr     target_call
         bcs     @done
 @next:
-        ldy     #V_NEXT
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y
-        sta     target+1
-        stx     target
-        jmp     @view
+        jsr     next_to_target
+        bne     @view
 @done:
         rts
 
@@ -678,11 +654,8 @@ pass_event:
 group_valid:
         sta     command
         jsr     first_to_target
-
-@view:
-        lda     target
-        ora     target+1
         beq     @valid
+@view:
         ldy     #V_NEXT + 1
         lda     (target),y
         pha
@@ -700,7 +673,8 @@ group_valid:
         pla
         sta     target+1
         bcs     @refused
-        jmp     @view
+        ora     target
+        bne     @view
 @valid:
         clc
 @refused:
@@ -741,10 +715,8 @@ group_change_bounds:
         ora     $0102,x
         beq     @done
         jsr     first_to_target
-@view:
-        lda     target
-        ora     target+1
         beq     @done
+@view:
         ldy     #V_NEXT + 1
         lda     (target),y
         pha
@@ -756,7 +728,8 @@ group_change_bounds:
         sta     target
         pla
         sta     target+1
-        jmp     @view
+        ora     target
+        bne     @view
 @done:
         pla
         pla
@@ -792,18 +765,23 @@ grow_view:
         adc     (target),y
         sta     child_rect + RECT_BY
 
+        ; GF_ bit n moves byte n of the rectangle: by delta_x for the
+        ; even bytes (the columns), by delta_y for the odd ones.
         ldx     #RECT_AX
-        lda     #GF_GROW_LO_X
-        jsr     move_edge_x
-        ldx     #RECT_BX
-        lda     #GF_GROW_HI_X
-        jsr     move_edge_x
-        ldx     #RECT_AY
-        lda     #GF_GROW_LO_Y
-        jsr     move_edge_y
-        ldx     #RECT_BY
-        lda     #GF_GROW_HI_Y
-        jsr     move_edge_y
+@edge:
+        lsr     grow_bits
+        bcc     @next
+        txa
+        and     #1
+        tay
+        lda     child_rect,x
+        clc
+        adc     delta_x,y
+        sta     child_rect,x
+@next:
+        inx
+        cpx     #RECT_SIZE
+        bne     @edge
 
         lda     #<child_rect
         sta     r0
@@ -812,37 +790,6 @@ grow_view:
         ldy     #CLASS_CHANGE_BOUNDS
         jsr     target_method
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Moves an edge of child_rect by delta_x, if grow_bits has a bit.
-;
-; @param A  the bit
-; @param X  the edge's place in the rectangle
-; ------------------------------------------------------------------------
-move_edge_x:
-        and     grow_bits
-        beq     edge_done
-        lda     child_rect,x
-        clc
-        adc     delta_x
-        sta     child_rect,x
-edge_done:
-        rts
-
-; ------------------------------------------------------------------------
-; Moves an edge of child_rect by delta_y, if grow_bits has a bit.
-;
-; @param A  the bit
-; @param X  the edge's place in the rectangle
-; ------------------------------------------------------------------------
-move_edge_y:
-        and     grow_bits
-        beq     edge_done
-        lda     child_rect,x
-        clc
-        adc     delta_y
-        sta     child_rect,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -923,14 +870,14 @@ step_target:
         lda     backwards
         bne     @done
 @back:
-        ldy     #V_NEXT + 1
+        ldy     #V_NEXT
+        lda     (target),y
+        tax
+        iny
         lda     (target),y
         beq     @done
-        tax
-        dey
-        lda     (target),y
-        sta     target
-        stx     target+1
-        jmp     @back
+        sta     target+1
+        stx     target
+        bne     @back
 @done:
         rts
