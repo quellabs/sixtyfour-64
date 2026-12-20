@@ -419,10 +419,17 @@ new_sheet:
         jmp     draw_window
 
 ; ------------------------------------------------------------------------
-; Ends CALC64: nothing to do, the system takes its window and memory.
+; Ends CALC64: stops the input line's cursor; the system takes its window
+; and memory.
 ; ------------------------------------------------------------------------
 quit:
-        rts
+        lda     #<input                 ; its cursor no longer blinks, if it
+        sta     target                  ; still did
+        lda     #>input
+        sta     target + 1
+        lda     #<cursor_stop
+        ldx     #>cursor_stop
+        jmp     target_call
 
 ; ------------------------------------------------------------------------
 ; Draws the window again: its title, and the sheet.
