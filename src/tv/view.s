@@ -12,22 +12,21 @@
         .export view_change_bounds, view_valid, view_shutdown
         .export draw_view, contains_mouse, clear_event, select, make_first
         .export move_to, owner_to_self
+        .export blank_row, fill_row, write_first_row, write_row_x, mark_end
+        .export with_view, with_field, with_owner
 
         .importzp r0, self, vector, target, event
         .import buf_at, buf_fill, write_row, self_rect, vrect, view_origin
-        .import origin_x, origin_y, mark_dirty
+        .import origin_x, mark_dirty    ; origin_y after origin_x
         .import link_front, unlink, reset_current, set_current, message_owner
 
         .segment "RODATA"
 
         .segment "BSS"
 
-call_a:     .res 1              ; call_method's arguments
-call_x:     .res 1
-call_entry: .res 1
-row:        .res 1              ; view_draw's row
 new_place:  .res RECT_SIZE      ; move_to's rectangle
 bounds:     .res RECT_SIZE      ; view_change_bounds' copy of it
+mark_end:   .res 1              ; fill_row's: self's width (controls.s)
 
         .segment "CODE"
 
@@ -38,25 +37,28 @@ bounds:     .res RECT_SIZE      ; view_change_bounds' copy of it
 ; @param Y  the entry (CLASS_)
 ; ------------------------------------------------------------------------
 call_method:
-        sta     call_a
-        stx     call_x
-        sty     call_entry
+        .if V_CLASS <> 0
+        .error "call_method needs V_CLASS at 0"
+        .endif
+        pha
+        tya                             ; vector: the entry's place
         ldy     #V_CLASS
-        lda     (self),y
+        clc
+        adc     (self),y
         sta     vector
         iny
-        lda     (self),y
+        lda     #0
+        adc     (self),y
         sta     vector+1
-        ldy     call_entry
+        lda     (vector),y              ; Y is 1: the entry's high byte
+        pha
+        dey
         lda     (vector),y
-        tax
-        iny
-        lda     (vector),y
+        sta     vector
+        pla
         sta     vector+1
-        stx     vector
 
-        lda     call_a
-        ldx     call_x
+        pla
         jmp     (vector)
 
 ; ------------------------------------------------------------------------
@@ -68,101 +70,63 @@ view_draw:
         ; Falls through to fill_view.
 
 ; ------------------------------------------------------------------------
-; Fills self with one character in one colour.
+; Fills self with one character in one colour, from the bottom row up.
 ;
 ; @param A  the character's code
 ; @param X  its colour
 ; ------------------------------------------------------------------------
 fill_view:
-        ldy     #0
-        sty     buf_at
+        jsr     fill_row
+        ldy     #V_H
+        lda     (self),y
+        beq     @done
+@row:
+        tax                             ; the rows left; the next is one less
+        dex
+        txa
         pha
+        jsr     write_row_x
+        pla
+        bne     @row
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Fills the draw buffer across self's width with light blue blanks, or
+; (fill_row) with the cell in A and X, and sets buf_at and mark_end to its
+; start and self's width.
+;
+; @param A  the screen code (fill_row)
+; @param X  its colour (fill_row)
+; ------------------------------------------------------------------------
+blank_row:
+        lda     #' '
+        ldx     #COLOR_LIGHTBLUE
+fill_row:
+        pha
+        lda     #0
+        sta     buf_at
         ldy     #V_W
         lda     (self),y
+        sta     mark_end
         tay
         pla
         jsr     buf_fill
-
         lda     #0
-        sta     row
-@row:
-        ldy     #V_H
-        lda     row
-        cmp     (self),y
-        beq     @done
+        sta     buf_at
+        rts
+
+; ------------------------------------------------------------------------
+; Writes the draw buffer across row 0 of self, or (write_row_x) row X.
+; ------------------------------------------------------------------------
+write_first_row:
+        ldx     #0
+write_row_x:
         ldy     #V_W
         lda     (self),y
         tay
         lda     #0
-        ldx     row
-        jsr     write_row
-        inc     row
-        bne     @row                    ; always: row stops at the height
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sets or clears a state bit (TView::setState). SF_VISIBLE and SF_SHADOW
-; redraw, and SF_VISIBLE may change the owner's current view; SF_FOCUSED
-; tells the owner.
-;
-; @param A  the SF_ bit
-; @param X  0 to clear it, else set it
-; ------------------------------------------------------------------------
-view_set_state:
-        pha
-        ldy     #V_STATE
-        cpx     #0
-        beq     @clear
-        ora     (self),y
-        bne     @store
-@clear:
-        eor     #$FF
-        and     (self),y
-@store:
-        sta     (self),y
-        pla
-
-        cmp     #SF_VISIBLE
-        beq     @shown
-        cmp     #SF_SHADOW
-        beq     @drawn
-        cmp     #SF_FOCUSED
-        bne     @done
-
-        ; cmReceivedFocus or cmReleasedFocus, with self as the info.
-        lda     #CM_RECEIVED_FOCUS
-        cpx     #0
-        bne     @tell
-        lda     #CM_RELEASED_FOCUS
-@tell:
-        jmp     message_owner
-@drawn:
-        jmp     draw_view
-@done:
-        rts
-
-@shown:
-        jsr     draw_view
-        ; Falls through to reset_if_selectable.
-
-; ------------------------------------------------------------------------
-; If self is selectable, makes the frontmost selectable view of self's
-; owner its current one.
-; ------------------------------------------------------------------------
-reset_if_selectable:
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_SELECTABLE
-        beq     @done
-        PUSH_SELF
-        jsr     owner_to_self
-        beq     @none
-        jsr     reset_current
-@none:
-        POP_SELF
-@done:
-        rts
+        jmp     write_row
 
 ; ------------------------------------------------------------------------
 ; Points self at its owner. Changes A, X and Y.
@@ -187,6 +151,13 @@ owner_to_self:
 ; @param r0  the rectangle, in its owner
 ; ------------------------------------------------------------------------
 view_change_bounds:
+        .if V_Y <> V_X + 1 || V_W <> V_X + 2 || V_H <> V_X + 3
+        .error "view_change_bounds needs V_X, V_Y, V_W and V_H in a row"
+        .endif
+        .if RECT_AY <> RECT_AX + 1 || RECT_BX <> RECT_AX + 2 || RECT_BY <> RECT_AX + 3
+        .error "view_change_bounds needs the corners in a row"
+        .endif
+
         ; Copied first, as draw_view changes r0.
         ldy     #RECT_SIZE - 1
 @copy:
@@ -196,22 +167,24 @@ view_change_bounds:
         bpl     @copy
 
         jsr     draw_view
-        lda     bounds + RECT_AX
-        ldy     #V_X
-        sta     (self),y
-        lda     bounds + RECT_AY
+
+        ; The row and height, then the column and width.
+        ldx     #1
         ldy     #V_Y
+@axis:
+        lda     bounds + RECT_AX,x
         sta     (self),y
-        lda     bounds + RECT_BX
+        iny
+        iny
+        lda     bounds + RECT_BX,x
         sec
-        sbc     bounds + RECT_AX
-        ldy     #V_W
+        sbc     bounds + RECT_AX,x
         sta     (self),y
-        lda     bounds + RECT_BY
-        sec
-        sbc     bounds + RECT_AY
-        ldy     #V_H
-        sta     (self),y
+        dey
+        dey
+        dey
+        dex
+        bpl     @axis
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
@@ -257,56 +230,34 @@ view_shutdown:
         rts
 
 ; ------------------------------------------------------------------------
-; Marks self for redrawing, with its shadow's place whether it has one or
-; not (TView::drawView). Changes r0; keeps X.
-; ------------------------------------------------------------------------
-draw_view:
-        txa
-        pha
-        jsr     self_rect
-        inc     vrect + RECT_BX
-        inc     vrect + RECT_BY
-        lda     #<vrect
-        sta     r0
-        lda     #>vrect
-        sta     r0+1
-        jsr     mark_dirty
-        pla
-        tax
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether the mouse event in event is over self (mouseInView).
+; Tells whether the mouse event in event is over self (mouseInView): the
+; column, then the row. origin_y must follow origin_x (draw.s).
 ;
 ; @return C  set when it is
 ; ------------------------------------------------------------------------
 contains_mouse:
+        .if EVENT_ROW <> EVENT_COLUMN + 1 || V_H <> V_W + 1
+        .error "contains_mouse needs the row after the column"
+        .endif
         jsr     view_origin
-        lda     event + EVENT_COLUMN
-        LESS_SIGNED origin_x
-        bmi     @out
-        lda     origin_x
-        clc
+        ldx     #0
         ldy     #V_W
-        adc     (self),y
-        sta     origin_x
-        lda     event + EVENT_COLUMN
-        LESS_SIGNED origin_x
-        bpl     @out
-
-        lda     event + EVENT_ROW
-        LESS_SIGNED origin_y
+@axis:
+        lda     event + EVENT_COLUMN,x
+        LESS_SIGNED {origin_x,x}
         bmi     @out
-        lda     origin_y
+        lda     origin_x,x
         clc
-        ldy     #V_H
         adc     (self),y
-        sta     origin_y
-        lda     event + EVENT_ROW
-        LESS_SIGNED origin_y
+        sta     origin_x,x
+        lda     event + EVENT_COLUMN,x
+        LESS_SIGNED {origin_x,x}
         bpl     @out
-        sec
-        rts
+        iny
+        inx
+        cpx     #2
+        bcc     @axis
+        rts                             ; C set by the cpx: it is
 @out:
         clc
 handle_done:
@@ -350,6 +301,65 @@ clear_event:
         rts
 
 ; ------------------------------------------------------------------------
+; Sets or clears a state bit (TView::setState). SF_VISIBLE and SF_SHADOW
+; redraw, and SF_VISIBLE may change the owner's current view; SF_FOCUSED
+; tells the owner.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+view_set_state:
+        pha
+        ldy     #V_STATE
+        cpx     #0
+        beq     @clear
+        ora     (self),y
+        bne     @store
+@clear:
+        eor     #$FF
+        and     (self),y
+@store:
+        sta     (self),y
+        pla
+
+        cmp     #SF_VISIBLE
+        beq     shown
+        cmp     #SF_SHADOW
+        beq     draw_view
+        cmp     #SF_FOCUSED
+        bne     no_reset
+
+        ; cmReceivedFocus when set, cmReleasedFocus when cleared, with self
+        ; as the info.
+        .if CM_RECEIVED_FOCUS <> CM_RELEASED_FOCUS ^ 1
+        .error "view_set_state needs cmReceivedFocus as cmReleasedFocus ^ 1"
+        .endif
+        cpx     #1                      ; C set when set
+        lda     #0
+        rol     a
+        eor     #CM_RELEASED_FOCUS
+        jmp     message_owner
+
+; ------------------------------------------------------------------------
+; Marks self for redrawing, with its shadow's place whether it has one or
+; not (TView::drawView). Changes r0; keeps X.
+; ------------------------------------------------------------------------
+draw_view:
+        txa
+        pha
+        jsr     self_rect
+        inc     vrect + RECT_BX
+        inc     vrect + RECT_BY
+        lda     #<vrect
+        sta     r0
+        lda     #>vrect
+        sta     r0+1
+        jsr     mark_dirty
+        pla
+        tax
+        rts
+
+; ------------------------------------------------------------------------
 ; Selects self (TView::select): put in front if it has OF_TOP_SELECT, else
 ; made its owner's current view.
 ; ------------------------------------------------------------------------
@@ -357,25 +367,14 @@ select:
         ldy     #V_OPTIONS
         lda     (self),y
         and     #OF_SELECTABLE
-        beq     @done
+        beq     no_reset
         lda     (self),y
         and     #OF_TOP_SELECT
         bne     make_first
 
-        lda     self                    ; target and the stack: self
-        sta     target
-        pha
-        lda     self+1
-        sta     target+1
-        pha
-        jsr     owner_to_self
-        beq     @none
+        jsr     target_with_owner
         lda     #SELECT_NORMAL
-        jsr     set_current
-@none:
-        POP_SELF
-@done:
-        rts
+        jmp     set_current
 
 ; ------------------------------------------------------------------------
 ; Puts self in front of its owner's other views (TView::makeFirst),
@@ -386,20 +385,80 @@ make_first:
         lda     (self),y
         iny
         ora     (self),y
-        beq     @current                ; in front already
+        beq     reset_if_selectable     ; in front already
 
-        lda     self                    ; target and the stack: self
+        jsr     front_in_owner
+shown:                                  ; also view_set_state's
+        jsr     draw_view
+        ; Falls through to reset_if_selectable.
+
+; ------------------------------------------------------------------------
+; If self is selectable, makes the frontmost selectable view of self's
+; owner its current one.
+; ------------------------------------------------------------------------
+reset_if_selectable:
+        ldy     #V_OPTIONS
+        lda     (self),y
+        and     #OF_SELECTABLE
+        beq     no_reset
+        jsr     with_owner
+        jmp     reset_current
+no_reset:
+        rts
+
+; ------------------------------------------------------------------------
+; make_first's work in the owner: takes target (self) out of its views and
+; links it in again at the front.
+; ------------------------------------------------------------------------
+front_in_owner:
+        jsr     target_with_owner
+        jsr     unlink
+        jmp     link_front
+
+; ------------------------------------------------------------------------
+; Runs the code after the JSR to it as a subroutine with self pointing at
+; another view, and then returns to the caller's caller with self as it
+; was; that code's C comes back. With no view (0), the code is skipped
+; and C comes back clear. Changes A, X, Y and vector.
+;
+; target_with_owner first sets target to self; with_owner and with_field
+; take self's owner, or the view pointer at offset Y of self; with_view
+; the view in A (low) and X (high).
+; ------------------------------------------------------------------------
+target_with_owner:
+        lda     self
         sta     target
-        pha
         lda     self+1
         sta     target+1
+with_owner:
+        ldy     #V_OWNER
+with_field:
+        lda     (self),y
         pha
-        jsr     owner_to_self
-        beq     @none
-        jsr     unlink
-        jsr     link_front
-@none:
+        iny
+        lda     (self),y
+        tax
+        pla
+with_view:
+        tay
+        pla                             ; the code's place, less 1
+        sta     vector
+        pla
+        sta     vector+1
+        txa
+        beq     @none                   ; no view is in page 0
+        PUSH_SELF
+        sty     self
+        stx     self+1
+        jsr     @call
         POP_SELF
-        jsr     draw_view
-@current:
-        jmp     reset_if_selectable
+        rts
+@call:
+        lda     vector+1
+        pha
+        lda     vector
+        pha
+        rts
+@none:
+        clc
+        rts

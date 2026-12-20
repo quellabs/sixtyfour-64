@@ -19,7 +19,7 @@
         .export field_to_r1, upper
         .export mouse_rel
         .import rel_x, rel_y            ; shared.s
-        .export mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
+        .export mark_ink, mark_hot, mark_bits, focus_set_state
 
         .importzp r0, r1, self, event
         .import view_handle_event, view_set_state, view_change_bounds
@@ -27,18 +27,19 @@
         .import clear_event, draw_view, select, contains_mouse
         .import post_command, queue_get, command_enabled
         .import call_method, move_to, redraw
-        .import buf_at, buf_fill, buf_code, buf_color, write_row
-        .import view_origin, origin_x, origin_y
+        .import buf_at, buf_code, buf_color
+        .import view_origin, origin_x   ; origin_y after it
+        .import blank_row, fill_row, write_first_row, write_row_x, mark_end
+        .import with_field              ; view.s
 
         .segment "RODATA"
 
 
         .segment "BSS"
 
-mark_ink:   .res 1              ; put_marked's colours, code bits and end
-mark_hot:   .res 1
+mark_ink:   .res 1              ; put_marked's colours and code bits; its
+mark_hot:   .res 1              ; end, mark_end, is view.s's
 mark_bits:  .res 1
-mark_end:   .res 1
 colour:     .res 1              ; put_marked's current colour
 key_want:   .res 1              ; key_matches'
 text_at:    .res 2              ; draw_static_text's
@@ -153,8 +154,11 @@ key_matches:
         and     #MOD_CBM
         bne     @yes
         jsr     owner_phase
-        cmp     #PH_POST_PROCESS
-        bne     @no
+        .if PH_POST_PROCESS <> 2 || PH_PRE_PROCESS >= 2 || PH_FOCUSED >= 2
+        .error "key_matches needs the post-process phase as the last"
+        .endif
+        cmp     #PH_POST_PROCESS        ; C set only in that phase
+        rts
 @yes:
         sec
         rts
@@ -179,34 +183,23 @@ owner_phase:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets rel_x and rel_y to the mouse in event, from self's top left.
+; Sets rel_x and rel_y to the mouse in event, from self's top left: the
+; row, then the column. rel_y follows rel_x (shared.s), as origin_y does
+; origin_x (draw.s).
 ; ------------------------------------------------------------------------
 mouse_rel:
+        .if EVENT_ROW <> EVENT_COLUMN + 1
+        .error "mouse_rel needs the row after the column"
+        .endif
         jsr     view_origin
-        lda     event + EVENT_COLUMN
+        ldx     #1
+@axis:
+        lda     event + EVENT_COLUMN,x
         sec
-        sbc     origin_x
-        sta     rel_x
-        lda     event + EVENT_ROW
-        sec
-        sbc     origin_y
-        sta     rel_y
-        rts
-
-; ------------------------------------------------------------------------
-; A control's state: it is redrawn when it gets or loses the focus.
-;
-; @param A  the SF_ bit
-; @param X  0 to clear it, else set it
-; ------------------------------------------------------------------------
-focus_set_state:
-        pha
-        jsr     view_set_state
-        pla
-        cmp     #SF_FOCUSED
-        bne     @done
-        jmp     draw_view
-@done:
+        sbc     origin_x,x
+        sta     rel_x,x
+        dex
+        bpl     @axis
         rts
 
 ; ------------------------------------------------------------------------
@@ -221,43 +214,6 @@ field_to_r1:
         lda     (self),y
         sta     r1+1
         rts
-
-; ------------------------------------------------------------------------
-; Fills the draw buffer across self's width with light blue blanks, or
-; (fill_row) with the cell in A and X, and sets buf_at and mark_end to its
-; start and self's width.
-;
-; @param A  the screen code (fill_row)
-; @param X  its colour (fill_row)
-; ------------------------------------------------------------------------
-blank_row:
-        lda     #' '
-        ldx     #COLOR_LIGHTBLUE
-fill_row:
-        pha
-        lda     #0
-        sta     buf_at
-        ldy     #V_W
-        lda     (self),y
-        sta     mark_end
-        tay
-        pla
-        jsr     buf_fill
-        lda     #0
-        sta     buf_at
-        rts
-
-; ------------------------------------------------------------------------
-; Writes the draw buffer across row 0 of self, or (write_row_x) row X.
-; ------------------------------------------------------------------------
-write_first_row:
-        ldx     #0
-write_row_x:
-        ldy     #V_W
-        lda     (self),y
-        tay
-        lda     #0
-        jmp     write_row
 
 ; ------------------------------------------------------------------------
 ; Draws static text: a line a row, each cut to the width.
@@ -353,7 +309,7 @@ label_handle_event:
         ldy     #LB_TEXT
         jsr     field_to_r1
         jsr     key_matches
-        bcc     @done
+        bcc     label_done
 @select:
         jsr     select_link
         jmp     clear_event
@@ -362,41 +318,50 @@ label_handle_event:
         ldy     #LB_LINK
         lda     (self),y
         cmp     event + EVENT_INFO
-        bne     @done
+        bne     label_done
         iny
         lda     (self),y
         cmp     event + EVENT_INFO + 1
-        bne     @done
-        ldx     #1
+        bne     label_done
+
+        ; cmReceivedFocus lights it (1), cmReleasedFocus not (0).
+        .if CM_RELEASED_FOCUS <> CM_RECEIVED_FOCUS + 1
+        .error "label_handle_event needs cmReleasedFocus after cmReceivedFocus"
+        .endif
         lda     event + EVENT_COMMAND
-        cmp     #CM_RECEIVED_FOCUS
-        beq     @light
-        ldx     #0
-        cmp     #CM_RELEASED_FOCUS
-        bne     @done
-@light:
-        txa
+        sec
+        sbc     #CM_RECEIVED_FOCUS
+        cmp     #2
+        bcs     label_done
+        eor     #1
         ldy     #LB_LIGHT
         sta     (self),y
+redraw_self:                            ; also focus_set_state's
         jmp     draw_view
-@done:
+label_done:
+        rts
+
+; ------------------------------------------------------------------------
+; A control's state: it is redrawn when it gets or loses the focus.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+focus_set_state:
+        pha
+        jsr     view_set_state
+        pla
+        cmp     #SF_FOCUSED
+        beq     redraw_self
         rts
 
 ; ------------------------------------------------------------------------
 ; Selects a label's control.
 ; ------------------------------------------------------------------------
 select_link:
-        PUSH_SELF
         ldy     #LB_LINK
-        lda     (self),y
-        tax
-        iny
-        lda     (self),y
-        sta     self+1
-        stx     self
-        jsr     select
-        POP_SELF
-        rts
+        jsr     with_field
+        jmp     select
 
 ; ------------------------------------------------------------------------
 ; Draws a button: a reversed bar with its title in the middle, and > and
@@ -451,12 +416,10 @@ button_colours:
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED
-        beq     @plain
-        lda     #COLOR_WHITE
-        bne     @set
+        beq     @plain                  ; 0 for light blue
+        lda     #COLOR_WHITE ^ COLOR_LIGHTBLUE
 @plain:
-        lda     #COLOR_LIGHTBLUE
-@set:
+        eor     #COLOR_LIGHTBLUE
         sta     mark_ink
         eor     #COLOR_WHITE ^ COLOR_LIGHTBLUE  ; the other one
         sta     mark_hot
@@ -518,38 +481,6 @@ button_handle_event:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Follows the mouse until the button is let go, showing self pressed while
-; the pointer is on it; let go on it, presses it.
-; ------------------------------------------------------------------------
-track_click:
-        jsr     enabled
-        bcc     @done
-        lda     #1
-@show:
-        jsr     show_down
-@event:
-        jsr     queue_get
-        bcs     @event
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_UP
-        beq     @up
-        cmp     #EV_MOUSE_MOVE
-        bne     @event
-        jsr     over_self
-        bpl     @show                   ; always: A is 0 or 1
-
-@up:
-        jsr     over_self
-        pha
-        lda     #0
-        jsr     show_down
-        pla
-        beq     @done
-        jmp     press
-@done:
-        rts
-
-; ------------------------------------------------------------------------
 ; Tells whether the mouse in event is over self in either its up or its
 ; pressed place, as Turbo Vision's button counts its shadow as its own.
 ; The same in both states, so it does not flicker at the edges.
@@ -558,7 +489,7 @@ track_click:
 ; ------------------------------------------------------------------------
 over_self:
         jsr     contains_mouse
-        bcs     @yes
+        bcs     @answer
 
         ; The other place: one cell left and up of a pressed button, right
         ; and down of an up one.
@@ -577,12 +508,9 @@ over_self:
         jsr     contains_mouse
         inc     event + EVENT_COLUMN
         inc     event + EVENT_ROW
-@answer:
+@answer:                                ; C set when it is
         lda     #0
         rol     a
-        rts
-@yes:
-        lda     #1
         rts
 
 ; ------------------------------------------------------------------------
@@ -600,7 +528,7 @@ show_down:
         beq     @up
 
         lda     #SF_SHADOW
-        ldx     #0
+        dex                             ; 1 to 0: cleared
         METHOD  CLASS_SET_STATE
         lda     #1
         jsr     move_by
@@ -657,6 +585,37 @@ enabled:
         jmp     command_enabled
 
 ; ------------------------------------------------------------------------
+; Follows the mouse until the button is let go, showing self pressed while
+; the pointer is on it; let go on it, presses it.
+; ------------------------------------------------------------------------
+track_click:
+        jsr     enabled
+        bcc     @done
+        lda     #1
+@show:
+        jsr     show_down
+@event:
+        jsr     queue_get
+        bcs     @event
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_UP
+        beq     @up
+        cmp     #EV_MOUSE_MOVE
+        bne     @event
+        jsr     over_self
+        bpl     @show                   ; always: A is 0 or 1
+
+@up:
+        jsr     over_self
+        pha
+        lda     #0
+        jsr     show_down
+        pla
+        bne     press
+@done:
+        rts
+
+; ------------------------------------------------------------------------
 ; Presses self from the keyboard, shown pressed for a moment first.
 ; ------------------------------------------------------------------------
 key_press:
@@ -674,12 +633,10 @@ key_press:
 ; the command is enabled.
 ; ------------------------------------------------------------------------
 press:
+        jsr     enabled
+        bcc     press_done
         ldy     #BT_COMMAND
         lda     (self),y
-        pha
-        jsr     command_enabled
-        pla
-        bcc     press_done
         jmp     post_command
 press_done:
         rts

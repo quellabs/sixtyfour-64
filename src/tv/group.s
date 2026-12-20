@@ -26,6 +26,13 @@
         .assert GF_GROW_HI_X = 1 << RECT_BX && GF_GROW_HI_Y = 1 << RECT_BY, error
         .assert RECT_AX = 0 && RECT_BY = 3, error
 
+        ; grow_view steps through V_X and V_Y, and V_W and V_H, two on.
+        .assert V_Y = V_X + 1 && V_W = V_X + 2 && V_H = V_Y + 2, error
+
+        ; pass_event shifts the phase out and OF_POST_PROCESS down.
+        .assert PH_PRE_PROCESS = 1 && PH_POST_PROCESS = 2, error
+        .assert OF_PRE_PROCESS * 2 = OF_POST_PROCESS, error
+
         .segment "BSS"
 
 method_a:   .res 1              ; target_method's A
@@ -157,9 +164,8 @@ field_to_target:
         lda     (self),y
         sta     target
         iny
-        lda     (self),y
-        sta     target+1
-        ora     target
+        lda     (self),y                ; 0 only for none: no view is in
+        sta     target+1                ; page 0
         rts
 
 ; ------------------------------------------------------------------------
@@ -172,58 +178,37 @@ next_to_target:
         lda     (target),y
         tax
         iny
-        lda     (target),y
+        lda     (target),y              ; 0 only for none
         sta     target+1
         stx     target
-        ora     target
         rts
 
 ; ------------------------------------------------------------------------
 ; Takes target out of self's list of views, and clears its links.
 ; ------------------------------------------------------------------------
 unlink:
-        ; Prev's next (or the group's first) becomes target's next.
+        ; Prev's next (or the group's first) becomes target's next. With
+        ; no prev, vector_tmp points G_FIRST - V_NEXT into self, so that
+        ; its "next" is the group's first.
         ldy     #V_PREV
-        lda     (target),y
-        sta     vector_tmp
-        iny
-        lda     (target),y
-        sta     vector_tmp + 1
-        ora     vector_tmp
+        jsr     link_to_tmp
         bne     @behind_prev
-        ldy     #V_NEXT
-        lda     (target),y
-        ldy     #G_FIRST
-        sta     (self),y
-        ldy     #V_NEXT + 1
-        lda     (target),y
-        ldy     #G_FIRST + 1
-        sta     (self),y
-        bne     @front_of_next          ; always, as Y is not 0
-@behind_prev:
-        ldy     #V_NEXT
-        lda     (target),y
-        sta     (vector_tmp),y
-        iny
-        lda     (target),y
-        sta     (vector_tmp),y
-
-@front_of_next:
-        ; Next's prev becomes target's prev.
-        ldy     #V_NEXT
-        lda     (target),y
+        lda     self
+        clc
+        adc     #G_FIRST - V_NEXT
         sta     vector_tmp
-        iny
-        lda     (target),y
+        lda     self+1
+        adc     #0
         sta     vector_tmp + 1
-        ora     vector_tmp
+@behind_prev:
+        ldy     #V_NEXT + 1
+        jsr     copy_link
+
+        ; Next's prev becomes target's prev.
+        jsr     link_to_tmp             ; Y is V_NEXT
         beq     @clear
-        ldy     #V_PREV
-        lda     (target),y
-        sta     (vector_tmp),y
-        iny
-        lda     (target),y
-        sta     (vector_tmp),y
+        ldy     #V_PREV + 1
+        jsr     copy_link
 
 @clear:
         lda     #0
@@ -233,6 +218,34 @@ unlink:
         iny
         cpy     #V_PREV + 2
         bne     @byte
+        rts
+
+; ------------------------------------------------------------------------
+; Points vector_tmp at the view in target's link at offset Y. Moves Y on
+; by 1.
+;
+; @return Z  set when there is none
+; ------------------------------------------------------------------------
+link_to_tmp:
+        lda     (target),y
+        sta     vector_tmp
+        iny
+        lda     (target),y              ; 0 only for none
+        sta     vector_tmp + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Copies target's link at offset Y - 1 (2 bytes) into (vector_tmp)'s.
+; Moves Y back by 1.
+;
+; @param Y  the link's high byte
+; ------------------------------------------------------------------------
+copy_link:
+        lda     (target),y
+        sta     (vector_tmp),y
+        dey
+        lda     (target),y
+        sta     (vector_tmp),y
         rts
 
 ; ------------------------------------------------------------------------
@@ -278,12 +291,12 @@ remove:
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
 set_state_of:
-        sta     state_bit
+        tay
         lda     target+1
         pha
         lda     target
         pha
-        lda     state_bit
+        tya
         ldy     #CLASS_SET_STATE
         jsr     target_method
         pla
@@ -394,9 +407,8 @@ old_loses:
         tsx
         lda     $0103,x
         sta     target
-        lda     $0104,x
+        lda     $0104,x                 ; 0 only for none
         sta     target+1
-        ora     target
         beq     @done
 
         jsr     group_focused
@@ -421,18 +433,14 @@ old_loses:
 ; ------------------------------------------------------------------------
 new_gets:
         tsx
+        ldy     #G_CURRENT
         lda     $0105,x
         sta     target
-        lda     $0106,x
-        sta     target+1
-
-        ldy     #G_CURRENT
-        lda     target
         sta     (self),y
         iny
-        lda     target+1
+        lda     $0106,x                 ; 0 only for none
+        sta     target+1
         sta     (self),y
-        ora     target
         beq     @done
 
         tsx
@@ -525,22 +533,17 @@ group_handle_event:
         beq     @other
 
         lda     #PH_PRE_PROCESS
-        jsr     set_phase
-        jsr     pass_to_all
-        lda     #PH_FOCUSED
-        jsr     set_phase
+        jsr     phase_to_all
+        jsr     focused_phase
         ldy     #G_CURRENT
         jsr     field_to_target
         jsr     pass_event
         lda     #PH_POST_PROCESS
-        jsr     set_phase
-        jsr     pass_to_all
-        lda     #PH_FOCUSED
-        jmp     set_phase
+        jsr     phase_to_all
+        jmp     focused_phase
 
 @other:
-        lda     #PH_FOCUSED
-        jsr     set_phase
+        jsr     focused_phase
         lda     event + EVENT_TYPE
         and     #EV_MOUSE
         beq     pass_to_all
@@ -548,14 +551,25 @@ group_handle_event:
         jmp     pass_event
 
 ; ------------------------------------------------------------------------
-; Sets self's phase.
+; Sets self's phase to PH_FOCUSED; set_phase sets it to A.
 ;
-; @param A  PH_
+; @param A  PH_ (set_phase)
 ; ------------------------------------------------------------------------
+focused_phase:
+        lda     #PH_FOCUSED
 set_phase:
         ldy     #G_PHASE
         sta     (self),y
         rts
+
+; ------------------------------------------------------------------------
+; Sets self's phase, then passes the event to each of its views.
+;
+; @param A  PH_
+; ------------------------------------------------------------------------
+phase_to_all:
+        jsr     set_phase
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Passes the event to each of self's views, front to back.
@@ -574,9 +588,8 @@ pass_to_all:
         jsr     pass_event
         pla
         sta     target
-        pla
+        pla                             ; 0 only for none
         sta     target+1
-        ora     target
         bne     @view
 @done:
         rts
@@ -607,8 +620,7 @@ view_under_mouse:
 ; options, state and event mask let it have it (doHandleEvent).
 ; ------------------------------------------------------------------------
 pass_event:
-        lda     target
-        ora     target+1
+        lda     target+1                ; 0 only for none
         beq     @done
 
         ; A disabled view gets no mouse, keys or commands.
@@ -625,12 +637,11 @@ pass_event:
         ldy     #G_PHASE
         lda     (self),y
         beq     @mask
-        ldx     #OF_PRE_PROCESS
-        cmp     #PH_PRE_PROCESS
-        beq     @option
-        ldx     #OF_POST_PROCESS
+        lsr     a                       ; C set for PH_PRE_PROCESS
+        lda     #OF_POST_PROCESS
+        bcc     @option
+        lsr     a                       ; OF_PRE_PROCESS
 @option:
-        txa
         ldy     #V_OPTIONS
         and     (target),y
         beq     @done
@@ -670,10 +681,9 @@ group_valid:
         sta     command
         pla
         sta     target
-        pla
+        pla                             ; 0 only for none
         sta     target+1
         bcs     @refused
-        ora     target
         bne     @view
 @valid:
         clc
@@ -726,9 +736,8 @@ group_change_bounds:
         jsr     grow_view
         pla
         sta     target
-        pla
+        pla                             ; 0 only for none
         sta     target+1
-        ora     target
         bne     @view
 @done:
         pla
@@ -750,20 +759,19 @@ grow_view:
         sta     grow_bits
         beq     @done
 
+        ; Its rectangle, the columns then the rows.
         ldy     #V_X
+@axis:
         lda     (target),y
-        sta     child_rect + RECT_AX
-        ldy     #V_W
+        sta     child_rect + RECT_AX - V_X,y
+        iny
+        iny
         clc
-        adc     (target),y
-        sta     child_rect + RECT_BX
-        ldy     #V_Y
-        lda     (target),y
-        sta     child_rect + RECT_AY
-        ldy     #V_H
-        clc
-        adc     (target),y
-        sta     child_rect + RECT_BY
+        adc     (target),y              ; the width, then the height
+        sta     child_rect + RECT_BX - V_W,y
+        dey
+        cpy     #V_W
+        bne     @axis
 
         ; GF_ bit n moves byte n of the rectangle: by delta_x for the
         ; even bytes (the columns), by delta_y for the odd ones.
@@ -805,12 +813,10 @@ select_next:
         lda     (self),y
         beq     @done
         ldy     #G_CURRENT
-        lda     (self),y
-        sta     target
+        jsr     field_to_target
+        lda     target
         sta     start
-        iny
-        lda     (self),y
-        sta     target+1
+        lda     target+1
         sta     start+1
         lda     #0
         sta     steps
@@ -847,8 +853,7 @@ select_next:
 ; ends; from none, to the first.
 ; ------------------------------------------------------------------------
 step_target:
-        lda     target
-        ora     target+1
+        lda     target+1                ; 0 only for none
         beq     @wrap
         ldy     #V_PREV
         lda     backwards
@@ -858,10 +863,9 @@ step_target:
         lda     (target),y
         tax
         iny
-        lda     (target),y
+        lda     (target),y              ; 0 only for none
         sta     target+1
         stx     target
-        ora     target
         bne     @done
 
 @wrap:

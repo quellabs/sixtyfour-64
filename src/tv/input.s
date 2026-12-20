@@ -32,7 +32,8 @@ pos_offset: .res 1              ; the cursor's offset in self
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Draws the line.
+; Draws the line: the characters shown, an arrow at each end the text
+; goes on past, and the cursor.
 ; ------------------------------------------------------------------------
 draw_input_line:
         ldy     #V_W
@@ -50,64 +51,69 @@ draw_input_line:
         ldy     width
         lda     #' ' | REVERSED
         jsr     buf_fill
+        pha                             ; the ink, from buf_fill
 
-        jsr     put_characters
-        jsr     put_arrows
-        jsr     put_cursor
-        lda     #0
-        tax
-        ldy     width
-        jmp     write_row
-
-; ------------------------------------------------------------------------
-; Puts the characters shown in the draw buffer.
-; ------------------------------------------------------------------------
-put_characters:
+        ; The characters shown, until the text or the width ends. When
+        ; the text goes on past the width, X is the width.
         ldx     #0                      ; the column
 @char:
-        cpx     width
-        bcs     @done
         txa
         ldy     #IL_FIRST
         clc
         adc     (self),y
         ldy     #IL_LEN
         cmp     (self),y
-        bcs     @done
-        adc     #IL_DATA
+        bcs     @shown
+        cpx     width
+        bcs     @left
+        adc     #IL_DATA                ; C clear
         tay
         lda     (self),y
         ora     #REVERSED
         sta     buf_code,x
         inx
         bne     @char                   ; always
-@done:
-        rts
+@shown:
+        ldx     #0                      ; no right arrow
 
-; ------------------------------------------------------------------------
-; Puts an arrow at each end the text goes on past.
-; ------------------------------------------------------------------------
-put_arrows:
+        ; The arrows: the left one when the first shown is not the first,
+        ; then the right one when X is not 0.
+@left:
         ldy     #IL_FIRST
         lda     (self),y
         beq     @right
         lda     #CH_ARROWLEFT | REVERSED
         sta     buf_code
 @right:
-        ; Right arrow when length - first > width.
-        ldy     #IL_LEN
+        txa
+        beq     @cursor
+        lda     #CH_ARROWRIGHT | REVERSED
+        sta     buf_code - 1,x
+
+        ; The cursor, an unreversed cell, while the line has the focus (it
+        ; is white) and the blink is in its shown half.
+@cursor:
+        pla
+        cmp     #COLOR_WHITE
+        bne     @write
+        lda     cursor_on
+        beq     @write
+        ldy     #IL_POS
         lda     (self),y
         ldy     #IL_FIRST
         sec
         sbc     (self),y
-        clc
-        sbc     width                   ; C set when more than width
-        bcc     @done
-        ldx     width
-        lda     #CH_ARROWRIGHT | REVERSED
-        sta     buf_code - 1,x
-@done:
-        rts
+        cmp     width
+        bcs     @write
+        tax
+        lda     buf_code,x
+        and     #$FF ^ REVERSED
+        sta     buf_code,x
+@write:
+        lda     #0
+        tax
+        ldy     width
+        jmp     write_row
 
 ; ------------------------------------------------------------------------
 ; An input line's state, and a memo's (classes.inc): the cursor blinks
@@ -117,70 +123,40 @@ put_arrows:
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
 input_set_state:
-        tay
+        cmp     #SF_FOCUSED
+        beq     @focus
+        jmp     focus_set_state
+@focus:
         txa
-        pha                             ; X
-        tya
-        pha                             ; A
+        pha                             ; X: 0 when cleared
+        lda     #SF_FOCUSED
         jsr     focus_set_state
         pla
-        tax                             ; the bit
-        pla                             ; X as it came
-        cpx     #SF_FOCUSED
-        bne     @done
-        tay                             ; X was 0: cleared
         beq     @stop
         jmp     cursor_start
 @stop:
         jmp     cursor_stop
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Shows the cursor as an unreversed cell, while the line has the focus
-; and the blink is in its shown half.
-; ------------------------------------------------------------------------
-put_cursor:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_FOCUSED
-        beq     @done
-        lda     cursor_on
-        beq     @done
-        ldy     #IL_POS
-        lda     (self),y
-        ldy     #IL_FIRST
-        sec
-        sbc     (self),y
-        cmp     width
-        bcs     @done
-        tax
-        lda     buf_code,x
-        and     #$FF ^ REVERSED
-        sta     buf_code,x
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; An input line's events (TInputLine::handleEvent). Keys with C= are left
-; to others.
+; to others. A key or click acts on len and pos, working copies of the
+; length and the cursor, and on the characters; then they are stored back.
 ; ------------------------------------------------------------------------
 input_handle_event:
         jsr     view_handle_event
-        jsr     load_text
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_DOWN
-        beq     @click
-        cmp     #EV_KEY_DOWN
-        bne     @done
-        lda     event + EVENT_MODS
-        and     #MOD_CBM
-        bne     @done
-        jsr     edit_key
-        bcs     @changed
-        rts
+        ldy     #IL_LEN
+        lda     (self),y
+        sta     len
+        iny
+        lda     (self),y                ; IL_POS
+        sta     pos
 
-@click:
+        lda     event + EVENT_TYPE
+        cmp     #EV_KEY_DOWN
+        beq     @key
+        cmp     #EV_MOUSE_DOWN
+        bne     @done
+
         ; The cursor to the cell clicked, at most the end.
         jsr     mouse_rel
         lda     rel_x
@@ -190,69 +166,12 @@ input_handle_event:
         cmp     len
         bcc     @at
         lda     len
-@at:
-        sta     pos
-@changed:
-        jsr     store_text
-        jsr     cursor_start            ; shown steadily while typing
-        jsr     draw_view
-        jmp     clear_event
-@done:
-        rts
+        bcs     @at                     ; always
 
-; ------------------------------------------------------------------------
-; Copies the length and the cursor into len and pos.
-; ------------------------------------------------------------------------
-load_text:
-        ldy     #IL_LEN
-        lda     (self),y
-        sta     len
-        iny
-        lda     (self),y                ; IL_POS
-        sta     pos
-        rts
-
-; ------------------------------------------------------------------------
-; Stores len and pos back, and scrolls so that the cursor is in sight.
-; ------------------------------------------------------------------------
-store_text:
-        lda     len
-        ldy     #IL_LEN
-        sta     (self),y
-        lda     pos
-        iny
-        sta     (self),y                ; IL_POS
-
-        ; Before the first shown: it becomes first.
-        ldy     #IL_FIRST
-        cmp     (self),y
-        bcs     @after
-        sta     (self),y
-        rts
-@after:
-        ; Past the last cell: first = pos - width + 1.
-        ldy     #V_W
-        lda     (self),y
-        sta     width
-        lda     pos
-        ldy     #IL_FIRST
-        sec
-        sbc     (self),y
-        cmp     width
-        bcc     @done
-        lda     pos
-        sbc     width                   ; C set: pos is width or more
-        adc     #0                      ; C still set: + 1
-        sta     (self),y
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Acts on a key, on len, pos and the characters.
-;
-; @return C  set when it took the key
-; ------------------------------------------------------------------------
-edit_key:
+@key:
+        lda     event + EVENT_MODS
+        and     #MOD_CBM
+        bne     @done
         lda     event + EVENT_CODE
         cmp     #KEY_DELETE
         beq     @delete
@@ -265,59 +184,102 @@ edit_key:
         cmp     #KEY_CLEAR
         beq     @clear
         cmp     #' '
-        bcc     @not
+        bcc     @done
         cmp     #127
-        bcc     insert_char
-@not:
-        clc
+        bcc     @insert
+@done:
         rts
 
-@delete:
-        lda     pos
-        beq     @taken
-        dec     pos
-        jmp     delete_char
+        ; The keys taken, each with C as the compare that chose it left it.
 @left:
         lda     pos
-        beq     @taken
+        beq     @changed
         dec     pos
-        sec
-        rts
+        bcs     @changed                ; always
 @right:
         lda     pos
         cmp     len
-        bcs     @taken
+        bcs     @changed
         inc     pos
-        sec
-        rts
+        bcc     @changed                ; always
 @clear:
         lda     #0
         sta     len
 @home:
         lda     #0
+@at:
         sta     pos
-@taken:
-        sec
-        rts
 
-; ------------------------------------------------------------------------
-; Inserts a character at the cursor, if there is room.
-;
-; @param A  the character
-; @return C  set: the key is taken
-; ------------------------------------------------------------------------
-insert_char:
-        pha
+@changed:
+        ; Then len and pos are stored back, scrolled so that the cursor
+        ; is in sight, and the line is shown with the cursor steady.
+        lda     len
+        ldy     #IL_LEN
+        sta     (self),y
+        lda     pos
+        iny
+        sta     (self),y                ; IL_POS
+
+        ; Before the first shown: it becomes first.
+        ldy     #IL_FIRST
+        cmp     (self),y
+        bcs     @after
+        sta     (self),y
+        bcc     @shown                  ; always
+@after:
+        ; Past the last cell, pos - width not below first: first becomes
+        ; pos - width + 1.
+        ldy     #V_W
+        sbc     (self),y                ; C set: pos - width
+        bcc     @shown                  ; pos is less than width
+        ldy     #IL_FIRST
+        cmp     (self),y
+        bcc     @shown
+        adc     #0                      ; C set: + 1
+        sta     (self),y
+@shown:
+        jsr     cursor_start            ; shown steadily while typing
+        jsr     draw_view
+        jmp     clear_event
+
+@delete:
+        ; The character before the cursor goes, each after it one place
+        ; down.
+        lda     pos
+        beq     @changed
+        dec     pos
+        adc     #IL_DATA - 2            ; C set: the new cursor's offset
+        tay
+@down:
+        iny
+        tya
+        sec
+        sbc     #IL_DATA
+        cmp     len
+        bcs     @deleted
+        lda     (self),y
+        dey
+        sta     (self),y
+        iny
+        bne     @down                   ; always
+@deleted:
+        dec     len
+@taken:
+        bcs     @changed                ; always
+
+@insert:
+        ; A character, if there is room: each one from the end down to
+        ; the cursor one place up, and the character at the cursor.
+        tax                             ; the character
         lda     len
         ldy     #IL_MAX
         cmp     (self),y
-        bcs     @full
-
-        ; Each one from the end down to the cursor one place up.
-        jsr     set_pos_offset
+        bcs     @changed                ; full: taken all the same
+        lda     pos
+        adc     #IL_DATA                ; C clear
+        sta     pos_offset
         lda     len
-        clc
-        adc     #IL_DATA
+        adc     #IL_DATA                ; C clear
         tay
 @up:
         cpy     pos_offset
@@ -329,50 +291,8 @@ insert_char:
         dey
         bne     @up                     ; always: Y is past IL_DATA
 @put:
-        pla
+        txa
         sta     (self),y
         inc     len
         inc     pos
-        sec
-        rts
-@full:
-        pla
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Deletes the character at the cursor.
-;
-; @return C  set: the key is taken
-; ------------------------------------------------------------------------
-delete_char:
-        jsr     set_pos_offset
-        tay
-@down:
-        iny
-        tya
-        sec
-        sbc     #IL_DATA
-        cmp     len
-        bcs     @done
-        lda     (self),y
-        dey
-        sta     (self),y
-        iny
-        bne     @down                   ; always
-@done:
-        dec     len
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Sets pos_offset to the cursor's character's offset in self.
-;
-; @return A  pos_offset
-; ------------------------------------------------------------------------
-set_pos_offset:
-        lda     pos
-        clc
-        adc     #IL_DATA
-        sta     pos_offset
-        rts
+        bcs     @taken                  ; always: C set by the last compare

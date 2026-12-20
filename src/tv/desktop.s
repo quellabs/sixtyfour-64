@@ -38,11 +38,11 @@ program_handle_event:
         and     #MOD_CBM
         beq     @pass
         lda     event + EVENT_CODE
-        cmp     #'1'
-        bcc     @pass
-        cmp     #'9' + 1
+        sec
+        sbc     #'1'                    ; the number less one; below '1' wraps
+        cmp     #9
         bcs     @pass
-        sbc     #'0' - 1                ; C clear: the number
+        adc     #1                      ; C clear: the number
         sta     event + EVENT_INFO
         lda     #0
         sta     event + EVENT_INFO + 1

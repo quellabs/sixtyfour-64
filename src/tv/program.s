@@ -20,6 +20,7 @@
         .import queue_get, redraw, dirty_count, call_method, draw_view
         .import io_take_reply, ext_idle
         .import insert, remove, set_current, set_state_of
+        .import with_view, with_owner, clear_event      ; view.s
 
 COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
 
@@ -54,21 +55,21 @@ io_deliver:
         sta     msg_info
         stx     r1 + 1
         stx     msg_info + 1
-
-        PUSH_SELF
-        ldy     #RQ_REPLY
-        lda     (r1),y
-        sta     self
-        iny
-        lda     (r1),y
-        sta     self+1
-        lda     #EV_BROADCAST
-        ldx     #CM_IO_DONE
-        jsr     message
-        POP_SELF
+        jsr     @deliver
         sec
 @done:
         rts
+
+@deliver:
+        ldy     #RQ_REPLY + 1
+        lda     (r1),y
+        tax
+        dey
+        lda     (r1),y
+        jsr     with_view               ; the rest with self the view
+        lda     #EV_BROADCAST
+        ldx     #CM_IO_DONE
+        jmp     message
 
 ; ------------------------------------------------------------------------
 ; Waits for the next event and puts it in event (TProgram::getEvent): one
@@ -182,19 +183,17 @@ blink:
         eor     #1
         sta     cursor_on
         jsr     blink_now
-        PUSH_SELF
         lda     cursor_view
-        sta     self
-        lda     cursor_view + 1
-        sta     self+1
-        jsr     draw_view
-        POP_SELF
+        ldx     cursor_view + 1
+        jsr     with_view               ; the rest with self the view
+        jmp     draw_view
 @done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Makes EV_COMMAND, with self as its info, the next event get_event gives
-; (a button pressed, a frame's box clicked).
+; (a button pressed, a frame's box clicked), and clears event, so that the
+; views still handling it do not take the command at once as well.
 ;
 ; @param A  the command
 ; ------------------------------------------------------------------------
@@ -206,7 +205,8 @@ post_command:
         sta     event + EVENT_INFO
         lda     self+1
         sta     event + EVENT_INFO + 1
-        ; Falls through to put_event.
+        jsr     put_event
+        jmp     clear_event
 
 ; ------------------------------------------------------------------------
 ; Makes the event in event the next one get_event gives (putEvent).
@@ -278,26 +278,25 @@ message:
         sta     event + EVENT_INFO + 1
         METHOD  CLASS_HANDLE_EVENT
 
-        ; Taken when it was cleared.
+        ; Taken when it was cleared (EV_NOTHING, 0).
+        .if EV_NOTHING <> 0
+        .error "message needs EV_NOTHING as 0"
+        .endif
         lda     event + EVENT_INFO
         sta     msg_info
         lda     event + EVENT_INFO + 1
         sta     msg_info + 1
-        ldy     event + EVENT_TYPE
+        lda     #EV_NOTHING
+        cmp     event + EVENT_TYPE      ; C set when taken
 
-        ldx     #0
+        ; X from -EVENT_SIZE up to 0: event's bytes from the first, as the
+        ; zero page index wraps.
+        ldx     #<-EVENT_SIZE
 @restore:
         pla
-        sta     event,x
+        sta     event + EVENT_SIZE,x
         inx
-        cpx     #EVENT_SIZE
         bne     @restore
-        tya
-        beq     @taken
-        clc
-        rts
-@taken:
-        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -307,24 +306,15 @@ message:
 ; @param A  the command
 ; ------------------------------------------------------------------------
 message_owner:
-        tax
+        sta     msg_command
         lda     self
         sta     msg_info
         lda     self+1
         sta     msg_info + 1
-        PUSH_SELF
-        ldy     #V_OWNER
-        lda     (self),y
-        pha
-        iny
-        lda     (self),y
-        sta     self+1
-        pla
-        sta     self
+        jsr     with_owner              ; the rest with self the owner
+        ldx     msg_command
         lda     #EV_BROADCAST
-        jsr     message
-        POP_SELF
-        rts
+        jmp     message
 
 ; ------------------------------------------------------------------------
 ; Splits a command into its byte in command_set and its bit there.
@@ -358,9 +348,8 @@ command_bit:
 ; ------------------------------------------------------------------------
 enable_command:
         jsr     command_bit
-        pha
         ora     command_set,x
-        jmp     store_bits
+        bne     store_bits              ; always: the bit is in
 
 ; ------------------------------------------------------------------------
 ; Disables a command, and notes the change.
@@ -370,24 +359,28 @@ enable_command:
 disable_command:
         jsr     command_bit
         eor     #$FF
-        pha
         and     command_set,x
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Stores a byte of command_set, noting when it changed. The stack holds a
-; byte to drop.
+; Stores a byte of command_set, noting when it changed.
 ;
 ; @param A  the new byte
 ; @param X  its place
 ; ------------------------------------------------------------------------
 store_bits:
         cmp     command_set,x
-        beq     @same
+        beq     change_noted
         sta     command_set,x
-        jsr     note_change
-@same:
-        pla
+        ; Falls through to note_change.
+
+; ------------------------------------------------------------------------
+; Notes that the command set changed, to be broadcast.
+; ------------------------------------------------------------------------
+note_change:
+        lda     #1
+        sta     commands_changed
+change_noted:
         rts
 
 ; ------------------------------------------------------------------------
@@ -415,15 +408,7 @@ load_commands:
         sta     command_set,y
         dey
         bpl     @byte
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Notes that the command set changed, to be broadcast.
-; ------------------------------------------------------------------------
-note_change:
-        lda     #1
-        sta     commands_changed
-        rts
+        bmi     note_change             ; always
 
 ; ------------------------------------------------------------------------
 ; Saves the command set in force (a window being deselected).
@@ -476,39 +461,37 @@ execute:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends the first modal view among self and its owners (endModal).
+; Ends the first modal view among self and its owners (endModal). Changes
+; A, X and Y.
 ;
 ; @param A  the command it ends with; not 0
 ; ------------------------------------------------------------------------
 end_modal:
-        tax
+        pha                             ; the command
         lda     self
-        sta     target
-        lda     self+1
-        sta     target+1
-
+        ldx     self+1
 @view:
-        lda     target
+        sta     target
+        stx     target+1
         ora     target+1
-        beq     @done
+        beq     @done                   ; none is modal
         ldy     #V_STATE
         lda     (target),y
         and     #SF_MODAL
         bne     @found
-        ldy     #V_OWNER
+        ldy     #V_OWNER + 1
         lda     (target),y
-        pha
-        iny
+        tax
+        dey
         lda     (target),y
-        sta     target+1
-        pla
-        sta     target
         jmp     @view
 @found:
-        txa
+        pla
         ldy     #G_END
         sta     (target),y
+        rts
 @done:
+        pla
         rts
 
 ; Where exec_view keeps what it puts back, from the stack pointer after
@@ -538,7 +521,34 @@ F_VIEW          = F_OPTIONS + 1
 exec_view:
         lda     #POINTER_ARROW
         jsr     pointer_set
-        jsr     save_frame
+
+        ; Saves the view, its options and owner, self's current view and
+        ; the command set on the stack (the F_ places).
+        lda     target+1
+        pha
+        lda     target
+        pha
+        ldy     #V_OPTIONS
+        lda     (target),y
+        pha
+        ldy     #V_OWNER + 1
+        lda     (target),y
+        pha
+        dey
+        lda     (target),y
+        pha
+        ldy     #G_CURRENT + 1
+        lda     (self),y
+        pha
+        dey
+        lda     (self),y
+        pha
+        ldx     #<-COMMAND_SET_SIZE     ; up to 0: from the first byte
+@save:
+        lda     command_set + COMMAND_SET_SIZE - $100,x
+        pha
+        inx
+        bne     @save
 
         ; Modal, and current; not selectable meanwhile.
         ldy     #V_OPTIONS
@@ -572,63 +582,9 @@ exec_view:
         bne     @back
         jsr     remove
 @back:
-        jsr     restore_frame
-        lda     result
-        rts
 
-; ------------------------------------------------------------------------
-; exec_view's start: saves the view, its options and owner, self's current
-; view and the command set on the stack, under the return address.
-; ------------------------------------------------------------------------
-save_frame:
-        pla
-        sta     return_low
-        pla
-        sta     return_high
-
-        lda     target+1
-        pha
-        lda     target
-        pha
-        ldy     #V_OPTIONS
-        lda     (target),y
-        pha
-        ldy     #V_OWNER + 1
-        lda     (target),y
-        pha
-        dey
-        lda     (target),y
-        pha
-        ldy     #G_CURRENT + 1
-        lda     (self),y
-        pha
-        dey
-        lda     (self),y
-        pha
-        ldx     #0
-@set:
-        lda     command_set,x
-        pha
-        inx
-        cpx     #COMMAND_SET_SIZE
-        bne     @set
-
-        lda     return_high
-        pha
-        lda     return_low
-        pha
-        rts
-
-; ------------------------------------------------------------------------
-; exec_view's end: restores the current view, the view's state and
-; options, the command set and the stack.
-; ------------------------------------------------------------------------
-restore_frame:
-        pla
-        sta     return_low
-        pla
-        sta     return_high
-
+        ; Restores the current view, the view's state and options, the
+        ; command set and the stack.
         LOAD_TARGET F_CURRENT
         lda     #SELECT_LEAVE
         jsr     set_current
@@ -651,13 +607,5 @@ restore_frame:
         .repeat 7
         pla
         .endrepeat
-
-        lda     return_high
-        pha
-        lda     return_low
-        pha
+        lda     result
         rts
-
-        .segment "BSS"
-return_low:  .res 1
-return_high: .res 1
