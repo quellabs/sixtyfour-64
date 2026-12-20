@@ -1758,7 +1758,8 @@ keeps it out for good. Four changes, made before any REU code:
    not needed: with the data zone at the top (item 4), a group low among
    the handles is in nobody's way but the handles', and they move round
    it.
-2. **The loader keeps the relocation table.** Code moves by whole pages,
+2. **The loader keeps the relocation table.** (Tried 2026-12-20 and
+   dropped, with item 3: see there.) Code moves by whole pages,
    so a low byte never changes and a word changes only in its high
    byte; addresses into the data block do not change at all, as data
    does not move. So the table keeps only the entries that hold the high
@@ -1780,7 +1781,31 @@ keeps it out for good. Four changes, made before any REU code:
    The table is the application's (or library's), kept as long as its
    code, and not purgeable: thrown away, it would pin the code without
    anyone noticing.
-3. **Code a handle that moves by pages.** No longer `BF_STAYS`: a
+3. **Code a handle that moves by pages.** (Tried 2026-12-20 and
+   dropped; the work is on the branch `heap-move-code`, for reference.)
+   It was built for applications: the kernel moved an application's
+   code down by whole pages between the desktop's events
+   (`mem_move_code`) and fixed frame hooks into it; the desktop fixed the
+   table's places, the tag, the shell's routine and menus and every
+   view's class; library and widget code went to the top. It crashed in
+   VICE, and the cost was judged too high whatever the bug:
+   - **No one can say where all the addresses are.** Anything a program
+     keeps at run time that points into moved code breaks it: an
+     address of its own code or constants put in its variables, or
+     another program holding one (a library's entry or class kept in an
+     application's own data is the same trap the other way round).
+     Nothing checks the rule, and a miss crashes some programs, some of
+     the time.
+   - **The kernel's room:** the kept tables and the move took some 740
+     bytes of the kernel's high area, which was left with 24.
+   - **The gain is for later:** it serves swapping applications to the
+     REU, which is far off; the REU's own steps (A, and B for handles)
+     do not need it, and item 4 already keeps the free room together.
+
+   So code stays `BF_STAYS` and tables are not kept. What follows is the
+   plan as it was.
+
+   No longer `BF_STAYS`: a
    handle whose data starts a page and moves by whole pages, with its
    table. Compaction can then close gaps round code as round any
    handle, with or without an REU, and code in the pages an
