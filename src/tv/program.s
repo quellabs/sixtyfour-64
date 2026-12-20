@@ -37,7 +37,6 @@ pending_event:    .res EVENT_SIZE
 msg_info:         .res 2        ; message's info, both ways
 msg_type:         .res 1
 msg_command:      .res 1
-handled:          .res 1
 result:           .res 1        ; exec_view's
 
         .segment "CODE"
@@ -81,8 +80,7 @@ io_deliver:
 get_event:
         lda     pending
         beq     @queue
-        lda     #0
-        sta     pending
+        dec     pending                 ; 1 to 0
         ldx     #EVENT_SIZE - 1
 @copy:
         lda     pending_event,x
@@ -285,8 +283,7 @@ message:
         sta     msg_info
         lda     event + EVENT_INFO + 1
         sta     msg_info + 1
-        lda     event + EVENT_TYPE
-        sta     handled
+        ldy     event + EVENT_TYPE
 
         ldx     #0
 @restore:
@@ -295,7 +292,7 @@ message:
         inx
         cpx     #EVENT_SIZE
         bne     @restore
-        lda     handled
+        tya
         beq     @taken
         clc
         rts
@@ -388,8 +385,7 @@ store_bits:
         cmp     command_set,x
         beq     @same
         sta     command_set,x
-        lda     #1
-        sta     commands_changed
+        jsr     note_change
 @same:
         pla
         rts
@@ -419,6 +415,12 @@ load_commands:
         sta     command_set,y
         dey
         bpl     @byte
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Notes that the command set changed, to be broadcast.
+; ------------------------------------------------------------------------
+note_change:
         lda     #1
         sta     commands_changed
         rts
@@ -447,8 +449,7 @@ enable_all_commands:
         sta     command_set,x
         dex
         bpl     @byte
-        lda     #1
-        sta     commands_changed
+        sta     commands_changed        ; $FF: changed
         rts
 
 ; ------------------------------------------------------------------------
@@ -566,8 +567,7 @@ exec_view:
         POP_SELF
 
         ; Out of self again, if it was put in.
-        LOAD_TARGET F_VIEW
-        tsx
+        LOAD_TARGET F_VIEW              ; leaves X the stack pointer
         lda     F_OWNER + 1,x
         bne     @back
         jsr     remove
@@ -647,8 +647,7 @@ restore_frame:
         sta     command_set,x
         dex
         bpl     @set
-        lda     #1
-        sta     commands_changed
+        jsr     note_change
         .repeat 7
         pla
         .endrepeat

@@ -32,18 +32,17 @@ item:   .res 1                  ; the item being drawn or looked at
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Draws every item: its box or circle, its mark and its text.
+; Draws every item, the last first: its box or circle, its mark and its
+; text.
 ; ------------------------------------------------------------------------
 draw_cluster:
-        lda     #0
+        ldy     #CL_COUNT
+        lda     (self),y
         sta     item
 @item:
-        ldy     #CL_COUNT
-        lda     item
-        cmp     (self),y
-        bcs     @done
+        dec     item
+        bmi     @done
         jsr     draw_item
-        inc     item
         jmp     @item
 @done:
         rts
@@ -83,47 +82,16 @@ draw_item:
         jsr     item_text
         jsr     put_marked
 
-        ldy     #V_W
-        lda     (self),y
-        tay
+        ldy     mark_end                ; self's width
         lda     #0
         ldx     item
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Puts the item's [X] or (*) in the draw buffer, from column 1.
+; Puts the item's [X] or (*) in the draw buffer, from column 1: the mark
+; only when the item is checked, or the chosen one.
 ; ------------------------------------------------------------------------
 put_box:
-        ldy     #CL_KIND
-        lda     (self),y
-        bne     @radio
-        lda     #'['
-        sta     buf_code + 1
-        lda     #']'
-        sta     buf_code + 3
-        jsr     checked
-        beq     @done
-        lda     #CH_CHECK
-        sta     buf_code + 2
-        rts
-@radio:
-        lda     #'('
-        sta     buf_code + 1
-        lda     #')'
-        sta     buf_code + 3
-        jsr     checked
-        beq     @done
-        lda     #CH_BULLET
-        sta     buf_code + 2
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether the item is checked, or the chosen one.
-;
-; @return Z  clear when it is
-; ------------------------------------------------------------------------
-checked:
         ldy     #CL_KIND
         lda     (self),y
         bne     @radio
@@ -131,16 +99,26 @@ checked:
         ldy     #CL_VALUE
         lda     (self),y
         and     bits,x
-        rts
+        eor     bits,x                  ; 0 when checked
+        cmp     #1                      ; C clear when checked
+        lda     #CH_CHECK
+        ldx     #'['
+        ldy     #']'
+        bne     @put                    ; always
 @radio:
         ldy     #CL_VALUE
         lda     (self),y
-        cmp     item
-        beq     @yes
-        lda     #0
-        rts
-@yes:
-        lda     #1
+        eor     item                    ; 0 when chosen
+        cmp     #1                      ; C clear when chosen
+        lda     #CH_BULLET
+        ldx     #'('
+        ldy     #')'
+@put:
+        stx     buf_code + 1
+        sty     buf_code + 3
+        bcs     @done
+        sta     buf_code + 2
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -173,14 +151,14 @@ cluster_handle_event:
 
         jsr     owner_phase
         cmp     #PH_FOCUSED
-        bne     @letters
+        bne     letters
         lda     event + EVENT_MODS
         and     #MOD_CBM
-        bne     @letters
+        bne     letters
         jsr     cursor_key
-        bcs     @taken
-@letters:
-        jmp     letters
+        bcc     letters
+@taken:
+        jmp     clear_event
 
 @click:
         jsr     mouse_rel
@@ -190,10 +168,7 @@ cluster_handle_event:
         bcs     @taken
         ldy     #CL_SEL
         sta     (self),y
-        jsr     press
-        jsr     draw_view
-@taken:
-        jmp     clear_event
+        bcc     press_shown             ; always
 @done:
         rts
 
@@ -256,18 +231,25 @@ letters:
         jsr     key_matches
         bcs     @found
         inc     item
-        jmp     @item
+        bne     @item                   ; always
+@done:
+        rts
 
 @found:
         lda     item
         ldy     #CL_SEL
         sta     (self),y
         jsr     select
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Checks or chooses the item with the cursor, shows it and takes the
+; event.
+; ------------------------------------------------------------------------
+press_shown:
         jsr     press
         jsr     draw_view
         jmp     clear_event
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Toggles the check box with the cursor, or chooses the radio button.
@@ -278,14 +260,12 @@ press:
         tax
         ldy     #CL_KIND
         lda     (self),y
-        bne     @radio
         ldy     #CL_VALUE
+        cmp     #1                      ; C set for radio buttons
+        txa
+        bcs     @store                  ; the one with the cursor
         lda     (self),y
         eor     bits,x
-        sta     (self),y
-        rts
-@radio:
-        txa
-        ldy     #CL_VALUE
+@store:
         sta     (self),y
         rts

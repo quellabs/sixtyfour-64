@@ -25,12 +25,9 @@
         .segment "BSS"
 
 width:  .res 1                  ; self's width
-column: .res 1                  ; the column being drawn
 len:    .res 1                  ; working copies of IL_LEN and IL_POS
 pos:    .res 1
 pos_offset: .res 1              ; the cursor's offset in self
-state_bit:  .res 1              ; input_set_state's arguments
-state_on:   .res 1
 
         .segment "CODE"
 
@@ -66,12 +63,11 @@ draw_input_line:
 ; Puts the characters shown in the draw buffer.
 ; ------------------------------------------------------------------------
 put_characters:
-        lda     #0
-        sta     column
+        ldx     #0                      ; the column
 @char:
-        lda     column
-        cmp     width
+        cpx     width
         bcs     @done
+        txa
         ldy     #IL_FIRST
         clc
         adc     (self),y
@@ -82,10 +78,9 @@ put_characters:
         tay
         lda     (self),y
         ora     #REVERSED
-        ldx     column
         sta     buf_code,x
-        inc     column
-        jmp     @char
+        inx
+        bne     @char                   ; always
 @done:
         rts
 
@@ -105,8 +100,8 @@ put_arrows:
         ldy     #IL_FIRST
         sec
         sbc     (self),y
-        cmp     width
-        beq     @done
+        clc
+        sbc     width                   ; C set when more than width
         bcc     @done
         ldx     width
         lda     #CH_ARROWRIGHT | REVERSED
@@ -122,13 +117,18 @@ put_arrows:
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
 input_set_state:
-        sta     state_bit
-        stx     state_on
+        tay
+        txa
+        pha                             ; X
+        tya
+        pha                             ; A
         jsr     focus_set_state
-        lda     state_bit
-        cmp     #SF_FOCUSED
+        pla
+        tax                             ; the bit
+        pla                             ; X as it came
+        cpx     #SF_FOCUSED
         bne     @done
-        lda     state_on
+        tay                             ; X was 0: cleared
         beq     @stop
         jmp     cursor_start
 @stop:
@@ -241,10 +241,8 @@ store_text:
         cmp     width
         bcc     @done
         lda     pos
-        sec
-        sbc     width
-        clc
-        adc     #1
+        sbc     width                   ; C set: pos is width or more
+        adc     #0                      ; C still set: + 1
         sta     (self),y
 @done:
         rts
@@ -269,8 +267,10 @@ edit_key:
         cmp     #' '
         bcc     @not
         cmp     #127
-        bcs     @not
-        jmp     insert_char
+        bcc     insert_char
+@not:
+        clc
+        rts
 
 @delete:
         lda     pos
@@ -298,9 +298,6 @@ edit_key:
         sta     pos
 @taken:
         sec
-        rts
-@not:
-        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -330,7 +327,7 @@ insert_char:
         iny
         sta     (self),y
         dey
-        jmp     @up
+        bne     @up                     ; always: Y is past IL_DATA
 @put:
         pla
         sta     (self),y
@@ -362,7 +359,7 @@ delete_char:
         dey
         sta     (self),y
         iny
-        jmp     @down
+        bne     @down                   ; always
 @done:
         dec     len
         sec

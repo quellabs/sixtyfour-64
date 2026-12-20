@@ -28,7 +28,6 @@ new_area:    .res 2
 waste:       .res 2
 best:        .res 1             ; the part that wastes least, or $FF
 best_waste:  .res 2
-part_area:   .res 2             ; the waiting part's cells
 
         .segment "CODE"
 
@@ -65,7 +64,7 @@ mark_dirty:
         jsr     point_r1_at_part
         jsr     rect_union
         jsr     remove_part
-        jmp     @partner
+        beq     @partner                ; always: it leaves Z set
 
 @append:
         lda     dirty_count
@@ -162,19 +161,18 @@ merge_partner:
         clc
         adc     #RECT_SIZE
         sta     part
-        jmp     @part
+        bne     @part                   ; always
 
 @take:
         lda     part
         rts
 @none:
-        lda     dirty_count
-        cmp     #PARTS
+        lda     #$FF
+        ldx     dirty_count
+        cpx     #PARTS
         bcc     @apart
         lda     best
-        rts
 @apart:
-        lda     #$FF
         rts
 
 ; ------------------------------------------------------------------------
@@ -183,47 +181,38 @@ merge_partner:
 ; than 0.
 ; ------------------------------------------------------------------------
 waste_with_part:
-        ldx     part
-        ldy     #0
-@copy:
-        lda     dirty,x
-        sta     joined,y
-        inx
-        iny
-        cpy     #RECT_SIZE
-        bne     @copy
-
-        lda     #<joined
-        sta     r0
-        lda     #>joined
-        sta     r0+1
-        lda     #<new_part
-        sta     r1
-        lda     #>new_part
-        sta     r1+1
-        jsr     rect_union
-        jsr     rect_area
-        sec
-        sbc     new_area
-        sta     waste
-        txa
-        sbc     new_area+1
-        sta     waste+1
-
+        ; Their two areas.
         jsr     point_r1_at_part
         lda     r1
         sta     r0
         lda     r1+1
         sta     r0+1
         jsr     rect_area
-        sta     part_area
-        stx     part_area+1
-        lda     waste
-        sec
-        sbc     part_area
+        clc
+        adc     new_area
         sta     waste
-        lda     waste+1
-        sbc     part_area+1
+        txa
+        adc     new_area+1
+        sta     waste+1
+
+        ; Less from the area holding both.
+        ldy     #RECT_SIZE - 1
+@copy:
+        lda     new_part,y
+        sta     joined,y
+        dey
+        bpl     @copy
+        lda     #<joined
+        sta     r0
+        lda     #>joined
+        sta     r0+1
+        jsr     rect_union              ; with the part, still in r1
+        jsr     rect_area
+        sec
+        sbc     waste
+        sta     waste
+        txa
+        sbc     waste+1
         sta     waste+1
         rts
 
@@ -231,9 +220,8 @@ waste_with_part:
 ; Makes the part at offset part the best if its waste is the least yet.
 ; ------------------------------------------------------------------------
 keep_if_best:
-        lda     best
-        cmp     #$FF
-        beq     @take
+        bit     best
+        bmi     @take                   ; none yet ($FF)
         lda     waste+1
         cmp     best_waste+1
         bcc     @take
@@ -286,7 +274,7 @@ redraw:
         clc
         adc     #RECT_SIZE
         sta     part
-        jmp     @part
+        bne     @part                   ; always
 
 @done:
         lda     #0
