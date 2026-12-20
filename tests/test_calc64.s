@@ -3,7 +3,7 @@
 ; again after each (as commit does), then a cell must show the text
 ; expected, or hold it as typed; formulas that do not read are refused.
 ; The records live in a buffer behind a master pointer of the test's
-; own; DECIMAL is linked in, and the desktop's upper is a stub.
+; own; DECIMAL is linked in, and the desktop's upper and pointer_set are stubs.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -38,10 +38,12 @@ T_ROOM          = 8192          ; the records' buffer
         .byte   'f', 0, col - 'A', 0
 .endmacro
 
-        .segment "ROOM"                 ; the desktop's upper, at its entry
-
+        .segment "ROOM"                 ; the desktop's upper and pointer_set,
+                                        ; at their entries
         .res    upper - MAIN_ROOM
         jmp     t_upper
+        .res    pointer_set - upper - 3
+        rts                             ; no pointer here
 
         .segment "ZEROPAGE"
 
@@ -132,6 +134,11 @@ t_cases:
         SHOWS   'F', 2, "#DIV/0"
         PUT     'F', 3, "=9E62*10"
         SHOWS   'F', 3, "#OVER"
+        ; A number too large to hold reads, and gives #OVER.
+        PUT     'F', 5, "=1E70"
+        SHOWS   'F', 5, "#OVER"
+        PUT     'F', 6, "=1E70*0+1/0"
+        SHOWS   'F', 6, "#OVER"
         PUT     'F', 4, "=SUM(F1:F3)"
         SHOWS   'F', 4, "#VALUE"
         ; Cycles, one behind a cycle, a range holding itself; then the
@@ -187,7 +194,6 @@ t_cases:
         REFUSED "=SUMA1"
         REFUSED "=A1:A3"
         REFUSED "=--1"
-        REFUSED "=1E70"
         REFUSED "=."
         REFUSED "=2A1"
         ; One not read when put in (as from a file) is text.

@@ -178,7 +178,8 @@ width:      .res 1              ; the view's
 ; Typing into a cell.
 editing:    .res 1              ; 1 while the input line is typed into
 edit_len:   .res 1
-edit:       .res EDIT_MAX + 1   ; its text, ending in 0
+edit:       .res EDIT_MAX + 2   ; its text, ending in 0; a ' put first
+                                ; (needs_quote) may make it 1 longer
 
 ; Finding and changing cells. want_row to data_len are a new record's
 ; first REC_DATA bytes.
@@ -1238,7 +1239,7 @@ key_edit:
 @copy:
         cpx     text_at
         beq     @copied
-        cpx     #EDIT_MAX
+        cpx     #EDIT_MAX + 1
         beq     @copied
         lda     text,x
         sta     edit,x
@@ -1824,6 +1825,8 @@ at_to_r3:
 ; need one: they get #CYCLE.
 ; ------------------------------------------------------------------------
 recalc:
+        lda     #POINTER_BUSY
+        jsr     pointer_set
         jsr     get_base
         lda     #0
         jsr     pass
@@ -1835,7 +1838,8 @@ recalc:
         lda     progress
         bne     @again
         lda     #2
-        ; fall through
+        jsr     pass
+        jmp     arrow
 
 ; ------------------------------------------------------------------------
 ; Goes through the formulas: mode 0 marks each out of date, 1 works out
@@ -1908,7 +1912,8 @@ work_out:
         sta     at + 1
         lda     blocked
         bne     @done
-        inc     progress
+        sec
+        ror     progress                ; not 0, however many are worked out
         jsr     at_to_r3
         ldy     #F_STATUS
         lda     status
@@ -2171,7 +2176,11 @@ value:
         adc     #0
         sta     r0 + 1
         jsr     dec_from_text
-        bcs     fail
+        bcc     @read
+        cmp     #DEC_ERR_SYNTAX
+        beq     fail
+        jsr     set_error               ; too large: #OVER (Y still read)
+@read:
         tya
         clc
         adc     pos
@@ -2569,8 +2578,7 @@ open_file:
         jsr     empty_sheet
         jsr     read_sheet
         jsr     close_file
-        jsr     recalc
-        jsr     arrow
+        jsr     recalc                  ; the arrow back after it
         lda     #0
         sta     changed
         jsr     show_name
@@ -2707,7 +2715,7 @@ read_line:
         beq     @copied
         inx
         iny
-        cpy     #EDIT_MAX
+        cpy     #EDIT_MAX + 1
         bcc     @copy
         lda     #0
         sta     edit,y

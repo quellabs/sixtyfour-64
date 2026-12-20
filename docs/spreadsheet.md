@@ -128,8 +128,8 @@ Only cells with something in them take memory (a sparse sheet).
 - **A cell** is a record: its address (2), its kind (1), its length (1),
   then by kind: a number (7); text (its characters); a formula (its
   value, 7, its status, 1: ok, an error or out of date, then its text
-  with the `=`). 11 bytes for a number, 4 plus the text for text, 13
-  to 42 for a formula: always under 256, as the record mover needs.
+  with the `=`). 11 bytes for a number, 4 plus the text for text, 14
+  to 43 for a formula: always under 256, as the record mover needs.
 - **The records** are kept in order of address (row, then column) in
   one handle from the system's allocator, a column's cells being found
   by a search; moving through the sheet row by row, as recalculation
