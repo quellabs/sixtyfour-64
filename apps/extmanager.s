@@ -471,13 +471,6 @@ name_place:
         rts
 
 ; ------------------------------------------------------------------------
-set_unit:
-        sta     open_rq + RQ_UNIT
-        sta     read_rq + RQ_UNIT
-        sta     close_rq + RQ_UNIT
-        rts
-
-; ------------------------------------------------------------------------
 ; Reads the system drive's directory and copies up to FOUND_MAX USR file
 ; names into names, then frees the directory's block.
 ; ------------------------------------------------------------------------
@@ -772,12 +765,13 @@ write_list:
         jsr     check_status
         bcs     @failed
 
-        ; Then the new list in the old one's place.
+        ; Then the new list in the old one's place. The scratch's result
+        ; is not looked at: 62 (no list yet) is fine, and after any other
+        ; error (already shown) the rename fails, keeping the old list.
         lda     #<list_scratch
         ldx     #>list_scratch
         ldy     #LIST_SCRATCH
         jsr     send_command
-        bcs     @failed
         lda     #<tmp_rename
         ldx     #>tmp_rename
         ldy     #TMP_RENAME
