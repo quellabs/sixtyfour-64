@@ -9,15 +9,6 @@
 ; relocation tables as they are read. Only 6502 files with 16-bit sizes,
 ; byte-wise relocation, no zero page and no open references are loaded.
 ;
-; For an application or a library, the places that hold the high byte of
-; an address in the text are kept (o65_table), so that the code can be
-; moved by whole pages later (docs/plan.md, "Before the REU"): a handle
-; marked BF_TABLE, of the owner, holding the code handle, then the text's
-; places and the data's, each list ending in 0. A place is its distance
-; from the one before (from one before the part's start), 255 for 254 on
-; with no place, as in o65's own tables. When there is no room for it
-; the file still loads, without it: its code then never moves.
-;
 ; Header options added by build.ps1: O65_ICON carries an icon, copied to
 ; o65_icon (if set) for the splash screen and never kept; O65_TAG copies
 ; the tag's start, so a file of the wrong kind (o65_want) is turned away
@@ -45,12 +36,10 @@
         .include "boot.inc"
 
         .export o65_load, o65_handle, o65_text, o65_data, o65_icon, o65_kind
-        .export o65_table
         .export o65_no_icon
         .export o65_want, o65_give_back, get_crunched_byte
 
         .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
-        .import mem_new_handle
         .import mem_dispose_handle, mem_dispose_block, decrunch
         .import tabl_bi, tabl_lo, tabl_hi, literal_start1
         .importzp r0, r1, zp_dest_hi
@@ -97,7 +86,6 @@ SEG_BSS         = 4
 ; o65_load clears o65_handle to delta_high + SEG_ABSOLUTE at once.
 o65_handle: .res 2              ; the code handle, or 0
 o65_data:   .res 2              ; the data and bss block, or 0
-o65_table:  .res 2              ; the places kept for moving the code, or 0
 tag_seen:   .res 1              ; 1 once the O65_TAG option was read
 delta_low:  .res SEG_BSS + 1    ; what each segment moved by
 delta_high: .res SEG_BSS + 1
@@ -119,15 +107,6 @@ stack_at:   .res 1              ; the stack before decrunch, to fail out
 got:        .res 1
 reach:      .res 1              ; what the last length entry adds
 slack:      .res 1              ; SLACK for a packed file, else 0
-kept_len:   .res 2              ; o65_table's bytes so far
-kept_at:    .res 2              ; the last place kept, or one before the part
-kept_d:     .res 2              ; keep_text's distance
-kept_byte:  .res 1              ; keep_byte's byte
-
-; Bytes the kept table grows by: it is full whenever its length is a
-; multiple of this, a power of two.
-KEPT_STEP       = 32
-        .assert (KEPT_STEP & (KEPT_STEP - 1)) = 0, error, "KEPT_STEP must be a power of two"
 
 ; start_part finds a part's segment from its length's field.
         .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
@@ -519,7 +498,6 @@ read_parts:
 ; Relocates the text and the data, then checks the tag.
 ; ------------------------------------------------------------------------
 relocate_all:
-        jsr     start_kept
         lda     o65_text
         ldx     o65_text + 1
         jsr     relocate
@@ -527,88 +505,8 @@ relocate_all:
         lda     o65_data
         ldx     o65_data + 1
         jsr     relocate
-        bcs     @done
-        jsr     end_kept
-        jmp     check_tag
+        bcc     check_tag
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Makes o65_table, holding the code handle, for an application or a
-; library; for anything else, or with no room, there is none.
-; ------------------------------------------------------------------------
-start_kept:
-        lda     tag_seen
-        beq     @none
-        lda     tag_head + TAG_KIND
-        and     #<~(KIND_PACKED | KIND_NO_ICON)
-        cmp     #KIND_APPLICATION
-        bcc     @none
-        cmp     #KIND_LIBRARY + 1
-        bcs     @none
-        lda     #KEPT_STEP
-        ldx     #0
-        stx     kept_len + 1
-        ldy     owner
-        jsr     mem_new_handle
-        bcs     @none
-        sta     o65_table
-        stx     o65_table + 1
-
-        ; Marked, and the code handle first.
-        jsr     kept_r1
-        lda     r1
-        sec
-        sbc     #HEADER - H_FLAGS
-        sta     r0
-        lda     r1+1
-        sbc     #0
-        sta     r0+1
-        ldy     #0
-        lda     (r0),y
-        ora     #BF_TABLE
-        sta     (r0),y
-        lda     o65_handle
-        sta     (r1),y
-        iny
-        lda     o65_handle + 1
-        sta     (r1),y
-        iny
-        sty     kept_len
-@none:
-        rts
-
-; ------------------------------------------------------------------------
-; Ends the data's list and cuts o65_table to its length, if there is one.
-; ------------------------------------------------------------------------
-end_kept:
-        lda     o65_table + 1
-        beq     @none
-        lda     o65_table
-        sta     r1
-        lda     o65_table + 1
-        sta     r1+1
-        lda     kept_len
-        ldx     kept_len + 1
-        jmp     mem_set_size            ; smaller: it stays, and fits
-@none:
-        rts
-
-; ------------------------------------------------------------------------
-; Points r1 at o65_table's bytes.
-; ------------------------------------------------------------------------
-kept_r1:
-        lda     o65_table
-        sta     r1
-        lda     o65_table + 1
-        sta     r1+1
-        ldy     #MP_ADDRESS
-        lda     (r1),y
-        tax
-        iny
-        lda     (r1),y
-        stx     r1
-        sta     r1+1
         rts
 
 ; ------------------------------------------------------------------------
@@ -930,16 +828,14 @@ relocate:
         sec
         sbc     #1
         sta     r0
-        sta     kept_at
         txa
         sbc     #0
         sta     r0+1
-        sta     kept_at + 1
 @entry:
         jsr     read_byte
         bcs     @bad
         tax
-        beq     @end                    ; C clear
+        beq     @done                   ; C clear
         inx
         bne     @offset                 ; X 0: 255
         lda     #254
@@ -958,9 +854,8 @@ relocate:
         bcc     @entry
 @bad:
         jmp     bad
-@end:
-        lda     #0                      ; the part's list ends
-        jmp     keep_byte
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Fixes the value at r0.
@@ -983,15 +878,11 @@ fix:
         beq     @low
         cmp     #R_WORD
         bne     @bad
-        lda     #1                      ; the high byte: one on
-        jsr     keep_text
         jsr     add_low
         iny
         bne     @add_high               ; always
 
 @high:
-        lda     #0
-        jsr     keep_text
         ; Its low byte, from the table, gives the carry.
         jsr     read_byte
         bcs     @bad
@@ -1011,126 +902,6 @@ fix:
         rts
 @bad:
         sec
-        rts
-
-; ------------------------------------------------------------------------
-; Keeps the place r0 + A in o65_table when the value is an address in the
-; text (segment X + 1 = 2). Keeps X and r0.
-;
-; @param A  0 or 1
-; ------------------------------------------------------------------------
-keep_text:
-        cpx     #1
-        bne     @out
-        ldy     o65_table + 1
-        bne     @keep
-@out:
-        rts
-@keep:
-        clc
-        adc     r0
-        tay
-        lda     r0+1
-        adc     #0
-        pha
-        tya
-        sec                             ; its distance from the last
-        sbc     kept_at
-        sta     kept_d
-        sty     kept_at
-        pla
-        tay
-        sbc     kept_at + 1
-        sta     kept_d + 1
-        sty     kept_at + 1
-@far:
-        lda     kept_d + 1              ; 255 for each 254 past 254
-        bne     @step
-        lda     kept_d
-        cmp     #255
-        bcc     keep_byte
-@step:
-        lda     #255
-        jsr     keep_byte
-        lda     kept_d
-        sec
-        sbc     #254
-        sta     kept_d
-        bcs     @far
-        dec     kept_d + 1
-        jmp     @far
-
-; ------------------------------------------------------------------------
-; Adds a byte to o65_table, growing it when full; with no room to grow,
-; o65_table is given back, and the code will not move. Keeps X, r0 and
-; r1.
-;
-; @param A  the byte
-; @return C  clear
-; ------------------------------------------------------------------------
-keep_byte:
-        ldy     o65_table + 1
-        beq     @out
-        sta     kept_byte
-        txa
-        pha
-        ldx     #3
-@save:
-        lda     r0,x
-        pha
-        dex
-        bpl     @save
-
-        lda     kept_len
-        and     #KEPT_STEP - 1
-        bne     @room
-        lda     o65_table               ; full: KEPT_STEP more
-        sta     r1
-        lda     o65_table + 1
-        sta     r1+1
-        lda     kept_len
-        clc
-        adc     #KEPT_STEP
-        ldx     kept_len + 1
-        bcc     @grow
-        inx
-@grow:
-        jsr     mem_set_size
-        bcc     @room
-        lda     o65_table
-        ldx     o65_table + 1
-        jsr     mem_dispose_handle
-        lda     #0
-        sta     o65_table + 1
-        beq     @back                   ; always
-
-@room:
-        jsr     kept_r1
-        lda     r1
-        clc
-        adc     kept_len
-        sta     r1
-        lda     r1+1
-        adc     kept_len + 1
-        sta     r1+1
-        lda     kept_byte
-        ldy     #0
-        sta     (r1),y
-        inc     kept_len
-        bne     @back
-        inc     kept_len + 1
-@back:
-        ldx     #0
-@load:
-        pla
-        sta     r0,x
-        inx
-        cpx     #4
-        bne     @load
-        pla
-        tax
-        clc
-@out:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1156,17 +927,12 @@ o65_give_back:
         jsr     mem_dispose_handle
 @data:
         ldx     o65_data + 1
-        beq     @table
+        beq     @done
         lda     o65_data
         jsr     mem_dispose_block
-@table:
-        ldx     o65_table + 1
-        beq     @done
-        lda     o65_table
-        jsr     mem_dispose_handle
 @done:
         lda     #0
-        ldx     #o65_table + 1 - o65_handle
+        ldx     #o65_data + 1 - o65_handle
         ; fall through
 
 ; ------------------------------------------------------------------------

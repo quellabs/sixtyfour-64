@@ -1780,19 +1780,6 @@ keeps it out for good. Four changes, made before any REU code:
    The table is the application's (or library's), kept as long as its
    code, and not purgeable: thrown away, it would pin the code without
    anyone noticing.
-
-   Built 2026-12-20 (`o65_table`, `src/io/o65.s`): for an application,
-   widget or library only (not extensions or main programs, which never
-   move), a handle of the program's owner marked `BF_TABLE`, holding the
-   code handle first (so a table finds its code by a walk of the heap),
-   then the text's places and the data's, each list ending in 0, a place
-   being its distance from the one before (from one before the part),
-   255 for 254 on, as in o65's tables. It grows by 32 bytes as the file
-   is read and is cut to its length at the end; with no room for it the
-   file still loads, and its code never moves. Libraries keep it with
-   their slot and give it back with the code (`library.s`); an
-   application's goes with its owner. The kernel grew by some 360 bytes
-   for it.
 3. **Code a handle that moves by pages.** No longer `BF_STAYS`: a
    handle whose data starts a page and moves by whole pages, with its
    table. Compaction can then close gaps round code as round any

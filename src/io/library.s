@@ -32,7 +32,7 @@
         .export use_list, release_list, skip_name, lib_forget
 
         .importzp r0, r1, r2
-        .import load_file, o65_handle, o65_data, o65_table
+        .import load_file, o65_handle, o65_data
         .import mem_lock, mem_unlock, mem_purgeable, mem_unpurgeable
         .import mem_dispose_handle, mem_dispose_block
 
@@ -40,14 +40,11 @@ WIDGETS_MAX     = 8             ; known at once, in use or purgeable
 
         .segment "HIBSS"
 
-; Each slot's widget: its code's handle (0: none), its data, the places
-; kept for moving its code (o65_table, 0: none), its users.
+; Each slot's widget: its code's handle (0: none), its data, its users.
 handle_lo:  .res WIDGETS_MAX
 handle_hi:  .res WIDGETS_MAX
 data_lo:    .res WIDGETS_MAX
 data_hi:    .res WIDGETS_MAX
-table_lo:   .res WIDGETS_MAX
-table_hi:   .res WIDGETS_MAX
 users:      .res WIDGETS_MAX
 taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
@@ -145,10 +142,6 @@ lib_use:
         sta     data_lo,x
         lda     o65_data + 1
         sta     data_hi,x
-        lda     o65_table
-        sta     table_lo,x
-        lda     o65_table + 1
-        sta     table_hi,x
         lda     #1
         sta     users,x
 @hold:
@@ -553,13 +546,6 @@ free_slot:
         lda     data_lo,y
         jsr     mem_dispose_block
 @no_data:
-        ldy     slot
-        lda     table_hi,y
-        beq     @no_table
-        tax
-        lda     table_lo,y
-        jsr     mem_dispose_handle
-@no_table:
         ldx     slot
         lda     #0
         sta     handle_hi,x

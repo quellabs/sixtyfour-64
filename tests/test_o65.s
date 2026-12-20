@@ -15,7 +15,7 @@
         .export _main
         .import _exit
         .import o65_load, o65_handle, o65_text, o65_data, o65_icon
-        .import o65_give_back, o65_table
+        .import o65_give_back
         .import mem_init, mem_largest, mem_dispose_owner
         .import mem_new_handle, mem_dispose_handle
         .importzp r0, r1
@@ -40,8 +40,6 @@ free:   .res 2                  ; mem_largest before a load that fails
 before: .res 2                  ; packed_checks' (loaded_checks uses free)
 data:   .res 2                  ; o65_data of the sample
 icon:   .res ICON_SIZE + 1      ; the sample's icon, and a byte after it
-at:     .res 1                  ; count_places': its place in the table
-places_n: .res 1                ; and the places it counted
 
         .segment "RODATA"
 
@@ -57,8 +55,6 @@ packed: .incbin "packed.o65"    ; the sample, packed (KIND_PACKED), its
 packed_end:                     ; relocation tables plain
 packed_rest: .incbin "packed_rest.o65"  ; and with them packed (O65_PACKED)
 packed_rest_end:
-places: .incbin "places.o65"    ; many addresses in its text, some far apart
-places_end:
 
 ; That spoilt (build.ps1): a part's length in the header shorter or
 ; longer than its stream unpacks, and the text's table garbled.
@@ -76,10 +72,6 @@ rest_short: .incbin "spoilt_rest_short.o65"
 rest_short_end:
 table_bad:  .incbin "spoilt_table.o65"
 table_bad_end:
-
-; The sample's kept places after the code handle (table_checks).
-kept:   .byte   7, 2, 0, 0
-KEPT_LEN = 2 + * - kept
 
         .segment "DATA"
 
@@ -167,7 +159,6 @@ _main:
         jsr     icon_checks
         jsr     packed_checks
         jsr     spoilt_checks
-        jsr     table_checks
 
         lda     #0
         tax
@@ -583,153 +574,6 @@ heap:
         lda     #>TEST_HEAP
         sta     r0+1
         jmp     mem_init
-
-; ------------------------------------------------------------------------
-; The places kept for moving the code (o65_table), for the sample plain
-; and with its tables packed: the code handle, then the high bytes of
-; init and quit in the tag (7 and 2 on), the text's list ended, the
-; data's list empty; marked BF_TABLE, cut to its length; given back with
-; the rest.
-; ------------------------------------------------------------------------
-table_checks:
-        lda     #<TEST_END
-        ldx     #>TEST_END
-        jsr     heap
-
-        ; 93-95: the sample's; 96: given back, o65_table cleared.
-        LOAD    sample, sample_end, 0
-        jsr     table_kept
-        jsr     o65_give_back
-        lda     o65_table + 1
-        EXPECT_A 0
-        ; 97-99: with its tables packed, the same.
-        LOAD    packed_rest, packed_rest_end, 0
-        jsr     table_kept
-        jsr     o65_give_back
-
-        ; 100-102: PLACES: it loads; its table, grown past its first
-        ; KEPT_STEP bytes and with steps of 254, leads to the 2 + 40 + 1
-        ; high bytes in its text and the 2 in its data, each an address in
-        ; the text.
-        LOAD    places, places_end, 0
-        EXPECT_CC
-        lda     o65_table
-        sta     r0
-        lda     o65_table + 1
-        sta     r0+1
-        ldy     #MP_ADDRESS
-        jsr     word_at
-        lda     #2                      ; after the code handle
-        sta     at
-        lda     o65_text
-        ldx     o65_text + 1
-        jsr     count_places
-        EXPECT_A 43
-        lda     o65_data
-        ldx     o65_data + 1
-        jsr     count_places
-        EXPECT_A 2
-        jmp     o65_give_back
-
-; ------------------------------------------------------------------------
-; Follows one list of o65_table (at p, from byte at) for a part, counting
-; its places; fails unless each holds the high byte of an address in the
-; text, which is under two pages long.
-;
-; @param A  the part's start, low byte (X high byte)
-; @return A  how many places
-; ------------------------------------------------------------------------
-count_places:
-        sec
-        sbc     #1
-        sta     r0
-        txa
-        sbc     #0
-        sta     r0+1
-        lda     #0
-        sta     places_n
-@entry:
-        ldy     at
-        inc     at
-        lda     (p),y
-        beq     @done
-        cmp     #255
-        bne     @place
-        lda     #254                    ; 255: 254 on, no place
-        jsr     move_on
-        jmp     @entry
-@place:
-        jsr     move_on
-        ldy     #0
-        lda     (r0),y
-        sec
-        sbc     o65_text + 1
-        cmp     #2
-        bcc     @text
-        inc     check
-        jmp     fail
-@text:
-        inc     places_n
-        bne     @entry                  ; always
-@done:
-        lda     places_n
-        rts
-
-; Moves r0 on by A.
-move_on:
-        clc
-        adc     r0
-        sta     r0
-        bcc     @done
-        inc     r0+1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Fails unless o65_table holds what the sample's should.
-; ------------------------------------------------------------------------
-table_kept:
-        lda     o65_table
-        sta     r0
-        lda     o65_table + 1
-        sta     r0+1
-        ldy     #MP_ADDRESS
-        jsr     word_at                 ; p: its bytes
-        ldy     #0
-        lda     (p),y
-        cmp     o65_handle
-        bne     @wrong
-        iny
-        lda     (p),y
-        cmp     o65_handle + 1
-        bne     @wrong
-@byte:
-        iny
-        lda     (p),y
-        cmp     kept - 2,y
-        bne     @wrong
-        cpy     #KEPT_LEN - 1
-        bne     @byte
-        lda     #0                      ; the same
-@wrong:
-        EXPECT_A 0
-
-        ; Its header: BF_TABLE, and its length.
-        lda     p
-        sec
-        sbc     #HEADER
-        sta     r0
-        lda     p + 1
-        sbc     #0
-        sta     r0+1
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BF_TABLE
-        EXPECT_A BF_TABLE
-        ldy     #H_SIZE
-        lda     (r0),y
-        EXPECT_A HEADER + KEPT_LEN
-        rts
 
 ; ------------------------------------------------------------------------
 ; Points p at the word at r0 + Y.

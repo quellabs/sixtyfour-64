@@ -21,7 +21,6 @@ BK_FIXED        = 1
 BK_HANDLE       = 2
 BK_KIND         = %00000011
 BF_DATA         = %00010000     ; a program's data and bss (the loader's)
-BF_TABLE        = %00001000     ; a program's places for moving its code (the loader's)
 BF_STAYS        = %00100000     ; never moved (code, relocated by pages)
 BF_LOCKED       = %01000000     ; not moved, not purged, while locked
 BF_PURGEABLE    = %10000000     ; may be thrown away when room is needed
