@@ -959,12 +959,15 @@ click:
         adc     left_col
         cmp     #COLUMNS
         bcs     @taken
-        sta     want_col
+        pha
 
-        jsr     commit
+        ; The cell clicked, kept: commit asks for the cursor's own.
         lda     want_row
+        pha
+        jsr     commit
+        pla
         sta     cur_row
-        lda     want_col
+        pla
         sta     cur_col
         jsr     draw_view
 @taken:
