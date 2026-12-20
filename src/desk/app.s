@@ -29,17 +29,18 @@
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
+        .export desktop_to_self, pop_self
 
         .import pointer_set
-        .importzp r0, r1, r2, r3, self, target, event, vector
+        .importzp r0, r1, r2, self, target, event, vector
         .import load_file, system_crash
-        .import mem_dispose_owner, message_box, insert, remove
-        .import select, set_state_of, draw_view, clear_event, put_event
+        .import mem_dispose_owner, message_box, remove
+        .import set_state_of, draw_view, clear_event, put_event
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
-        .import error_page, error_halt, mem_owner_of, shell_name, redraw
-        .import first_to_target
+        .import error_page, mem_owner_of, redraw
+        .import first_to_target, desk_open, select_target, desk_shell
 
 APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
@@ -55,56 +56,28 @@ desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
 
 app_tag_lo: .res APPS_MAX       ; each slot's application: its tag, or 0
 app_tag_hi: .res APPS_MAX
-slot:       .res 1              ; app_start's
 owner:      .res 1              ; the application being started or ended
 argument:   .res 1              ; init gets it in X: app_open's, or 0
 app_drive:  .res 1              ; the drive the application is read from
-saved_y:    .res 1
 saved_event: .res EVENT_SIZE    ; post's
 cannot:     .res 2 * NAME_MAX + 48 ; the message when one cannot start
-nmi_a:      .res 1              ; app_nmi's
-nmi_x:      .res 1
-nmi_y:      .res 1
-nmi_r0:     .res 2
 crash_at:   .res 2              ; app_brk's: where the BRK was
 
         .segment "RODATA"
 
+; The message's parts, each up to its 0 or "$" (add_text).
 cannot_text: .byte KEY_RETURN, "could not be started.", 0
-CANNOT_TEXT_SIZE = * - cannot_text
-needs_text: .byte KEY_RETURN, "It needs "
-NEEDS_TEXT_SIZE = * - needs_text
-room_text:  .byte KEY_RETURN, "Not enough memory for "
-ROOM_TEXT_SIZE = * - room_text
+needs_text: .byte KEY_RETURN, "It needs ", 0
+room_text:  .byte KEY_RETURN, "Not enough memory for ", 0
 no_room_text: .byte KEY_RETURN, "There is not enough memory.", 0
-NO_ROOM_TEXT_SIZE = * - no_room_text
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
 hex_digits: .byte "0123456789ABCDEF"
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
+quit_item:  .byte CM_QUIT, 'q', <quit_text, >quit_text ; the system menu's last
 
         .segment "HICODE"
-
-; ------------------------------------------------------------------------
-; Loads the application named from a drive and calls its init, or says
-; why not in a message box. Keeps self.
-;
-; @param A  the name, ending in 0, low byte (X high byte)
-; @param Y  the drive it is on (SYSTEM_DRIVE: the system's)
-; @return C  set when it could not be started
-; ------------------------------------------------------------------------
-app_start:
-        sty     app_drive
-        ldy     #0
-        sty     argument
-start_it:
-        ldy     app_drive
-        jsr     app_load
-        bcs     @error
-        jmp     app_run
-@error:
-        jmp     say_error
 
 ; ------------------------------------------------------------------------
 ; Has the application named open something (jump table). One already
@@ -119,20 +92,18 @@ start_it:
 ; ------------------------------------------------------------------------
 app_open:
         sty     argument
-        sta     r1
-        stx     r1 + 1
+        sta     r0
+        stx     r0 + 1
         jsr     running
         bcc     @tell
-        lda     SYSTEM_DRIVE
-        sta     app_drive
-        lda     r1
-        ldx     r1 + 1
+        lda     r0
+        ldx     r0 + 1
+        ldy     SYSTEM_DRIVE
         jmp     start_it
 
 @tell:
         txa
-        clc
-        adc     #OWNER_FIRST_APP
+        adc     #OWNER_FIRST_APP        ; C clear from running
         sta     r1
         lda     argument
         sta     r1 + 1
@@ -141,14 +112,59 @@ app_open:
         lda     #EV_BROADCAST
         ldx     #CM_APP_OPEN
         jsr     send_message
-        POP_SELF
+        clc
+        jmp     pop_self
+
+; ------------------------------------------------------------------------
+; Loads the application named from a drive and calls its init, or says
+; why not in a message box. Keeps self.
+;
+; @param A  the name, ending in 0, low byte (X high byte)
+; @param Y  the drive it is on (SYSTEM_DRIVE: the system's)
+; @return C  set when it could not be started
+; ------------------------------------------------------------------------
+app_start:
+        pha
+        lda     #0
+        sta     argument
+        pla
+start_it:
+        jsr     app_load
+        bcs     say_error
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Starts the application app_load read last: rebuilds the system menu,
+; then calls its init. Keeps self.
+;
+; @return C  clear
+; ------------------------------------------------------------------------
+app_run:
+        jsr     build_menu
+        ldy     #TAG_INIT
+        jsr     call_entry
         clc
         rts
 
 ; ------------------------------------------------------------------------
-; Finds a running application by its name.
+; Shows an error in a message box (jump table: error_box).
 ;
-; @param r1  the name, ending in 0
+; @param A  the text, low byte (X high byte)
+; @return C  set
+; ------------------------------------------------------------------------
+error_box:
+say_error:
+        sta     r1
+        stx     r1 + 1
+        lda     #MB_OK | MB_ERROR
+        jsr     message_box
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Finds a running application by its name. Changes r1.
+;
+; @param r0  the name, ending in 0
 ; @return X  its slot; C set when none of that name runs
 ; ------------------------------------------------------------------------
 running:
@@ -156,22 +172,11 @@ running:
 @slot:
         lda     app_tag_hi,x
         beq     @next
-        sta     r0 + 1
-        lda     app_tag_lo,x
-        sta     r0
-        ldy     #TAG_APPLICATION
+        jsr     slot_name_to_r1
+        ldy     #0
 @char:
-        tya
-        pha
-        sec
-        sbc     #TAG_APPLICATION
-        tay
         lda     (r1),y
-        sta     saved_y
-        pla
-        tay
-        lda     (r0),y
-        cmp     saved_y
+        cmp     (r0),y
         bne     @next
         iny
         cmp     #0
@@ -194,14 +199,10 @@ running:
 ; @return C  set when it cannot be started: A/X then the message saying so
 ; ------------------------------------------------------------------------
 app_load:
-        pha
-        txa
-        pha
+        sta     r1
+        stx     r1 + 1
         lda     #POINTER_BUSY
-        jsr     pointer_set             ; changes A and X
-        pla
-        tax
-        pla
+        jsr     pointer_set             ; keeps Y and r1
         jsr     read_app
 
         ; The arrow again, A, X and C kept.
@@ -218,16 +219,26 @@ app_load:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads an application and its widgets for app_load, with its parameters
-; and result.
+; Reads an application and its widgets for app_load, with its result, in
+; the first free slot.
+;
+; @param r1  the name
+; @param Y   the drive
 ; ------------------------------------------------------------------------
 read_app:
         sty     app_drive
-        sta     r1
-        stx     r1 + 1
-        jsr     free_slot
-        bcs     @too_many
-        stx     slot
+        ldx     #0
+@slot:
+        lda     app_tag_hi,x
+        beq     @free
+        inx
+        cpx     #APPS_MAX
+        bcc     @slot
+        lda     #<too_many              ; C set
+        ldx     #>too_many
+        rts
+
+@free:
         txa
         clc
         adc     #OWNER_FIRST_APP
@@ -241,8 +252,14 @@ read_app:
         bcc     @widgets
         cmp     #O65_NO_ROOM
         bne     @cannot
-        jsr     add_no_room
-        jmp     @cannot
+        lda     #<no_room_text
+        ldx     #>no_room_text
+        jsr     append
+@cannot:
+        lda     #<cannot
+        ldx     #>cannot
+        sec
+        rts
 
 @widgets:
         ; All its widgets, or it does not start.
@@ -257,7 +274,7 @@ read_app:
         jsr     use_list
         bcs     @no_widget
 
-        ldx     slot
+        jsr     owner_slot
         pla
         sta     app_tag_hi,x
         pla
@@ -265,72 +282,29 @@ read_app:
         clc
         rts
 
-@too_many:
-        lda     #<too_many
-        ldx     #>too_many
-        sec
-        rts
 @no_widget:
         jsr     add_needs
         pla
         pla
         ldy     owner
         jsr     mem_dispose_owner
-@cannot:
-        lda     #<cannot
-        ldx     #>cannot
-        sec
-        rts
+        jmp     @cannot
 
 ; ------------------------------------------------------------------------
-; Starts the application app_load read last: rebuilds the system menu,
-; then calls its init. Keeps self.
+; Makes the message that an application stopped, where, and was ended.
 ;
-; @return C  clear
+; @param r1  the name, ending in 0
 ; ------------------------------------------------------------------------
-app_run:
-        jsr     build_menu
-        PUSH_SELF
-        ldx     slot
-        ldy     #TAG_INIT
-        lda     owner
-        jsr     call_entry
-        POP_SELF
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Shows an error in a message box (jump table: error_box).
-;
-; @param A  the text, low byte (X high byte)
-; @return C  set
-; ------------------------------------------------------------------------
-error_box:
-say_error:
-        sta     r1
-        stx     r1 + 1
-        lda     #MB_OK | MB_ERROR
-        jsr     message_box
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Finds a free slot.
-;
-; @return X  the slot; C set when there is none
-; ------------------------------------------------------------------------
-free_slot:
-        ldx     #0
-@slot:
-        lda     app_tag_hi,x
-        beq     @free
-        inx
-        cpx     #APPS_MAX
-        bcc     @slot
-        rts
-@free:
-        clc
-        rts
+make_stopped:
+        ldy     #0
+        jsr     add_name
+        lda     #<stopped_text
+        ldx     #>stopped_text
+        jsr     add_text
+        jsr     add_crash_at
+        lda     #<ended_text
+        ldx     #>ended_text
+        jmp     add_text
 
 ; ------------------------------------------------------------------------
 ; Makes the message that an application could not be started.
@@ -339,23 +313,53 @@ free_slot:
 ; ------------------------------------------------------------------------
 make_message:
         ldy     #0
+        jsr     add_name
+        lda     #<cannot_text
+        ldx     #>cannot_text
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Adds a text to the message in cannot, up to its 0 or "$" inclusive.
+;
+; @param A  the text, low byte (X high byte)
+; @param Y  where in cannot it goes
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+add_text:
+        sta     r2
+        stx     r2 + 1
+        tya
+        tax
+copy_text:
+        ldy     #0
 @char:
-        lda     (r1),y
-        beq     @end
-        sta     cannot,y
-        iny
-        cpy     #NAME_MAX
-        bcc     @char
-@end:
-        ldx     #0
-@text:
-        lda     cannot_text,x
-        sta     cannot,y
-        iny
+        lda     (r2),y
+        sta     cannot,x
+        beq     @done
         inx
-        cpx     #CANNOT_TEXT_SIZE
-        bcc     @text
+        iny
+        cmp     #'$'
+        bne     @char
+@done:
+        txa
+        tay
         rts
+
+; ------------------------------------------------------------------------
+; Adds a text at the end of the message so far, as add_text.
+;
+; @param A  the text, low byte (X high byte)
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+append:
+        sta     r2
+        stx     r2 + 1
+        ldx     #$FF
+@end:
+        inx
+        lda     cannot,x
+        bne     @end
+        beq     copy_text
 
 ; ------------------------------------------------------------------------
 ; Adds the missing widget to the message: "It needs" and its name, or
@@ -367,88 +371,52 @@ make_message:
 add_needs:
         sta     r1
         stx     r1 + 1
-        sty     r3
-        jsr     message_end
-
-        ldx     #0
-        lda     r3
-        cmp     #O65_NO_ROOM
-        beq     @room
+        lda     #<needs_text
+        ldx     #>needs_text
+        cpy     #O65_NO_ROOM
+        bne     @text
+        lda     #<room_text
+        ldx     #>room_text
 @text:
-        lda     needs_text,x
-        sta     cannot,y
-        iny
-        inx
-        cpx     #NEEDS_TEXT_SIZE
-        bcc     @text
-        bcs     @named
-@room:
-        lda     room_text,x
-        sta     cannot,y
-        iny
-        inx
-        cpx     #ROOM_TEXT_SIZE
-        bcc     @room
-@named:
-        sty     r2
+        jsr     append
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Adds a name to the message in cannot, at most NAME_MAX characters of
+; it, and a 0.
+;
+; @param r1  the name, ending in 0
+; @param Y   where in cannot it goes
+; @return Y  where the 0 is
+; ------------------------------------------------------------------------
+add_name:
+        tya
+        tax
         ldy     #0
-@name:
+@char:
         lda     (r1),y
-        sty     r2 + 1
-        ldy     r2
-        sta     cannot,y
-        inc     r2
-        ldy     r2 + 1
-        iny
-        cmp     #0
-        beq     @done
-        cpy     #NAME_MAX
-        bcc     @name
-        lda     #0
-        ldy     r2
-        sta     cannot,y
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Adds "There is not enough memory." to the message.
-; ------------------------------------------------------------------------
-add_no_room:
-        jsr     message_end
-        ldx     #0
-@text:
-        lda     no_room_text,x
-        sta     cannot,y
-        iny
+        beq     @end
+        sta     cannot,x
         inx
-        cpx     #NO_ROOM_TEXT_SIZE
-        bcc     @text
-        rts
-
-; ------------------------------------------------------------------------
-; Finds the end of the message so far.
-;
-; @return Y  where its 0 is
-; ------------------------------------------------------------------------
-message_end:
-        ldy     #0
-@end:
-        lda     cannot,y
-        beq     @done
         iny
-        bne     @end
-@done:
+        cpy     #NAME_MAX
+        bcc     @char
+        lda     #0
+@end:
+        sta     cannot,x
+        txa
+        tay
         rts
 
 ; ------------------------------------------------------------------------
-; Calls an entry point of an application's tag.
+; Calls an entry point of the tag of the application owner, with the
+; owner in A and argument in X. Keeps self.
 ;
-; @param X  its slot
 ; @param Y  TAG_INIT or TAG_QUIT
-; @param A  what it gets in A: its owner
 ; ------------------------------------------------------------------------
 call_entry:
-        pha
+        PUSH_SELF
+        jsr     owner_slot
         lda     app_tag_lo,x
         sta     r0
         lda     app_tag_hi,x
@@ -458,8 +426,11 @@ call_entry:
         iny
         lda     (r0),y
         sta     vector + 1
-        pla
+        lda     owner
         ldx     argument                ; init's, from app_open
+        jsr     @call
+        jmp     pop_self
+@call:
         jmp     (vector)
 
 ; ------------------------------------------------------------------------
@@ -483,25 +454,15 @@ open_window:
         lda     (target),y
         sta     r1 + 1
         ora     r1
-        beq     @state
+        beq     @open
         ldy     #31
         lda     #$FF
 @enable:
         sta     (r1),y
         dey
         bpl     @enable
-
-        ; Not yet selected, focused or active: insert does that.
-@state:
-        ldy     #V_STATE
-        lda     (target),y
-        and     #<~(SF_SELECTED | SF_FOCUSED | SF_ACTIVE)
-        sta     (target),y
-        PUSH_SELF
-        jsr     desktop_to_self
-        jsr     insert
-        POP_SELF
-        rts
+@open:
+        jmp     desk_open
 
 ; ------------------------------------------------------------------------
 ; Asks for an application to be quit once its code is done (jump table);
@@ -585,6 +546,7 @@ app_handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_COMMAND
         bne     @done
+        ldx     event + EVENT_INFO      ; before clear_event (which keeps X) takes it
         lda     event + EVENT_COMMAND
         cmp     #CM_QUIT
         beq     @quit
@@ -604,43 +566,31 @@ app_handle_event:
 @done:
         rts
 
-@quit:
+@bring:
+        adc     #OWNER_FIRST_APP        ; C clear
+        tax
         jsr     clear_event
-        jsr     active_owner
-        beq     @done
-        jmp     ask_to_end
-@app_quit:
-        lda     event + EVENT_INFO      ; before clear_event takes it
-        pha
-        jsr     clear_event
-        pla
-        jmp     ask_to_end
+        txa
+        jsr     first_window
+        bcs     @done
+        jmp     select_target
 @ended:
-        lda     event + EVENT_INFO
-        pha
         jsr     clear_event
-        pla
+        txa
         pha
         jsr     first_window
         pla
         bcc     @done                   ; it has windows still
         jmp     end_app
-@bring:
-        clc
-        adc     #OWNER_FIRST_APP
-        pha
+@app_quit:
         jsr     clear_event
-        pla
-        jsr     first_window
-        bcs     @done
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target + 1
-        sta     self + 1
-        jsr     select
-        POP_SELF
-        rts
+        txa
+        jmp     ask_to_end
+@quit:
+        jsr     clear_event
+        jsr     active_owner
+        beq     @done
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Ends an application if each of its windows agrees (valid with
@@ -657,25 +607,21 @@ ask_to_end:
         PUSH_SELF
         jsr     desktop_to_self
         ldy     #G_FIRST
+@link:
         jsr     next_link
-@view:
         beq     @agreed
         jsr     owns_self
         bne     @next
         lda     #CM_QUIT
         METHOD  CLASS_VALID
-        bcs     @refused
+        bcs     pop_self                ; refused
 @next:
         ldy     #V_NEXT
-        jsr     next_link
-        jmp     @view
+        bne     @link
 @agreed:
         POP_SELF
         lda     owner
         jmp     end_app
-@refused:
-        POP_SELF
-        rts
 
 ; ------------------------------------------------------------------------
 ; Moves self to the view a field of self points at.
@@ -722,25 +668,28 @@ first_window:
         PUSH_SELF
         jsr     desktop_to_self
         ldy     #G_FIRST
+@link:
         jsr     next_link
-@view:
-        beq     @none
+        sec
+        beq     pop_self                ; none
         jsr     owns_self
         beq     @found
         ldy     #V_NEXT
-        jsr     next_link
-        jmp     @view
+        bne     @link
 @found:
         lda     self
         sta     target
         lda     self + 1
         sta     target + 1
-        POP_SELF
         clc
-        rts
-@none:
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Takes self back from the stack (POP_SELF) and returns, flags kept but
+; N and Z: the tail of routines that keep self.
+; ------------------------------------------------------------------------
+pop_self:
         POP_SELF
-        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -756,15 +705,8 @@ end_app:
         sta     owner
         lda     #POINTER_ARROW          ; whatever shape it left
         jsr     pointer_set
-        lda     owner
-        sec
-        sbc     #OWNER_FIRST_APP
-        tax
-        PUSH_SELF
         ldy     #TAG_QUIT
-        lda     owner
         jsr     call_entry
-        POP_SELF
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -775,7 +717,14 @@ remove_app:
         lda     owner
         cmp     desk_owner
         bne     @not_desk
-        jsr     forget_desk
+
+        ; Forgets the shell's menus and routine, as its code is removed.
+        lda     #0
+        sta     desk_owner
+        sta     desk_handler + 1
+        sta     desk_handler + 2
+        sta     default_menus
+        sta     default_menus + 1
 @not_desk:
         PUSH_SELF
 @window:
@@ -795,29 +744,18 @@ remove_app:
         jsr     remove_owned_views
 
         ; Its widgets released while its tag is there to name them.
-        lda     owner
-        sec
-        sbc     #OWNER_FIRST_APP
-        tax
-        lda     app_tag_lo,x
-        sta     r1
-        lda     app_tag_hi,x
-        sta     r1 + 1
-        ldy     #TAG_APPLICATION
+        jsr     tag_name_to_r1
+        ldy     #0
         jsr     skip_name
         jsr     release_list
         ldy     owner
         jsr     mem_dispose_owner
-        lda     owner
-        sec
-        sbc     #OWNER_FIRST_APP
-        tax
+        jsr     owner_slot
         lda     #0
         sta     app_tag_lo,x
         sta     app_tag_hi,x
         jsr     build_menu
-        POP_SELF
-        rts
+        jmp     pop_self
 
 ; ------------------------------------------------------------------------
 ; Removes from the desktop every view in the memory of the application
@@ -828,10 +766,8 @@ remove_owned_views:
         jsr     desktop_to_self
 @first:
         jsr     first_to_target
-@view:
-        lda     target
-        ora     target + 1
         beq     @done
+@view:
         lda     target
         ldx     target + 1
         jsr     mem_owner_of
@@ -841,6 +777,41 @@ remove_owned_views:
         jsr     remove
         jmp     @first                  ; the list changed: from the start
 @next:
+        jsr     next_target
+        bne     @view
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Removes every modal view from the desktop (dialogs a broken application
+; left running).
+; ------------------------------------------------------------------------
+remove_modal:
+        jsr     desktop_to_self
+        jsr     first_to_target
+        beq     @done
+@view:
+        ldy     #V_STATE
+        lda     (target),y
+        and     #SF_MODAL
+        bne     @modal
+        jsr     next_target
+        bne     @view
+@done:
+        rts
+@modal:
+        lda     #SF_MODAL
+        ldx     #0
+        jsr     set_state_of
+        jsr     remove
+        jmp     remove_modal
+
+; ------------------------------------------------------------------------
+; Moves target to the view behind it.
+;
+; @return Z  set when there is none (target is then 0)
+; ------------------------------------------------------------------------
+next_target:
         ldy     #V_NEXT
         lda     (target),y
         tax
@@ -848,20 +819,7 @@ remove_owned_views:
         lda     (target),y
         sta     target + 1
         stx     target
-        jmp     @view
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Forgets the shell's menus and routine, as its code is removed.
-; ------------------------------------------------------------------------
-forget_desk:
-        lda     #0
-        sta     desk_owner
-        sta     desk_handler + 1
-        sta     desk_handler + 2
-        sta     default_menus
-        sta     default_menus + 1
+        ora     target
         rts
 
 ; ------------------------------------------------------------------------
@@ -914,7 +872,7 @@ active_owner:
 
 ; ------------------------------------------------------------------------
 ; Rebuilds the system menu: About, each running application (choosing
-; one brings it forward), then Quit; and draws the bar.
+; one brings it forward), then Quit; and draws the bar. Changes r1.
 ; ------------------------------------------------------------------------
 build_menu:
         lda     #<(system_menu + MENU_ITEMS + 2 * ITEM_SIZE)
@@ -928,6 +886,7 @@ build_menu:
 @slot:
         lda     app_tag_hi,x
         beq     @next
+        jsr     slot_name_to_r1
         txa
         clc
         adc     #CM_APP_FIRST
@@ -936,13 +895,10 @@ build_menu:
         lda     #0
         iny
         sta     (r0),y
-        lda     app_tag_lo,x            ; the tag's name
-        clc
-        adc     #TAG_APPLICATION
+        lda     r1                      ; the tag's name
         iny
         sta     (r0),y
-        lda     app_tag_hi,x
-        adc     #0
+        lda     r1 + 1
         iny
         sta     (r0),y
         jsr     next_item
@@ -963,18 +919,12 @@ build_menu:
         bpl     @line
         jsr     next_item
 @quit:
-        ldy     #ITEM_COMMAND
-        lda     #CM_QUIT
+        ldy     #ITEM_SIZE - 1
+@item:
+        lda     quit_item,y
         sta     (r0),y
-        iny
-        lda     #'q'
-        sta     (r0),y
-        iny
-        lda     #<quit_text
-        sta     (r0),y
-        iny
-        lda     #>quit_text
-        sta     (r0),y
+        dey
+        bpl     @item
         inc     system_menu + MENU_COUNT
         jmp     redraw_menu_bar
 
@@ -994,28 +944,36 @@ next_item:
 
 ; ------------------------------------------------------------------------
 ; The NMI with RUN/STOP held (irq.s): ends the active window's
-; application at once on a new stack; with none, only returns.
+; application at once on a new stack; with none, only returns, owner
+; untouched.
 ; ------------------------------------------------------------------------
 app_nmi:
-        sta     nmi_a
-        stx     nmi_x
-        sty     nmi_y
+        pha
+        txa
+        pha
+        tya
+        pha
         lda     r0
-        sta     nmi_r0
+        pha
         lda     r0 + 1
-        sta     nmi_r0 + 1
+        pha
         jsr     active_owner
-        sta     owner
-        lda     nmi_r0
-        sta     r0
-        lda     nmi_r0 + 1
+        tax
+        pla
         sta     r0 + 1
-        lda     owner
-        bne     break_app
-        lda     nmi_a
-        ldx     nmi_x
-        ldy     nmi_y
+        pla
+        sta     r0
+        txa
+        bne     @end
+        pla
+        tay
+        pla
+        tax
+        pla
         rti
+@end:
+        sta     owner
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Ends the application owner, which may hang, from anywhere: resets the
@@ -1045,44 +1003,9 @@ end_owner:
         lda     desk_owner
         bne     @run
         jsr     redraw
-        lda     #<shell_name
-        ldx     #>shell_name
-        ldy     SYSTEM_DRIVE
-        jsr     app_start
+        jmp     desk_shell
 @run:
         jmp     desk_run
-
-; ------------------------------------------------------------------------
-; Removes every modal view from the desktop (dialogs a broken application
-; left running).
-; ------------------------------------------------------------------------
-remove_modal:
-        jsr     desktop_to_self
-        jsr     first_to_target
-@view:
-        lda     target
-        ora     target + 1
-        beq     @done
-        ldy     #V_STATE
-        lda     (target),y
-        and     #SF_MODAL
-        bne     @modal
-        ldy     #V_NEXT
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y
-        sta     target + 1
-        stx     target
-        jmp     @view
-@modal:
-        lda     #SF_MODAL
-        ldx     #0
-        jsr     set_state_of
-        jsr     remove
-        jmp     remove_modal
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; A BRK, called by the kernel on a new stack (irq.s). In an application's
@@ -1102,7 +1025,12 @@ app_brk:
         sta     owner
         jsr     tag_name_to_r1
         jsr     make_stopped
-        jsr     show_crash
+
+        ; The error page, interrupts on (the keys come through them).
+        cli
+        lda     #<cannot
+        ldx     #>cannot
+        jsr     error_page
         jmp     end_owner
 
 @system:
@@ -1111,23 +1039,18 @@ app_brk:
         jmp     system_crash
 
 ; ------------------------------------------------------------------------
-; Shows the error page with the message in cannot, interrupts on (the
-; keys come through them).
-; ------------------------------------------------------------------------
-show_crash:
-        cli
-        lda     #<cannot
-        ldx     #>cannot
-        jmp     error_page
-
-; ------------------------------------------------------------------------
-; Points r1 at the name in the tag of the application owner.
+; Points r1 at the name in the tag of the application owner. Changes X.
 ; ------------------------------------------------------------------------
 tag_name_to_r1:
-        lda     owner
-        sec
-        sbc     #OWNER_FIRST_APP
-        tax
+        jsr     owner_slot
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Points r1 at the name in the tag of a slot. Keeps X and Y.
+;
+; @param X  the slot
+; ------------------------------------------------------------------------
+slot_name_to_r1:
         lda     app_tag_lo,x
         clc
         adc     #TAG_APPLICATION
@@ -1138,52 +1061,13 @@ tag_name_to_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the message that an application stopped, where, and was ended.
-;
-; @param r1  the name, ending in 0
+; Sets X to the slot of the application owner.
 ; ------------------------------------------------------------------------
-make_stopped:
-        ldy     #0
-@char:
-        lda     (r1),y
-        beq     @end
-        sta     cannot,y
-        iny
-        cpy     #NAME_MAX
-        bcc     @char
-@end:
-        lda     #<stopped_text
-        ldx     #>stopped_text
-        jsr     add_text
-        jsr     add_crash_at
-        lda     #<ended_text
-        ldx     #>ended_text
-        jmp     add_text
-
-; ------------------------------------------------------------------------
-; Adds a text to the message in cannot, up to its 0 or "$" inclusive.
-;
-; @param A  the text, low byte (X high byte)
-; @param Y  where in cannot it goes
-; @return Y  where the next goes
-; ------------------------------------------------------------------------
-add_text:
-        sta     r2
-        stx     r2 + 1
-        sty     saved_y
-        ldx     saved_y
-        ldy     #0
-@char:
-        lda     (r2),y
-        sta     cannot,x
-        beq     @done
-        inx
-        iny
-        cmp     #'$'
-        bne     @char
-@done:
-        txa
-        tay
+owner_slot:
+        lda     owner
+        sec
+        sbc     #OWNER_FIRST_APP
+        tax
         rts
 
 ; ------------------------------------------------------------------------
@@ -1211,11 +1095,9 @@ add_hex:
         lsr
         lsr
         lsr
-        tax
-        lda     hex_digits,x
-        sta     cannot,y
-        iny
+        jsr     @digit
         pla
+@digit:
         and     #$0F
         tax
         lda     hex_digits,x
