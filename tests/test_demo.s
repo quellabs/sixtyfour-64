@@ -141,12 +141,24 @@ window_checks:
         jsr     run_events
         EXPECT_CELL 14, 7, CH_DTOPLEFT
 
-        ; 18: C=+1 brings window one forward.
+        ; 18-20: a click on its zoom box (34,7) zooms it; one on the box
+        ; again (38,1) puts it back.
+        EXPECT_CELL 34, 7, CH_ZOOM
+        QUEUE   EV_MOUSE_DOWN, 34, 7, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 34, 7, 0
+        jsr     run_events
+        EXPECT_CELL 0, 1, CH_DTOPLEFT
+        QUEUE   EV_MOUSE_DOWN, 38, 1, BUTTON_LEFT
+        QUEUE   EV_MOUSE_UP, 38, 1, 0
+        jsr     run_events
+        EXPECT_CELL 14, 7, CH_DTOPLEFT
+
+        ; 21: C=+1 brings window one forward.
         QUEUE   EV_KEY_DOWN, '1', MOD_CBM, 0
         jsr     run_events
         EXPECT_CELL 4, 3, CH_DTOPLEFT
 
-        ; 19-21: window two's bottom right corner (35,16) dragged to
+        ; 22-24: window two's bottom right corner (35,16) dragged to
         ; (30,14) brings it forward and sizes it; its line grows with it,
         ; here smaller.
         QUEUE   EV_MOUSE_DOWN, 35, 16, BUTTON_LEFT
@@ -167,14 +179,14 @@ window_checks:
 ; system menu at 1, Edit at 4 to 7 and Window at 10 to 15.
 ; ------------------------------------------------------------------------
 menu_checks:
-        ; 22-23: window two is active: its bar has only Window, at 4.
+        ; 25-26: window two is active: its bar has only Window, at 4.
         EXPECT_CELL 4, 0, 'W' | REVERSED
         ; C=+1: window one, with Edit first.
         QUEUE   EV_KEY_DOWN, '1', MOD_CBM, 0
         jsr     run_events
         EXPECT_CELL 4, 0, 'E' | REVERSED
 
-        ; 24-29: a click on Edit opens its box (3,1)-(14,7), which stays
+        ; 27-32: a click on Edit opens its box (3,1)-(14,7), which stays
         ; open (read while the menu waits: see_box); Cut is grey, with its
         ; shortcut C=+X. A click on Clear then empties the line.
         QUEUE   EV_MOUSE_DOWN, 5, 0, BUTTON_LEFT
@@ -200,7 +212,7 @@ menu_checks:
         EXPECT_CELL 6, 5, ' ' | REVERSED
         EXPECT_CELL 4, 3, CH_DTOPLEFT
 
-        ; 30-31: the keys: F1, right twice (Window, Zoom chosen), RETURN
+        ; 33-34: the keys: F1, right twice (Window, Zoom chosen), RETURN
         ; zooms; C=+M, its shortcut, puts it back.
         QUEUE   EV_KEY_DOWN, KEY_F1, 0, 0
         QUEUE   EV_KEY_DOWN, KEY_RIGHT, 0, 0
@@ -212,7 +224,7 @@ menu_checks:
         jsr     run_events
         EXPECT_CELL 4, 3, CH_DTOPLEFT
 
-        ; 32-33: C=+K clears what was typed; C=+X (disabled) does not
+        ; 35-36: C=+K clears what was typed; C=+X (disabled) does not
         ; reach the line as an X.
         QUEUE   EV_KEY_DOWN, 'a', 0, 0
         QUEUE   EV_KEY_DOWN, 'k', MOD_CBM, 0
@@ -221,7 +233,7 @@ menu_checks:
         EXPECT_CELL 6, 5, ' ' | REVERSED
         EXPECT_CELL 7, 5, ' '
 
-        ; 34-35: the system menu, pressed and dragged to About, opens the
+        ; 37-38: the system menu, pressed and dragged to About, opens the
         ; About window at (9,9); RUN/STOP closes a menu opened with F1.
         QUEUE   EV_MOUSE_DOWN, 1, 0, BUTTON_LEFT
         QUEUE   EV_MOUSE_MOVE, 3, 2, BUTTON_LEFT
@@ -255,7 +267,7 @@ dialog_checks:
         QUEUE   EV_KEY_DOWN, KEY_RETURN, 0, 0
         jsr     run_events
 
-        ; 36-40: the name is "Bob", Shadows and Wrap are checked, Green
+        ; 39-43: the name is "Bob", Shadows and Wrap are checked, Green
         ; is chosen.
         lda     name_input + IL_LEN
         cmp     #3
@@ -273,7 +285,7 @@ dialog_checks:
         cmp     #1
         jsr     expect_equal
 
-        ; 41-42: the dialog opens with the focus where it was left; C=+N
+        ; 44-45: the dialog opens with the focus where it was left; C=+N
         ; (the label's letter) goes to the name, SHIFT+<- from there back
         ; to Cancel, and SPACE presses it; the name stays.
         QUEUE   EV_KEY_DOWN, 'd', MOD_CBM, 0
@@ -287,14 +299,14 @@ dialog_checks:
         jsr     expect_equal
         EXPECT_CELL 3, 4, CH_DESKTOP
 
-        ; 43: the message box with Yes, No and Cancel closes with
+        ; 46: the message box with Yes, No and Cancel closes with
         ; RUN/STOP, and the desktop is drawn again where it was.
         QUEUE   EV_KEY_DOWN, 'b', MOD_CBM, 0
         QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
         jsr     run_events
         EXPECT_CELL 3, 4, CH_DESKTOP
 
-        ; 45-48: the mouse on Cancel (screen 21 to 30, row 16): pressed
+        ; 48-51: the mouse on Cancel (screen 21 to 30, row 16): pressed
         ; and dragged off, it does nothing; pressed and let go on it (or
         ; where it sank to), it cancels. It is back in its place, with
         ; its shadow, afterwards.

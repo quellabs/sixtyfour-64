@@ -20,7 +20,7 @@
         .import queue_get, redraw, dirty_count, call_method, draw_view
         .import io_take_reply, ext_idle
         .import insert, remove, set_current, set_state_of
-        .import with_view, with_owner   ; view.s
+        .import with_view, with_owner, clear_event      ; view.s
 
 COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
 
@@ -192,7 +192,8 @@ blink:
 
 ; ------------------------------------------------------------------------
 ; Makes EV_COMMAND, with self as its info, the next event get_event gives
-; (a button pressed, a frame's box clicked).
+; (a button pressed, a frame's box clicked), and clears event, so that the
+; views still handling it do not take the command at once as well.
 ;
 ; @param A  the command
 ; ------------------------------------------------------------------------
@@ -204,7 +205,8 @@ post_command:
         sta     event + EVENT_INFO
         lda     self+1
         sta     event + EVENT_INFO + 1
-        ; Falls through to put_event.
+        jsr     put_event
+        jmp     clear_event
 
 ; ------------------------------------------------------------------------
 ; Makes the event in event the next one get_event gives (putEvent).

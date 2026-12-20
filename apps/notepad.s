@@ -410,7 +410,7 @@ close_file:
 ask_name:
         pha
         ldy     #0
-        ldx     named
+        lda     named                   ; not X: the title's high byte
         beq     @empty
 @copy:
         lda     name,y
