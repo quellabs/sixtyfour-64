@@ -29,7 +29,6 @@ DOUBLE_TIME     = 25            ; frames within which a second press is a double
 
 mouse_x:     .res 2             ; 0 to WIDTH - 1
 mouse_y:     .res 1             ; 0 to HEIGHT - 1
-scratch:     .res 1
 column:      .res 1             ; the cell the pointer is in
 cell_row:    .res 1
 buttons:     .res 1             ; BUTTON_ bits held
@@ -77,13 +76,12 @@ pointer_init:
 
         lda     #<(WIDTH / 2)
         sta     mouse_x
-        lda     #>(WIDTH / 2)
-        sta     mouse_x+1
         lda     #HEIGHT / 2
         sta     mouse_y
         lda     #0
-        sta     buttons
-        sta     held
+        sta     mouse_x+1               ; the half width's high byte
+        .assert >(WIDTH / 2) = 0, error, "the half width needs its high byte"
+        sta     buttons                 ; held is set by each frame
 
         lda     #COLOR_WHITE
         sta     VIC_SPR0_COLOR
@@ -114,15 +112,14 @@ pointer_set:
         lda     shape_lo,x
         sta     @from + 1
         lda     shape_hi,x
-        sta     @from + 2
-        jmp     @copy
+        bne     @high                   ; never page 0
 @own:
         lda     r1
         sta     @from + 1
         lda     r1 + 1
+@high:
         sta     @from + 2
 
-@copy:
         ldx     #63 - 1
 @from:
         lda     $FFFF,x
@@ -147,79 +144,15 @@ pointer_frame:
         jsr     place_sprite
         jsr     cell_event
         pla
-        bne     @done
-        ldx     held
-        jmp     button_events
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Moves the pointer by a movement.
-;
-; @param A  across, signed: right is positive
-; @param Y  down, signed: down is positive
-; ------------------------------------------------------------------------
-move_by:
-        tax
-        beq     @down
-        jsr     sign_of_a
-        jsr     add_x
-@down:
-        tya
-        beq     @done
-
-        ; subtract_y takes up as positive.
-        eor     #$FF
-        clc
-        adc     #1
-        jsr     sign_of_a
-        jmp     subtract_y
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sets X to the high byte of the signed byte in A.
-;
-; @param A  the byte
-; @return X  $00 or $FF; A kept
-; ------------------------------------------------------------------------
-sign_of_a:
-        ldx     #$00
-        cmp     #$80
-        bcc     @done
-        ldx     #$FF
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sends EV_MOUSE_MOVE when the pointer came into another cell.
-; ------------------------------------------------------------------------
-cell_event:
-        lda     column
-        pha
-        lda     cell_row
-        pha
-        jsr     find_cell
-        pla
-        cmp     cell_row
-        bne     @moved_pop
-        pla
-        cmp     column
-        bne     @moved
-        rts
-@moved_pop:
-        pla
-@moved:
-        lda     #EV_MOUSE_MOVE
-        jmp     send
+        bne     no_event
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Sends EV_MOUSE_DOWN or EV_MOUSE_UP when the buttons changed, else
 ; EV_MOUSE_AUTO while one stays down.
-;
-; @param X  the BUTTON_ bits held this frame
 ; ------------------------------------------------------------------------
 button_events:
+        ldx     held
         cpx     buttons
         beq     auto_repeat
         lda     #AUTO_DELAY
@@ -233,42 +166,10 @@ button_events:
         beq     @release
         jsr     double_click
         lda     #EV_MOUSE_DOWN
-        jmp     send
+        bne     send
 @release:
         lda     #EV_MOUSE_UP
-        jmp     send
-
-; ------------------------------------------------------------------------
-; Marks a press in the last press's cell within DOUBLE_TIME frames as a
-; double click. A third press soon after is a first again.
-; ------------------------------------------------------------------------
-double_click:
-        lda     ticks
-        sec
-        sbc     last_down
-        cmp     #DOUBLE_TIME
-        bcs     @first
-        lda     column
-        cmp     last_column
-        bne     @first
-        lda     cell_row
-        cmp     last_row
-        bne     @first
-        lda     #BUTTON_DOUBLE
-        sta     double
-        lda     ticks
-        sec
-        sbc     #DOUBLE_TIME            ; the next is no double click
-        sta     last_down
-        rts
-@first:
-        lda     ticks
-        sta     last_down
-        lda     column
-        sta     last_column
-        lda     cell_row
-        sta     last_row
-        rts
+        bne     send
 
 ; ------------------------------------------------------------------------
 ; Sends EV_MOUSE_AUTO while a button stays down: after AUTO_DELAY frames,
@@ -276,126 +177,30 @@ double_click:
 ; ------------------------------------------------------------------------
 auto_repeat:
         lda     buttons
-        beq     @done
+        beq     no_event
         dec     auto_wait
-        bne     @done
+        bne     no_event
         lda     #AUTO_RATE
         sta     auto_wait
         lda     #EV_MOUSE_AUTO
-        jmp     send
-@done:
+        bne     send
+no_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds a movement to mouse_x, kept from 0 to WIDTH - 1.
-;
-; @param A  the movement, signed
-; @param X  its high byte
+; Sends EV_MOUSE_MOVE when the pointer came into another cell.
 ; ------------------------------------------------------------------------
-add_x:
-        clc
-        adc     mouse_x
-        sta     mouse_x
-        txa
-        adc     mouse_x+1
-        sta     mouse_x+1
-        bmi     @left_edge
-
-        cmp     #>WIDTH
-        bcc     @done
-        lda     mouse_x
-        cmp     #<WIDTH
-        bcc     @done
-        lda     #<(WIDTH - 1)
-        sta     mouse_x
-        lda     #>(WIDTH - 1)
-        sta     mouse_x+1
-        rts
-
-@left_edge:
-        lda     #0
-        sta     mouse_x
-        sta     mouse_x+1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Subtracts a movement from mouse_y (up is positive), kept from 0 to
-; HEIGHT - 1.
-;
-; @param A  the movement, signed
-; @param X  its high byte
-; ------------------------------------------------------------------------
-subtract_y:
-        sta     scratch
-        cpx     #0                      ; the direction first: CPX sets the carry
-        bne     @moving_down
-
-        ; Up: below 0 is a borrow.
-        lda     mouse_y
-        sec
-        sbc     scratch
-        bcs     @check_bottom
-        lda     #0
-        beq     @store
-
-@moving_down:
-        ; Down (a negative movement subtracted): past 255 is no borrow.
-        lda     mouse_y
-        sec
-        sbc     scratch
-        bcc     @check_bottom
-        lda     #HEIGHT - 1
-        bne     @store
-
-@check_bottom:
-        cmp     #HEIGHT
-        bcc     @store
-        lda     #HEIGHT - 1
-@store:
-        sta     mouse_y
-        rts
-
-; ------------------------------------------------------------------------
-; Puts the pointer's sprite at mouse_x, mouse_y.
-; ------------------------------------------------------------------------
-place_sprite:
-        lda     mouse_y
-        clc
-        adc     #SPRITE_Y0
-        sta     VIC_SPR0_Y
-
-        lda     mouse_x
-        clc
-        adc     #SPRITE_X0
-        sta     VIC_SPR0_X
-        lda     mouse_x+1
-        adc     #0
-        and     #1
-        sta     scratch
-        lda     VIC_SPR_XHI
-        and     #%11111110
-        ora     scratch
-        sta     VIC_SPR_XHI
-        rts
-
-; ------------------------------------------------------------------------
-; Sets column and cell_row to the cell under the pointer's tip.
-; ------------------------------------------------------------------------
-find_cell:
-        lda     mouse_x+1
-        lsr     a
-        lda     mouse_x
-        ror     a
-        lsr     a
-        lsr     a
-        sta     column
-        lda     mouse_y
-        lsr     a
-        lsr     a
-        lsr     a
-        sta     cell_row
-        rts
+cell_event:
+        ldx     column
+        ldy     cell_row
+        jsr     find_cell
+        cpx     column
+        bne     @moved
+        cpy     cell_row
+        beq     no_event
+@moved:
+        lda     #EV_MOUSE_MOVE
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Sends a mouse event with the pointer's cell and buttons.
@@ -416,3 +221,170 @@ send:
         lda     #<mouse_event
         ldx     #>mouse_event
         jmp     queue_put
+
+; ------------------------------------------------------------------------
+; Marks a press in the last press's cell within DOUBLE_TIME frames as a
+; double click. A third press soon after is a first again.
+; ------------------------------------------------------------------------
+double_click:
+        lda     ticks
+        sec
+        sbc     last_down
+        cmp     #DOUBLE_TIME
+        bcs     @first
+        lda     column
+        cmp     last_column
+        bne     @first
+        lda     cell_row
+        cmp     last_row
+        bne     @first
+        lda     #BUTTON_DOUBLE
+        sta     double
+        lda     ticks
+        sbc     #DOUBLE_TIME            ; the next is no double click (CMP set the carry)
+        sta     last_down
+        rts
+@first:
+        lda     ticks
+        sta     last_down
+        lda     column
+        sta     last_column
+        lda     cell_row
+        sta     last_row
+        rts
+
+; ------------------------------------------------------------------------
+; Adds a movement to mouse_x, kept from 0 to WIDTH - 1.
+;
+; @param A  the movement, signed
+; @param X  its high byte
+; ------------------------------------------------------------------------
+add_x:
+        clc
+        adc     mouse_x
+        sta     mouse_x
+        txa
+        adc     mouse_x+1
+        sta     mouse_x+1
+        bmi     @left_edge
+
+        ; A byte's movement goes at most to 446: past the edge the high
+        ; byte is already that of WIDTH - 1.
+        cmp     #>WIDTH
+        bcc     @done
+        lda     mouse_x
+        cmp     #<WIDTH
+        bcc     @done
+        lda     #<(WIDTH - 1)
+        sta     mouse_x
+        rts
+
+@left_edge:
+        lda     #0
+        sta     mouse_x
+        sta     mouse_x+1
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Sets X to the high byte of the signed byte in A.
+;
+; @param A  the byte
+; @return X  $00 or $FF; A kept
+; ------------------------------------------------------------------------
+sign_of_a:
+        ldx     #$00
+        cmp     #$80
+        bcc     @done
+        dex
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the pointer by a movement. No movement adds nothing.
+;
+; @param A  across, signed: right is positive
+; @param Y  down, signed: down is positive
+; ------------------------------------------------------------------------
+move_by:
+        jsr     sign_of_a
+        jsr     add_x
+
+        ; subtract_y takes up as positive.
+        tya
+        eor     #$FF
+        clc
+        adc     #1
+        jsr     sign_of_a
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Subtracts a movement from mouse_y (up is positive), kept from 0 to
+; HEIGHT - 1. Changes X.
+;
+; @param A  the movement, signed
+; @param X  its high byte
+; ------------------------------------------------------------------------
+subtract_y:
+        eor     #$FF                    ; mouse_y - A, the carry as SBC's
+        sec
+        adc     mouse_y
+        inx                             ; 0 when moving down; keeps the carry
+        beq     @moving_down
+
+        ; Up: below 0 is a borrow.
+        bcs     @check_bottom
+        lda     #0
+        beq     @store
+
+@moving_down:
+        ; Down (a negative movement subtracted): past 255 is no borrow.
+        bcs     @bottom
+@check_bottom:
+        cmp     #HEIGHT
+        bcc     @store
+@bottom:
+        lda     #HEIGHT - 1
+@store:
+        sta     mouse_y
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the pointer's sprite at mouse_x, mouse_y.
+; ------------------------------------------------------------------------
+place_sprite:
+        lda     mouse_y
+        clc
+        adc     #SPRITE_Y0
+        sta     VIC_SPR0_Y
+
+        lda     mouse_x                 ; no carry: mouse_y + SPRITE_Y0 < 256
+        adc     #SPRITE_X0
+        sta     VIC_SPR0_X
+        lda     mouse_x+1
+        adc     #0
+        lsr     a                       ; the ninth bit into the carry,
+        lda     VIC_SPR_XHI
+        and     #%11111110
+        adc     #0                      ; and into bit 0
+        sta     VIC_SPR_XHI
+        rts
+
+; ------------------------------------------------------------------------
+; Sets column and cell_row to the cell under the pointer's tip. Changes
+; only A.
+; ------------------------------------------------------------------------
+find_cell:
+        lda     mouse_x+1
+        lsr     a
+        lda     mouse_x
+        ror     a
+        lsr     a
+        lsr     a
+        sta     column
+        lda     mouse_y
+        lsr     a
+        lsr     a
+        lsr     a
+        sta     cell_row
+        rts

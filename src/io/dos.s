@@ -79,17 +79,15 @@ dos_status:
         cmp     #KEY_RETURN
         beq     @end
 @check:
-        lda     #<status_text
-        sta     r1
-        lda     #>status_text
-        sta     r1 + 1
         lda     status_text
         cmp     #'2'                    ; C set from "20" on
+        lda     #<status_text
+        ldx     #>status_text
+@text:
+        sta     r1
+        stx     r1 + 1
         rts
 @no_answer:
-        lda     #<no_answer
-        sta     r1
-        lda     #>no_answer
-        sta     r1 + 1
-        sec
-        rts
+        lda     #<no_answer             ; C set
+        ldx     #>no_answer
+        bcs     @text

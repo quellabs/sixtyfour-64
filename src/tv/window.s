@@ -31,6 +31,14 @@
 
         .segment "RODATA"
 
+        ; drop, follow and outline_on_self go through the rectangles and the
+        ; view's place and size by axis.
+        .assert RECT_AY = RECT_AX + 1 && RECT_BY = RECT_BX + 1, error
+        .assert V_Y = V_X + 1 && V_H = V_W + 1, error
+        .assert EVENT_ROW = EVENT_COLUMN + 1, error
+
+; The smallest window, by axis as follow takes it.
+min_size:       .byte WINDOW_MIN_W, WINDOW_MIN_H
 
         .segment "BSS"
 
@@ -40,19 +48,16 @@ press_y:     .res 1
 box_command: .res 1
 growing:     .res 1             ; not 0 when the outline sizes the window
 grab:        .res 1             ; the column of the title the pointer holds
-start_x:     .res 1             ; the window's place when dragging began
-start_y:     .res 1
+start_x:     .res 1             ; the window's place when dragging began;
+start_y:     .res 1             ; start_y must follow start_x (drop)
 min_y:       .res 1             ; the highest row the title may go to
 new_rect:    .res RECT_SIZE     ; a rectangle to give the window
 rows:        .res 1             ; the row the frame is drawing
-side_code:   .res 1             ; a frame's side, and its colour
-side_color:  .res 1
+line_right:  .res 1             ; buf_line's right end and middle
+line_middle: .res 1
 title_len:   .res 1
-title_room:  .res 1
 ink:         .res 1             ; the title's colour and reversal
 reverse:     .res 1
-owner_w:     .res 1             ; is_zoomed's
-owner_h:     .res 1
 zoomed:      .res 1             ; put_boxes'
 
         .segment "CODE"
@@ -108,8 +113,9 @@ window_handle_event:
         cmp     #CM_CLOSE
         beq     @close
         cmp     #CM_ZOOM
-        beq     @zoom
-        rts
+        bne     @done
+        jsr     clear_event
+        jmp     zoom
 @key:
         lda     event + EVENT_CODE
         cmp     #KEY_ARROW
@@ -124,9 +130,6 @@ window_handle_event:
 @close:
         jsr     clear_event
         jmp     close
-@zoom:
-        jsr     clear_event
-        jmp     zoom
 @done:
         rts
 
@@ -202,11 +205,12 @@ close:
         METHOD  CLASS_VALID
         bcs     @done
 
-        lda     self
+        lda     self                    ; target and the stack: self
         sta     target
+        pha
         lda     self+1
         sta     target+1
-        PUSH_SELF
+        pha
         jsr     owner_to_self
         jsr     remove
         POP_SELF
@@ -227,7 +231,7 @@ zoom:
         ldy     #W_FLAGS
         lda     (self),y
         and     #WF_ZOOM
-        beq     @done
+        beq     zoom_done
         jsr     is_zoomed
         beq     @back
 
@@ -258,8 +262,18 @@ zoom:
         dey
         dex
         bpl     @restore
-        jmp     bounds_to_new
-@done:
+        ; Falls through to bounds_to_new.
+
+; ------------------------------------------------------------------------
+; Gives self the rectangle new_rect, through its class.
+; ------------------------------------------------------------------------
+bounds_to_new:
+        lda     #<new_rect
+        sta     r0
+        lda     #>new_rect
+        sta     r0+1
+        METHOD  CLASS_CHANGE_BOUNDS
+zoom_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -269,15 +283,13 @@ zoom:
 ; ------------------------------------------------------------------------
 is_zoomed:
         jsr     owner_size
-        stx     owner_w
-        sty     owner_h
-        ldy     #V_W
-        lda     (self),y
-        cmp     owner_w
-        bne     @done
+        tya
         ldy     #V_H
-        lda     (self),y
-        cmp     owner_h
+        cmp     (self),y
+        bne     @done
+        txa
+        ldy     #V_W
+        cmp     (self),y
         bne     @done
         ldy     #V_X
         lda     (self),y
@@ -321,29 +333,6 @@ rect_to_new:
         clc
         adc     (self),y
         sta     new_rect + RECT_BY
-        rts
-
-; ------------------------------------------------------------------------
-; Gives self the rectangle new_rect, through its class.
-; ------------------------------------------------------------------------
-bounds_to_new:
-        lda     #<new_rect
-        sta     r0
-        lda     #>new_rect
-        sta     r0+1
-        METHOD  CLASS_CHANGE_BOUNDS
-        rts
-
-; ------------------------------------------------------------------------
-; Adds to one byte of new_rect.
-;
-; @param A  how much, signed
-; @param X  the byte
-; ------------------------------------------------------------------------
-add_to_new:
-        clc
-        adc     new_rect,x
-        sta     new_rect,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -403,7 +392,7 @@ frame_click:
         jsr     has_flag
         beq     @title
         lda     #CM_CLOSE
-        jmp     track_box
+        bne     @track                  ; always
 @zoom_box:
         jsr     zoom_column
         cmp     rel_x
@@ -412,31 +401,34 @@ frame_click:
         jsr     has_flag
         beq     @title
         lda     #CM_ZOOM
+@track:
         jmp     track_box
 @title:
         lda     #WF_MOVE
         jsr     has_flag
         beq     @done
         lda     #0
-        jmp     drag
+        beq     @drag                   ; always
 
 @corner:
+        ; The last row and column: one more than each is the size.
+        ldx     rel_y
+        inx
+        txa
         ldy     #V_H
-        lda     (self),y
-        sec
-        sbc     #1
-        cmp     rel_y
+        cmp     (self),y
         bne     @done
+        ldx     rel_x
+        inx
+        txa
         ldy     #V_W
-        lda     (self),y
-        sec
-        sbc     #1
-        cmp     rel_x
+        cmp     (self),y
         bne     @done
         lda     #WF_GROW
         jsr     has_flag
         beq     @done
         lda     #1
+@drag:
         jmp     drag
 @done:
         rts
@@ -523,7 +515,33 @@ drag:
 
 @drop:
         jsr     invert_outline
-        jmp     drop
+        ; Falls through to drop.
+
+; ------------------------------------------------------------------------
+; Gives self the outline's place and size, in its owner.
+; ------------------------------------------------------------------------
+drop:
+        jsr     rect_to_new
+
+        ; For the columns (X 0) and the rows (X 1): moved as far as the
+        ; outline was, and the far edge from the outline's size.
+        ldx     #1
+@axis:
+        lda     outline + RECT_AX,x
+        sec
+        sbc     start_x,x
+        clc
+        adc     new_rect + RECT_AX,x
+        sta     new_rect + RECT_AX,x
+        lda     outline + RECT_BX,x
+        sec
+        sbc     outline + RECT_AX,x
+        clc
+        adc     new_rect + RECT_AX,x
+        sta     new_rect + RECT_BX,x
+        dex
+        bpl     @axis
+        jmp     bounds_to_new
 
 ; ------------------------------------------------------------------------
 ; Sets start_x and start_y to self's place on the screen, and min_y to
@@ -547,18 +565,17 @@ drag_limits:
 ; Sets outline to self's rectangle on the screen.
 ; ------------------------------------------------------------------------
 outline_on_self:
-        lda     start_x
-        sta     outline + RECT_AX
-        ldy     #V_W
-        clc
-        adc     (self),y
-        sta     outline + RECT_BX
-        lda     start_y
-        sta     outline + RECT_AY
+        ldx     #1                      ; the rows, then the columns
         ldy     #V_H
+@axis:
+        lda     start_x,x
+        sta     outline + RECT_AX,x
         clc
         adc     (self),y
-        sta     outline + RECT_BY
+        sta     outline + RECT_BX,x
+        dey
+        dex
+        bpl     @axis
         rts
 
 ; ------------------------------------------------------------------------
@@ -591,72 +608,25 @@ follow:
         jmp     invert_outline
 
 @size:
-        ; The corner just past the pointer.
-        ldx     event + EVENT_COLUMN
-        inx
-        txa
-        sec
-        sbc     outline + RECT_AX
-        cmp     #WINDOW_MIN_W
-        bcs     @width
-        lda     #WINDOW_MIN_W
-@width:
+        ; The corner just past the pointer, for the rows (X 1) and the
+        ; columns (X 0).
+        ldx     #1
+@axis:
+        lda     event + EVENT_COLUMN,x
         clc
-        adc     outline + RECT_AX
-        sta     outline + RECT_BX
-        ldx     event + EVENT_ROW
-        inx
-        txa
+        adc     #1
         sec
-        sbc     outline + RECT_AY
-        cmp     #WINDOW_MIN_H
-        bcs     @height
-        lda     #WINDOW_MIN_H
-@height:
+        sbc     outline + RECT_AX,x
+        cmp     min_size,x
+        bcs     @big
+        lda     min_size,x
+@big:
         clc
-        adc     outline + RECT_AY
-        sta     outline + RECT_BY
+        adc     outline + RECT_AX,x
+        sta     outline + RECT_BX,x
+        dex
+        bpl     @axis
         jmp     invert_outline
-
-; ------------------------------------------------------------------------
-; Gives self the outline's place and size, in its owner.
-; ------------------------------------------------------------------------
-drop:
-        jsr     rect_to_new
-
-        ldx     #RECT_AX
-        lda     outline + RECT_AX
-        sec
-        sbc     start_x
-        jsr     add_to_new
-        ldx     #RECT_AY
-        lda     outline + RECT_AY
-        sec
-        sbc     start_y
-        jsr     add_to_new
-
-        ; The far corner from the outline's size.
-        lda     outline + RECT_BX
-        sec
-        sbc     outline + RECT_AX
-        clc
-        adc     new_rect + RECT_AX
-        sta     new_rect + RECT_BX
-        lda     outline + RECT_BY
-        sec
-        sbc     outline + RECT_AY
-        clc
-        adc     new_rect + RECT_AY
-        sta     new_rect + RECT_BY
-        jmp     bounds_to_new
-
-; ------------------------------------------------------------------------
-; Draws a frame: double white lines when active, else single light blue.
-; ------------------------------------------------------------------------
-draw_frame:
-        jsr     frame_top
-        jsr     frame_sides
-        jmp     frame_bottom
 
 ; ------------------------------------------------------------------------
 ; Puts the single-line sizing corner (TFrame's drag icon) in the draw
@@ -702,8 +672,6 @@ is_active:
 ; Draws a frame's top row: line, title, number and, when active, boxes.
 ; ------------------------------------------------------------------------
 frame_top:
-        lda     #0
-        sta     buf_at
         jsr     is_active
         beq     @inactive
         lda     #CH_DTOPLEFT
@@ -713,7 +681,7 @@ frame_top:
         jsr     recolor_white
         lda     #REVERSED
         ldx     #COLOR_WHITE
-        jmp     @title
+        bne     @title                  ; always
 @inactive:
         lda     #CH_TOPLEFT
         ldx     #CH_HLINE
@@ -750,12 +718,10 @@ put_title:
         jsr     text_length
         sta     title_len
         jsr     width
-        tya
         sec
         sbc     #8
         bcc     @done
         beq     @done
-        sta     title_room
         cmp     title_len
         bcs     @fits
         sta     title_len
@@ -787,7 +753,6 @@ put_number:
         adc     #'0'
         pha
         jsr     width
-        tya
         sec
         sbc     #4
         tax
@@ -811,8 +776,7 @@ put_boxes:
         sta     buf_code + 1
 
 @zoom:
-        ldy     #W_FLAGS
-        lda     (r0),y
+        lda     (r0),y                  ; W_FLAGS still in Y
         and     #WF_ZOOM
         beq     @done
         PUSH_SELF
@@ -835,59 +799,55 @@ put_boxes:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a frame's sides on every row but the top and bottom.
+; Draws a frame's sides on every row but the top and bottom, white on
+; the ends when active.
 ; ------------------------------------------------------------------------
 frame_sides:
         jsr     is_active
-        bne     @active
-        lda     #CH_VLINE
-        ldx     #COLOR_LIGHTBLUE
-        bne     @set
-@active:
+        beq     @single
         lda     #CH_DVLINE
-        ldx     #COLOR_WHITE
-@set:
-        sta     side_code
-        stx     side_color
-
-        lda     #0
-        sta     buf_at
-        lda     side_code
-        ldx     side_color
-        ldy     #1
-        jsr     buf_fill
+        bne     @line                   ; always
+@single:
+        lda     #CH_VLINE
+@line:
+        tay
+        ldx     #' '
+        jsr     buf_line
+        jsr     is_active
+        beq     @rows
         jsr     width
-        dey
-        dey
-        lda     #' '
-        ldx     #COLOR_LIGHTBLUE
-        jsr     buf_fill
-        lda     side_code
-        ldx     side_color
-        ldy     #1
-        jsr     buf_fill
+        lda     #COLOR_WHITE
+        sta     buf_color
+        sta     buf_color - 1,y
 
+@rows:
         lda     #1
         sta     rows
 @row:
-        lda     rows
-        clc
-        adc     #1
+        ldx     rows
+        inx
+        txa
         ldy     #V_H
         cmp     (self),y
         bcs     @done
         jsr     write_whole_row
         inc     rows
-        jmp     @row
+        bne     @row                    ; always: rows stops below the height
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Draws a frame: double white lines when active, else single light blue.
+; ------------------------------------------------------------------------
+draw_frame:
+        jsr     frame_top
+        jsr     frame_sides
+        ; Falls through to frame_bottom.
 
 ; ------------------------------------------------------------------------
 ; Draws a frame's bottom row.
 ; ------------------------------------------------------------------------
 frame_bottom:
-        lda     #0
-        sta     buf_at
         jsr     is_active
         beq     @inactive
         lda     #CH_DBOTTOMLEFT
@@ -896,7 +856,7 @@ frame_bottom:
         jsr     buf_line
         jsr     put_grip
         jsr     recolor_white
-        jmp     @write
+        bne     @write                  ; always: Y is negative
 @inactive:
         lda     #CH_BOTTOMLEFT
         ldx     #CH_HLINE
@@ -920,25 +880,28 @@ write_whole_row:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Puts a light blue line across self's width in the draw buffer.
+; Puts a light blue line across self's width at the start of the draw
+; buffer.
 ;
 ; @param A  the left end
 ; @param X  the middle
 ; @param Y  the right end
 ; ------------------------------------------------------------------------
 buf_line:
-        sty     side_code               ; borrowed for the right end
-        stx     side_color              ; and the middle
+        sty     line_right
+        stx     line_middle
+        ldx     #0
+        stx     buf_at
         ldx     #COLOR_LIGHTBLUE
         ldy     #1
         jsr     buf_fill
         jsr     width
         dey
         dey
-        lda     side_color
+        lda     line_middle
         ldx     #COLOR_LIGHTBLUE
         jsr     buf_fill
-        lda     side_code
+        lda     line_right
         ldx     #COLOR_LIGHTBLUE
         ldy     #1
         jmp     buf_fill
@@ -959,7 +922,7 @@ recolor_white:
 ; ------------------------------------------------------------------------
 ; Loads self's width.
 ;
-; @return Y  the width
+; @return Y  the width (A too)
 ; ------------------------------------------------------------------------
 width:
         ldy     #V_W

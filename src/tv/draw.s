@@ -31,6 +31,7 @@
 SCREEN_COLUMNS  = 40
 SCREEN_ROWS     = 25
 COLOR_SHADOW    = COLOR_BLACK
+        .assert COLOR_SHADOW = 0, error, "put_cells counts on it"
 
 SHADED          = %00000001     ; in mask: only a shadow covers the cell
 HIDDEN          = %00000010     ; a view in front covers it
@@ -48,9 +49,6 @@ origin_y:   .res 1
 owner_x:    .res 1              ; the origin of the current level's owner
 owner_y:    .res 1
 
-write_x:    .res 1              ; write_row's arguments
-write_y:    .res 1
-write_n:    .res 1
 row:        .res 1              ; the screen row being written
 base:       .res 1              ; the screen column of buffer cell 0
 base_high:  .res 1              ; its sign
@@ -65,14 +63,9 @@ front_by:   .res FRONT_MAX
 front_sh:   .res FRONT_MAX      ; SF_SHADOW, or 0
 front_count: .res 1
 entry:      .res 1              ; build_mask's place in the list
-sib_sh:     .res 1
 reach_x:    .res 1              ; a view's right and bottom edges, with
 reach_y:    .res 1              ; its shadow
 
-sib_ax:     .res 1              ; a view in front, on the screen
-sib_ay:     .res 1
-sib_bx:     .res 1
-sib_by:     .res 1
 mark_a:     .res 1              ; mark_columns' arguments
 mark_b:     .res 1
 mark_bits:  .res 1
@@ -85,7 +78,6 @@ cell_n:     .res 1
 fill_code:  .res 1              ; buf_fill's and buf_text's arguments
 fill_color: .res 1
 count:      .res 1
-child:      .res 2              ; paint_views' view
 
         .segment "RODATA"
 
@@ -123,22 +115,22 @@ full_paint_area:
 ; @param Y  how many
 ; ------------------------------------------------------------------------
 buf_fill:
-        sta     fill_code
-        stx     fill_color
         cpy     #0
         beq     @done
         sty     count
 
         ldy     buf_at
 @cell:
-        lda     fill_code
         sta     buf_code,y
-        lda     fill_color
+        pha
+        txa
         sta     buf_color,y
+        pla
         iny
         dec     count
         bne     @cell
         sty     buf_at
+        txa                             ; A the colour, as it always was
 @done:
         rts
 
@@ -167,6 +159,7 @@ buf_text:
         bne     @char
 @done:
         stx     buf_at
+no_cells:                               ; write_row's way out
         rts
 
 ; ------------------------------------------------------------------------
@@ -179,58 +172,34 @@ buf_text:
 ; @param Y  how many cells
 ; ------------------------------------------------------------------------
 write_row:
-        sta     write_x
-        stx     write_y
-        sty     write_n
-
-        jsr     find_row
-        bcs     @done
-        jsr     find_columns
-        bcs     @done
-
-        jsr     build_mask
-        jmp     put_cells
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sets row to the screen row being written; C set when clip leaves it out.
-; ------------------------------------------------------------------------
-find_row:
-        lda     origin_y
+        ; base: the screen column of buffer cell 0; lo and hi: the columns
+        ; written, cut to clip below; row: the screen row.
         clc
-        adc     write_y
-        sta     row
-        LESS_SIGNED clip + RECT_AY
-        bmi     @out
-        lda     row
-        LESS_SIGNED clip + RECT_BY
-        bpl     @out
-        clc
-        rts
-@out:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Sets base to the screen column of buffer cell 0, and lo and hi to the
-; columns clip leaves; C set when it leaves none.
-; ------------------------------------------------------------------------
-find_columns:
-        lda     origin_x
-        clc
-        adc     write_x
+        adc     origin_x
         sta     base
         sta     lo
+        tya
+        clc
+        adc     base
+        sta     hi
+        txa
+        clc
+        adc     origin_y
+        sta     row
+
+        LESS_SIGNED clip + RECT_AY
+        bmi     no_cells
+        lda     row
+        LESS_SIGNED clip + RECT_BY
+        bpl     no_cells
+
+        lda     lo
         LESS_SIGNED clip + RECT_AX
         bpl     @lo_done
         lda     clip + RECT_AX
         sta     lo
 @lo_done:
-        lda     base
-        clc
-        adc     write_n
-        sta     hi
+        lda     hi
         LESS_SIGNED clip + RECT_BX
         bmi     @hi_done
         lda     clip + RECT_BX
@@ -238,27 +207,104 @@ find_columns:
 @hi_done:
         lda     lo
         LESS_SIGNED hi
-        bpl     @none
+        bpl     no_cells
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Fills mask for columns lo to hi - 1 from the front list: HIDDEN where a
+; view in front covers the row, SHADED where only a shadow does.
+; ------------------------------------------------------------------------
+build_mask:
+        lda     #0
+        ldx     lo
+@clear:
+        sta     mask,x
+        inx
+        cpx     hi
+        bne     @clear
+
+        ; From the back of the list: the order does not matter.
+        ldx     front_count
+@entry:
+        dex
+        bmi     @done
+        stx     entry
+        jsr     mark_view_in_front
+        ldx     entry
+        bpl     @entry                  ; always: at most FRONT_MAX
+@done:
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Writes columns lo to hi - 1 of row from the draw buffer, through mask:
+; HIDDEN cells are left, SHADED ones written reversed in the shadow colour.
+; ------------------------------------------------------------------------
+put_cells:
+        ; r0 and r1: the row in screen and colour RAM.
+        ldx     row
+        lda     row_low,x
+        sta     r0
+        sta     r1
+        lda     row_high,x
+        sta     r0+1
         clc
-        rts
-@none:
+        adc     #>(COLOR_RAM - SCREEN)
+        sta     r1+1
+
+        ; r2 and r3: the draw buffer less base, so screen column Y reads
+        ; its cell.
+        ldx     #0
+        lda     base
+        bpl     @positive
+        dex
+@positive:
+        stx     base_high
+        lda     #<buf_code
         sec
+        sbc     base
+        sta     r2
+        lda     #>buf_code
+        sbc     base_high
+        sta     r2+1
+        lda     r2
+        clc
+        adc     #<(buf_color - buf_code)
+        sta     r3
+        lda     r2+1
+        adc     #>(buf_color - buf_code)
+        sta     r3+1
+
+        ldy     lo
+@cell:
+        lda     mask,y
+        beq     @plain
+        and     #HIDDEN
+        bne     @next
+        lda     (r2),y
+        ora     #REVERSED
+        sta     (r0),y
+        lda     #COLOR_SHADOW
+        sta     (r1),y
+        beq     @next                   ; always: COLOR_SHADOW is 0
+@plain:
+        lda     (r2),y
+        sta     (r0),y
+        lda     (r3),y
+        sta     (r1),y
+@next:
+        iny
+        cpy     hi
+        bne     @cell
         rts
 
 ; ------------------------------------------------------------------------
 ; Cuts clip to self and each of its owners, all of which must be visible.
 ;
+; Leaves r0 pointing at clip.
+;
 ; @return C  set when one is not visible
 ; ------------------------------------------------------------------------
 clip_to_owners:
-        jsr     self_owner_origin
-
-@view:
-        ldy     #V_STATE
-        lda     (r2),y
-        and     #SF_VISIBLE
-        beq     @hidden
-        jsr     rect_of_r2
         lda     #<clip
         sta     r0
         lda     #>clip
@@ -267,7 +313,15 @@ clip_to_owners:
         sta     r1
         lda     #>vrect
         sta     r1+1
-        jsr     rect_intersect
+        jsr     self_owner_origin
+
+@view:
+        ldy     #V_STATE
+        lda     (r2),y
+        and     #SF_VISIBLE
+        beq     @hidden
+        jsr     rect_of_r2
+        jsr     rect_intersect          ; keeps r0 and r1
 
         jsr     up_a_level
         bcc     @view
@@ -286,29 +340,18 @@ self_owner_origin:
         sta     r2
         lda     self+1
         sta     r2+1
-        ldy     #V_X
         lda     origin_x
-        sec
-        sbc     (r2),y
         sta     owner_x
-        ldy     #V_Y
         lda     origin_y
-        sec
-        sbc     (r2),y
         sta     owner_y
-        rts
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Moves r2 up to its owner, and owner_x and owner_y to the new r2's
-; owner's origin.
+; Takes (r2)'s place from owner_x and owner_y, giving its owner's origin.
 ;
-; @return C  set when r2 had no owner (r2 is then 0)
+; @return C  clear
 ; ------------------------------------------------------------------------
-up_a_level:
-        jsr     owner_of_r2
-        lda     r2
-        ora     r2+1
-        beq     @top
+less_r2:
         ldy     #V_X
         lda     owner_x
         sec
@@ -321,12 +364,23 @@ up_a_level:
         sta     owner_y
         clc
         rts
-@top:
+
+; ------------------------------------------------------------------------
+; Moves r2 up to its owner, and owner_x and owner_y to the new r2's
+; owner's origin.
+;
+; @return C  set when r2 had no owner (r2 is then 0)
+; ------------------------------------------------------------------------
+up_a_level:
+        jsr     owner_of_r2
+        bne     less_r2
         sec
         rts
 
 ; ------------------------------------------------------------------------
 ; Points r2 at its owner.
+;
+; @return Z  set when it has none
 ; ------------------------------------------------------------------------
 owner_of_r2:
         ldy     #V_OWNER
@@ -336,6 +390,7 @@ owner_of_r2:
         lda     (r2),y
         sta     r2+1
         stx     r2
+        ora     r2
         rts
 
 ; ------------------------------------------------------------------------
@@ -377,9 +432,6 @@ view_origin:
         sta     origin_y
 
 @view:
-        lda     r2
-        ora     r2+1
-        beq     @done
         ldy     #V_X
         lda     (r2),y
         clc
@@ -391,86 +443,51 @@ view_origin:
         adc     origin_y
         sta     origin_y
         jsr     owner_of_r2
-        jmp     @view
-@done:
+        bne     @view
         rts
 
 ; ------------------------------------------------------------------------
-; Fills mask for columns lo to hi - 1 from the front list: HIDDEN where a
-; view in front covers the row, SHADED where only a shadow does.
-; ------------------------------------------------------------------------
-build_mask:
-        lda     #0
-        ldx     lo
-@clear:
-        sta     mask,x
-        inx
-        cpx     hi
-        bne     @clear
-
-        ldx     #0
-@entry:
-        cpx     front_count
-        beq     @done
-        stx     entry
-        lda     front_ax,x
-        sta     sib_ax
-        lda     front_ay,x
-        sta     sib_ay
-        lda     front_bx,x
-        sta     sib_bx
-        lda     front_by,x
-        sta     sib_by
-        lda     front_sh,x
-        sta     sib_sh
-        jsr     mark_view_in_front
-        ldx     entry
-        inx
-        bne     @entry
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Marks the columns of row that the view in sib_ covers: its body HIDDEN,
-; its shadow SHADED. The shadow is a column right of it, from its second
-; row on, and a row below it, from its second column on.
+; Marks the columns of row that entry X of the front list covers: its body
+; HIDDEN, its shadow SHADED. The shadow is a column right of it, from its
+; second row on, and a row below it, from its second column on.
 ; ------------------------------------------------------------------------
 mark_view_in_front:
         lda     row
-        LESS_SIGNED sib_ay
+        LESS_SIGNED {front_ay,x}
         bmi     @done
         lda     row
-        LESS_SIGNED sib_by
+        LESS_SIGNED {front_by,x}
         bpl     @below
 
-        lda     sib_ax
-        ldx     sib_bx
-        ldy     #HIDDEN
+        lda     front_ax,x
+        ldy     front_bx,x
+        ldx     #HIDDEN
         jsr     mark_columns
-        lda     sib_sh
+        ldx     entry
+        lda     front_sh,x
         beq     @done
         lda     row
-        cmp     sib_ay
+        cmp     front_ay,x
         beq     @done
-        lda     sib_bx
-        tax
-        inx
-        ldy     #SHADED
+        lda     front_bx,x
+        tay
+        iny
+        ldx     #SHADED
         jmp     mark_columns
 
 @below:
         ; Only the row just below it has shadow.
-        lda     sib_sh
+        lda     front_sh,x
         beq     @done
         lda     row
-        cmp     sib_by
+        cmp     front_by,x
         bne     @done
-        ldx     sib_bx
-        inx
-        lda     sib_ax
+        ldy     front_bx,x
+        iny
+        lda     front_ax,x
         clc
         adc     #1
-        ldy     #SHADED
+        ldx     #SHADED
         jmp     mark_columns
 @done:
         rts
@@ -491,11 +508,7 @@ prepare_view:
         bpl     @copy
         jsr     clip_to_owners
         bcs     @done
-        lda     #<clip
-        sta     r0
-        lda     #>clip
-        sta     r0+1
-        jsr     rect_empty
+        jsr     rect_empty              ; r0 at clip
         bcs     @done
 
         lda     #0
@@ -503,17 +516,11 @@ prepare_view:
         jsr     self_owner_origin
 @level:
         ; The views in front of r2 at this level.
-        ldy     #V_PREV
-        lda     (r2),y
+        lda     r2
         sta     r3
-        iny
-        lda     (r2),y
+        lda     r2+1
         sta     r3+1
 @in_front:
-        lda     r3
-        ora     r3+1
-        beq     @up
-        jsr     add_front
         ldy     #V_PREV
         lda     (r3),y
         tax
@@ -521,6 +528,9 @@ prepare_view:
         lda     (r3),y
         sta     r3+1
         stx     r3
+        ora     r3
+        beq     @up
+        jsr     add_front
         jmp     @in_front
 
 @up:
@@ -544,17 +554,16 @@ add_front:
         beq     @done
 
         jsr     front_rect
-        ldy     #V_STATE
-        lda     (r3),y
-        and     #SF_SHADOW
-        sta     front_sh,x
 
         ; Counted only if it, with its shadow, reaches into clip.
         lda     front_bx,x
         sta     reach_x
         lda     front_by,x
         sta     reach_y
-        lda     front_sh,x
+        ldy     #V_STATE
+        lda     (r3),y
+        and     #SF_SHADOW
+        sta     front_sh,x
         beq     @overlap
         inc     reach_x
         inc     reach_y
@@ -604,15 +613,14 @@ front_rect:
 ; Sets bits in mask for columns A to X - 1, cut to lo and hi.
 ;
 ; @param A  the first column
-; @param X  the column after the last
-; @param Y  the bits
+; @param Y  the column after the last
+; @param X  the bits
 ; ------------------------------------------------------------------------
 mark_columns:
-        sty     mark_bits
+        stx     mark_bits
         sta     mark_a
-        stx     mark_b
+        sty     mark_b
 
-        lda     mark_a
         LESS_SIGNED lo
         bpl     @a_done
         lda     lo
@@ -647,68 +655,6 @@ mark_columns:
         cpx     mark_b
         bne     @column
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Writes columns lo to hi - 1 of row from the draw buffer, through mask:
-; HIDDEN cells are left, SHADED ones written reversed in the shadow colour.
-; ------------------------------------------------------------------------
-put_cells:
-        ; r0 and r1: the row in screen and colour RAM.
-        ldx     row
-        lda     row_low,x
-        sta     r0
-        sta     r1
-        lda     row_high,x
-        sta     r0+1
-        clc
-        adc     #>(COLOR_RAM - SCREEN)
-        sta     r1+1
-
-        ; r2 and r3: the draw buffer less base, so screen column Y reads
-        ; its cell.
-        ldx     #0
-        lda     base
-        bpl     @positive
-        dex
-@positive:
-        stx     base_high
-        lda     #<buf_code
-        sec
-        sbc     base
-        sta     r2
-        lda     #>buf_code
-        sbc     base_high
-        sta     r2+1
-        lda     #<buf_color
-        sec
-        sbc     base
-        sta     r3
-        lda     #>buf_color
-        sbc     base_high
-        sta     r3+1
-
-        ldy     lo
-@cell:
-        lda     mask,y
-        beq     @plain
-        and     #HIDDEN
-        bne     @next
-        lda     (r2),y
-        ora     #REVERSED
-        sta     (r0),y
-        lda     #COLOR_SHADOW
-        sta     (r1),y
-        jmp     @next
-@plain:
-        lda     (r2),y
-        sta     (r0),y
-        lda     (r3),y
-        sta     (r1),y
-@next:
-        iny
-        cpy     hi
-        bne     @cell
         rts
 
 ; ------------------------------------------------------------------------
@@ -770,39 +716,23 @@ paint:
 ; Paints each view of the group self. Keeps self.
 ; ------------------------------------------------------------------------
 paint_views:
+        PUSH_SELF
         ldy     #G_FIRST
-        lda     (self),y
-        sta     child
-        iny
-        lda     (self),y
-        sta     child+1
-
 @view:
-        lda     child
-        ora     child+1
-        beq     @done
-        lda     self
-        pha
-        lda     self+1
-        pha
-        lda     child
-        sta     self
-        lda     child+1
-        sta     self+1
-        jsr     paint
-
-        ldy     #V_NEXT
+        ; self to the view at offset Y, which paint keeps.
         lda     (self),y
-        sta     child
+        tax
         iny
         lda     (self),y
-        sta     child+1
-        pla
         sta     self+1
-        pla
-        sta     self
-        jmp     @view
+        stx     self
+        ora     self
+        beq     @done
+        jsr     paint
+        ldy     #V_NEXT
+        bpl     @view                   ; always
 @done:
+        POP_SELF
         rts
 
 ; ------------------------------------------------------------------------

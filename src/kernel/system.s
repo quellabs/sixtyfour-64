@@ -46,8 +46,21 @@ system_start:
         txs
         cld
         jsr     clear_bss
-        jsr     boot_check
-        bcs     @no_loader
+
+        ; Started by the boot loader only when its table is there.
+        lda     BOOT_MAGIC
+        cmp     #'6'
+        bne     @no_loader
+        lda     BOOT_MAGIC + 1
+        cmp     #'4'
+        bne     @no_loader
+        lda     BOOT_NAME
+        cmp     #$4C                    ; JMP
+        bne     @no_loader
+        lda     BOOT_FRAME
+        cmp     #$4C
+        bne     @no_loader
+
         jsr     find_drive
         jsr     heap_init
         jsr     irq_boot                ; the splash goes on moving
@@ -68,9 +81,7 @@ system_start:
 
         ; Loaded without the boot loader: no extensions, no drive.
 @no_loader:
-        jsr     screen_init
-        jsr     video_text
-        jsr     screen_on
+        jsr     screen_reset
         lda     #<no_loader
         ldx     #>no_loader
         jmp     error_halt
@@ -90,30 +101,6 @@ find_drive:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the boot loader started the system: its table is there.
-;
-; @return C  set when it is not
-; ------------------------------------------------------------------------
-boot_check:
-        lda     BOOT_MAGIC
-        cmp     #'6'
-        bne     @not
-        lda     BOOT_MAGIC + 1
-        cmp     #'4'
-        bne     @not
-        lda     BOOT_NAME
-        cmp     #$4C                    ; JMP
-        bne     @not
-        lda     BOOT_FRAME
-        cmp     #$4C
-        bne     @not
-        clc
-        rts
-@not:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
 ; Makes HEAP_START to $BFFF the heap: until boot_done only up to BOOT, or
 ; BOOT_LOW if lower.
 ; ------------------------------------------------------------------------
@@ -122,20 +109,17 @@ heap_init:
         sta     r0
         lda     #>HEAP_START
         sta     r0+1
-        lda     #<__BOOT_RUN__
-        sta     r1
-        lda     #>__BOOT_RUN__
-        sta     r1+1
-        lda     BOOT_LOW
-        cmp     r1
-        lda     BOOT_LOW + 1
-        sbc     r1+1
-        bcs     @init
-        lda     BOOT_LOW
-        sta     r1
-        lda     BOOT_LOW + 1
-        sta     r1+1
+        ldx     BOOT_LOW
+        ldy     BOOT_LOW + 1
+        cpx     #<__BOOT_RUN__
+        tya
+        sbc     #>__BOOT_RUN__
+        bcc     @init                   ; BOOT_LOW is lower
+        ldx     #<__BOOT_RUN__
+        ldy     #>__BOOT_RUN__
 @init:
+        stx     r1
+        sty     r1+1
         jmp     mem_init
 
 ; ------------------------------------------------------------------------
@@ -171,7 +155,6 @@ clear_area:
         sta     r1
         ldy     #0
         tya
-@page:
         cpx     #0
         beq     @tail
 @byte:
@@ -180,7 +163,7 @@ clear_area:
         bne     @byte
         inc     r0+1
         dex
-        jmp     @page
+        bne     @byte
 @tail:
         cpy     r1
         beq     @done
@@ -203,9 +186,8 @@ boot_done:
         ldx     #>(SCREEN - HEADER)
         jsr     grow_to
         lda     #<(POINTER_SPRITE + 64)
-        sta     r1
-        lda     #>(POINTER_SPRITE + 64)
-        sta     r1+1
+        ldx     #>(POINTER_SPRITE + 64)
+        jsr     set_r1
         jsr     mem_grow_fixed
         lda     #<CHARSET
         ldx     #>CHARSET
@@ -215,25 +197,27 @@ boot_done:
         ; system's), then the KERNAL's work area, free now that the
         ; KERNAL is never banked in again.
         lda     #<(__JUMPTAB_RUN__ - HEADER)
-        sta     r1
-        lda     #>(__JUMPTAB_RUN__ - HEADER)
-        sta     r1+1
+        ldx     #>(__JUMPTAB_RUN__ - HEADER)
+        jsr     set_r1
         lda     #BK_FIXED
         ldx     #OWNER_SYSTEM
         jsr     mem_grow_down
         lda     #<LOW_START
-        sta     r1
-        lda     #>LOW_START
-        sta     r1+1
+        ldx     #>LOW_START
+        jsr     set_r1
         lda     #BK_FREE
         tax
         jsr     mem_grow_down
         jmp     main_run
 
 grow_to:
+        jsr     set_r1
+        jmp     mem_grow
+
+set_r1:
         sta     r1
         stx     r1+1
-        jmp     mem_grow
+        rts
 
 ; ------------------------------------------------------------------------
 ; Sets the screen up again for the next main program, as at start.
@@ -242,24 +226,24 @@ screen_reset:
         jsr     screen_off
         jsr     screen_init
         jsr     video_text
-        jmp     screen_on
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Turns the picture off (border colour only), or on again.
+; Turns the picture on again, or off (border colour only).
 ;
 ; Bit 7 is cleared in both: written, it is bit 8 of the IRQ's raster line
 ; (irq.s's are all below 256); read, it is bit 8 of the beam's line.
 ; Written back as read below line 256, the IRQ would never come.
 ; ------------------------------------------------------------------------
-screen_off:
-        lda     VIC_CTRL1
-        and     #%01101111
-        sta     VIC_CTRL1
-        rts
 screen_on:
         lda     VIC_CTRL1
         and     #%01111111
         ora     #%00010000
+        bne     store_ctrl1             ; always
+screen_off:
+        lda     VIC_CTRL1
+        and     #%01101111
+store_ctrl1:
         sta     VIC_CTRL1
         rts
 

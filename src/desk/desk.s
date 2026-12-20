@@ -18,6 +18,7 @@
 
         .export desk_boot, desk_start, desk_setup, desk_put, desk_run
         .export desk_program, desk_handle_event, shell_name, desk_add
+        .export desk_open, select_target, desk_shell
 
         .importzp self, target, event
         .import events_link, pointer_init, lib_use, lib_release
@@ -28,6 +29,7 @@
         .import menu_bar_class, the_menu_bar, the_desktop, root_view
         .import static_text_class, app_start, app_run, app_load, draw_view
         .import redraw_menu_bar, redraw, enable_all_commands
+        .import desktop_to_self, pop_self
 
         .segment "DATA"
 
@@ -51,7 +53,7 @@ shell_name:     .byte "SHELL", 0
 
         .segment "DATA"
 
-shell_read: .byte 0             ; 1 when desk_boot read the shell
+no_shell:   .byte 0             ; bit 7 set when desk_boot could not read the shell
 font_call:  jmp     $0000       ; FONT's entry, once desk_boot took it
 font_name:  .byte "FONT", 0
 
@@ -74,24 +76,7 @@ desk_boot:
         ldx     #>shell_name
         ldy     SYSTEM_DRIVE
         jsr     app_load
-        lda     #0
-        rol     a
-        eor     #1
-        sta     shell_read
-        rts
-
-; ------------------------------------------------------------------------
-; Builds the desktop's font with FONT and gives the library back, as it
-; is used once. Without it the kernel's font stays.
-; ------------------------------------------------------------------------
-build_font:
-        lda     font_call + 2
-        beq     @done
-        jsr     font_call
-        lda     #<font_name
-        ldx     #>font_name
-        jmp     lib_release
-@done:
+        ror     no_shell                ; the carry into bit 7
         rts
 
 ; ------------------------------------------------------------------------
@@ -100,7 +85,15 @@ build_font:
 ; at boot is read again now, which says why it cannot start.
 ; ------------------------------------------------------------------------
 desk_start:
-        jsr     build_font
+        ; The desktop's font, built with FONT, which is given back as it
+        ; is used once. Without it the kernel's font stays.
+        lda     font_call + 2
+        beq     @events
+        jsr     font_call
+        lda     #<font_name
+        ldx     #>font_name
+        jsr     lib_release
+@events:
         jsr     events_link             ; events before the pointer that makes some
         jsr     pointer_init
         jsr     desk_setup
@@ -111,11 +104,16 @@ desk_start:
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop
-        lda     shell_read
-        beq     @again
+        bit     no_shell
+        bmi     desk_shell
         jsr     app_run
         jmp     desk_run
-@again:
+
+; ------------------------------------------------------------------------
+; Reads the shell and starts it, then runs the program (app.s's end_owner
+; too, when the shell has gone).
+; ------------------------------------------------------------------------
+desk_shell:
         lda     #<shell_name
         ldx     #>shell_name
         ldy     SYSTEM_DRIVE
@@ -161,30 +159,10 @@ desk_setup:
         ldx     #>about_text
         jsr     put_in_self
 
-        lda     #<desktop
-        sta     self
-        lda     #>desktop
-        sta     self + 1
+        jsr     desktop_to_self
         lda     #<background
         ldx     #>background
         jmp     put_in_self
-
-; ------------------------------------------------------------------------
-; Puts a view of the shell's on the desktop, in front (jump table). The
-; shell adds its drive icons before any window opens, so windows come in
-; front of them. Keeps self.
-;
-; @param target  the view
-; ------------------------------------------------------------------------
-desk_add:
-        PUSH_SELF
-        lda     #<desktop
-        sta     self
-        lda     #>desktop
-        sta     self + 1
-        jsr     insert
-        POP_SELF
-        rts
 
 ; ------------------------------------------------------------------------
 ; Puts the desktop in the program, and the menu bar in front of it. Leaves
@@ -220,51 +198,70 @@ desk_handle_event:
         jsr     program_handle_event
         lda     event + EVENT_TYPE
         cmp     #EV_COMMAND
-        bne     @done
+        bne     no_command
         lda     event + EVENT_COMMAND
         cmp     #CM_ABOUT
-        bne     @done
+        bne     no_command
         jsr     clear_event
-        jmp     show_about
-@done:
-        rts
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Brings the About window forward, putting it on the desktop, its old
-; selection and focus cleared, if it is not there. Keeps self.
+; Brings the About window forward, putting it on the desktop if it is not
+; there. Keeps self.
 ; ------------------------------------------------------------------------
 show_about:
-        PUSH_SELF
-        lda     #<about
-        sta     self
-        lda     #>about
-        sta     self + 1
-        ldy     #V_OWNER + 1
-        lda     (self),y
-        beq     @insert
-        jsr     select
-        POP_SELF
-        rts
-
-@insert:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #<~(SF_SELECTED | SF_FOCUSED | SF_ACTIVE)
-        sta     (self),y
         lda     #<about
         sta     target
         lda     #>about
         sta     target + 1
-        lda     #<desktop
-        sta     self
-        lda     #>desktop
-        sta     self + 1
+        ldy     #V_OWNER + 1
+        lda     (target),y
+        bne     select_target
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Puts a window on the desktop in front, its old selection and focus
+; cleared: insert sets them. Keeps self.
+;
+; @param target  the window
+; ------------------------------------------------------------------------
+desk_open:
+        ldy     #V_STATE
+        lda     (target),y
+        and     #<~(SF_SELECTED | SF_FOCUSED | SF_ACTIVE)
+        sta     (target),y
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Puts a view of the shell's on the desktop, in front (jump table). The
+; shell adds its drive icons before any window opens, so windows come in
+; front of them. Keeps self.
+;
+; @param target  the view
+; ------------------------------------------------------------------------
+desk_add:
+        PUSH_SELF
+        jsr     desktop_to_self
         jsr     insert
-        POP_SELF
-        rts
+        jmp     pop_self
+
+; ------------------------------------------------------------------------
+; Selects a view, bringing it forward. Keeps self.
+;
+; @param target  the view
+; ------------------------------------------------------------------------
+select_target:
+        PUSH_SELF
+        lda     target
+        sta     self
+        lda     target + 1
+        sta     self + 1
+        jsr     select
+        jmp     pop_self
 
 ; ------------------------------------------------------------------------
 ; Draws nothing: the program's views cover it.
 ; ------------------------------------------------------------------------
 view_draw_none:
+no_command:
         rts

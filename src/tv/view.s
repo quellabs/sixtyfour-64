@@ -97,33 +97,7 @@ fill_view:
         ldx     row
         jsr     write_row
         inc     row
-        jmp     @row
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; A click selects self if it can be (TView::handleEvent), and is used up
-; unless self has OF_FIRST_CLICK.
-; ------------------------------------------------------------------------
-view_handle_event:
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_DOWN
-        bne     @done
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_SELECTED | SF_DISABLED
-        bne     @done
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_SELECTABLE
-        beq     @done
-
-        jsr     select
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_FIRST_CLICK
-        bne     @done
-        jmp     clear_event
+        bne     @row                    ; always: row stops at the height
 @done:
         rts
 
@@ -163,29 +137,31 @@ view_set_state:
         lda     #CM_RELEASED_FOCUS
 @tell:
         jmp     message_owner
-
-@shown:
-        jsr     draw_view
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_SELECTABLE
-        beq     @done
-        jmp     reset_owner_current
 @drawn:
         jmp     draw_view
 @done:
         rts
 
+@shown:
+        jsr     draw_view
+        ; Falls through to reset_if_selectable.
+
 ; ------------------------------------------------------------------------
-; Makes the frontmost selectable view of self's owner its current one.
+; If self is selectable, makes the frontmost selectable view of self's
+; owner its current one.
 ; ------------------------------------------------------------------------
-reset_owner_current:
+reset_if_selectable:
+        ldy     #V_OPTIONS
+        lda     (self),y
+        and     #OF_SELECTABLE
+        beq     @done
         PUSH_SELF
         jsr     owner_to_self
         beq     @none
         jsr     reset_current
 @none:
         POP_SELF
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -261,8 +237,8 @@ move_to:
         sta     r0
         lda     #>new_place
         sta     r0+1
-        METHOD  CLASS_CHANGE_BOUNDS
-        rts
+        ldy     #CLASS_CHANGE_BOUNDS
+        jmp     call_method
 
 ; ------------------------------------------------------------------------
 ; Agrees to every command (TView::valid).
@@ -272,7 +248,7 @@ move_to:
 ; ------------------------------------------------------------------------
 view_valid:
         clc
-        rts
+        ; Falls through to view_shutdown's rts.
 
 ; ------------------------------------------------------------------------
 ; Nothing to let go of (TView::shutDown).
@@ -333,10 +309,36 @@ contains_mouse:
         rts
 @out:
         clc
+handle_done:
         rts
 
 ; ------------------------------------------------------------------------
+; A click selects self if it can be (TView::handleEvent), and is used up
+; unless self has OF_FIRST_CLICK.
+; ------------------------------------------------------------------------
+view_handle_event:
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_DOWN
+        bne     handle_done
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_SELECTED | SF_DISABLED
+        bne     handle_done
+        ldy     #V_OPTIONS
+        lda     (self),y
+        and     #OF_SELECTABLE
+        beq     handle_done
+
+        jsr     select
+        ldy     #V_OPTIONS
+        lda     (self),y
+        and     #OF_FIRST_CLICK
+        bne     handle_done
+        ; Falls through to clear_event.
+
+; ------------------------------------------------------------------------
 ; Marks the event as taken by self (clearEvent): EV_NOTHING, info self.
+; Changes only A.
 ; ------------------------------------------------------------------------
 clear_event:
         lda     #EV_NOTHING
@@ -360,11 +362,12 @@ select:
         and     #OF_TOP_SELECT
         bne     make_first
 
-        lda     self
+        lda     self                    ; target and the stack: self
         sta     target
+        pha
         lda     self+1
         sta     target+1
-        PUSH_SELF
+        pha
         jsr     owner_to_self
         beq     @none
         lda     #SELECT_NORMAL
@@ -385,11 +388,12 @@ make_first:
         ora     (self),y
         beq     @current                ; in front already
 
-        lda     self
+        lda     self                    ; target and the stack: self
         sta     target
+        pha
         lda     self+1
         sta     target+1
-        PUSH_SELF
+        pha
         jsr     owner_to_self
         beq     @none
         jsr     unlink
@@ -398,10 +402,4 @@ make_first:
         POP_SELF
         jsr     draw_view
 @current:
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_SELECTABLE
-        beq     @done
-        jmp     reset_owner_current
-@done:
-        rts
+        jmp     reset_if_selectable

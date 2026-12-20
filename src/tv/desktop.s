@@ -26,8 +26,9 @@ background_class:
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; The program's events: C= with a number brings that window forward;
-; then its views get the event.
+; The program's events: C= with a number becomes a broadcast to the
+; window with it, bringing that window forward; then its views get the
+; event.
 ; ------------------------------------------------------------------------
 program_handle_event:
         lda     event + EVENT_TYPE
@@ -36,22 +37,12 @@ program_handle_event:
         lda     event + EVENT_MODS
         and     #MOD_CBM
         beq     @pass
-        jsr     key_to_command
-@pass:
-        jsr     group_handle_event
-        jmp     app_handle_event        ; Quit, and the applications'
-
-; ------------------------------------------------------------------------
-; Turns C= with a number into a broadcast to the window with it.
-; ------------------------------------------------------------------------
-key_to_command:
         lda     event + EVENT_CODE
         cmp     #'1'
-        bcc     @done
+        bcc     @pass
         cmp     #'9' + 1
-        bcs     @done
-        sec
-        sbc     #'0'
+        bcs     @pass
+        sbc     #'0' - 1                ; C clear: the number
         sta     event + EVENT_INFO
         lda     #0
         sta     event + EVENT_INFO + 1
@@ -59,8 +50,9 @@ key_to_command:
         sta     event + EVENT_TYPE
         lda     #CM_SELECT_WINDOW_NUM
         sta     event + EVENT_COMMAND
-@done:
-        rts
+@pass:
+        jsr     group_handle_event
+        jmp     app_handle_event        ; Quit, and the applications'
 
 ; ------------------------------------------------------------------------
 ; Draws the desktop's background: its pattern in every cell.

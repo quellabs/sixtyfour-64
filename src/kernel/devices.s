@@ -108,15 +108,12 @@ input_frame:
 input_read:
         php
         sei
-        lda     move_y
-        tay
+        ldy     move_y
+        ldx     move_x
         lda     #0
         sta     move_y
-        lda     move_x
-        pha
-        lda     #0
         sta     move_x
+        txa
         ldx     buttons
-        pla
         plp
         rts

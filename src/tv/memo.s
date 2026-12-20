@@ -48,7 +48,6 @@ bar:        .res 2
 FIELDS = * - text
 
 pos:        .res 2              ; an offset in the text, being worked on
-mark:       .res 2              ; another
 column:     .res 1              ; a column, or a count of lines
 width:      .res 1              ; the view's size
 height:     .res 1
@@ -81,15 +80,14 @@ memo_reset:
 ; ------------------------------------------------------------------------
 set_bar:
         lda     bar + 1
-        bne     @has
-        rts
-@has:
+        beq     @none
         ; Found each time: once its last user goes, SCROLLBAR may be
         ; loaded again at another address.
         lda     #<bar_name
         ldx     #>bar_name
         jsr     lib_find
         bcc     @known
+@none:
         rts
 @known:
         sta     bar_set + 1
@@ -108,10 +106,10 @@ set_bar:
         lda     top + 1
         sta     span + 1
         jsr     count_lines
-        lda     lines + 1               ; the first line shown, kept
-        pha
-        lda     lines
-        pha
+        lda     lines                   ; the first line shown, kept
+        sta     pos
+        lda     lines + 1
+        sta     pos + 1
         lda     length
         sec
         sbc     top
@@ -122,47 +120,33 @@ set_bar:
         jsr     count_lines
 
         ; Highest: RETURNs plus one, less the rows.
+        inc     lines
+        bne     @less
+        inc     lines + 1
+@less:
         lda     lines
-        sec
-        adc     #0
-        sta     r1
-        lda     lines + 1
-        adc     #0
-        sta     r1 + 1
-        lda     r1
         sec
         sbc     height
         sta     r1
+        lda     lines + 1
+        sbc     #0
+        sta     r1 + 1
         bcs     @call
-        dec     r1 + 1
-        bpl     @call
         lda     #0
         sta     r1
         sta     r1 + 1
 @call:
-        lda     self + 1
-        pha
-        lda     self
-        pha
+        PUSH_SELF
         lda     bar
         sta     self
         lda     bar + 1
         sta     self + 1
         ldy     height
         dey
-        tsx
-        lda     $0103,x                 ; the first line shown
-        pha
-        lda     $0104,x
-        tax
-        pla
+        lda     pos
+        ldx     pos + 1
         jsr     bar_set
-        pla
-        sta     self
-        pla
-        sta     self + 1
-        pla
-        pla
+        POP_SELF
         rts
 
 ; ------------------------------------------------------------------------
@@ -171,9 +155,13 @@ set_bar:
 count_lines:
         ldy     #0
 @byte:
-        lda     span
-        ora     span + 1
+        lda     span                    ; one less to count, if any are left
+        bne     @low
+        lda     span + 1
         beq     @done
+        dec     span + 1
+@low:
+        dec     span
         lda     (r0),y
         cmp     #RETURN
         bne     @next
@@ -182,14 +170,8 @@ count_lines:
         inc     lines + 1
 @next:
         inc     r0
-        bne     @count
+        bne     @byte
         inc     r0 + 1
-@count:
-        lda     span
-        bne     @low
-        dec     span + 1
-@low:
-        dec     span
         jmp     @byte
 @done:
         rts
@@ -218,15 +200,14 @@ bar_moved:
         sta     pos
         sta     pos + 1
 @line:
-        lda     lines
-        ora     lines + 1
-        beq     @there
-        jsr     next_line
-        lda     lines
+        lda     lines                   ; one less to go, if any are left
         bne     @low
+        lda     lines + 1
+        beq     @there
         dec     lines + 1
 @low:
         dec     lines
+        jsr     next_line
         jmp     @line
 @there:
         jsr     pos_to_top
@@ -239,23 +220,31 @@ bar_name:
         .byte   "SCROLLBAR", 0
 
 ; ------------------------------------------------------------------------
-; Sets pos to the first line shown. Keeps X and Y.
+; Sets pos to the first line shown, or (field_to_pos) to the variable at
+; text + Y. Keeps X.
 ; ------------------------------------------------------------------------
 top_to_pos:
-        lda     top
+        ldy     #top - text
+field_to_pos:
+        lda     text,y
         sta     pos
-        lda     top + 1
+        lda     text + 1,y
         sta     pos + 1
         rts
 
 ; ------------------------------------------------------------------------
-; Makes pos the first line shown. Keeps X and Y.
+; Puts pos into the cursor, or makes it the first line shown. Keeps X.
 ; ------------------------------------------------------------------------
+pos_to_cursor:
+        ldy     #cursor - text
+        bne     pos_to_field            ; always
 pos_to_top:
+        ldy     #top - text
+pos_to_field:
         lda     pos
-        sta     top
+        sta     text,y
         lda     pos + 1
-        sta     top + 1
+        sta     text + 1,y
         rts
 
 ; ------------------------------------------------------------------------
@@ -295,7 +284,7 @@ store_fields:
         rts
 
 ; ------------------------------------------------------------------------
-; @return A  the character at pos (r0 points at it, Y is 0)
+; @return A  the character at pos (r0 points at it, Y is 0); keeps X
 ; ------------------------------------------------------------------------
 char_at:
         lda     text
@@ -320,7 +309,8 @@ pos_at_end:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves pos on by one, or back by one.
+; Moves pos on by one, or back by one. Keeps X. pos_next leaves Z clear, as
+; pos never reaches $FFFF.
 ; ------------------------------------------------------------------------
 pos_next:
         inc     pos
@@ -362,19 +352,18 @@ line_end:
         cmp     #RETURN
         beq     @done
         jsr     pos_next
-        jmp     line_end
+        bne     line_end                ; always
 @done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Moves pos on to the next line's start; at the last line, to the end.
+; Keeps X.
 ; ------------------------------------------------------------------------
 next_line:
         jsr     line_end
         jsr     pos_at_end
-        bcs     @done
-        jmp     pos_next
-@done:
+        bcc     pos_next
         rts
 
 ; ------------------------------------------------------------------------
@@ -383,6 +372,7 @@ next_line:
 along_line:
         lda     column
         beq     @done
+@char:
         jsr     pos_at_end
         bcs     @done
         jsr     char_at
@@ -390,7 +380,7 @@ along_line:
         beq     @done
         jsr     pos_next
         dec     column
-        jmp     along_line
+        bne     @char
 @done:
         rts
 
@@ -401,10 +391,8 @@ along_line:
 ; @return A  the column (also in column)
 ; ------------------------------------------------------------------------
 cursor_column:
-        lda     cursor
-        sta     pos
-        lda     cursor + 1
-        sta     pos + 1
+        ldy     #cursor - text
+        jsr     field_to_pos
         jsr     line_start
         lda     cursor
         sec
@@ -417,16 +405,6 @@ cursor_column:
 @small:
         stx     column
         txa
-        rts
-
-; ------------------------------------------------------------------------
-; Puts pos into the cursor.
-; ------------------------------------------------------------------------
-pos_to_cursor:
-        lda     pos
-        sta     cursor
-        lda     pos + 1
-        sta     cursor + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -467,163 +445,15 @@ memo_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; @return C  set when the key was taken
-; ------------------------------------------------------------------------
-edit_key:
-        lda     event + EVENT_CODE
-        cmp     #KEY_RETURN
-        beq     @insert
-        cmp     #KEY_DELETE
-        beq     @delete
-        cmp     #KEY_LEFT
-        beq     @left
-        cmp     #KEY_RIGHT
-        beq     @right
-        cmp     #KEY_UP
-        beq     @up
-        cmp     #KEY_DOWN
-        beq     @down
-        cmp     #KEY_HOME
-        beq     @home
-        cmp     #KEY_CLEAR
-        beq     @clear
-        cmp     #' '
-        bcc     @not
-        cmp     #127
-        bcs     @not
-@insert:
-        jmp     insert_char
-@delete:
-        jmp     delete_char
-@left:
-        jmp     cursor_left
-@right:
-        jmp     cursor_right
-@up:
-        jmp     cursor_up
-@down:
-        jmp     cursor_down
-@home:
-        jsr     cursor_column
-        jsr     pos_to_cursor
-        sec
-        rts
-@clear:
-        lda     #0
-        sta     cursor
-        sta     cursor + 1
-        sec
-        rts
-@not:
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Inserts the character in A at the cursor, if there is room.
-;
-; @return C  set
-; ------------------------------------------------------------------------
-insert_char:
-        pha
-        lda     length
-        cmp     size
-        lda     length + 1
-        sbc     size + 1
-        bcs     @full
-
-        ; Each byte from the end down to the cursor one place up.
-        lda     length
-        sta     pos
-        lda     length + 1
-        sta     pos + 1
-@move:
-        lda     pos
-        cmp     cursor
-        bne     @byte
-        lda     pos + 1
-        cmp     cursor + 1
-        beq     @put
-@byte:
-        jsr     pos_back
-        jsr     char_at
-        iny
-        sta     (r0),y
-        jmp     @move
-
-@put:
-        jsr     char_at
-        pla
-        sta     (r0),y
-        inc     length
-        bne     @on
-        inc     length + 1
-@on:
-        jsr     cursor_right
-        jmp     edited
-@full:
-        pla
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Deletes the character before the cursor.
-;
-; @return C  set
-; ------------------------------------------------------------------------
-delete_char:
-        lda     cursor
-        ora     cursor + 1
-        bne     @start
-        sec
-        rts
-@start:
-        lda     cursor
-        sta     pos
-        lda     cursor + 1
-        sta     pos + 1
-@move:
-        jsr     pos_at_end
-        bcs     @moved
-        jsr     char_at
-        pha
-        jsr     pos_back
-        jsr     char_at
-        pla
-        sta     (r0),y
-        jsr     pos_next
-        jsr     pos_next
-        jmp     @move
-@moved:
-        lda     length
-        bne     @low
-        dec     length + 1
-@low:
-        dec     length
-        jsr     cursor_left
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Notes that the text changed.
-;
-; @return C  set
-; ------------------------------------------------------------------------
-edited:
-        lda     #1
-        sta     changed
-        sec
-        rts
-
-; ------------------------------------------------------------------------
 ; Moves the cursor left or right by one, within the text.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
 cursor_left:
         lda     cursor
-        ora     cursor + 1
-        beq     @done
-        lda     cursor
         bne     @low
+        lda     cursor + 1
+        beq     @done
         dec     cursor + 1
 @low:
         dec     cursor
@@ -653,24 +483,145 @@ cursor_up:
         jsr     cursor_column           ; pos at its line's start
         lda     pos
         ora     pos + 1
-        beq     @done                   ; the first line
+        beq     cursor_done             ; the first line
         jsr     pos_back
         jsr     line_start
-        jsr     along_line
-        jsr     pos_to_cursor
-@done:
-        sec
-        rts
+        jmp     cursor_along
 
 cursor_down:
         jsr     cursor_column
         jsr     line_end
         jsr     pos_at_end
-        bcs     @done                   ; the last line
+        bcs     cursor_done             ; the last line
         jsr     pos_next
+cursor_along:
         jsr     along_line
         jsr     pos_to_cursor
-@done:
+cursor_done:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; @return C  set when the key was taken
+; ------------------------------------------------------------------------
+edit_key:
+        lda     event + EVENT_CODE
+        cmp     #KEY_LEFT
+        beq     cursor_left
+        cmp     #KEY_RIGHT
+        beq     cursor_right
+        cmp     #KEY_UP
+        beq     cursor_up
+        cmp     #KEY_DOWN
+        beq     cursor_down
+        cmp     #KEY_RETURN
+        beq     insert_char
+        cmp     #KEY_DELETE
+        beq     delete_char
+        cmp     #KEY_HOME
+        beq     @home
+        cmp     #KEY_CLEAR
+        beq     @clear
+        cmp     #' '
+        bcc     @not
+        cmp     #127
+        bcc     insert_char
+@not:
+        clc
+        rts
+@home:
+        jsr     cursor_column
+        jsr     pos_to_cursor
+        sec
+        rts
+@clear:
+        lda     #0
+        sta     cursor
+        sta     cursor + 1
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Deletes the character before the cursor.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+delete_char:
+        lda     cursor
+        ora     cursor + 1
+        beq     cursor_done
+@start:
+        ldy     #cursor - text
+        jsr     field_to_pos
+@move:
+        jsr     pos_at_end
+        bcs     @moved
+        jsr     char_at
+        pha
+        jsr     pos_back
+        jsr     char_at
+        pla
+        sta     (r0),y
+        jsr     pos_next
+        jsr     pos_next
+        bne     @move                   ; always
+@moved:
+        lda     length
+        bne     @low
+        dec     length + 1
+@low:
+        dec     length
+        jsr     cursor_left
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Notes that the text changed.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+edited:
+        lda     #1
+        sta     changed
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Inserts the character in A at the cursor, if there is room.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+insert_char:
+        pha
+        lda     length
+        cmp     size
+        lda     length + 1
+        sbc     size + 1
+        bcs     @full
+
+        ; Each byte from the end down to the cursor one place up.
+        ldy     #length - text
+        jsr     field_to_pos
+@move:
+        jsr     pos_is_cursor
+        beq     @put
+        jsr     pos_back
+        jsr     char_at
+        iny
+        sta     (r0),y
+        bne     @move                   ; always: Y is 1
+
+@put:
+        jsr     char_at
+        pla
+        sta     (r0),y
+        inc     length
+        bne     @on
+        inc     length + 1
+@on:
+        jsr     cursor_right
+        jmp     edited
+@full:
+        pla
         sec
         rts
 
@@ -681,15 +632,11 @@ click:
         jsr     mouse_rel
         jsr     top_to_pos
         ldx     rel_y
-@row:
         beq     @column
-        txa
-        pha
+@row:
         jsr     next_line
-        pla
-        tax
         dex
-        jmp     @row
+        bne     @row
 @column:
         lda     rel_x
         clc
@@ -723,11 +670,7 @@ into_sight:
         inx
         jsr     top_to_pos
 @down:
-        txa
-        pha
         jsr     next_line
-        pla
-        tax
         dex
         bne     @down
         jsr     pos_to_top
@@ -774,7 +717,7 @@ rows_to_cursor:
         beq     @most
 @next:
         jsr     pos_next
-        jmp     @char
+        bne     @char                   ; always
 @most:
         dex
 @done:
@@ -827,22 +770,25 @@ draw_line:
         cmp     #RETURN
         beq     @return
         jsr     put_char
-        jsr     put_cursor
         inc     column
         jsr     pos_next
-        jmp     @char
+        bne     @char                   ; always
 @return:
-        jsr     put_cursor
+        ; The cursor may be on the RETURN, or just past the end: a blank.
+        lda     #' '
+        jsr     put_char
         jmp     pos_next
 @last:
-        jsr     put_cursor
+        lda     #' '
+        jsr     put_char
         lda     #$FF                    ; no line after the last
         sta     pos + 1
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the character in A at column, if that column is shown.
+; Puts the character in A at column, if that column is shown; reversed
+; when the cursor is at pos and showing, and the memo has the focus.
 ; ------------------------------------------------------------------------
 put_char:
         tay
@@ -855,19 +801,7 @@ put_char:
         tax
         tya
         sta     buf_code,x
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Reverses the cell at column when the cursor is at pos and showing, and
-; the memo has the focus.
-; ------------------------------------------------------------------------
-put_cursor:
-        lda     pos
-        cmp     cursor
-        bne     @done
-        lda     pos + 1
-        cmp     cursor + 1
+        jsr     pos_is_cursor
         bne     @done
         ldy     #V_STATE
         lda     (self),y
@@ -875,15 +809,20 @@ put_cursor:
         beq     @done
         lda     cursor_on
         beq     @done
-        lda     column
-        sec
-        sbc     left
-        bcc     @done
-        cmp     width
-        bcs     @done
-        tax
         lda     buf_code,x
         ora     #REVERSED
         sta     buf_code,x
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; @return Z  set when pos is the cursor; keeps X and Y
+; ------------------------------------------------------------------------
+pos_is_cursor:
+        lda     pos
+        cmp     cursor
+        bne     @done
+        lda     pos + 1
+        cmp     cursor + 1
 @done:
         rts

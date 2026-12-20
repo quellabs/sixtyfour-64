@@ -15,53 +15,64 @@
 ; ------------------------------------------------------------------------
 rect_intersect:
         ldy     #RECT_AX
-        jsr     larger_into
-        ldy     #RECT_AY
-        jsr     larger_into
-        ldy     #RECT_BX
-        jsr     smaller_into
-        ldy     #RECT_BY
-        jmp     smaller_into
+        jsr     larger_pair             ; the top left
+        ; fall through: the bottom right
 
 ; ------------------------------------------------------------------------
-; Grows (r0) to hold (r1) as well (TRect::Union).
-; ------------------------------------------------------------------------
-rect_union:
-        ldy     #RECT_AX
-        jsr     smaller_into
-        ldy     #RECT_AY
-        jsr     smaller_into
-        ldy     #RECT_BX
-        jsr     larger_into
-        ldy     #RECT_BY
-        jmp     larger_into
-
-; ------------------------------------------------------------------------
-; Sets byte Y of (r0) to the larger of it and byte Y of (r1).
+; Sets bytes Y and Y + 1 of (r0) to the smaller of them and the same of
+; (r1). Moves Y on by 2.
 ;
-; @param Y  the byte
+; @param Y  the first byte
 ; ------------------------------------------------------------------------
-larger_into:
-        lda     (r1),y
-        LESS_SIGNED {(r0),y}
-        bmi     @keep
-        lda     (r1),y
-        sta     (r0),y
-@keep:
-        rts
+smaller_pair:
+        jsr     smaller_into
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Sets byte Y of (r0) to the smaller of it and byte Y of (r1).
+; Sets byte Y of (r0) to the smaller of it and byte Y of (r1). Moves Y on
+; by 1.
 ;
 ; @param Y  the byte
 ; ------------------------------------------------------------------------
 smaller_into:
         lda     (r0),y
         LESS_SIGNED {(r1),y}
-        bmi     @keep
+        bmi     next_byte
+        bpl     take_r1                 ; always
+
+; ------------------------------------------------------------------------
+; Grows (r0) to hold (r1) as well (TRect::Union).
+; ------------------------------------------------------------------------
+rect_union:
+        ldy     #RECT_AX
+        jsr     smaller_pair            ; the top left
+        ; fall through: the bottom right
+
+; ------------------------------------------------------------------------
+; Sets bytes Y and Y + 1 of (r0) to the larger of them and the same of
+; (r1). Moves Y on by 2.
+;
+; @param Y  the first byte
+; ------------------------------------------------------------------------
+larger_pair:
+        jsr     larger_into
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Sets byte Y of (r0) to the larger of it and byte Y of (r1). Moves Y on
+; by 1.
+;
+; @param Y  the byte
+; ------------------------------------------------------------------------
+larger_into:
+        lda     (r1),y
+        LESS_SIGNED {(r0),y}
+        bmi     next_byte
+take_r1:
         lda     (r1),y
         sta     (r0),y
-@keep:
+next_byte:
+        iny
         rts
 
 ; ------------------------------------------------------------------------
@@ -71,15 +82,15 @@ smaller_into:
 ; ------------------------------------------------------------------------
 rect_empty:
         ldy     #RECT_AX
-        lda     (r0),y
-        ldy     #RECT_BX
-        LESS_SIGNED {(r0),y}
+@axis:
+        lda     (r0),y                  ; a's x, then its y
+        iny
+        iny
+        LESS_SIGNED {(r0),y}            ; b's, two bytes on
         bpl     @empty
-        ldy     #RECT_AY
-        lda     (r0),y
-        ldy     #RECT_BY
-        LESS_SIGNED {(r0),y}
-        bpl     @empty
+        dey                             ; a's y after the x; 2 after the y
+        cpy     #RECT_AY
+        beq     @axis
         clc
         rts
 @empty:

@@ -31,8 +31,6 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 booting: .res 1                 ; 1 until boot_end
-nmi_keys: .res 1                ; the keyboard's row with RUN/STOP
-brk_at: .res 2                  ; where the BRK was
 
         .segment "BOOT"                 ; only at start
 
@@ -45,16 +43,22 @@ brk_at: .res 2                  ; where the BRK was
 irq_off:
         sei
         lda     #0
+        sta     VIC_IRQ_ENABLE
+        ldx     #%00001111
+        stx     VIC_IRQ
+        ; fall through, A = 0
+
+; ------------------------------------------------------------------------
+; Turns the CIAs' interrupts off, with interrupts off, and sets booting
+; from A.
+; ------------------------------------------------------------------------
+cias_off:
         sta     booting
         lda     #%01111111
         sta     CIA1_ICR
         sta     CIA2_ICR
         lda     CIA1_ICR                ; reading clears what was pending
         lda     CIA2_ICR
-        lda     #0
-        sta     VIC_IRQ_ENABLE
-        lda     #%00001111
-        sta     VIC_IRQ
         rts
 
 ; ------------------------------------------------------------------------
@@ -63,13 +67,8 @@ irq_off:
 ; ------------------------------------------------------------------------
 irq_boot:
         sei
-        lda     #%01111111
-        sta     CIA1_ICR
-        sta     CIA2_ICR
-        lda     CIA1_ICR                ; reading clears what was pending
-        lda     CIA2_ICR
         lda     #1
-        sta     booting
+        jsr     cias_off
         cli
         rts
 
@@ -98,6 +97,26 @@ irq_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
+; A BRK: the stack is started again and MAIN_BRK gets where the BRK was
+; (the address pushed is the one after its second byte). Until a main
+; program is there, error.s's system_crash stops the machine.
+;
+; @param X  the stack pointer, as the IRQ's tsx left it
+; ------------------------------------------------------------------------
+brk_found:
+        lda     $0105,x
+        sec
+        sbc     #2
+        tay
+        lda     $0106,x
+        sbc     #0
+        ldx     #$FF
+        txs
+        tax
+        tya
+        jmp     MAIN_BRK
+
+; ------------------------------------------------------------------------
 ; The IRQ. At FRAME_LINE: the chain first, while port 1's paddle lines
 ; are still picked for the 1351, then keyboard, buttons and hooks. At
 ; MOUSE_LINE: chain and hooks. Each sets the other's line. The chain and
@@ -115,10 +134,8 @@ irq:
         tsx
         lda     $0104,x
         and     #STATUS_B
-        beq     @raster
-        jmp     brk_found
+        bne     brk_found
 
-@raster:
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
         lda     booting
@@ -131,8 +148,7 @@ irq:
         beq     @frame
 
         ; Half way.
-        lda     #0
-        sta     phase
+        dec     phase                   ; from 1 to 0
         lda     #FRAME_LINE
         sta     VIC_RASTER
         lda     #1
@@ -142,8 +158,7 @@ irq:
         jmp     @done
 
 @frame:
-        lda     #1
-        sta     phase
+        inc     phase                   ; from 0 to 1
         lda     #MOUSE_LINE
         sta     VIC_RASTER
         lda     #0
@@ -177,37 +192,14 @@ nmi:
         lda     #%01111111
         sta     CIA1_PRA
         lda     CIA1_PRB
-        sta     nmi_keys
+        asl     a                       ; bit 7 to C, set: RUN/STOP not held
         pla
         sta     CIA1_PRA
-        lda     nmi_keys
-        bmi     @ignored                ; bit 7 set: RUN/STOP not held
         pla
+        bcs     nmi_ignore
         jmp     MAIN_NMI
-@ignored:
-        pla
 nmi_ignore:
         rti
-
-; ------------------------------------------------------------------------
-; A BRK: the stack is started again and MAIN_BRK gets where the BRK was
-; (the address pushed is the one after its second byte). Until a main
-; program is there, error.s's system_crash stops the machine.
-; ------------------------------------------------------------------------
-brk_found:
-        tsx
-        lda     $0105,x
-        sec
-        sbc     #2
-        sta     brk_at
-        lda     $0106,x
-        sbc     #0
-        sta     brk_at + 1
-        ldx     #$FF
-        txs
-        lda     brk_at
-        ldx     brk_at + 1
-        jmp     MAIN_BRK
 
 ; ------------------------------------------------------------------------
 ; Reset: the reset line banks the ROMs in by itself, so this only runs on

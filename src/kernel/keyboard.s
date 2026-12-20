@@ -29,11 +29,7 @@ port1_idle:  .res 1             ; the same, 1 = not in use
 
         .segment "RODATA"
 
-; Port A values that pick one row.
-row_select:
-        .byte   %11111110, %11111101, %11111011, %11110111
-        .byte   %11101111, %11011111, %10111111, %01111111
-
+; A bit for each column, also each row (port A picks it by a 0 bit).
 column_bit:
         .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
@@ -89,19 +85,13 @@ keyboard_init:
 ; ------------------------------------------------------------------------
 ; Scans the matrix and modifiers, each frame. Leaves port 1's paddle
 ; lines picked for the mouse.
+;
+; Reads all 8 rows into matrix, 1 for a key that is down. Control port 1
+; shares port B with the columns: a mouse button held reads as that
+; column down in every row. So its lines are read first with no row
+; picked, and left out of every row.
 ; ------------------------------------------------------------------------
 keyboard_scan:
-        jsr     read_matrix
-        jmp     read_modifiers
-
-; ------------------------------------------------------------------------
-; Reads all 8 rows into matrix, 1 for a key that is down.
-;
-; Control port 1 shares port B with the columns: a mouse button held
-; reads as that column down in every row. So its lines are read first
-; with no row picked, and left out of every row.
-; ------------------------------------------------------------------------
-read_matrix:
         lda     #$FF
         sta     CIA1_PRA
         lda     CIA1_PRB
@@ -111,7 +101,8 @@ read_matrix:
 
         ldx     #7
 @row:
-        lda     row_select,x
+        lda     column_bit,x            ; port A picks the row by a 0 bit
+        eor     #$FF
         sta     CIA1_PRA
         lda     CIA1_PRB
         eor     #$FF
@@ -124,41 +115,30 @@ read_matrix:
         ; mouse, a frame ahead: the SID needs 512 cycles to read them.
         lda     #%01111111
         sta     CIA1_PRA
-        rts
 
-; ------------------------------------------------------------------------
-; Sets modifiers from the SHIFT, CTRL and C= keys in matrix.
-; ------------------------------------------------------------------------
-read_modifiers:
-        lda     #0
-        sta     modifiers
-
-        lda     matrix + KEYNUM_LSHIFT / 8
-        and     #1 << (KEYNUM_LSHIFT .mod 8)
-        bne     @shift
-        lda     matrix + KEYNUM_RSHIFT / 8
-        and     #1 << (KEYNUM_RSHIFT .mod 8)
-        beq     @ctrl
-@shift:
-        lda     #MOD_SHIFT
-        sta     modifiers
-
-@ctrl:
+        ; Then modifiers from the SHIFT, CTRL and C= keys in matrix:
+        ; CTRL and C= first, as bits 0 and 1, then SHIFT rotated in.
+        .assert KEYNUM_CTRL / 8 = KEYNUM_CBM / 8, error, "CTRL and C= in one row"
+        .assert KEYNUM_CTRL .mod 8 = 2 && KEYNUM_CBM .mod 8 = 5, error, "CTRL and C= columns"
+        .assert KEYNUM_LSHIFT .mod 8 = 7 && KEYNUM_RSHIFT .mod 8 = 4, error, "SHIFT columns"
+        .assert MOD_SHIFT = 1 && MOD_CTRL = 2 && MOD_CBM = 4, error, "MOD_ bits"
         lda     matrix + KEYNUM_CTRL / 8
-        and     #1 << (KEYNUM_CTRL .mod 8)
-        beq     @cbm
-        lda     modifiers
-        ora     #MOD_CTRL
+        lsr     a
+        lsr     a                       ; CTRL in bit 0, C= in bit 3
+        and     #%00001001
+        cmp     #%00001000              ; C= in C
+        and     #%00000001
+        bcc     @no_cbm
+        ora     #%00000010
+@no_cbm:
         sta     modifiers
-
-@cbm:
-        lda     matrix + KEYNUM_CBM / 8
-        and     #1 << (KEYNUM_CBM .mod 8)
-        beq     @done
-        lda     modifiers
-        ora     #MOD_CBM
-        sta     modifiers
-@done:
+        lda     matrix + KEYNUM_RSHIFT / 8
+        asl     a
+        asl     a
+        asl     a                       ; right SHIFT in bit 7
+        ora     matrix + KEYNUM_LSHIFT / 8      ; and the left one
+        asl     a                       ; either in C
+        rol     modifiers
         rts
 
 ; ------------------------------------------------------------------------

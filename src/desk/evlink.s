@@ -31,35 +31,28 @@ events_link:
 
         lda     #<queue_get
         ldy     #>queue_get
-        ldx     #EV_GET
+        ldx     #EV_GET * 3
         jsr     point
         lda     #<queue_put
         ldy     #>queue_put
-        ldx     #EV_PUT
+        ldx     #EV_PUT * 3
         jsr     point
         lda     #<ev_start
         ldy     #>ev_start
-        ldx     #EV_START
+        ldx     #EV_START * 3
         jsr     point
         jmp     ev_start
 
 ; ------------------------------------------------------------------------
-; Points a JMP at an entry: r2 plus 3 times its number. Changes r3.
+; Points a JMP at an entry: r2 plus its offset. Changes r3.
 ;
 ; @param A  the JMP, low byte (Y high byte)
-; @param X  the entry's number
+; @param X  the entry's offset: 3 times its number
 ; ------------------------------------------------------------------------
 point:
         sta     r3
         sty     r3 + 1
-        lda     #0
-@times:
-        dex
-        bmi     @add
-        clc
-        adc     #3
-        bcc     @times
-@add:
+        txa
         clc
         adc     r2
         ldy     #1
