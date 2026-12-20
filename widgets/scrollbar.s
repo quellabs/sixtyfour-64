@@ -23,6 +23,10 @@ classes:
         .word   draw_bar, bar_handle_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
+; The cells' shapes (cell_code): a vertical bar's arrows, a horizontal
+; one's, the thumb.
+shapes:     .byte CH_ARROWUP, CH_ARROWDOWN, CH_ARROWLEFT, CH_ARROWRIGHT, CH_THUMB
+
         .segment "CODE"
 
 entries:
@@ -30,9 +34,11 @@ entries:
 
         .segment "BSS"
 
-value:      .res 2              ; working copies of the bar's fields
-highest:    .res 2
+value:      .res 2              ; working copies of the bar's fields, in
+highest:    .res 2              ; the record's order
 page:       .res 1
+FIELDS      = * - value
+arrows_at:  .res 1              ; its arrows in shapes: 0 vertical, 2 not
 length:     .res 1              ; cells along the bar
 track:      .res 1              ; cells of the track: length - 2
 thumb:      .res 1              ; the thumb's cell in the track
@@ -72,30 +78,27 @@ set_bar:
 ; thumb.
 ; ------------------------------------------------------------------------
 load_fields:
-        ldy     #SB_VALUE
+        ldy     #SB_VALUE + FIELDS - 1
+        ldx     #FIELDS - 1
+@copy:
         lda     (self),y
-        sta     value
-        iny
-        lda     (self),y
-        sta     value + 1
-        iny
-        lda     (self),y
-        sta     highest
-        iny
-        lda     (self),y
-        sta     highest + 1
-        iny
-        lda     (self),y
-        sta     page
+        sta     value,x
+        dey
+        dex
+        bpl     @copy
 
         ; Its height when one column wide, else its width.
+        ldx     #0
         ldy     #V_W
         lda     (self),y
         cmp     #1
         bne     @across
         ldy     #V_H
         lda     (self),y
+        .byte   $2C                     ; bit abs: skips the ldx
 @across:
+        ldx     #2
+        stx     arrows_at
         sta     length
         sec
         sbc     #2
@@ -140,21 +143,14 @@ place_thumb:
 ; Copies the variables back into the bar.
 ; ------------------------------------------------------------------------
 store_fields:
-        ldy     #SB_VALUE
-        lda     value
+        ldy     #SB_VALUE + FIELDS - 1
+        ldx     #FIELDS - 1
+@copy:
+        lda     value,x
         sta     (self),y
-        iny
-        lda     value + 1
-        sta     (self),y
-        iny
-        lda     highest
-        sta     (self),y
-        iny
-        lda     highest + 1
-        sta     (self),y
-        iny
-        lda     page
-        sta     (self),y
+        dey
+        dex
+        bpl     @copy
         rts
 
 ; ------------------------------------------------------------------------
@@ -191,11 +187,9 @@ draw_bar:
         cpx     length
         bcc     @cell
 
-        ldy     #V_W
-        lda     (self),y
-        cmp     #1
+        lda     arrows_at
         beq     @vertical
-        tay
+        ldy     length                  ; across: its width
         lda     #0
         tax
         jmp     write_row
@@ -226,35 +220,20 @@ draw_bar:
 ; @return Y  the screen code; A its colour
 ; ------------------------------------------------------------------------
 cell_code:
-        ldy     #V_W
-        lda     (self),y
-        cmp     #1
-        bne     @horizontal
-        ldy     #CH_ARROWUP
-        cpx     #0
-        beq     @arrow
-        ldy     #CH_ARROWDOWN
-        bne     @last
-@horizontal:
-        ldy     #CH_ARROWLEFT
-        cpx     #0
-        beq     @arrow
-        ldy     #CH_ARROWRIGHT
-@last:
-        inx
-        cpx     length
-        php
-        dex
-        plp
-        beq     @arrow
-
-        txa                             ; the track, or the thumb
-        sec
+        ldy     arrows_at               ; the first arrow
+        txa
+        beq     @white
+        iny                             ; the last: the track's cell
+        sec                             ; track
         sbc     #1
+        cmp     track
+        beq     @white
         cmp     thumb
         bne     @track
-        ldy     #CH_THUMB
-@arrow:
+        ldy     #4                      ; the thumb
+@white:
+        lda     shapes,y
+        tay
         lda     #COLOR_WHITE
         rts
 @track:
@@ -290,7 +269,7 @@ bar_handle_event:
         jsr     drag
         jsr     next_mouse
         bcc     @drag
-        jmp     clear_event
+        bcs     @up
 @done:
         rts
 
@@ -323,14 +302,11 @@ find_part:
         lda     along
         beq     @found
         ldx     #PART_DOWN
-        clc
-        adc     #1
-        cmp     length
+        sec                             ; the track's cell
+        sbc     #1
+        cmp     track
         beq     @found
         ldx     #PART_THUMB
-        lda     along
-        sec
-        sbc     #1
         cmp     thumb
         beq     @found
         ldx     #PART_PAGE_UP
@@ -346,15 +322,11 @@ find_part:
 ; ------------------------------------------------------------------------
 mouse_along:
         jsr     mouse_rel
-        ldy     #V_W
-        lda     (self),y
-        cmp     #1
-        bne     @across
         lda     rel_y
-        sta     along
-        rts
-@across:
+        ldx     arrows_at
+        beq     @along
         lda     rel_x
+@along:
         sta     along
         rts
 
@@ -369,9 +341,8 @@ step:
         bcc     @by
         ; The track: only while the mouse is off the thumb.
         jsr     find_part
-        lda     part
         cmp     #PART_THUMB
-        beq     @done
+        beq     no_change
         ldx     page
 @by:
         and     #1                      ; PART_UP, PART_PAGE_UP: back
@@ -387,7 +358,7 @@ step:
         lda     #0
         sta     value
         sta     value + 1
-        jmp     changed
+        beq     changed
 @up:
         txa
         clc
@@ -397,8 +368,28 @@ step:
         inc     value + 1
 @clamp:
         jsr     clamp
-        jmp     changed
-@done:
+        ; fall through
+
+; ------------------------------------------------------------------------
+; If the value changed: stores it, draws the bar and sends the owner
+; CM_SCROLLBAR_CHANGED with the bar as the info.
+; ------------------------------------------------------------------------
+changed:
+        ldy     #SB_VALUE
+        lda     value
+        cmp     (self),y
+        bne     @new
+        iny
+        lda     value + 1
+        cmp     (self),y
+        beq     no_change
+@new:
+        jsr     store_fields
+        jsr     place_thumb
+        jsr     draw_view
+        lda     #CM_SCROLLBAR_CHANGED
+        jmp     message_owner
+no_change:
         rts
 
 ; ------------------------------------------------------------------------
@@ -446,28 +437,6 @@ drag:
         sta     value + 1
         jmp     changed
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; If the value changed: stores it, draws the bar and sends the owner
-; CM_SCROLLBAR_CHANGED with the bar as the info.
-; ------------------------------------------------------------------------
-changed:
-        ldy     #SB_VALUE
-        lda     value
-        cmp     (self),y
-        bne     @new
-        iny
-        lda     value + 1
-        cmp     (self),y
-        beq     @same
-@new:
-        jsr     store_fields
-        jsr     place_thumb
-        jsr     draw_view
-        lda     #CM_SCROLLBAR_CHANGED
-        jmp     message_owner
-@same:
         rts
 
 ; ------------------------------------------------------------------------
