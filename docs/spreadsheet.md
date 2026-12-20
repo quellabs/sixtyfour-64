@@ -18,10 +18,11 @@ Decided (user):
 
 - A sheet in a window with column letters, row numbers and the cell
   cursor; the input line; numbers, text and formulas in cells.
-- Formulas with `+ - * /`, parentheses, references (`B7`), and the
-  functions `SUM`, `AVG`, `MIN` and `MAX` of a range (`A1:A10`).
-- Recalculation in natural order after every change, `#CYCLE` for a
-  cycle; the errors `#DIV/0`, `#VALUE`, `#CYCLE`, `#OVER`.
+- Formulas with `+ - * /`, unary minus, parentheses, references
+  (`B7`), and the functions `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` of a
+  range (`A1:A10`).
+- Recalculation after every change, in passes, `#CYCLE` for a cycle;
+  the errors `#DIV/0`, `#VALUE`, `#CYCLE`, `#OVER`.
 - One column width for all; numbers shown with as many digits as fit.
 - File: New, Open, Save, Save as, in the sheet's text format, through
   the file dialog (drive 8 for now).
@@ -36,8 +37,9 @@ Order of work: `DECIMAL` and its tests (built: `libraries/decimal.s`,
 `sdk/decimal.inc`, `tests/test_decimal.s`, 38 checks); the sheet with
 numbers and text, loading and saving (built: `apps/calc64.s`, checked
 in VICE: typing, moving and scrolling, saving, a new sheet, opening a
-sheet of more than one disk block); formulas and recalculation; a VICE
-test with a small budget.
+sheet of more than one disk block); formulas and recalculation (built:
+`apps/calc64.s`, with `tests/test_calc64.s`, 140 cases); a VICE test
+with a small budget.
 
 The sheet as built: one column width (8), the cell's address and what it
 holds on the top line, the column letters under it. Typing starts an
@@ -45,8 +47,17 @@ edit; RETURN puts it in the cell and moves down, the arrows put it in
 and move, STOP drops it, DEL takes a character off or empties the cell,
 F1 edits what the cell holds. What reads entirely as a number is a
 number (right-aligned, `#######` when too wide), a leading `'` makes
-text. A file is a SEQ file of lines: `CALC64 1`, then one line a cell
-(`A1 123.45`, `B2 'text`, the `'` only when needed).
+text, a leading `=` a formula. A formula is kept in capitals without
+spaces (`=sum( a1:a3 )` becomes `=SUM(A1:A3)`); one that does not read
+is refused with a message, and the typing goes on. Its cell shows its
+value, right-aligned as a number, or its error, right-aligned too; the
+top line shows the formula. Empty cells are 0 in a sum, text there is
+`#VALUE`; the functions take only the numbers of their range (an error
+in it is theirs), `AVG` of none is `#DIV/0`, `MIN` and `MAX` of none 0.
+`(` may nest five deep. A file is a SEQ file of lines: `CALC64 1`, then
+one line a cell (`A1 123.45`, `B2 'text`, `C3 =SUM(C1:C2)`, the `'`
+only when needed); formulas' values are not saved but worked out after
+loading, and a formula line that does not read loads as text.
 
 ## What it does
 
@@ -116,8 +127,9 @@ Only cells with something in them take memory (a sparse sheet).
   is two bytes: its row, then its column.
 - **A cell** is a record: its address (2), its kind (1), its length (1),
   then by kind: a number (7); text (its characters); a formula (its
-  cached value, 7, then the formula as tokens). About 12 bytes for a
-  number, 10 plus the text for text, 20 to 40 for a formula.
+  value, 7, its status, 1: ok, an error or out of date, then its text
+  with the `=`). 11 bytes for a number, 4 plus the text for text, 13
+  to 42 for a formula: always under 256, as the record mover needs.
 - **The records** are kept in order of address (row, then column) in
   one handle from the system's allocator, a column's cells being found
   by a search; moving through the sheet row by row, as recalculation
@@ -133,26 +145,32 @@ Only cells with something in them take memory (a sparse sheet).
 
 ## Formulas
 
-- **Typed as text, kept as tokens**: on RETURN the formula is read into
-  a short postfix form (a number, a reference, a range, an operator, a
-  function with its argument count), so recalculation reads no text.
-  The text is made again from the tokens to show or edit it; spaces are
-  not kept.
-- **References are relative** in the tokens (so many rows and columns
-  from the cell itself), which makes copying a formula a plain copy;
-  `$` parts are stored as absolute.
-- **Evaluation** uses a stack of numbers in memory, not the 6510's own
-  stack.
+- **Kept as text** (built so, instead of the tokens first planned): on
+  RETURN the formula is read once to see that it reads, then kept in
+  capitals and without spaces. Recalculation reads the text again each
+  time; it is short, and showing, editing and saving it need nothing
+  more.
+- **Evaluation** is by recursive descent over the text (expression,
+  term, factor), the values on a stack of their own in memory, not the
+  6510's; `(` may nest five deep, so the 6510's stack stays safe. The
+  first error met, left to right, is the formula's.
+- **A range** is walked once in the sorted records, from its first
+  corner (either corner may be typed first). `COUNT` counts in DECIMAL,
+  so all 6630 cells of a sheet would count right.
+- Later, for copying formulas: references relative, `$` parts absolute.
 
 ## Recalculation
 
-After every change, every formula cell is marked out of date, then each
-in turn is worked out: when it needs a cell that is out of date, that
-one is worked out first (natural order, as later spreadsheets do it).
-A cell being worked out is marked busy; meeting a busy cell means a
-cycle, and the cells in it get `#CYCLE`. The chain of cells waiting on
-each other is kept in a list in memory, not on the 6510's stack, so a
-long chain cannot overflow it.
+Built in passes (instead of the natural-order chain first planned):
+after every change to a cell, and after loading, every formula is
+marked out of date. Then passes go over the records in order: a formula
+whose cells and ranges hold no formula out of date is worked out and
+marked up to date; one that needs a formula out of date waits for the
+next pass. When a pass works none out, those still out of date are in
+a cycle or behind one, and get `#CYCLE` (a range holding its own
+formula is a cycle too). Nothing recurses across cells, so a long chain
+cannot overflow the 6510's stack; a chain written backwards takes a
+pass a cell.
 
 Later, if it is slow on big sheets: only the cells that depend on the
 changed one are marked out of date.

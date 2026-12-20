@@ -3,8 +3,12 @@
 ; rows of cells. The cursor keys or a click move the cell cursor; typing
 ; replaces a cell, F1 edits it, RETURN puts it in, RUN/STOP cancels, DEL
 ; takes a character back (or clears the cell when not typing). A cell
-; holds a DECIMAL number, or text: anything that does not read as a
-; number, or starts with '.
+; holds a DECIMAL number; a formula, typed with = first; or text:
+; anything that does not read as a number, or starts with '.
+;
+; A formula is kept as its text (in capitals, without spaces), with its
+; value and how it came out (ok or an error). After every change all
+; formulas are worked out again, in passes over the records (recalc).
 ;
 ; Only filled cells take memory: records sorted by row then column, in a
 ; system handle that grows GROW bytes at a time and shrinks for a new
@@ -31,6 +35,8 @@ COL_W           = 8             ; a column's characters
 HEAD_W          = 4             ; the row numbers' ("255 ")
 TOP_ROWS        = 2             ; the input line and the column letters
 EDIT_MAX        = 30            ; the characters a cell's text may have
+TEXT_MAX        = 40            ; text's room: a line of the file, with 0
+MAX_DEPTH       = 5             ; how deep a formula's ( may nest
 GROW            = 512           ; the records' room grows by this
 NAME_MAX        = 16            ; a file name's characters
 DEVICE          = 8
@@ -38,15 +44,35 @@ UNIT            = 2             ; the channel files go through
 IO_SIZE         = 256           ; the bytes read or written at once
 
 ; A cell's record: address, kind, data length, then the data: a number
-; (DEC_SIZE bytes) or text (its characters).
+; (DEC_SIZE bytes), text (its characters), or a formula: its value, its
+; status, its text with the = (a number's value and a formula's are in
+; the same place).
 REC_ROW         = 0
 REC_COL         = 1
 REC_KIND        = 2
 REC_LEN         = 3
 REC_DATA        = 4
+F_STATUS        = REC_DATA + DEC_SIZE
+F_TEXT          = F_STATUS + 1
 
-KIND_NUMBER     = 1
-KIND_TEXT       = 2
+KIND_TEXT       = 1
+KIND_NUMBER     = 2
+KIND_FORMULA    = 3
+
+; A formula's status: 0 when its value is right, or an error, or STALE.
+ERR_DIV0        = DEC_ERR_DIV0  ; #DIV/0
+ERR_OVER        = DEC_ERR_OVER  ; #OVER
+ERR_VALUE       = 3             ; #VALUE: text where a number is needed
+ERR_CYCLE       = 4             ; #CYCLE
+STALE           = $80           ; out of date
+
+; The functions, in the order of their names (names).
+F_SUM           = 0
+F_MAX           = 1
+F_MIN           = 2
+F_COUNT         = 3
+F_AVG           = 4
+F_REF           = 5             ; a plain reference: as SUM, text an error
 
 CM_NEW          = CM_USER
 CM_OPEN         = CM_USER + 1
@@ -65,9 +91,10 @@ sheet:      VIEW   sheet_class, 1, 1, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MO
 decimal_name    = need_1        ; the tag's names
 dialog_name     = need_2
 
-; DECIMAL's and FILEDLG's entries, set at init.
-dec_from_text:  jmp     $0000
+; DECIMAL's and FILEDLG's entries, set at init; dec_jump at each call
+; (dec_entry).
 dec_to_text:    jmp     $0000
+dec_jump:       jmp     $0000
 fd_run:         jmp     $0000
 
 ; open_rq's length is set at each opening (its high byte stays 0).
@@ -113,6 +140,12 @@ not_found:      .byte "There is no file of that name.", 0
 not_sheet:      .byte "That is not a Calc64 sheet.", 0
 not_written:    .byte "The file could not be written.", 0
 full_text:      .byte "The sheet is full.", 0
+not_formula:    .byte "That is not a formula.", 0
+names:          .byte "SUM(MAX(MIN(COUNT(AVG(", 0
+result_at:      .byte 0, 7, 14, 21, 21, 0 ; by function: its accumulator
+one:            .byte $41, $10, 0, 0, 0, 0, 0 ; 1, in DECIMAL
+errors:         .byte "#DIV/0", 0, "#OVER", 0, "#VALUE", 0, "#CYCLE", 0
+error_at:       .byte 0, 7, 13, 20
 magic:          .byte "CALC64 1", 0
 MAGIC_LEN       = 8
 
@@ -163,8 +196,34 @@ count:      .res 2              ; the records' length
 row:        .res 1              ; the row of the view being drawn
 col:        .res 1              ; the column, from the first shown
 look:       .res 1              ; the cell's REVERSED bit
-text:       .res 32             ; a cell's or the input line's text
+; A formula's record data while it is entered: its value and status,
+; then its text, which is in text.
+formula:    .res DEC_SIZE + 1
+text:       .res TEXT_MAX       ; a cell's, a formula's or a line's text
 text_at:    .res 1
+
+; Working a formula out (evaluate).
+dec_base:   .res 2              ; DECIMAL's entries
+home:       .res 2              ; want_row and want_col, kept
+saved_sp:   .res 1              ; the 6510's stack, for fail
+pos:        .res 1              ; where in text
+depth:      .res 1              ; the ( open
+status:     .res 1              ; 0, or the first error
+blocked:    .res 1              ; not 0 when a cell needed is out of date
+func:       .res 1              ; the function (F_), or F_REF
+lo_row:     .res 2              ; a range's first row and column
+lo_col      = lo_row + 1
+hi_row:     .res 2              ; and its last
+hi_col      = hi_row + 1
+acc_sum:    .res DEC_SIZE       ; a range's sum, largest, smallest and
+acc_max:    .res DEC_SIZE       ; count (result_at)
+acc_min:    .res DEC_SIZE
+acc_count:  .res DEC_SIZE
+vsp:        .res 1              ; the values' stack: its bytes
+vstack:     .res (2 * MAX_DEPTH + 3) * DEC_SIZE
+cur_at:     .res 2              ; recalc's: the formula being worked out
+mode:       .res 1              ; pass's
+progress:   .res 1              ; not 0 when a pass worked one out
 
 ; The file.
 io_buf:     .res IO_SIZE
@@ -189,7 +248,8 @@ init:
         jsr     lib_find
         sta     r2
         stx     r2 + 1
-        LIB_ENTRY dec_from_text, DEC_FROM_TEXT
+        sta     dec_base
+        stx     dec_base + 1
         LIB_ENTRY dec_to_text, DEC_TO_TEXT
         lda     #<dialog_name
         ldx     #>dialog_name
@@ -630,12 +690,13 @@ draw_cell:
         jsr     end_text
         jsr     next_at
 
-        ; Numbers to the right of the column's last but one character.
+        ; Numbers and formulas to the right of the column's last but one
+        ; character.
         jsr     column_at               ; C clear
         ldx     kind
         dex
-        bne     @put
-        .assert KIND_NUMBER = 1, error, "dex"
+        beq     @put
+        .assert KIND_TEXT = 1, error, "dex"
         adc     #COL_W                  ; and less 1, C clear
         sbc     text_at
 @put:
@@ -667,7 +728,8 @@ cell_colour:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the text a cell shows into text, in the column's width less one.
+; Puts the text a cell shows into text, in the column's width less one:
+; a formula shows its value or its error.
 ;
 ; @param at  its record
 ; @return kind  its kind
@@ -677,10 +739,32 @@ cell_text:
         ldy     #REC_KIND
         lda     (r3),y
         sta     kind
+        cmp     #KIND_TEXT
+        beq     @text
         cmp     #KIND_NUMBER
-        bne     @text
+        beq     @number
+        ldy     #F_STATUS
+        lda     (r3),y
+        bne     @error
+@number:
         lda     #COL_W - 1
         jmp     number_text
+
+@error:                                 ; out of date shows as #CYCLE
+        cmp     #ERR_CYCLE + 1
+        bcc     @known
+        lda     #ERR_CYCLE
+@known:
+        tax
+        ldy     error_at - 1,x
+@letter:
+        lda     errors,y
+        beq     @done
+        jsr     put_char
+        iny
+        bne     @letter
+@done:
+        rts
 
 @text:
         iny                             ; REC_LEN
@@ -690,6 +774,7 @@ cell_text:
         lda     #COL_W - 1
 @length:
         tax
+        ldy     #REC_DATA
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -697,9 +782,9 @@ cell_text:
 ;
 ; @param r3  the record
 ; @param X   how many
+; @param Y   the first
 ; ------------------------------------------------------------------------
 put_chars:
-        ldy     #REC_DATA
 @char:
         dex
         bmi     @done
@@ -717,13 +802,7 @@ put_chars:
 ; ------------------------------------------------------------------------
 number_text:
         pha
-        lda     at
-        clc
-        adc     #REC_DATA
-        sta     r0
-        lda     at + 1
-        adc     #0
-        sta     r0 + 1
+        jsr     at_value
         lda     #<text
         clc
         adc     text_at
@@ -749,8 +828,21 @@ number_text:
         rts
 
 ; ------------------------------------------------------------------------
+; Points r0 at at's number, or its formula's value. Keeps X and Y.
+; ------------------------------------------------------------------------
+at_value:
+        lda     at
+        clc
+        adc     #REC_DATA
+        sta     r0
+        lda     at + 1
+        adc     #0
+        sta     r0 + 1
+        rts
+
+; ------------------------------------------------------------------------
 ; Puts what a cell holds into text, as it would be typed: a number in
-; full, text with a ' first when needs_quote says so.
+; full, a formula's text, text with a ' first when needs_quote says so.
 ;
 ; @param at  its record
 ; ------------------------------------------------------------------------
@@ -764,8 +856,16 @@ put_contents:
         jmp     number_text
 
 @text:
+        tax
         iny                             ; REC_LEN
         lda     (r3),y
+        cpx     #KIND_FORMULA
+        bne     @plain
+        sbc     #F_TEXT - REC_DATA      ; C set by cpx
+        tax
+        ldy     #F_TEXT
+        jmp     put_chars
+@plain:
         sta     size
         jsr     needs_quote
         bcc     @chars
@@ -774,11 +874,12 @@ put_contents:
 @chars:
         jsr     at_to_r3
         ldx     size
+        ldy     #REC_DATA
         jmp     put_chars
 
 ; ------------------------------------------------------------------------
 ; Tells whether at's text needs a ' before it to stay text when typed
-; again: when it is empty, starts with ', or reads as a number.
+; again: when it is empty, starts with ' or =, or reads as a number.
 ;
 ; @param size  its length
 ; @return C    set when it does
@@ -790,6 +891,8 @@ needs_quote:
         ldy     #REC_DATA
         lda     (r3),y
         cmp     #$27
+        beq     @yes
+        cmp     #'='
         beq     @yes
 
         ; Copied into edit, as the number reader wants it ending in 0.
@@ -873,7 +976,7 @@ put_decimal:
 put_char:
         sty     size_y
         ldy     text_at
-        cpy     #31
+        cpy     #TEXT_MAX - 1
         bcs     @full
         sta     text,y
         inc     text_at
@@ -961,14 +1064,19 @@ click:
         bcs     @taken
         pha
 
-        ; The cell clicked, kept: commit asks for the cursor's own.
+        ; The cell clicked, kept: commit asks for the cursor's own. The
+        ; cursor stays when what is typed did not go in.
         lda     want_row
         pha
         jsr     commit
         pla
-        sta     cur_row
+        tax
         pla
+        ldy     editing
+        bne     @draw
+        stx     cur_row
         sta     cur_col
+@draw:
         jsr     draw_view
 @taken:
         jmp     clear_event
@@ -1003,8 +1111,19 @@ key:
         jsr     draw_view
         jmp     clear_event
 
-        ; The routine's address is pushed, for commit or rts to go to.
+        ; The routine's address is pushed, for rts to go to; a move only
+        ; once what is typed went in.
 @call:
+        cpx     #MOVES
+        bcs     @go
+        txa
+        pha
+        jsr     commit
+        pla
+        tax
+        lda     editing                 ; still typing: it did not
+        bne     @done
+@go:
         txa
         asl
         tay
@@ -1012,9 +1131,6 @@ key:
         pha
         lda     key_routines,y
         pha
-        cpy     #MOVES * 2
-        bcs     @done
-        jmp     commit
 @done:
         rts
 
@@ -1106,7 +1222,8 @@ key_delete:
         rts
 @clear:
         jsr     want_cursor
-        jmp     clear_cell
+        jsr     clear_cell
+        jmp     recalc
 
 ; ------------------------------------------------------------------------
 ; F1: typing starts with what the cell holds.
@@ -1153,7 +1270,11 @@ type_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts what is typed into the cursor's cell, if anything is being typed.
+; Puts what is typed into the cursor's cell, if anything is being typed,
+; and works the formulas out again. A formula that does not read is
+; refused: it says so, and the typing goes on.
+;
+; @return editing  not 0 when it was refused
 ; ------------------------------------------------------------------------
 commit:
         lda     editing
@@ -1161,9 +1282,20 @@ commit:
         jsr     want_cursor
         ldx     edit_len
         lda     #0
-        sta     editing
         sta     edit,x
-        jmp     enter_text
+        lda     edit
+        cmp     #'='
+        bne     @enter
+        jsr     read_formula
+        bcc     @enter
+        lda     #<not_formula
+        ldx     #>not_formula
+        jmp     error_box
+@enter:
+        lda     #0
+        sta     editing
+        jsr     enter_text
+        jmp     recalc
 @done:
         rts
 
@@ -1209,7 +1341,8 @@ last:   .byte   ROWS - 1, COLUMNS - 1   ; the cursor's last row and column
 
 ; ------------------------------------------------------------------------
 ; Puts a text into a cell, as typed: empty clears it, a leading ' makes
-; the rest text, a full number is a number, anything else is text.
+; the rest text, = a formula (text when it does not read as one), a full
+; number is a number, anything else is text.
 ;
 ; @param edit, edit_len       the text, ending in 0
 ; @param want_row, want_col   the cell
@@ -1220,6 +1353,24 @@ enter_text:
         ldx     edit
         cpx     #$27
         beq     @quoted
+        cpx     #'='
+        bne     @number
+        jsr     read_formula
+        bcs     @text
+        lda     #STALE                  ; worked out by recalc
+        sta     formula + DEC_SIZE
+        lda     text_at
+        clc
+        adc     #F_TEXT - REC_DATA
+        sta     data_len
+        lda     #<(formula - REC_DATA)
+        sta     r2
+        lda     #>(formula - REC_DATA)
+        sta     r2 + 1
+        ldx     #KIND_FORMULA
+        bne     set_kind
+
+@number:
         sta     data_len
         jsr     reads_as_number
         bcc     @text
@@ -1664,6 +1815,737 @@ at_to_r3:
         rts
 
 ; ========================================================================
+; Formulas: reading them, working them out, recalculation.
+; ========================================================================
+
+; ------------------------------------------------------------------------
+; Works all the formulas out again: marks them out of date, then passes
+; over them until a pass works none out. Those left are in a cycle, or
+; need one: they get #CYCLE.
+; ------------------------------------------------------------------------
+recalc:
+        jsr     get_base
+        lda     #0
+        jsr     pass
+@again:
+        lda     #0
+        sta     progress
+        lda     #1
+        jsr     pass
+        lda     progress
+        bne     @again
+        lda     #2
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Goes through the formulas: mode 0 marks each out of date, 1 works out
+; each out of date one it can, 2 gives those still out of date #CYCLE.
+;
+; @param A  the mode
+; ------------------------------------------------------------------------
+pass:
+        sta     mode
+        jsr     at_first
+@record:
+        jsr     at_end
+        beq     @done
+        jsr     at_to_r3
+        ldy     #REC_KIND
+        lda     (r3),y
+        cmp     #KIND_FORMULA
+        bne     @next
+        ldy     #F_STATUS
+        lda     #STALE
+        ldx     mode
+        beq     @set
+        lda     (r3),y
+        bpl     @next                   ; up to date
+        dex
+        bne     @cycle
+        jsr     work_out
+        jmp     @next
+@cycle:
+        lda     #ERR_CYCLE
+@set:
+        sta     (r3),y
+@next:
+        jsr     next_at
+        jmp     @record
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Works out at's formula, unless a formula it needs is out of date: its
+; value and status go into its record.
+;
+; @param r3  at
+; ------------------------------------------------------------------------
+work_out:
+        lda     at
+        sta     cur_at
+        lda     at + 1
+        sta     cur_at + 1
+        ldy     #REC_LEN                ; its text into text
+        lda     (r3),y
+        clc
+        adc     #REC_DATA
+        sta     size
+        ldy     #F_TEXT
+        ldx     #0
+@copy:
+        lda     (r3),y
+        sta     text,x
+        inx
+        iny
+        cpy     size
+        bne     @copy
+        lda     #0
+        sta     text,x
+        jsr     evaluate                ; it reads: it was read before
+        lda     cur_at
+        sta     at
+        lda     cur_at + 1
+        sta     at + 1
+        lda     blocked
+        bne     @done
+        inc     progress
+        jsr     at_to_r3
+        ldy     #F_STATUS
+        lda     status
+@store:
+        sta     (r3),y
+        dey
+        lda     vstack - REC_DATA,y
+        cpy     #REC_DATA - 1
+        bne     @store
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads what is typed as a formula: into text in capitals, without
+; spaces, then worked out once to see that it reads.
+;
+; @param edit  the text, = first, ending in 0
+; @return C        set when it is not a formula
+; @return text_at  its length
+; ------------------------------------------------------------------------
+read_formula:
+        ldx     #0
+        ldy     #0
+@char:
+        lda     edit,x
+        beq     @end
+        inx
+        cmp     #' '
+        beq     @char
+        jsr     upper
+        sta     text,y
+        iny
+        bne     @char
+@end:
+        sta     text,y
+        sty     text_at
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Works out the formula in text: expression = term { (+|-) term }; term
+; = factor { (*|/) factor }; factor = [-] (number | reference | function
+; | ( expression )). Values go on a stack of their own (vstack). The
+; first error is kept, and the sums after it left out.
+;
+; @param text  the formula, = first, ending in 0
+; @return C        set when it is not a formula
+; @return vstack   its value; status its error, or 0
+; @return blocked  not 0 when a formula it needs is out of date
+; ------------------------------------------------------------------------
+evaluate:
+        tsx
+        stx     saved_sp
+        ldx     #1
+@keep:
+        lda     want_row,x
+        sta     home,x
+        dex
+        bpl     @keep
+        lda     #0
+        sta     vsp
+        sta     status
+        sta     blocked
+        sta     depth
+        lda     #1
+        sta     pos
+        jsr     expression
+        ldy     pos
+        lda     text,y
+        cmp     #1                      ; C set when it does not end there
+finish:
+        ldx     #1
+@back:
+        lda     home,x
+        sta     want_row,x
+        dex
+        bpl     @back
+        rts
+
+; ------------------------------------------------------------------------
+; Reads an expression, and a term: their value goes on the stack.
+; ------------------------------------------------------------------------
+expression:
+        jsr     term
+@more:
+        lda     #0                      ; + or -
+        jsr     which_op
+        bcs     no_op
+        pha
+        jsr     term
+        pla
+        jsr     combine
+        jmp     @more
+
+term:
+        jsr     factor
+@more:
+        lda     #2                      ; * or /
+        jsr     which_op
+        bcs     no_op
+        pha
+        jsr     factor
+        pla
+        jsr     combine
+        jmp     @more
+
+; ------------------------------------------------------------------------
+; Reads one of two operators at pos, if it is there.
+;
+; @param A  the first's place in ops: 0 for + and -, 2 for * and /
+; @return C  clear when it was there (pos past it); A its DECIMAL entry
+; ------------------------------------------------------------------------
+which_op:
+        tax
+        ldy     pos
+        lda     text,y
+        cmp     ops,x
+        beq     @found
+        inx
+        cmp     ops,x
+        bne     @none
+@found:
+        inc     pos
+        txa
+        clc
+        rts
+@none:
+        sec
+no_op:
+        rts
+
+        .segment "RODATA"
+ops:    .byte   "+-*/"                  ; as DECIMAL's entries
+        .assert DEC_ADD = 0 && DEC_SUBTRACT = 1 && DEC_MULTIPLY = 2 && DEC_DIVIDE = 3, error, "ops"
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Works out the two values on top of the stack with a DECIMAL entry; the
+; result takes their place.
+;
+; @param A  the entry
+; ------------------------------------------------------------------------
+combine:
+        pha
+        lda     vsp
+        sec
+        sbc     #DEC_SIZE
+        sta     vsp
+        jsr     stack_r2                ; the second
+        lda     r2
+        sta     r1
+        lda     r2 + 1
+        sta     r1 + 1
+        lda     vsp
+        sec
+        sbc     #DEC_SIZE
+        jsr     stack_r2                ; the first, and the result
+        pla
+        jmp     dec_call
+
+; ------------------------------------------------------------------------
+; Reads a factor: a - before a value makes it negative (0 stays 0).
+; ------------------------------------------------------------------------
+factor:
+        ldy     pos
+        lda     text,y
+        eor     #'-'
+        pha                             ; 0 for a minus
+        bne     @value
+        inc     pos
+@value:
+        jsr     value
+        pla
+        bne     @done
+        ldx     vsp
+        lda     vstack - DEC_SIZE + 1,x ; the first digits: 0 only for 0
+        beq     @done
+        lda     vstack - DEC_SIZE,x
+        eor     #$80
+        sta     vstack - DEC_SIZE,x
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a reference at pos: both corners of the range are that cell.
+; ------------------------------------------------------------------------
+read_corner:
+        jsr     reference
+        ldx     #1
+@copy:
+        lda     want_row,x
+        sta     lo_row,x
+        sta     hi_row,x
+        dex
+        bpl     @copy
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a ) at pos, else it is not a formula.
+; ------------------------------------------------------------------------
+close:
+        ldy     pos
+        lda     text,y
+        cmp     #')'
+        bne     fail
+        inc     pos
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a reference at pos into want_row and want_col, else it is not a
+; formula.
+; ------------------------------------------------------------------------
+reference:
+        ldx     pos
+        jsr     read_address
+        bcs     fail
+        stx     pos
+        rts
+
+; ------------------------------------------------------------------------
+; Not a formula: back to evaluate's caller, however deep it is.
+; ------------------------------------------------------------------------
+fail:
+        ldx     saved_sp
+        txs
+        sec
+        jmp     finish
+
+; ------------------------------------------------------------------------
+; Reads a value: ( expression ), a number, a function of a range or a
+; reference; it goes on the stack.
+; ------------------------------------------------------------------------
+value:
+        ldy     pos
+        lda     text,y
+        cmp     #'('
+        bne     @number
+        inc     pos
+        inc     depth
+        lda     depth
+        cmp     #MAX_DEPTH + 1
+        bcs     fail
+        jsr     expression
+        dec     depth
+        jmp     close
+
+@number:
+        cmp     #'.'
+        beq     @digits
+        eor     #'0'                    ; only '0' to '9' give 0 to 9
+        cmp     #10
+        bcs     @name
+@digits:
+        lda     vsp
+        jsr     stack_r2
+        lda     pos
+        clc
+        adc     #<text
+        sta     r0
+        lda     #>text
+        adc     #0
+        sta     r0 + 1
+        jsr     dec_from_text
+        bcs     fail
+        tya
+        clc
+        adc     pos
+        sta     pos
+        jmp     pushed
+
+@name:
+        jsr     match_function          ; C clear: a function
+        php
+        jsr     read_corner
+        plp
+        bcs     range_value             ; a reference
+        ldy     pos
+        lda     text,y
+        cmp     #':'
+        bne     @close
+        inc     pos
+        jsr     reference               ; the other corner
+        ldx     #1
+@corner:
+        lda     want_row,x
+        cmp     lo_row,x
+        bcs     @high
+        ldy     lo_row,x
+        sta     lo_row,x
+        tya
+@high:
+        sta     hi_row,x
+        dex
+        bpl     @corner
+@close:
+        jsr     close
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Works out a function of the range lo_row..hi_row, or a reference, and
+; puts its value on the stack.
+;
+; @param func  the function, or F_REF
+; ------------------------------------------------------------------------
+range_value:
+        ldx     #4 * DEC_SIZE - 1
+        lda     #0
+@clear:
+        sta     acc_sum,x
+        dex
+        bpl     @clear
+        jsr     scan
+        lda     func
+        cmp     #F_AVG
+        bne     @push
+        lda     #<acc_sum               ; the sum by the count
+        sta     r0
+        lda     #>acc_sum
+        sta     r0 + 1
+        lda     #<acc_count
+        ldx     #>acc_count
+        ldy     #DEC_DIVIDE
+        jsr     acc_op
+@push:
+        lda     vsp
+        jsr     stack_r2
+        ldx     func
+        lda     result_at,x
+        tax
+        ldy     #0
+@copy:
+        lda     acc_sum,x
+        sta     (r2),y
+        inx
+        iny
+        cpy     #DEC_SIZE
+        bne     @copy
+pushed:
+        lda     vsp
+        clc
+        adc     #DEC_SIZE
+        sta     vsp
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 and r2 at a place on the stack.
+;
+; @param A  the place, in bytes
+; ------------------------------------------------------------------------
+stack_r2:
+        clc
+        adc     #<vstack
+        sta     r0
+        sta     r2
+        lda     #>vstack
+        adc     #0
+        sta     r0 + 1
+        sta     r2 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a function's name and ( at pos, if they are there.
+;
+; @return C     clear when they were (pos past them)
+; @return func  its number (F_), or F_REF when there were not
+; ------------------------------------------------------------------------
+match_function:
+        ldx     #0
+        stx     func
+@name:
+        ldy     pos
+@char:
+        lda     names,x
+        beq     @none
+        inx
+        cmp     text,y
+        bne     @skip
+        iny
+        cmp     #'('
+        bne     @char
+        sty     pos
+        clc
+        rts
+@skip:                                  ; on to the next name
+        cmp     #'('
+        beq     @next
+        lda     names,x
+        inx
+        bne     @skip
+@next:
+        inc     func
+        bne     @name
+@none:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a cell's address in text: A1 to Z255 (a small letter too).
+;
+; @param X  where
+; @return want_row, want_col  the cell, from 0
+; @return X  past it
+; @return C  set when there is none
+; ------------------------------------------------------------------------
+read_address:
+        lda     text,x
+        jsr     upper
+        sec
+        sbc     #'A'
+        cmp     #COLUMNS
+        bcs     @done
+        sta     want_col
+        lda     #0
+        sta     want_row
+@digit:
+        inx
+        lda     text,x
+        sec
+        sbc     #'0'
+        cmp     #10
+        bcs     @end
+        sta     size
+        lda     want_row
+        cmp     #26
+        bcs     @done
+        asl
+        sta     want_row
+        asl
+        asl
+        clc
+        adc     want_row
+        adc     size
+        bcs     @done
+        sta     want_row
+        bcc     @digit
+@end:
+        lda     want_row                ; 1 to 255
+        beq     @none
+        dec     want_row
+        clc
+        rts
+@none:
+        sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Goes through the cells of the range lo_row..hi_row that are not empty,
+; in one walk over the records (take_cell).
+; ------------------------------------------------------------------------
+scan:
+        ldx     #1
+@from:
+        lda     lo_row,x
+        sta     want_row,x
+        dex
+        bpl     @from
+        jsr     find
+@cell:
+        jsr     at_end
+        beq     @done
+        jsr     at_to_r3
+        ldy     #REC_ROW
+        lda     hi_row
+        cmp     (r3),y
+        bcc     @done                   ; past the last row
+        iny                             ; REC_COL
+        lda     (r3),y
+        cmp     lo_col
+        bcc     @next
+        lda     hi_col
+        cmp     (r3),y
+        bcc     @next
+        jsr     take_cell
+@next:
+        jsr     next_at
+        jmp     @cell
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Takes a cell of the range into the sums, its count, largest and
+; smallest. Text matters only to a plain reference (#VALUE); a formula's
+; error becomes this one's; a formula out of date blocks it.
+;
+; @param at, r3  the cell's record
+; ------------------------------------------------------------------------
+take_cell:
+        ldy     #REC_KIND
+        lda     (r3),y
+        cmp     #KIND_NUMBER
+        beq     @number
+        bcs     @formula
+        lda     func                    ; text
+        cmp     #F_REF
+        bne     @done
+        lda     #ERR_VALUE
+        jmp     set_error
+@formula:
+        ldy     #F_STATUS
+        lda     (r3),y
+        beq     @number
+        bmi     @stale
+        jmp     set_error
+@stale:
+        sta     blocked
+@done:
+        rts
+
+@number:
+        lda     status
+        ora     blocked
+        bne     @done
+        lda     #<acc_max
+        ldx     #>acc_max
+        ldy     #DEC_COMPARE
+        jsr     cell_op
+        ldx     acc_count + 1           ; 0 before the first number: it is
+        beq     @largest                ; the largest and the smallest
+        cmp     #1                      ; greater
+        bne     @smaller
+@largest:
+        ldx     #acc_max - acc_sum
+        jsr     keep
+@smaller:
+        lda     #<acc_min
+        ldx     #>acc_min
+        ldy     #DEC_COMPARE
+        jsr     cell_op
+        ldx     acc_count + 1
+        beq     @smallest
+        cmp     #$FF                    ; less
+        bne     @sum
+@smallest:
+        ldx     #acc_min - acc_sum
+        jsr     keep
+@sum:
+        lda     #<acc_sum
+        ldx     #>acc_sum
+        ldy     #DEC_ADD
+        jsr     cell_op
+        lda     #<one
+        sta     r0
+        lda     #>one
+        sta     r0 + 1
+        lda     #<acc_count
+        ldx     #>acc_count
+        ldy     #DEC_ADD
+        jmp     acc_op
+
+; ------------------------------------------------------------------------
+; Copies at's value into an accumulator.
+;
+; @param X  the accumulator, from acc_sum
+; ------------------------------------------------------------------------
+keep:
+        jsr     at_value
+        ldy     #0
+@byte:
+        lda     (r0),y
+        sta     acc_sum,x
+        inx
+        iny
+        cpy     #DEC_SIZE
+        bne     @byte
+        rts
+
+; ------------------------------------------------------------------------
+; Calls a DECIMAL entry on at's value (cell_op) or r0 (acc_op), and an
+; accumulator, into the accumulator (dec_call).
+;
+; @param A, X  the accumulator
+; @param Y     the entry
+; ------------------------------------------------------------------------
+cell_op:
+        pha
+        jsr     at_value
+        pla
+acc_op:
+        sta     r1
+        sta     r2
+        stx     r1 + 1
+        stx     r2 + 1
+        tya
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Calls a DECIMAL entry on r0, r1 and r2, unless an error or a formula
+; out of date came first; its error becomes the formula's.
+;
+; @param A  the entry
+; @return A  as the entry gives it
+; ------------------------------------------------------------------------
+dec_call:
+        ldx     status
+        bne     no_call
+        ldx     blocked
+        bne     no_call
+        jsr     dec_entry
+        bcc     no_call
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the formula an error, unless it has one already.
+;
+; @param A  the error
+; ------------------------------------------------------------------------
+set_error:
+        ldx     status
+        bne     no_call
+        sta     status
+no_call:
+        rts
+
+; ------------------------------------------------------------------------
+; DEC_FROM_TEXT (decimal.inc).
+; ------------------------------------------------------------------------
+dec_from_text:
+        lda     #DEC_FROM_TEXT
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Calls a DECIMAL entry (decimal.inc): dec_jump is pointed at it first.
+;
+; @param A  the entry's number
+; ------------------------------------------------------------------------
+dec_entry:
+        sta     dec_jump + 1
+        asl
+        adc     dec_jump + 1            ; times 3; C clear, as A < 86
+        adc     dec_base
+        sta     dec_jump + 1
+        lda     dec_base + 1
+        adc     #0
+        sta     dec_jump + 2
+        jmp     dec_jump
+
+; ========================================================================
 ; The file: a line "CALC64 1", then a line a cell: its address, a space,
 ; what it holds as it would be typed.
 ; ========================================================================
@@ -1687,6 +2569,7 @@ open_file:
         jsr     empty_sheet
         jsr     read_sheet
         jsr     close_file
+        jsr     recalc
         jsr     arrow
         lda     #0
         sta     changed
@@ -1770,7 +2653,7 @@ read_char:
         cmp     #KEY_RETURN
         beq     @line
         ldx     line_len
-        cpx     #31                     ; text's room, less its 0
+        cpx     #TEXT_MAX - 1           ; text's room, less its 0
         bcs     @done
         sta     text,x
         inc     line_len
@@ -1810,47 +2693,12 @@ check_magic:
 ; contents. Other lines are skipped.
 ; ------------------------------------------------------------------------
 read_line:
-        lda     text
-        jsr     upper
-        sec
-        sbc     #'A'
-        cmp     #COLUMNS
+        ldx     #0
+        jsr     read_address
         bcs     @done
-        sta     want_col
-
-        ; The row, 1 to 255.
-        ldx     #1
-        lda     #0
-        sta     want_row
-@digit:
-        lda     text,x
-        sec
-        sbc     #'0'
-        cmp     #10
-        bcs     @space
-        sta     size
-        lda     want_row
-        cmp     #26
-        bcs     @done
-        asl
-        sta     want_row
-        asl
-        asl
-        clc
-        adc     want_row
-        adc     size
-        bcs     @done
-        sta     want_row
-        inx
-        bne     @digit
-@space:
         lda     text,x
         cmp     #' '
         bne     @done
-        lda     want_row
-        beq     @done
-        dec     want_row
-
         inx
         ldy     #0
 @copy:
