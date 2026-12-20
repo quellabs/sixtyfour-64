@@ -1985,44 +1985,70 @@ in the REU, below.)
       and none (no memory driver then): the units found right, and an REU image filled at random
       unchanged afterwards but for the table. Copying is tested in
       `sim65` only, as nothing uses it yet.
-- **B: handles that may live in the REU** (2026-12-20, the user's design;
-  to be designed in detail, and approved by the user, before it is
-  built). More memory for programs, larger documents for CALC64 and a
-  future word processor, from the kernel's allocator itself: a program
-  asks the heap for memory as now, and the allocator may keep it in the
-  REU while it is not used. The program never deals with the REU.
-  - **Marked by the program:** a handle may go to the REU only when its
-    program says so, so nothing changes for existing programs (CALC64's
-    records, which it reads without locking). The call, or flag, that
-    marks it is to be settled: its name and form are the user's to
-    choose (beside `mem_purgeable`, or given to `mem_new_handle`).
-  - **Brought in by `mem_lock`:** before using such a handle the
-    program locks it; when its block is in the REU the allocator brings
-    it back into the heap, to any address (it is data, never code), and
-    the program reads the address from the handle as now. `mem_lock`
-    then answers C set when there is no room for it; only marked
-    handles can fail.
-  - **Sent out when room runs out:** after compacting and purging, the
-    allocator sends unlocked marked handles to the REU, the one locked
-    longest ago first (`MP_USED`), and uses their room.
-  - **Without an REU** (no memory driver) they stay in the heap, as any
-    handle; the program's code is the same either way.
+- **B: handles that may live in the REU** (2026-12-20, the user's design,
+  its open points settled the same day; to be approved by the user once
+  more before it is built). More memory for programs, larger documents
+  for CALC64 and a future word processor, from the kernel's allocator
+  itself: a program asks the heap for memory as now, and the allocator
+  keeps in the REU what is not in use when room runs out. The program
+  never deals with the REU, and its code is the same with one or
+  without.
+  - **How it goes:** a program has handles A to F, the heap room for
+    three. Asking for D, the heap being full, the allocator copies A
+    (unlocked, locked longest ago) to the REU, A's master pointer
+    becomes 0, and D gets the room A had. Locking A later brings it
+    back, to wherever there is room, another block going out for it.
+    The handles never change, only what their master pointers say: the
+    program keeps track of its handles (what each holds), the kernel
+    of where each block is.
+  - **Every handle, no mark** (the user's choice): any unlocked handle
+    may go out, except code (`BF_STAYS`: applications' and widgets'
+    code, relocated for its address). So the rule for every program is
+    **lock a handle before reading its address**, unlock it after.
+    CALC64, the only program with a data handle today, reads it
+    without locking and must change.
+  - **`mem_lock`** pins the block (`BF_LOCKED`) and stamps it as used
+    now (`MP_USED`), as today, and now also: brings the block in when
+    it is out in the REU (room made by sending other unlocked blocks
+    out), and returns the block's address in A/X, so programs need not
+    read the master pointer.
+  - **`mem_lock` does not fail for the program:**
+    - each handle's place in the REU is reserved when the handle is
+      made, so sending a block out always has somewhere to go; with the
+      REU full, `mem_new_handle` (and growing a handle) answers no
+      room, as programs handle already. It costs REU room for blocks
+      that never go out; an REU (128 KiB up) is large beside the heap
+      (some 40 KiB);
+    - the heap full of what cannot go out (locked and fixed blocks,
+      code) is a program locking more at once than the heap holds: the
+      kernel ends it with an "out of memory" error page, so programs
+      need not check.
+  - **Sent out when room runs out,** after compacting, the one locked
+    longest ago first; purgeable handles go to the REU first too, and
+    are thrown away as today only without an REU, or with it full (the
+    user's choice).
+  - **Without an REU** (no memory driver) nothing goes out: blocks stay
+    in the heap, locking never brings anything in, and the limit is the
+    heap's, as now.
   - **A locked block must fit in the heap,** so a large document is
     many handles of a few hundred bytes (CALC64's records split so),
     and the program locks only those it works on.
-  - **Underneath:** the allocator takes REU memory from the memory
-    driver (`driver_find`, `KIND_MEMORY`), packing blocks in pages of
-    256 bytes inside its units (the user's choice); an owner's handles
-    in the REU go when its memory goes.
-  - **To settle:** the marking call; where a handle's place in the REU
-    is kept while it is out (a master pointer has 4 bytes, its address
-    0 then); what the kernel's high area (some 570 bytes left) can
-    hold, or what goes in its low part.
-  - **Not the way:** code and purgeable widget code stay as they are
-    (relocated for their address, they can come back only to it); the
-    heap pages nothing by itself without the program's mark. An earlier
-    sketch, a document store library with calls of its own, was
-    dropped: memory is the kernel allocator's.
+  - **Where the REU place is kept:** master pointers grow from 4 to 6
+    bytes (`MP_SIZE`), the 2 more the block's first page in the REU
+    (the user's choice); programs read only the first 2 bytes. While a
+    block is out its address is 0, and the copy in the REU starts with
+    its header (size, flags, owner, master pointer).
+  - **Split with the driver** (the user's choice): packing blocks in
+    pages of 256 bytes inside the memory driver's units goes into the
+    driver, as new entries (its entries' version 2), loaded only when
+    there is an REU. The kernel keeps choosing what goes out, and
+    bringing blocks in, through `driver_find` (`KIND_MEMORY`): some 200
+    to 300 bytes, for its high area (some 570 left). An owner's pages
+    go when its memory goes (`XM_ENDED`).
+  - **Not the way:** an earlier sketch, a document store library with
+    calls of its own, was dropped: memory is the kernel allocator's.
+    And a mark per handle, so only marked handles could go out, was
+    dropped for the rule above.
 
 ### The RAM disk
 
