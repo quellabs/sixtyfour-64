@@ -34,11 +34,11 @@ main_call:  jmp     $0000
 
         .segment "RODATA"
 
+; The error page's texts, one the end of the other, and the name the end
+; of both.
+no_room:    .byte "Not enough memory.", 13
+no_main:    .byte "Could not read the main program", 13
 main_name:  .byte MAIN_NAME, 0
-no_main:    .byte "The main program ", MAIN_NAME, 13
-            .byte "could not be read.", 0
-no_room:    .byte "There is not enough memory for the", 13
-            .byte "main program ", MAIN_NAME, ".", 0
 
         .segment "BOOT"
 

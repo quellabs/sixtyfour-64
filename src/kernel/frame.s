@@ -59,12 +59,10 @@ frame_hook:
         tya
         sta     hook_both,x
         inc     hook_count
-        clc
-        rts
+        rts                             ; C clear from the cpx
 @full:
         pla
-        sec
-        rts
+        rts                             ; C set
 
 ; ------------------------------------------------------------------------
 ; Takes a frame hook out; one that is not there is no error.

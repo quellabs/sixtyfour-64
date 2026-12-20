@@ -32,14 +32,8 @@ DRIVES          = 8
 
 ext_count:  .res 1              ; slots in use, given back ones included
 ext_tag:    .res 2 * EXT_MAX    ; each one's tag, or 0 once given back
-handle:     .res 2 * EXT_MAX    ; its code handle
-data:       .res 2 * EXT_MAX    ; its data block
-started:    .res EXT_MAX        ; 1 once probed and started
 chain:      .res 2 * EXT_MAX    ; the interrupt routines, in order
 chain_count: .res 1
-slot:       .res 1              ; the slot being worked on (times 2)
-best:       .res 1              ; ext_start_all's: the next to start
-best_priority: .res 1
 round:      .res 1              ; ext_interrupt's
 link:       .res 1
 idle_chain: .res 2 * EXT_MAX    ; the idle routines
@@ -47,6 +41,15 @@ idle_count: .res 1
 idle_link:  .res 1              ; ext_idle's
 device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 drive_message: .res 2 * DRIVES  ; each drive's start-up message, or 0
+
+        .segment "BOOT"                 ; used only at start: not cleared
+
+handle:     .res 2 * EXT_MAX    ; each one's code handle
+data:       .res 2 * EXT_MAX    ; its data block
+started:    .res EXT_MAX        ; 1 once probed and started
+slot:       .res 1              ; the slot being worked on (times 2)
+best:       .res 1              ; the next to start or try, or $FF
+best_priority: .res 1
 served:     .res EXT_MAX        ; 1 when a storage extension took a drive
 tried:      .res EXT_MAX        ; for the drive being matched
 drive:      .res 1              ; it, less DRIVE_FIRST
@@ -82,16 +85,14 @@ ext_add:
         bcs     @not_extension
 
         jsr     find_same
-        bcc     @new
-        jmp     keep_higher
-@new:
+        bcs     keep_higher
         lda     ext_count
         cmp     #EXT_MAX
         bcs     @too_many
         asl
         sta     slot
         inc     ext_count
-        jmp     store
+        bne     store                   ; always
 
 @not_extension:
         lda     #LOAD_NOT_EXTENSION
@@ -194,30 +195,6 @@ find_same:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives back the extension in slot; the slot stays, empty.
-; ------------------------------------------------------------------------
-give_back_slot:
-        ldx     slot
-        lda     handle,x
-        pha
-        lda     handle + 1,x
-        tax
-        pla
-        jsr     mem_dispose_handle
-        ldx     slot
-        lda     data,x
-        pha
-        lda     data + 1,x
-        tax
-        pla
-        jsr     mem_dispose_block
-        ldx     slot
-        lda     #0
-        sta     ext_tag,x
-        sta     ext_tag + 1,x
-        rts
-
-; ------------------------------------------------------------------------
 ; Starts the extensions: drives first, then the rest by priority.
 ; ------------------------------------------------------------------------
 ext_start_all:
@@ -257,8 +234,7 @@ next_to_start:
         ldy     #TAG_PRIORITY
         lda     (r0),y
         ldy     best
-        cpy     #$FF
-        beq     @better
+        bmi     @better                 ; none yet
         cmp     best_priority
         bcc     @next
         beq     @next
@@ -271,8 +247,7 @@ next_to_start:
 
 @chosen:
         ldx     best
-        cpx     #$FF
-        beq     @none
+        bmi     @none
         lda     #1
         sta     started,x
         txa
@@ -290,6 +265,30 @@ next_to_start:
         rts
 
 ; ------------------------------------------------------------------------
+; Gives back the extension in slot; the slot stays, empty.
+; ------------------------------------------------------------------------
+give_back_slot:
+        ldx     slot
+        lda     handle,x
+        pha
+        lda     handle + 1,x
+        tax
+        pla
+        jsr     mem_dispose_handle
+        ldx     slot
+        lda     data,x
+        pha
+        lda     data + 1,x
+        tax
+        pla
+        jsr     mem_dispose_block
+        ldx     slot
+        lda     #0
+        sta     ext_tag,x
+        sta     ext_tag + 1,x
+        rts
+
+; ------------------------------------------------------------------------
 ; Probes and starts the extension in slot and joins its chains, or gives
 ; it back when either declines.
 ; ------------------------------------------------------------------------
@@ -298,14 +297,12 @@ start_one:
         sta     arg
         ldy     #TAG_PROBE
         jsr     call_field
-        bcs     @give_back
+        bcs     give_back_slot
         jsr     slot_tag
         ldy     #TAG_START
         jsr     call_field
-        bcs     @give_back
-        jmp     join_chains
-@give_back:
-        jmp     give_back_slot
+        bcs     give_back_slot
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Adds the slot's interrupt and idle routines, if any, to their chains.
@@ -340,6 +337,8 @@ join_chains:
 
 ; ------------------------------------------------------------------------
 ; Points r0 at the tag of the extension in slot.
+;
+; @return X  slot; Z set when the slot was given back (tag 0)
 ; ------------------------------------------------------------------------
 slot_tag:
         ldx     slot
@@ -386,9 +385,7 @@ start_drives:
         sta     served,x
         dex
         bpl     @served
-
-        lda     #0
-        sta     drive
+        sta     drive                   ; A = 0
 @drive:
         jsr     match_drive
         inc     drive
@@ -409,9 +406,8 @@ settle_storage:
         txa
         asl
         sta     slot
-        jsr     storage_at
+        jsr     storage_at              ; leaves X = slot
         bcc     @next
-        ldx     slot
         txa
         lsr
         tax
@@ -460,9 +456,9 @@ match_drive:
         sta     slot
 
         ; Probed and started with the device in A.
+        .assert DRIVE_FIRST = 8 && DRIVES = 8, error, "drives are 8 to 15"
         lda     drive
-        clc
-        adc     #DRIVE_FIRST
+        ora     #DRIVE_FIRST
         sta     arg
         jsr     slot_tag
         ldy     #TAG_PROBE
@@ -506,8 +502,7 @@ best_storage:
 
         ; Better: a higher score, then priority, then version.
         ldx     best
-        cpx     #$FF
-        beq     @better
+        bmi     @better                 ; none yet
         cmp     best_score
         bcc     @next
         bne     @better
@@ -541,31 +536,23 @@ best_storage:
         bne     @slot
 
 @chosen:
-        lda     best
-        cmp     #$FF
-        beq     @none
-        sec
-        rts
-@none:
-        clc
+        lda     #$7F
+        cmp     best                    ; C clear when $FF
         rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether slot holds a storage extension; points r0 at its tag.
 ;
-; @return C  set when it does
+; @return C  set when it does; X slot
 ; ------------------------------------------------------------------------
 storage_at:
-        ldx     slot
-        lda     ext_tag + 1,x
-        beq     @no
         jsr     slot_tag
+        beq     @no                     ; given back
         ldy     #TAG_KIND
         lda     (r0),y
         cmp     #KIND_STORAGE
         bne     @no
-        sec
-        rts
+        rts                             ; C set by the cmp
 @no:
         clc
         rts
