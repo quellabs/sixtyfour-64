@@ -79,3 +79,6 @@
         J       mem_reserve             ; A/X an address, Y pages: a fixed block there; C taken
         J       sprite_take             ; A a sprite or SPRITE_ANY: A the sprite; C taken
         J       sprite_give             ; A a sprite: free, and off
+
+        ; Memory (src/kernel/memory.s), from API_VERSION 9.
+        J       mem_set_size            ; A/X size, r1 handle: contents kept; C no room

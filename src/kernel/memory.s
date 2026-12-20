@@ -14,7 +14,7 @@
 
         .export mem_init, mem_new_block, mem_dispose_block
         .export mem_new_handle, mem_new_code, mem_dispose_handle
-        .export mem_reallocate, mem_lock, mem_unlock
+        .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
 
@@ -47,6 +47,7 @@ best_age:   .res 1
 largest:    .res 2              ; mem_largest's
 reserve_at: .res 2              ; mem_reserve's: the data's address
 target:     .res 2              ; and its header's
+old:        .res 2              ; mem_set_size's: the block it had
 
         .segment "HICODE"
 
@@ -288,8 +289,15 @@ mem_reallocate:
         sta     handle + 1
         sta     master + 1
         jsr     free_handle_block
+        ; fall through
 
-        ; Of the same owner as before; a handle that may move.
+; ------------------------------------------------------------------------
+; Gives the handle r1 (also in handle and master), which has no block, a
+; new one of want bytes: of its owner, one that may move.
+;
+; @return C  set when there is no room
+; ------------------------------------------------------------------------
+refill:
         ldy     #MP_OWNER
         lda     (r1),y
         sta     req_owner
@@ -298,6 +306,246 @@ mem_reallocate:
         lda     #0
         sta     align
         jmp     fill_handle
+
+; Changing a handle's size lives in the low part: the high one is full.
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Changes the size of a handle's block, keeping what it holds
+; (SetHandleSize): the first bytes, as many as both sizes have. It
+; shrinks where it is; it grows where it is when the blocks after it are
+; free, else it moves to a block that fits (compacting or purging other
+; handles, as any allocation), unless it is locked or stays. A purged
+; handle gets a new block, of nothing kept.
+;
+; @param A   the size, low byte
+; @param X   its high byte
+; @param r1  the handle
+; @return C  set when there is no room; the handle then stays as it was
+; ------------------------------------------------------------------------
+mem_set_size:
+        jsr     set_want
+        lda     r1
+        sta     handle
+        sta     master
+        lda     r1+1
+        sta     handle + 1
+        sta     master + 1
+        jsr     r0_of_handle
+        bcc     @has
+        jmp     refill                  ; purged: a new block
+@has:
+
+        ; The new header as the old: its kind, flags and owner.
+        ldy     #H_FLAGS
+        lda     (r0),y
+        sta     kind
+        iny
+        lda     (r0),y
+        sta     owner
+        lda     #0
+        sta     align
+
+        ; Smaller, or room in the free blocks after it: where it is.
+        jsr     room_after
+        bcs     move_block
+        jsr     take
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the block r0 holds want bytes, joined to the free blocks
+; after it if they are needed; it is joined to them only when it then
+; does.
+;
+; @return C  clear when it does
+; ------------------------------------------------------------------------
+room_after:
+        jsr     size_of_r0
+        jsr     holds_want
+        bcc     @done
+
+        ; The free blocks after it, joined, if there are any.
+        lda     r0
+        clc
+        adc     block_size
+        sta     r3
+        lda     r0+1
+        adc     block_size + 1
+        sta     r3+1
+        cmp     heap_end + 1
+        bne     @inside
+        lda     r3
+        cmp     heap_end
+        beq     @no
+@inside:
+        ldy     #H_FLAGS
+        lda     (r3),y
+        and     #BK_KIND
+        bne     @no
+        jsr     swap_r0_r3
+        jsr     coalesce
+        jsr     swap_r0_r3
+
+        ; Both together.
+        ldy     #H_SIZE
+        lda     block_size
+        clc
+        adc     (r3),y
+        sta     block_size
+        iny
+        lda     block_size + 1
+        adc     (r3),y
+        sta     block_size + 1
+        jsr     holds_want
+        bcs     @done
+        ldy     #H_SIZE
+        lda     block_size
+        sta     (r0),y
+        iny
+        lda     block_size + 1
+        sta     (r0),y
+        clc
+@done:
+        rts
+@no:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether block_size holds want.
+;
+; @return C  clear when it does
+; ------------------------------------------------------------------------
+holds_want:
+        lda     block_size
+        cmp     want
+        lda     block_size + 1
+        sbc     want + 1
+        bcc     @no
+        clc
+        rts
+@no:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the handle's block r0 to a new one of want bytes, with what it
+; holds; the old one given back. It is locked meanwhile, so the
+; allocation neither moves nor purges it.
+;
+; @return C  set when there is no room; the block then stays
+; ------------------------------------------------------------------------
+move_block:
+        lda     kind
+        and     #BF_LOCKED | BF_STAYS
+        beq     @free
+        sec                             ; its address must not change
+        rts
+@free:
+        lda     r0
+        sta     old
+        lda     r0+1
+        sta     old + 1
+        ldy     #H_FLAGS
+        lda     kind
+        ora     #BF_LOCKED
+        sta     (r0),y
+        jsr     allocate
+        bcs     @failed
+
+        ; Its data: as much as the old block held (it is smaller).
+        lda     old
+        sta     r2
+        lda     old + 1
+        sta     r2+1
+        ldy     #H_SIZE
+        lda     (r2),y
+        sec
+        sbc     #HEADER
+        sta     block_size
+        iny
+        lda     (r2),y
+        sbc     #0
+        sta     block_size + 1
+        jsr     data_of_r0
+        sta     r1
+        stx     r1+1
+        jsr     point_master
+        lda     r2
+        clc
+        adc     #HEADER
+        sta     r2
+        bcc     @copy
+        inc     r2+1
+@copy:
+        jsr     copy_down
+
+        ; The old block given back.
+        lda     old
+        sta     r0
+        lda     old + 1
+        sta     r0+1
+        jsr     free_block
+        clc
+        rts
+
+@failed:
+        lda     old
+        sta     r0
+        lda     old + 1
+        sta     r0+1
+        ldy     #H_FLAGS
+        lda     kind
+        sta     (r0),y
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Points the master pointer in handle at data.
+;
+; @param r1  the data
+; ------------------------------------------------------------------------
+point_master:
+        lda     handle
+        sta     r3
+        lda     handle + 1
+        sta     r3+1
+        ldy     #MP_ADDRESS
+        lda     r1
+        sta     (r3),y
+        iny
+        lda     r1+1
+        sta     (r3),y
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the size of the block r0, header included, into block_size.
+; ------------------------------------------------------------------------
+size_of_r0:
+        ldy     #H_SIZE
+        lda     (r0),y
+        sta     block_size
+        iny
+        lda     (r0),y
+        sta     block_size + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Swaps r0 and r3.
+; ------------------------------------------------------------------------
+swap_r0_r3:
+        ldx     #1
+@byte:
+        lda     r0,x
+        ldy     r3,x
+        sta     r3,x
+        sty     r0,x
+        dex
+        bpl     @byte
+        rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Locks a handle's block: it is not moved nor purged until unlocked
