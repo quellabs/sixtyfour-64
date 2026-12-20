@@ -523,8 +523,8 @@ post:
 ; has its own, and the routine for commands no window took. The shell
 ; never ends, except by RUN/STOP+RESTORE.
 ;
-; @param A   the menu list, low byte (X high byte)
-; @param r1  the routine, called with the command in event
+; @param A   the menu list, low byte (X high byte); 0: none
+; @param r1  the routine, called with the command in event; 0: none
 ; @param Y   its owner
 ; ------------------------------------------------------------------------
 desk_menus:

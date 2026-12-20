@@ -27,8 +27,8 @@ program instead.
 The shell shows an icon for each drive; double-click one to open the
 filer, which lists the drive's files and starts applications (double
 click, or SPACE). Its File menu renames, deletes and copies files; the
-Special menu starts the extension manager, which chooses the extensions
-loaded at the next start. `NOTEPAD` edits SEQ files, `CALCULATOR`
+extension manager (`EXTMANAGER`, started from the filer) chooses the
+extensions loaded at the next start. `NOTEPAD` edits SEQ files, `CALCULATOR`
 works with whole numbers.
 
 Click a window to bring it forward, drag its title to move it or its
