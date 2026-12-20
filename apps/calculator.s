@@ -33,31 +33,31 @@ DIGITS_MAX      = 11            ; "-2147483648"
 
         APPLICATION 1, init, quit, "CALCULATOR"
 
-; A key of the keypad: column and row in the grid, its text, its number.
-.macro PAD col, row, text, key
-        BUTTON  2 + 4 * (col), 4 + 2 * (row), 3, text, CM_KEY + (key), 0
+; A key of the keypad: column and row in the grid, its number.
+.macro PAD col, row, key
+        BUTTON  2 + 4 * (col), 4 + 2 * (row), 3, texts + 2 * (key), CM_KEY + (key), 0
 .endmacro
 
         .segment "DATA"
 
 window:     WINDOW_OF calc_class, 9, 4, 20, 13, title, 0, WF_MOVE | WF_CLOSE, 0, 0
 display:    STATIC_TEXT 2, 2, DISPLAY_W, 1, shown
-pad:        PAD 0, 0, t7, 7
-            PAD 1, 0, t8, 8
-            PAD 2, 0, t9, 9
-            PAD 3, 0, t_div, PAD_DIVIDE
-            PAD 0, 1, t4, 4
-            PAD 1, 1, t5, 5
-            PAD 2, 1, t6, 6
-            PAD 3, 1, t_mul, PAD_MULTIPLY
-            PAD 0, 2, t1, 1
-            PAD 1, 2, t2, 2
-            PAD 2, 2, t3, 3
-            PAD 3, 2, t_sub, PAD_SUBTRACT
-            PAD 0, 3, t0, 0
-            PAD 1, 3, t_clear, PAD_CLEAR
-            PAD 2, 3, t_equals, PAD_EQUALS
-            PAD 3, 3, t_add, PAD_ADD
+pad:        PAD 0, 0, 7
+            PAD 1, 0, 8
+            PAD 2, 0, 9
+            PAD 3, 0, PAD_DIVIDE
+            PAD 0, 1, 4
+            PAD 1, 1, 5
+            PAD 2, 1, 6
+            PAD 3, 1, PAD_MULTIPLY
+            PAD 0, 2, 1
+            PAD 1, 2, 2
+            PAD 2, 2, 3
+            PAD 3, 2, PAD_SUBTRACT
+            PAD 0, 3, 0
+            PAD 1, 3, PAD_CLEAR
+            PAD 2, 3, PAD_EQUALS
+            PAD 3, 3, PAD_ADD
 PAD_BUTTONS = 16
 PAD_SIZE    = (* - pad) / PAD_BUTTONS
 
@@ -68,35 +68,17 @@ calc_class:
         .word   group_change_bounds, group_valid, view_shutdown
 
 title:      .byte " Calculator ", 0
-error_text: .byte "Error", 0
-t0:         .byte "0", 0
-t1:         .byte "1", 0
-t2:         .byte "2", 0
-t3:         .byte "3", 0
-t4:         .byte "4", 0
-t5:         .byte "5", 0
-t6:         .byte "6", 0
-t7:         .byte "7", 0
-t8:         .byte "8", 0
-t9:         .byte "9", 0
-t_add:      .byte "+", 0
-t_sub:      .byte "-", 0
-t_mul:      .byte "*", 0
-t_div:      .byte "/", 0
-t_equals:   .byte "=", 0
-t_clear:    .byte "C", 0
+error_text: .byte "Error"          ; 5 characters (show_error)
 
-; The keyboard's characters for the keys, in their numbers' order; then
-; those that are a key again (RETURN =, DEL back, c C).
-key_chars:  .byte "0123456789+-*/=C", KEY_DELETE
-            .byte KEY_RETURN, 'c'
-key_of:     .byte PAD_EQUALS, PAD_CLEAR
-KEY_CHARS   = 19
-
-; The routine of each key above the digits.
-key_routines:
-        .word   operation, operation, operation, operation
-        .word   equals, clear, back
+; The buttons' texts, in their keys' order: each the key's keyboard
+; character and a 0. Then the other characters that are keys, each with
+; its key in place of the 0.
+texts:      .byte "0", 0, "1", 0, "2", 0, "3", 0, "4", 0
+            .byte "5", 0, "6", 0, "7", 0, "8", 0, "9", 0
+            .byte "+", 0, "-", 0, "*", 0, "/", 0, "=", 0, "C", 0
+            .byte KEY_DELETE, PAD_BACK, KEY_RETURN, PAD_EQUALS, 'c', PAD_CLEAR
+TEXTS       = (* - texts) / 2
+        .assert PAD_CLEAR = PAD_BUTTONS - 1, error, "a text for each button"
 
         .segment "BSS"
 
@@ -188,42 +170,30 @@ calc_handle_event:
 @done:
         rts
 
-@keyboard:
+@keyboard:                              ; the key its character stands for
         lda     event + EVENT_MODS
         and     #MOD_CBM
         bne     @done
-        jsr     key_of_char
-        bcs     @done
-@press:
-        pha
-        jsr     clear_event
-        pla
-        jmp     press
-
-; ------------------------------------------------------------------------
-; Finds the key the keyboard's character stands for.
-;
-; @return A  the key's number
-; @return C  set when it is none
-; ------------------------------------------------------------------------
-key_of_char:
         lda     event + EVENT_CODE
-        ldx     #KEY_CHARS - 1
+        ldx     #2 * (TEXTS - 1)
 @char:
-        cmp     key_chars,x
+        cmp     texts,x
         beq     @found
         dex
+        dex
         bpl     @char
-        sec
         rts
 @found:
         txa
-        cmp     #PAD_COUNT
-        bcc     @done
-        lda     key_of - PAD_COUNT,x
-@done:
-        clc
-        rts
+        lsr     a
+        cmp     #PAD_BUTTONS
+        bcc     @press
+        lda     texts + 1,x             ; not a button's
+@press:
+        tax
+        jsr     clear_event             ; keeps X
+        txa
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; A key pressed: a digit, an operation, =, C or DEL. While Error shows,
@@ -233,25 +203,18 @@ key_of_char:
 ; ------------------------------------------------------------------------
 press:
         cmp     #PAD_CLEAR
-        beq     @key
+        beq     clear
         ldx     failed
         bne     @done
-@key:
         cmp     #10
         bcc     digit
-        pha
-        sec
-        sbc     #10
-        asl     a
-        tax
-        lda     key_routines,x
-        sta     vector
-        lda     key_routines + 1,x
-        sta     vector + 1
-        pla
-        jmp     (vector)
+        cmp     #PAD_EQUALS
+        bcc     operation
+        beq     equals
+        jmp     back                    ; PAD_BACK, the last
 @done:
         rts
+        .assert PAD_BACK = PAD_COUNT - 1 && PAD_EQUALS = PAD_DIVIDE + 1, error, "press's order"
 
 ; ------------------------------------------------------------------------
 ; A digit: added to the number being typed (a new one after an
@@ -261,21 +224,13 @@ press:
 ; ------------------------------------------------------------------------
 digit:
         pha
-        lda     entering
-        bne     @times_ten
+        jsr     entry_to_r0             ; entry * 10 + the digit, kept
+        lda     #10                     ; below 2^31; a new number is
+        ldx     entering                ; entry * 0 + the digit
+        bne     @times
+        inc     entering
         lda     #0
-        ldx     #3
-@zero:
-        sta     entry,x
-        dex
-        bpl     @zero
-        lda     #1
-        sta     entering
-
-        ; entry * 10 + the digit, kept below 2^31.
-@times_ten:
-        jsr     entry_to_r0
-        lda     #10
+@times:
         jsr     a_to_r2
         jsr     mul32
         pla
@@ -309,6 +264,13 @@ operation:
         jsr     work_out
 @wait:
         pla
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Makes A the operation waiting, the next digit a new number, and shows
+; the result.
+; ------------------------------------------------------------------------
+set_op:
         sta     op
         lda     #0
         sta     entering
@@ -321,10 +283,7 @@ operation:
 equals:
         jsr     work_out
         lda     #OP_NONE
-        sta     op
-        lda     #0
-        sta     entering
-        jmp     show_acc
+        beq     set_op
 
 ; ------------------------------------------------------------------------
 ; C: everything cleared, 0 shown.
@@ -337,11 +296,9 @@ clear:
         sta     entry,x
         dex
         bpl     @zero
-        sta     entering
         sta     failed
-        lda     #OP_NONE
-        sta     op
-        jmp     show_acc
+        beq     set_op                  ; OP_NONE
+        .assert OP_NONE = 0, error, "clear and equals set op 0"
 
 ; ------------------------------------------------------------------------
 ; DEL: the last digit typed taken back.
@@ -350,11 +307,10 @@ back:
         lda     entering
         beq     @done
         jsr     entry_to_r0
-        lda     #10
-        jsr     a_to_r2
+        jsr     ten_to_r2
         jsr     div32
         jsr     r0_to_entry
-        jmp     show_entry
+        jmp     show_r0
 @done:
         rts
 
@@ -366,13 +322,8 @@ work_out:
         lda     op
         cmp     #OP_NONE
         bne     @op
-        ldx     #3
-@copy:
-        lda     entry,x
-        sta     acc,x
-        dex
-        bpl     @copy
-        rts
+        jsr     entry_to_r0
+        jmp     r0_to_acc
 
 @op:
         cmp     #PAD_ADD
@@ -388,30 +339,26 @@ work_out:
 ; ------------------------------------------------------------------------
 add:
         clc
-        ldx     #0
+        ldx     #-4 & $FF               ; to 0: inx keeps the carry
 @byte:
-        lda     acc,x
-        adc     entry,x
-        sta     acc,x
+        lda     acc + 4 - $100,x
+        adc     entry + 4 - $100,x
+        sta     acc + 4 - $100,x
         inx
-        txa
-        eor     #4
+        bne     @byte
         beq     overflow
-        bne     @byte                   ; the carry kept: inx, eor leave it
 
 ; ------------------------------------------------------------------------
 ; acc - entry into acc.
 ; ------------------------------------------------------------------------
 subtract:
         sec
-        ldx     #0
+        ldx     #-4 & $FF
 @byte:
-        lda     acc,x
-        sbc     entry,x
-        sta     acc,x
+        lda     acc + 4 - $100,x
+        sbc     entry + 4 - $100,x
+        sta     acc + 4 - $100,x
         inx
-        txa
-        eor     #4
         bne     @byte
         ; fall through
 
@@ -465,6 +412,7 @@ signed_result:
         bpl     @store
         jsr     negate_r0
 @store:
+r0_to_acc:
         ldx     #3
 @copy:
         lda     r0,x
@@ -551,8 +499,10 @@ r0_to_entry:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts A into r2 as a 32-bit number.
+; Puts 10, or A, into r2 as a 32-bit number.
 ; ------------------------------------------------------------------------
+ten_to_r2:
+        lda     #10
 a_to_r2:
         sta     r2
         lda     #0
@@ -566,12 +516,7 @@ a_to_r2:
 ; decimal; or Error.
 ; ------------------------------------------------------------------------
 show_entry:
-        ldx     #3
-@copy:
-        lda     entry,x
-        sta     r0,x
-        dex
-        bpl     @copy
+        jsr     entry_to_r0
         jmp     show_r0
 
 show_acc:
@@ -601,8 +546,7 @@ show_r0:
         sta     at
 @digit:
         dec     at
-        lda     #10
-        jsr     a_to_r2
+        jsr     ten_to_r2
         jsr     div32
         lda     r2
         ora     #'0'
@@ -616,11 +560,9 @@ show_r0:
 
         bit     sign
         bpl     draw_display
-        dec     at
-        ldx     at
-        lda     #'-'
-        sta     shown,x
-        jmp     draw_display
+        lda     #'-'                    ; X is at
+        sta     shown - 1,x
+        bne     draw_display
 
 ; ------------------------------------------------------------------------
 ; Shows Error, at the display's right.
@@ -652,6 +594,4 @@ blank_display:
         sta     shown,x
         dex
         bpl     @char
-        lda     #0
-        sta     shown + DISPLAY_W
-        rts
+        rts                             ; its 0 stays from the start (BSS)
