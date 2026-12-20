@@ -30,11 +30,8 @@ BLINK           = 17            ; PAL frames per cursor change: a third of
 
 line:       .res 1              ; the row and column being written
 column:     .res 1
-reverse:    .res 1              ; REVERSED, or 0
 border:     .res 1              ; the border's colour before the page
-times_8:    .res 1
-cursor:     .res 2              ; the cursor's cell
-let_go:     .res 1              ; 1 once nothing was held
+let_go:     .res 1              ; bit 7 set once nothing was held
 blink_at:   .res 1              ; ticks when last looked
 blink_left: .res 1              ; frames before the cursor changes
 
@@ -43,10 +40,6 @@ blink_left: .res 1              ; frames before the cursor changes
 crash_text: .byte "The system has stopped at $"
 crash_digits: .byte "0000.", RETURN
             .byte "Switch the C64 off and on again.", 0
-
-        .segment "RODATA"
-
-hex_digits: .byte "0123456789ABCDEF"
 
         .segment "HICODE"
 
@@ -65,55 +58,7 @@ system_crash:
         jsr     hex_at
         lda     #<crash_text
         ldx     #>crash_text
-        jmp     error_halt
-
-; ------------------------------------------------------------------------
-; Writes a byte as two hexadecimal digits into crash_digits.
-;
-; @param A  the byte
-; @param Y  where in crash_digits
-; @return Y  where the next goes
-; ------------------------------------------------------------------------
-hex_at:
-        pha
-        lsr
-        lsr
-        lsr
-        lsr
-        tax
-        lda     hex_digits,x
-        sta     crash_digits,y
-        iny
-        pla
-        and     #$0F
-        tax
-        lda     hex_digits,x
-        sta     crash_digits,y
-        iny
-        rts
-
-; ------------------------------------------------------------------------
-; Shows the error page and waits for a key or a mouse button.
-;
-; @param A  the text, low byte (X high byte): lines of at most 36
-;           characters, each ended by RETURN (13), the whole by 0
-; Changes r0 and r1.
-; ------------------------------------------------------------------------
-error_page:
-        jsr     show_page
-
-        inc     line
-        lda     #PAGE_MARGIN
-        sta     column
-        lda     #<press
-        ldx     #>press
-        jsr     print
-        jsr     wait_key
-
-        jsr     clear_page
-        lda     border
-        sta     VIC_BORDER
-        jmp     video_restore
+                                        ; on into error_halt
 
 ; ------------------------------------------------------------------------
 ; Shows the error page for a failure of the system itself: no key, the
@@ -128,6 +73,51 @@ error_halt:
         jmp     @stop
 
 ; ------------------------------------------------------------------------
+; Writes a byte as two hexadecimal digits into crash_digits.
+;
+; @param A  the byte
+; @param Y  where in crash_digits
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+hex_at:
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        jsr     @digit
+        pla
+@digit:
+        and     #$0F
+        cmp     #10
+        bcc     @number
+        adc     #'A' - '0' - 10 - 1     ; C set
+@number:
+        adc     #'0'
+        sta     crash_digits,y
+        iny
+        rts
+
+; ------------------------------------------------------------------------
+; Shows the error page and waits for a key or a mouse button.
+;
+; @param A  the text, low byte (X high byte): lines of at most 36
+;           characters, each ended by RETURN (13), the whole by 0
+; Changes r0 and r1.
+; ------------------------------------------------------------------------
+error_page:
+        jsr     show_page
+        lda     #<press                 ; a row under the text
+        ldx     #>press
+        jsr     print
+        jsr     wait_key
+
+        jsr     clear_page
+        lda     border
+        sta     VIC_BORDER
+        jmp     video_restore
+
+; ------------------------------------------------------------------------
 ; Shows the kernel's text screen (the program's kept), clears it with a
 ; red border and writes the title and the text.
 ;
@@ -135,8 +125,9 @@ error_halt:
 ; @return line  the row after the text
 ; ------------------------------------------------------------------------
 show_page:
-        sta     r1
-        stx     r1 + 1
+        pha
+        txa
+        pha
         jsr     video_save
         jsr     video_kernel
         lda     VIC_BORDER
@@ -145,58 +136,77 @@ show_page:
         sta     VIC_BORDER
         jsr     clear_page
 
+        ; The title's RETURNs put the text 3 rows down, at PAGE_MARGIN.
         lda     #PAGE_TOP
         sta     line
         lda     #(PAGE_WIDTH - TITLE_LENGTH) / 2
         sta     column
-        lda     #REVERSED
-        sta     reverse
         lda     #<title
         ldx     #>title
         jsr     print
-        lda     #0
-        sta     reverse
 
-        lda     #PAGE_TOP + 3
-        sta     line
-        jmp     print_lines
+        pla
+        tax
+        pla
+                                        ; on into print
 
 ; ------------------------------------------------------------------------
-; Writes the caller's text at PAGE_MARGIN from row line on, a row per
-; line, leaving line after the last.
+; Writes a text from row line, column column on; a RETURN goes on at
+; PAGE_MARGIN on the next row (the font is indexed by ASCII).
 ;
-; @param r1  the text, as error_page takes it
+; @param A  the text, ending in 0, low byte (X high byte)
+; @return r0  the last row's first cell, Y the column after the text
 ; ------------------------------------------------------------------------
-print_lines:
-        lda     #PAGE_MARGIN
-        sta     column
+print:
+        sta     r1
+        stx     r1 + 1
+@line:
         jsr     cell_at
         ldy     #0
 @char:
         lda     (r1),y
         beq     @done
-        iny
         cmp     #RETURN
-        beq     @line
-        sty     times_8                 ; scratch
-        ldy     #0
+        beq     @return
         sta     (r0),y
-        inc     r0
-        bne     @next
-        inc     r0 + 1
-@next:
-        ldy     times_8
-        bne     @char
-@line:
+        iny
+        bne     @char                   ; always: lines are short
+@return:
+        iny                             ; the text goes on after it
         inc     line
+        lda     #PAGE_MARGIN
+        sta     column
         tya
         clc
         adc     r1
         sta     r1
-        bcc     print_lines
+        bcc     @line
         inc     r1 + 1
-        bcs     print_lines
+        bcs     @line
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at the cell at row line, column column. Changes X.
+; ------------------------------------------------------------------------
+        .assert <SCREEN = 0, error, "cell_at takes SCREEN on a page"
+cell_at:
+        lda     #>SCREEN
+        sta     r0 + 1
+        lda     column
+        ldx     line
+        beq     @done
+        clc
+@row:
+        adc     #PAGE_WIDTH
+        bcc     @next
+        inc     r0 + 1
+        clc
+@next:
+        dex
+        bne     @row
+@done:
+        sta     r0
         rts
 
 ; ------------------------------------------------------------------------
@@ -220,126 +230,59 @@ clear_page:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes a text at row line, column column, with reverse added to each
-; character (the font is indexed by ASCII).
-;
-; @param A  the text, ending in 0, low byte (X high byte)
-; @return r0  the cell after it
-; ------------------------------------------------------------------------
-print:
-        sta     @text + 1
-        stx     @text + 2
-        jsr     cell_at
-        ldx     #0
-@char:
-@text:
-        lda     $FFFF,x
-        beq     @done
-        ora     reverse
-        ldy     #0
-        sta     (r0),y
-        inc     r0
-        bne     @next
-        inc     r0 + 1
-@next:
-        inx
-        bne     @char
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Points r0 at the cell at row line, column column.
-; ------------------------------------------------------------------------
-cell_at:
-        lda     #0
-        sta     r0 + 1
-        lda     line                    ; line * 40 = line * 32 + line * 8
-        asl
-        asl
-        asl
-        sta     times_8
-        lda     line
-        ldy     #5
-@times_32:
-        asl
-        rol     r0 + 1
-        dey
-        bne     @times_32
-        clc
-        adc     times_8
-        bcc     @column
-        inc     r0 + 1
-        clc
-@column:
-        adc     column
-        sta     r0
-        lda     r0 + 1
-        adc     #>SCREEN
-        sta     r0 + 1
-        rts
-
-; ------------------------------------------------------------------------
-; Waits for a key or mouse button, a cursor blinking at r0 every BLINK
-; frames. Reads the state (no event queue): first until nothing is held
-; (the key that led here may still be down), then until something is.
+; Waits for a key or mouse button, a cursor blinking at r0 + Y (a space)
+; every BLINK frames. Reads the state (no event queue): first until
+; nothing is held (the key that led here may still be down), then until
+; something is.
 ; ------------------------------------------------------------------------
 wait_key:
-        lda     #0
-        sta     let_go
-        lda     r0
-        sta     cursor
+        tya
+        clc
+        adc     r0
+        sta     @get + 1
+        sta     @put + 1
         lda     r0 + 1
-        sta     cursor + 1
+        adc     #0
+        sta     @get + 2
+        sta     @put + 2
+        lsr     let_go                  ; bit 7 clear: not let go yet
         lda     ticks
         sta     blink_at
+@blink:
         lda     #BLINK - 1
         sta     blink_left
-        lda     #' ' | REVERSED
-        ldy     #0
-        sta     (r0),y
+@get:
+        lda     $FFFF                   ; the cursor's cell
+        eor     #REVERSED
+@put:
+        sta     $FFFF
 @wait:
         lda     ticks
         cmp     blink_at
         beq     @key
         sta     blink_at
         dec     blink_left
-        bpl     @key
-        lda     #BLINK - 1
-        sta     blink_left
-        lda     cursor
-        sta     r0
-        lda     cursor + 1
-        sta     r0 + 1
-        ldy     #0
-        lda     (r0),y
-        eor     #REVERSED
-        sta     (r0),y
+        bmi     @blink
 @key:
-        jsr     anything_held
+        jsr     key_any                 ; a key, or a device's button
         bne     @held
-        lda     #1
-        sta     let_go
-        bne     @wait
-@held:
-        lda     let_go
-        beq     @wait
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether a key or a pointing device's button is held.
-;
-; @return Z  clear when one is
-; ------------------------------------------------------------------------
-anything_held:
-        jsr     key_any
-        bne     @done
         jsr     input_read
         txa
-@done:
+        bne     @held
+        sec
+        ror     let_go
+        bmi     @wait                   ; always
+@held:
+        bit     let_go
+        bpl     @wait
         rts
 
         .segment "RODATA"
 
-title:  .byte   " SIXTYFOUR/64 ", 0
-TITLE_LENGTH = * - title - 1
-press:  .byte   "Press any key to continue ", 0
+title:
+        .repeat .strlen(" SIXTYFOUR/64 "), i
+        .byte   .strat(" SIXTYFOUR/64 ", i) | REVERSED
+        .endrep
+TITLE_LENGTH = * - title
+        .byte   RETURN, RETURN, RETURN, 0
+press:  .byte   RETURN, "Press any key to continue ", 0

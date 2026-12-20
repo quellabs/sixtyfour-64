@@ -92,8 +92,8 @@ begin_io:
         lda     #IO_NO_DEVICE                   ; r0 is still the request
         ldy     #RQ_ERROR
         sta     (r0),y
-        lda     request
-        ldx     request + 1
+        lda     r0
+        ldx     r0+1
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -113,15 +113,14 @@ io_reply:
         lda     (r0),y
         iny
         ora     (r0),y
-        beq     @done
+        beq     queue_done
 
         lda     #<first
         sta     r1
         lda     #>first
         sta     r1+1
-        jmp     queue_r0
-@done:
-        rts
+        .assert >first <> 0, error, "io_reply's bne needs first off page 0"
+        bne     queue_r0                ; always
 
 ; ------------------------------------------------------------------------
 ; Puts a request at the end of a queue (jump table, for extensions): 4
@@ -169,6 +168,7 @@ queue_r0:
         iny
         lda     r0+1
         sta     (r1),y
+queue_done:
         rts
 
 ; ------------------------------------------------------------------------

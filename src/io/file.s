@@ -111,14 +111,13 @@ make_open_name:
         cpy     #NAME_MAX
         bcc     @char
 @end:
-        ldx     #0
+        ldx     #<-4                    ; -4 to -1: the suffix's 4
 @suffix:
-        lda     suffix,x
+        lda     suffix + 4 - $100,x
         sta     open_name,y
         iny
         inx
-        cpx     #4
-        bcc     @suffix
+        bne     @suffix
         sty     open_rq + RQ_LENGTH
         lda     #0
         sta     open_rq + RQ_LENGTH + 1
@@ -181,26 +180,9 @@ file_byte:
         cpx     chunk_len
         bcc     @have
         lda     ended
-        bne     @none
-        jsr     read_chunk
-        jmp     @next
-@have:
-        lda     chunk,x
-        inc     chunk_at
-        ldx     saved_x
-        ldy     saved_y
-        clc
-        rts
-@none:
-        ldx     saved_x
-        ldy     saved_y
-        sec
-        rts
+        bne     @out                    ; C set: none
 
-; ------------------------------------------------------------------------
-; Reads the next chunk; sets ended at the file's end or on an error.
-; ------------------------------------------------------------------------
-read_chunk:
+        ; The next chunk; ended set at the file's end or on an error.
         ldx     #7
 @save:
         lda     r0,x
@@ -230,5 +212,13 @@ read_chunk:
         sta     r0,x
         dex
         bpl     @restore
+        bmi     @next                   ; always
+@have:
+        lda     chunk,x
+        inc     chunk_at
+        clc
+@out:
+        ldx     saved_x
+        ldy     saved_y
         rts
 
