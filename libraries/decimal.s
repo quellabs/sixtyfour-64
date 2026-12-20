@@ -7,8 +7,8 @@
 ; nothing is lost before rounding to 12; T and Q are the same size. The
 ; 6510's decimal mode adds and subtracts the digits; multiplying and
 ; dividing are done digit by digit, as by hand. Decimal mode is only on
-; inside the add and subtract routines (the interrupts clear it for
-; themselves). Nothing of a caller's is kept between calls.
+; inside the short loops that add or subtract digits (the interrupts
+; clear it for themselves). Nothing of a caller's is kept between calls.
 
         .include "sixtyfour.inc"
         .include "decimal.inc"
@@ -18,6 +18,9 @@
 REG             = 13            ; the bytes of W, T and Q: 26 digits
 DIGITS          = 12            ; a number's digits
 EXCESS          = 64            ; added to the exponent in byte 0
+OPND            = 3 + DEC_SIZE  ; an operand's bytes, unpacked
+
+        .assert ('E' | $20) = 'e', error, "read_exponent needs E and e a bit apart"
 
         .segment "TAG"
 
@@ -35,38 +38,45 @@ entries:
         jmp     to_text
         jmp     from_byte
 
-        .segment "RODATA"
-
-man_at:     .byte 0, DEC_SIZE   ; each operand's digits, in mans
-
         .segment "BSS"
 
-; The two operands, unpacked: 0 the first, 1 the second.
-signs:      .res 2              ; $80 when negative
-exps_lo:    .res 2              ; the exponent, less EXCESS
-exps_hi:    .res 2
-mans:       .res 2 * DEC_SIZE   ; each one's 12 digits and a byte of 0
-
-; The work registers, one after the other (clear_regs clears all three).
-w:          .res REG
-t:          .res REG
-q:          .res REG
+; W's sign and exponent, W, T and Q, and the counts that start from 0:
+; clear_regs clears them all, clear_w the sign, the exponent and W.
 w_sign:     .res 1              ; W's sign ($80: negative)
 w_lo:       .res 1              ; its exponent: W is 0.d1d2... times
 w_hi:       .res 1              ; 10 to it
-
+w:          .res REG
+t:          .res REG
+q:          .res REG
 count:      .res 1              ; a loop's counter
-digit:      .res 1              ; a digit being worked with
 ndig:       .res 1              ; digits seen or kept
 point:      .res 1              ; from_text: 1 once the point was read
-seen:       .res 1              ; from_text: 1 once a digit was read
+seen:       .res 1              ; from_text: 1 once a digit was read;
+                                ; then where the E's digits start
+exp_val:    .res 1              ; from_text: the E exponent's value
+cleared:
+
+; The two operands, unpacked as W's sign, exponent and first digits are:
+; the first, then the second OPND bytes on. unpack and w_from_operand
+; take them, and W, by their place from w_sign.
+signs:      .res 1              ; $80 when negative
+exps_lo:    .res 1              ; the exponent, less EXCESS
+exps_hi:    .res 1
+mans:       .res DEC_SIZE       ; the 12 digits and a byte of 0
+            .res OPND           ; the second
+
+FIRST           = signs - w_sign
+SECOND          = FIRST + OPND
+SECOND_AT       = 2 * (mans + OPND - w) ; digit_w finds the second's digits
+                                        ; from SECOND_AT + 1 on
+
+digit:      .res 1              ; a digit being worked with
+exp_neg:    .res 1              ; from_text: bit 7 the E exponent's sign
 length:     .res 1              ; from_text: the characters read
-exp_neg:    .res 1              ; from_text: the E exponent's sign
-exp_val:    .res 1              ; from_text: its value
 width:      .res 1              ; to_text: the most characters
 neg_len:    .res 1              ; to_text: 1 when a - goes first
 x_len:      .res 1              ; to_text: the length of E and exponent
-keep_x:     .res 1              ; digit_w's
+keep_x:     .res 1              ; digit_w's and round_to's
 
         .segment "CODE"
 
@@ -81,14 +91,12 @@ add:
         jmp     finish
 
 ; ------------------------------------------------------------------------
-; DEC_SUBTRACT: r0 - r1, into r2: the first plus the second negated.
+; DEC_SUBTRACT: r0 - r1, into r2.
 ;
 ; @return C  set when it is too large (A = DEC_ERR_OVER)
 ; ------------------------------------------------------------------------
 subtract:
-        jsr     load_both
-        jsr     negate_second
-        jsr     add_core
+        jsr     difference
         jmp     finish
 
 ; ------------------------------------------------------------------------
@@ -97,33 +105,44 @@ subtract:
 ; @return A  0 when equal, 1 when r0 is greater, $FF when it is less
 ; ------------------------------------------------------------------------
 compare:
-        jsr     load_both
-        jsr     negate_second
-        jsr     add_core
+        jsr     difference
         jsr     w_is_zero
-        bcs     @equal
-        lda     w_sign
-        bmi     @less
+        beq     @done                   ; A = 0
         lda     #1
-        clc
-        rts
-@less:
+        bit     w_sign
+        bpl     @done
         lda     #$FF
-        clc
-        rts
-@equal:
-        lda     #0
+@done:
         clc
         rts
 
 ; ------------------------------------------------------------------------
-; Flips the second operand's sign.
+; Makes W an operand: its sign, exponent and digits (the rest of W 0).
+;
+; @param X  the operand: FIRST or SECOND
 ; ------------------------------------------------------------------------
-negate_second:
-        lda     signs + 1
-        eor     #$80
-        sta     signs + 1
+w_from_operand:
+        jsr     clear_w
+        ldy     #0
+@byte:
+        lda     w_sign,x
+        sta     w_sign,y
+        inx
+        iny
+        cpy     #OPND
+        bne     @byte
         rts
+
+; ------------------------------------------------------------------------
+; Works out r0 - r1 in W, not yet rounded: the first plus the second
+; negated.
+; ------------------------------------------------------------------------
+difference:
+        jsr     load_both
+        lda     signs + OPND
+        eor     #$80
+        sta     signs + OPND
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Adds the two operands into W, w_sign and the exponent, not yet
@@ -132,24 +151,42 @@ negate_second:
 ; ------------------------------------------------------------------------
 add_core:
         ; Either is 0: the result is the other.
-        lda     mans + DEC_SIZE
-        bne     @second
-        ldx     #0
-        jmp     w_from_operand
-@second:
+        ldx     #FIRST
+        lda     mans + OPND
+        beq     w_from_operand
+        ldx     #SECOND
         lda     mans
-        bne     @both
-        ldx     #1
-        jmp     w_from_operand
+        beq     w_from_operand
 
-@both:
-        ; The second moves right by the exponents' difference (26 digits
-        ; at most: all of it gone).
-        jsr     order
-        jsr     clear_regs
-        ldx     #DEC_SIZE
-        jsr     w_from_man
-        ldx     count
+@order:
+        ; The first must have the larger exponent. Both are from -64 to
+        ; 63, so the low bytes' difference has the right sign.
+        sec
+        lda     exps_lo
+        sbc     exps_lo + OPND
+        bpl     @ordered
+        ldx     #OPND - 1
+@swap:
+        lda     signs,x
+        ldy     signs + OPND,x
+        sta     signs + OPND,x
+        tya
+        sta     signs,x
+        dex
+        bpl     @swap
+        bmi     @order                  ; always
+
+@ordered:
+        ; The second moves right by the difference (26 digits at most:
+        ; all of it gone).
+        cmp     #2 * REG
+        bcc     @count
+        lda     #2 * REG
+@count:
+        sta     count
+        ldx     #SECOND
+        jsr     w_from_operand
+        lda     count
         beq     @lined_up
 @shift:
         jsr     shift_right_w
@@ -157,25 +194,31 @@ add_core:
         bne     @shift
 @lined_up:
         jsr     w_to_t
-        ldx     #0
+        ldx     #FIRST
         jsr     w_from_operand
 
         ; Same sign: add, with a 1 at the top on a carry. Different
         ; signs: subtract, negating when the second was the larger.
         lda     signs
-        cmp     signs + 1
+        cmp     signs + OPND
         bne     @differ
         jsr     w_plus_t
         bcc     @done
-        jsr     shift_right_w
-        lda     w
-        ora     #$10
-        sta     w
+        jsr     shift_in
         jmp     inc_exp
 @differ:
         jsr     w_minus_t
         bcs     @done
-        jsr     negate_w
+        sed                             ; 0 - W: the complement turned
+        sec                             ; back into its size
+        ldx     #REG - 1
+@negate:
+        lda     #0
+        sbc     w,x
+        sta     w,x
+        dex
+        bpl     @negate
+        cld
         lda     w_sign
         eor     #$80
         sta     w_sign
@@ -183,240 +226,29 @@ add_core:
         rts
 
 ; ------------------------------------------------------------------------
-; Swaps the operands if the first has the smaller exponent, and puts
-; the difference of the exponents in count (26 at most).
-; ------------------------------------------------------------------------
-order:
-        ; Signed compare of the exponents.
-        sec
-        lda     exps_lo
-        sbc     exps_lo + 1
-        lda     exps_hi
-        sbc     exps_hi + 1
-        bvc     @signed
-        eor     #$80
-@signed:
-        bpl     @ordered
-        jsr     swap
-
-@ordered:
-        sec
-        lda     exps_lo
-        sbc     exps_lo + 1
-        sta     count
-        lda     exps_hi
-        sbc     exps_hi + 1
-        bne     @far
-        lda     count
-        cmp     #2 * REG
-        bcc     @done
-@far:
-        lda     #2 * REG
-        sta     count
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Swaps the two operands.
-; ------------------------------------------------------------------------
-swap:
-        ldx     #DEC_SIZE - 1
-@digits:
-        lda     mans,x
-        ldy     mans + DEC_SIZE,x
-        sta     mans + DEC_SIZE,x
-        tya
-        sta     mans,x
-        dex
-        bpl     @digits
-
-        lda     signs
-        ldy     signs + 1
-        sta     signs + 1
-        sty     signs
-        lda     exps_lo
-        ldy     exps_lo + 1
-        sta     exps_lo + 1
-        sty     exps_lo
-        lda     exps_hi
-        ldy     exps_hi + 1
-        sta     exps_hi + 1
-        sty     exps_hi
-        rts
-
-; ------------------------------------------------------------------------
-; DEC_MULTIPLY: r0 * r1, into r2. For each digit of the second, from the
-; last, the first is added to W that many times, then W moves one digit
-; right. The first goes in one digit right so W never overflows; W is
-; then a tenth of the product.
-;
-; @return C  set when it is too large (A = DEC_ERR_OVER)
-; ------------------------------------------------------------------------
-multiply:
-        jsr     load_both
-        lda     mans
-        beq     zero_result
-        lda     mans + DEC_SIZE
-        beq     zero_result
-
-        ; T: the first, one digit right.
-        jsr     clear_regs
-        ldx     #0
-        jsr     w_from_man
-        jsr     shift_right_w
-        jsr     w_to_t
-        jsr     clear_w
-
-        lda     #DIGITS
-        sta     count
-@digit:
-        ldx     count
-        jsr     digit_of_second
-        sta     digit
-@times:
-        lda     digit
-        beq     @next
-        jsr     w_plus_t
-        dec     digit
-        jmp     @times
-@next:
-        jsr     shift_right_w
-        dec     count
-        bne     @digit
-
-        ; The exponents add, plus one for the tenth.
-        lda     signs
-        eor     signs + 1
-        sta     w_sign
-        clc
-        lda     exps_lo
-        adc     exps_lo + 1
-        sta     w_lo
-        lda     exps_hi
-        adc     exps_hi + 1
-        sta     w_hi
-        jsr     inc_exp
-        jmp     finish
-
-; ------------------------------------------------------------------------
-; Writes 0 as the result.
-;
-; @return C  clear
-; ------------------------------------------------------------------------
-zero_result:
-        jmp     store_zero
-
-; ------------------------------------------------------------------------
-; DEC_DIVIDE: r0 / r1, into r2, by long division over 14 quotient
-; digits. Both go in one digit right, so the first digit is the
-; quotient's units (it is below 10).
-;
-; @return C  set when the divisor is 0 (A = DEC_ERR_DIV0) or the result
-;            too large (A = DEC_ERR_OVER)
-; ------------------------------------------------------------------------
-divide:
-        jsr     load_both
-        lda     mans + DEC_SIZE
-        bne     @divisor
-        lda     #DEC_ERR_DIV0
-        sec
-        rts
-@divisor:
-        lda     mans
-        beq     zero_result
-
-        ; T: the divisor; W: the dividend, then the remainder.
-        jsr     clear_regs
-        ldx     #DEC_SIZE
-        jsr     w_from_man
-        jsr     shift_right_w
-        jsr     w_to_t
-        jsr     clear_w
-        ldx     #0
-        jsr     w_from_man
-        jsr     shift_right_w
-
-        lda     #0
-        sta     count
-@digit:
-        lda     #0
-        sta     digit
-@try:
-        jsr     w_minus_t
-        bcc     @back
-        inc     digit
-        jmp     @try
-@back:
-        jsr     w_plus_t
-        ldx     count
-        lda     digit
-        jsr     put_q
-        jsr     shift_left_w
-        inc     count
-        lda     count
-        cmp     #DIGITS + 2
-        bne     @digit
-
-        ; The exponents subtract, plus one as Q starts with the units.
-        jsr     q_to_w
-        lda     signs
-        eor     signs + 1
-        sta     w_sign
-        sec
-        lda     exps_lo
-        sbc     exps_lo + 1
-        sta     w_lo
-        lda     exps_hi
-        sbc     exps_hi + 1
-        sta     w_hi
-        jsr     inc_exp
-        jmp     finish
-
-; ------------------------------------------------------------------------
-; DEC_FROM_BYTE: a whole number 0-255, into r2.
+; DEC_FROM_BYTE: a whole number 0-255, into r2. Its bits go in from the
+; top, doubling W's first four digits each time, in decimal.
 ;
 ; @param A  the number
 ; ------------------------------------------------------------------------
 from_byte:
         sta     digit
-        jsr     clear_regs
-        lda     #0
-        sta     w_sign
-        sta     w_hi
-        lda     #3
+        jsr     clear_w
+        lda     #4
         sta     w_lo
-
-        lda     digit
-        ldx     #0
-@hundreds:
-        cmp     #100
-        bcc     @tens_from
-        sbc     #100
-        inx
-        jmp     @hundreds
-@tens_from:
-        stx     count
-        ldx     #0
-@tens:
-        cmp     #10
-        bcc     @units
-        sbc     #10
-        inx
-        jmp     @tens
-@units:
-        asl
-        asl
-        asl
-        asl
+        sed
+        ldx     #8
+@bit:
+        asl     digit
+        lda     w + 1
+        adc     w + 1
         sta     w + 1
-        stx     digit
-        lda     count
-        asl
-        asl
-        asl
-        asl
-        ora     digit
+        lda     w
+        adc     w
         sta     w
+        dex
+        bne     @bit
+        cld
         jmp     finish
 
 ; ------------------------------------------------------------------------
@@ -430,26 +262,9 @@ from_byte:
 ; ------------------------------------------------------------------------
 from_text:
         jsr     clear_regs
-        lda     #0
-        sta     w_sign
-        sta     w_lo
-        sta     w_hi
-        sta     seen
-        sta     point
-        sta     ndig
-
         ldy     #0
-        lda     (r0),y
-        cmp     #'-'
-        bne     @plus
-        lda     #$80
-        sta     w_sign
-        iny
-        jmp     @digits
-@plus:
-        cmp     #'+'
-        bne     @digits
-        iny
+        jsr     read_sign
+        ror     w_sign
 
 @digits:
         lda     (r0),y
@@ -458,17 +273,16 @@ from_text:
         lda     point
         bne     @end
         inc     point
-        iny
-        jmp     @digits
+        bne     @next                   ; always
 @digit:
-        sec
-        sbc     #'0'
+        eor     #'0'                    ; only '0' to '9' give 0 to 9
         cmp     #10
         bcs     @end
         sta     digit
         lda     #1
         sta     seen
         jsr     take_digit
+@next:
         iny
         jmp     @digits
 
@@ -495,8 +309,7 @@ from_text:
 ; ------------------------------------------------------------------------
 take_digit:
         lda     ndig
-        bne     @keep
-        lda     digit
+        ora     digit
         bne     @keep
 
         lda     point
@@ -504,17 +317,34 @@ take_digit:
         jmp     dec_exp
 
 @keep:
-        lda     ndig
-        cmp     #2 * REG
+        ldx     ndig
+        cpx     #2 * REG
         bcs     @counted
-        tax
-        lda     digit
         jsr     put_q
         inc     ndig
 @counted:
         lda     point
         bne     @done
         jmp     inc_exp
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a - or a + for from_text, if there is one.
+;
+; @param Y  where in the text
+; @return C  set for a -
+; @return Y  past it
+; ------------------------------------------------------------------------
+read_sign:
+        lda     (r0),y
+        cmp     #'-'
+        beq     @skip                   ; C set
+        cmp     #'+'
+        clc
+        bne     @done
+@skip:
+        iny
 @done:
         rts
 
@@ -527,79 +357,59 @@ take_digit:
 ; ------------------------------------------------------------------------
 read_exponent:
         lda     (r0),y
-        cmp     #'E'
-        beq     @e
+        ora     #$20                    ; E or e
         cmp     #'e'
-        beq     @e
-        rts
-@e:
+        bne     @done
         iny
-        lda     #0
-        sta     exp_neg
-        sta     exp_val
-        sta     seen
-        lda     (r0),y
-        cmp     #'-'
-        bne     @plus
-        inc     exp_neg
-        iny
-        jmp     @digits
-@plus:
-        cmp     #'+'
-        bne     @digits
-        iny
+        jsr     read_sign
+        ror     exp_neg
+        sty     seen
 
 @digits:
         lda     (r0),y
-        sec
-        sbc     #'0'
+        eor     #'0'
         cmp     #10
         bcs     @end
         sta     digit
-        lda     #1
-        sta     seen
         lda     exp_val
         cmp     #20
         bcs     @cap
-        asl                             ; exp_val * 10 + digit
-        sta     exp_val
+        asl                             ; exp_val * 10 + digit (C stays
+        sta     exp_val                 ; clear)
         asl
         asl
-        clc
         adc     exp_val
         adc     digit
-        sta     exp_val
-        iny
-        jmp     @digits
+        bcc     @store                  ; always
 @cap:
         lda     #200
+@store:
         sta     exp_val
         iny
         jmp     @digits
 
 @end:
-        lda     seen
-        beq     @done
+        cpy     seen
+        beq     @done                   ; no digits
         sty     length
+        ldx     exp_val
+        beq     @done
+@step:
         lda     exp_neg
-        bne     @lower
-        clc
-        lda     w_lo
-        adc     exp_val
-        sta     w_lo
-        lda     w_hi
-        adc     #0
-        sta     w_hi
-        rts
-@lower:
-        sec
-        lda     w_lo
-        sbc     exp_val
-        sta     w_lo
-        lda     w_hi
-        sbc     #0
-        sta     w_hi
+        jsr     step_exp
+        dex
+        bne     @step
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Says that the number does not fit.
+;
+; @return C  set, A = DEC_ERR_WIDTH
+; ------------------------------------------------------------------------
+no_room:
+        lda     #DEC_ERR_WIDTH
+        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -615,90 +425,45 @@ read_exponent:
 ; ------------------------------------------------------------------------
 to_text:
         sta     width
-        jsr     text_setup
-        lda     mans
+        ldx     #0                      ; W: the number, its exponent as
+        jsr     unpack_r0               ; a signed byte in w_lo (only its
+                                        ; first 12 digits are used)
+        lda     w_sign
+        asl
+        rol
+        sta     neg_len
+        ldy     #0                      ; (kept until the text is written)
+        lda     w
         bne     @number
-        lda     width
+        ldx     width
         beq     no_room
-        ldy     #0
-        lda     #'0'
-        jsr     emit
+        jsr     emit_0                  ; A = 0
         jmp     text_end
 
 @number:
-        jsr     count_digits
-        jsr     plain_length
-        cmp     width
-        beq     @plain
-        bcs     @round
-@plain:
-        jmp     write_plain
+        jsr     plain_fits
+        bcc     write_plain
 
-@round:
-        jsr     fewer_decimals
-        bcs     @exponent
-        jmp     write_plain
-@exponent:
-        jmp     with_exponent
-
-; ------------------------------------------------------------------------
-; Says that the number does not fit.
-;
-; @return C  set, A = DEC_ERR_WIDTH
-; ------------------------------------------------------------------------
-no_room:
-        lda     #DEC_ERR_WIDTH
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Unpacks to_text's number into W: its digits, its sign, its exponent
-; (as a signed byte in w_lo), and the room its sign takes.
-; ------------------------------------------------------------------------
-text_setup:
-        lda     r0
-        sta     r3
-        lda     r0 + 1
-        sta     r3 + 1
-        ldx     #0
-        jsr     unpack
-        jsr     clear_regs
-        ldx     #0
-        jsr     w_from_operand
-        lda     #0
-        sta     neg_len
-        lda     w_sign
-        beq     @done
-        inc     neg_len
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Rounds the number to as many digits after the point (or, below 1,
-; after its leading zeros) as there is room for, if its whole part fits.
-;
-; @return C  set when it does not fit that way
-; ------------------------------------------------------------------------
-fewer_decimals:
+        ; Rounded to as many digits after the point (or, below 1, after
+        ; its leading zeros) as there is room for, if its whole part
+        ; fits. The sign and whole part must fit; a point and decimals
+        ; only if there is room for both.
         lda     w_lo
         beq     @small
         bmi     @small
-
-        ; The sign and whole part must fit; a point and decimals only if
-        ; there is room for both.
         clc
         adc     neg_len
         cmp     width
         beq     @whole
-        bcs     @no
+        bcs     with_exponent
         lda     width
         sec
         sbc     neg_len
         sbc     #1
-        jmp     @round
+        bne     @round                  ; always: w_lo at least
 @whole:
         lda     w_lo
-        jmp     @round
+        bne     @round                  ; always
 
 @small:
         ; "0." and its leading zeros, then at least one digit.
@@ -708,28 +473,71 @@ fewer_decimals:
         sbc     #2
         clc
         adc     w_lo
-        beq     @no
-        bmi     @no
+        beq     with_exponent
+        bmi     with_exponent
 
 @round:
         sta     digit
         jsr     round_to
-        jsr     count_digits
-        jsr     plain_length
-        cmp     width
-        beq     @fits
-        bcs     @no
-@fits:
-        clc
-        rts
-@no:
-        sec
-        rts
+        jsr     plain_fits
+        bcs     with_exponent
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Writes the number as it is: the digits with the point where it falls
+; (zeros up to it when the digits end first), or "0.", the leading zeros
+; and the digits.
+;
+; @param Y  0
+; @return as to_text
+; ------------------------------------------------------------------------
+write_plain:
+        jsr     write_sign
+        lda     w_lo
+        beq     @small
+        bmi     @small
+
+        ldx     #1
+@whole:
+        lda     #0                      ; a 0 past the last digit
+        cpx     ndig
+        beq     @digit
+        bcs     @zero
+@digit:
+        jsr     digit_w
+@zero:
+        jsr     emit_0
+        cpx     w_lo
+        inx
+        bcc     @whole
+        cpx     ndig                    ; a point if digits follow
+        beq     @point
+        bcs     @digits
+@point:
+        lda     #'.'
+        jsr     emit
+@digits:
+        jsr     emit_digits
+        jmp     text_end
+
+@small:
+        lda     #'0'
+        jsr     emit
+        ldx     w_lo                    ; -w_lo leading zeros
+        lda     #'.'
+@zeros:
+        jsr     emit
+        lda     #'0'
+        inx
+        bmi     @zeros
+        beq     @zeros
+        ldx     #1
+        bne     @digits                 ; always
 
 ; ------------------------------------------------------------------------
 ; Writes the number with an exponent, rounded to the digits that fit.
-; The exponent is one less than W's, as a digit comes before the point.
 ;
+; @param Y  0
 ; @return as to_text
 ; ------------------------------------------------------------------------
 with_exponent:
@@ -745,8 +553,7 @@ with_exponent:
         lda     #1                      ; no room for a point and a digit
         bne     @round
 @point:
-        sec
-        sbc     #1
+        sbc     #1                      ; (C is set)
 @round:
         sta     digit
         jsr     round_to
@@ -762,13 +569,68 @@ with_exponent:
         clc
         adc     neg_len
         adc     x_len
-        cmp     width
-        beq     @write
-        bcs     @no
-@write:
-        jmp     write_exponent
+        clc
+        sbc     width                   ; C set when it is too long
+        bcc     write_exponent
 @no:
         jmp     no_room
+
+; ------------------------------------------------------------------------
+; Writes the number as d.dddEx, without the point for one digit.
+;
+; @param Y  0
+; @return as to_text
+; ------------------------------------------------------------------------
+write_exponent:
+        jsr     write_sign
+        ldx     #1
+        jsr     emit_digit
+        cpx     ndig
+        bcs     @e
+        lda     #'.'
+        jsr     emit
+        inx
+        jsr     emit_digits
+
+@e:
+        lda     #'E'
+        jsr     emit
+        jsr     shown_exp
+        pha
+        txa
+        bpl     @positive
+        lda     #'-'
+        jsr     emit
+@positive:
+        pla
+        ldx     #0
+@tens:
+        cmp     #10
+        bcc     @units
+        sbc     #10
+        inx
+        bcs     @tens                   ; always
+@units:
+        pha
+        txa
+        beq     @no_tens
+        jsr     emit_0
+@no_tens:
+        pla
+        jsr     emit_0
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Ends the text with a 0, not counted.
+;
+; @param Y  its length
+; @return C  clear
+; ------------------------------------------------------------------------
+text_end:
+        lda     #0
+        sta     (r1),y
+        clc
+        rts
 
 ; ------------------------------------------------------------------------
 ; Works out the length of the exponent's part: E, any -, one or two
@@ -777,44 +639,52 @@ with_exponent:
 ; @return x_len  the length
 ; ------------------------------------------------------------------------
 exponent_length:
-        lda     #2
+        jsr     shown_exp
+        cmp     #10                     ; C: two digits
+        lda     #1
+        adc     #1                      ; E and the digits
+        cpx     #$80                    ; C: a -
+        adc     #0
         sta     x_len
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the exponent written: one less than W's, as a digit comes before
+; the point.
+;
+; @return X  the exponent
+; @return A  its size, without the sign
+; ------------------------------------------------------------------------
+shown_exp:
         ldx     w_lo
         dex
         txa
-        bpl     @positive
-        inc     x_len
+        bpl     @done
         eor     #$FF
         clc
         adc     #1
-@positive:
-        cmp     #10
-        bcc     @done
-        inc     x_len
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Works out the length of the number written as it is.
+; Works out whether the number fits written as it is: counts W's digits,
+; then its length.
 ;
-; @param ndig  its digits
-; @return A    the length
+; @return ndig  W's digits
+; @return C     set when it is longer than width
 ; ------------------------------------------------------------------------
-plain_length:
+plain_fits:
+        jsr     count_digits
         lda     w_lo
         beq     @small
         bmi     @small
 
         ; Whole: the digits to the point, a point and the rest.
         cmp     ndig
-        bcs     @whole
+        bcs     @sign
         lda     ndig
-        clc
-        adc     #1
-        jmp     @sign
-@whole:
-        lda     w_lo
-        jmp     @sign
+        adc     #1                      ; (C is clear)
+        bne     @sign                   ; always
 
 @small:
         ; "0.", the leading zeros, the digits.
@@ -826,119 +696,9 @@ plain_length:
 @sign:
         clc
         adc     neg_len
+        clc
+        sbc     width
         rts
-
-; ------------------------------------------------------------------------
-; Writes the number as it is: the digits with the point where it falls
-; (zeros up to it when the digits end first), or "0.", the leading zeros
-; and the digits.
-;
-; @return as to_text
-; ------------------------------------------------------------------------
-write_plain:
-        ldy     #0
-        jsr     write_sign
-        lda     w_lo
-        beq     @small
-        bmi     @small
-
-        ldx     #1
-@whole:
-        cpx     ndig
-        beq     @digit
-        bcc     @digit
-        lda     #'0'
-        jsr     emit
-        jmp     @next
-@digit:
-        jsr     emit_digit
-@next:
-        cpx     w_lo
-        beq     @point
-        inx
-        jmp     @whole
-@point:
-        cpx     ndig
-        bcs     @end
-        lda     #'.'
-        jsr     emit
-        inx
-        jsr     emit_digits
-        jmp     text_end
-
-@small:
-        lda     #'0'
-        jsr     emit
-        lda     #'.'
-        jsr     emit
-        lda     w_lo
-        beq     @digits
-        eor     #$FF                    ; its leading zeros: -w_lo
-        clc
-        adc     #1
-        sta     count
-@zero:
-        lda     #'0'
-        jsr     emit
-        dec     count
-        bne     @zero
-@digits:
-        ldx     #1
-        jsr     emit_digits
-@end:
-        jmp     text_end
-
-; ------------------------------------------------------------------------
-; Writes the number as d.dddEx, without the point for one digit.
-;
-; @return as to_text
-; ------------------------------------------------------------------------
-write_exponent:
-        ldy     #0
-        jsr     write_sign
-        ldx     #1
-        jsr     emit_digit
-        lda     ndig
-        cmp     #2
-        bcc     @e
-        lda     #'.'
-        jsr     emit
-        ldx     #2
-        jsr     emit_digits
-
-@e:
-        lda     #'E'
-        jsr     emit
-        ldx     w_lo
-        dex
-        txa
-        bpl     @positive
-        pha
-        lda     #'-'
-        jsr     emit
-        pla
-        eor     #$FF
-        clc
-        adc     #1
-@positive:
-        ldx     #0
-@tens:
-        cmp     #10
-        bcc     @units
-        sbc     #10
-        inx
-        jmp     @tens
-@units:
-        pha
-        txa
-        beq     @no_tens
-        ora     #'0'
-        jsr     emit
-@no_tens:
-        pla
-        ora     #'0'
-        jsr     emit
-        jmp     text_end
 
 ; ------------------------------------------------------------------------
 ; Writes a - when the number is negative.
@@ -950,7 +710,7 @@ write_sign:
         lda     w_sign
         beq     @done
         lda     #'-'
-        jmp     emit
+        bne     emit                    ; always
 @done:
         rts
 
@@ -968,7 +728,7 @@ emit_digits:
 @digit:
         jsr     emit_digit
         inx
-        jmp     emit_digits
+        bne     emit_digits             ; always
 @done:
         rts
 
@@ -981,6 +741,16 @@ emit_digits:
 ; ------------------------------------------------------------------------
 emit_digit:
         jsr     digit_w
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Writes a digit's character. Keeps X.
+;
+; @param A  the digit
+; @param Y  where in the text
+; @return Y  past it
+; ------------------------------------------------------------------------
+emit_0:
         ora     #'0'
         ; fall through
 
@@ -994,18 +764,6 @@ emit_digit:
 emit:
         sta     (r1),y
         iny
-        rts
-
-; ------------------------------------------------------------------------
-; Ends the text with a 0, not counted.
-;
-; @param Y  its length
-; @return C  clear
-; ------------------------------------------------------------------------
-text_end:
-        lda     #0
-        sta     (r1),y
-        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -1026,43 +784,71 @@ count_digits:
 
 ; ------------------------------------------------------------------------
 ; Rounds W to a number of digits, half away from zero; a carry out of
-; the top (999 to 1000) raises the exponent.
+; the top (999 to 1000) raises the exponent. Keeps Y.
 ;
 ; @param digit  the digits kept, from 1
 ; ------------------------------------------------------------------------
 round_to:
         lda     digit
         cmp     ndig
-        bcs     @done
+        bcs     add_done
 
         tax
         inx
-        jsr     digit_w
+        jsr     digit_w                 ; the first one dropped
         pha
 @clear:
-        jsr     clear_digit_w
+        stx     keep_x                  ; the rest to 0
+        dex
+        txa
+        lsr
+        tax
+        lda     #$0F
+        bcc     @high
+        lda     #$F0
+@high:
+        and     w,x
+        sta     w,x
+        ldx     keep_x
         inx
         cpx     #DIGITS + 1
         bcc     @clear
         pla
         cmp     #5
-        bcc     @done
+        bcc     add_done
 
-        lda     digit
-        sec
-        sbc     #1
+        ldx     digit                   ; 1 in the last one kept
+        dex
+        txa
         lsr
         tax
         lda     #$10
-        bcc     @add
+        bcc     w_add_at
         lda     #$01
-@add:
-        jsr     w_add_at
-        bcc     @done
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Adds to one of W's bytes, carrying up to the first; a carry out of the
+; top (999 to 1000) raises the exponent. Keeps Y.
+;
+; @param A  what to add, in BCD
+; @param X  the byte
+; ------------------------------------------------------------------------
+w_add_at:
+        sed
+        clc
+@byte:
+        adc     w,x
+        sta     w,x
+        lda     #0
+        dex
+        bpl     @byte
+        cld
+        bcc     add_done
         lda     #$10
         sta     w
-        inc     w_lo
-@done:
+        jmp     inc_exp
+add_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1078,81 +864,12 @@ digit_w:
         lsr
         tax
         lda     w,x
+        ldx     keep_x
         bcs     @low
         lsr
         lsr
         lsr
         lsr
-        ldx     keep_x
-        cmp     #0
-        rts
-@low:
-        and     #$0F
-        ldx     keep_x
-        cmp     #0
-        rts
-
-; ------------------------------------------------------------------------
-; Sets one of W's digits to 0. Keeps X and Y.
-;
-; @param X  the digit, counted from 1
-; ------------------------------------------------------------------------
-clear_digit_w:
-        stx     keep_x
-        dex
-        txa
-        lsr
-        tax
-        lda     #$0F
-        bcc     @high
-        lda     #$F0
-@high:
-        and     w,x
-        sta     w,x
-        ldx     keep_x
-        rts
-
-; ------------------------------------------------------------------------
-; Adds to one of W's bytes, carrying up to the first. Keeps Y.
-;
-; @param A  what to add, in BCD
-; @param X  the byte
-; @return C  set when it carried out of the top
-; ------------------------------------------------------------------------
-w_add_at:
-        sed
-        clc
-        adc     w,x
-        sta     w,x
-@carry:
-        dex
-        bmi     @done
-        lda     w,x
-        adc     #0
-        sta     w,x
-        jmp     @carry
-@done:
-        cld
-        rts
-
-; ------------------------------------------------------------------------
-; Gives one of the second operand's digits.
-;
-; @param X  the digit, counted from 1
-; @return A  its value
-; ------------------------------------------------------------------------
-digit_of_second:
-        dex
-        txa
-        lsr
-        tax
-        lda     mans + DEC_SIZE,x
-        bcs     @low
-        lsr
-        lsr
-        lsr
-        lsr
-        rts
 @low:
         and     #$0F
         rts
@@ -1160,11 +877,10 @@ digit_of_second:
 ; ------------------------------------------------------------------------
 ; Puts a digit into Q (which was 0 there).
 ;
-; @param A  the digit
-; @param X  where, counted from 0
+; @param digit  the digit
+; @param X      where, counted from 0
 ; ------------------------------------------------------------------------
 put_q:
-        sta     digit
         txa
         lsr
         tax
@@ -1180,6 +896,130 @@ put_q:
         rts
 
 ; ------------------------------------------------------------------------
+; DEC_MULTIPLY: r0 * r1, into r2. For each digit of the second, from the
+; last, the first is added to W that many times, then W moves one digit
+; right. The first goes in one digit right so W never overflows; W is
+; then a tenth of the product.
+;
+; @return C  set when it is too large (A = DEC_ERR_OVER)
+; ------------------------------------------------------------------------
+multiply:
+        jsr     load_both
+        lda     mans
+        beq     zero_result
+        lda     mans + OPND
+        beq     zero_result
+
+        ; T: the first, one digit right.
+        ldx     #FIRST
+        jsr     t_tenth
+        jsr     clear_w
+
+        ; digit_w counts on past W, to the second's digits.
+        ldx     #SECOND_AT + DIGITS
+@digit:
+        stx     count
+        jsr     digit_w
+        sta     digit
+        beq     @next
+@times:
+        jsr     w_plus_t
+        dec     digit
+        bne     @times
+@next:
+        jsr     shift_right_w
+        ldx     count
+        dex
+        cpx     #SECOND_AT
+        bne     @digit
+
+        ; The exponents add, plus one for the tenth.
+        clc
+        lda     exps_lo
+        adc     exps_lo + OPND
+        sta     w_lo
+        lda     exps_hi
+        adc     exps_hi + OPND
+        bvc     signed_result           ; always: the high bytes are 0 or
+                                        ; $FF, the sum small
+
+; ------------------------------------------------------------------------
+; Writes 0 as the result.
+;
+; @return C  clear
+; ------------------------------------------------------------------------
+zero_result:
+        jmp     store_zero
+
+; ------------------------------------------------------------------------
+; DEC_DIVIDE: r0 / r1, into r2, by long division over 14 quotient
+; digits. Both go in one digit right, so the first digit is the
+; quotient's units (it is below 10).
+;
+; @return C  set when the divisor is 0 (A = DEC_ERR_DIV0) or the result
+;            too large (A = DEC_ERR_OVER)
+; ------------------------------------------------------------------------
+divide:
+        jsr     load_both
+        lda     mans + OPND
+        bne     @divisor
+        lda     #DEC_ERR_DIV0
+        sec
+        rts
+@divisor:
+        lda     mans
+        beq     zero_result
+
+        ; T: the divisor; W: the dividend, then the remainder; Q and
+        ; count 0.
+        jsr     clear_regs
+        ldx     #SECOND
+        jsr     t_tenth
+        ldx     #FIRST
+        jsr     w_tenth
+
+@digit:
+        lda     #$FF
+        sta     digit
+@try:
+        inc     digit
+        jsr     w_minus_t
+        bcs     @try
+        jsr     w_plus_t
+        ldx     count
+        jsr     put_q
+        jsr     shift_left_w
+        inc     count
+        lda     count
+        cmp     #DIGITS + 2
+        bne     @digit
+
+        ; The exponents subtract, plus one as Q starts with the units.
+        jsr     q_to_w
+        sec
+        lda     exps_lo
+        sbc     exps_lo + OPND
+        sta     w_lo
+        lda     exps_hi
+        sbc     exps_hi + OPND
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Ends a product or a quotient: its sign from both, one more on the
+; exponent, and the result written.
+;
+; @param A  the exponent's high byte (w_lo has the low one)
+; @return as finish
+; ------------------------------------------------------------------------
+signed_result:
+        sta     w_hi
+        lda     signs
+        eor     signs + OPND
+        sta     w_sign
+        jsr     inc_exp
+        jmp     finish
+
+; ------------------------------------------------------------------------
 ; Normalises W, rounds it to 12 digits and writes it to r2; 0 when it is
 ; 0 or too small to hold.
 ;
@@ -1187,7 +1027,7 @@ put_q:
 ; ------------------------------------------------------------------------
 finish:
         jsr     w_is_zero
-        bcs     store_zero
+        beq     store_zero
 @normal:
         lda     w
         cmp     #$10
@@ -1204,41 +1044,40 @@ finish:
         ldx     #DIGITS / 2 - 1
         lda     #$01
         jsr     w_add_at
-        bcc     @range
-        lda     #$10
-        sta     w
-        jsr     inc_exp
 
 @range:
-        ; The exponent from -64 to 63.
+        ; The exponent from -64 to 63: 0 to 127 with EXCESS added.
+        lda     w_lo
+        clc
+        adc     #EXCESS
+        tax
         lda     w_hi
-        bmi     @below
+        adc     #0
+        bmi     store_zero
         bne     @over
-        lda     w_lo
-        cmp     #EXCESS
-        bcs     @over
-        bcc     store_w
-@below:
-        cmp     #$FF
-        bne     store_zero
-        lda     w_lo
-        cmp     #$100 - EXCESS
-        bcc     store_zero
-        bcs     store_w
+        txa
+        bpl     store_w
 @over:
         lda     #DEC_ERR_OVER
         sec
         rts
 
 ; ------------------------------------------------------------------------
-; Writes W, rounded and with its exponent in range, to r2.
+; Writes 0 to r2.
 ;
 ; @return C  clear
 ; ------------------------------------------------------------------------
+store_zero:
+        jsr     clear_w                 ; A = 0, and the sign
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Writes W, rounded and with its exponent in range, to r2.
+;
+; @param A  the exponent, EXCESS added
+; @return C  clear
+; ------------------------------------------------------------------------
 store_w:
-        lda     w_lo
-        clc
-        adc     #EXCESS
         ora     w_sign
         ldy     #0
         sta     (r2),y
@@ -1252,128 +1091,93 @@ store_w:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes 0 to r2.
-;
-; @return C  clear
-; ------------------------------------------------------------------------
-store_zero:
-        lda     #0
-        ldy     #DEC_SIZE - 1
-@byte:
-        sta     (r2),y
-        dey
-        bpl     @byte
-        clc
-        rts
-
-; ------------------------------------------------------------------------
 ; Unpacks r0 into the first operand and r1 into the second.
 ; ------------------------------------------------------------------------
 load_both:
-        lda     r0
-        sta     r3
-        lda     r0 + 1
-        sta     r3 + 1
-        ldx     #0
-        jsr     unpack
+        ldx     #SECOND
         lda     r1
-        sta     r3
-        lda     r1 + 1
-        sta     r3 + 1
-        ldx     #1
+        ldy     r1 + 1
+        jsr     unpack_ay
+        ldx     #FIRST
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Unpacks a number into an operand: its sign, its exponent less EXCESS
-; (16 bits) and its digits.
+; Unpacks r0 (into r3, as unpack).
+; ------------------------------------------------------------------------
+unpack_r0:
+        lda     r0
+        ldy     r0 + 1
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Unpacks a number given in A (low) and Y (high), into r3, as unpack.
+; ------------------------------------------------------------------------
+unpack_ay:
+        sta     r3
+        sty     r3 + 1
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Unpacks a number into an operand, or W: its sign, its exponent less
+; EXCESS (16 bits), its digits and a byte of 0.
 ;
 ; @param r3  the number
-; @param X   the operand: 0 or 1
+; @param X   the place: FIRST, SECOND, or 0 for W
 ; ------------------------------------------------------------------------
 unpack:
         ldy     #0
         lda     (r3),y
         and     #$80
-        sta     signs,x
-        lda     (r3),y
-        and     #$7F
+        sta     w_sign,x
+        eor     (r3),y                  ; the exponent's 7 bits
         sec
         sbc     #EXCESS
-        sta     exps_lo,x
+        sta     w_lo,x
         lda     #0
         sbc     #0
-        sta     exps_hi,x
-
-        lda     man_at,x
-        tax
-        ldy     #1
+        sta     w_hi,x
+        iny
 @digits:
         lda     (r3),y
-        sta     mans,x
+        sta     w,x
         inx
         iny
         cpy     #DEC_SIZE
         bne     @digits
         lda     #0
-        sta     mans,x
+        sta     w,x
         rts
 
 ; ------------------------------------------------------------------------
-; Makes W an operand: its digits, sign and exponent (the rest of W 0).
-;
-; @param X  the operand: 0 or 1
-; ------------------------------------------------------------------------
-w_from_operand:
-        lda     signs,x
-        sta     w_sign
-        lda     exps_lo,x
-        sta     w_lo
-        lda     exps_hi,x
-        sta     w_hi
-        txa
-        pha
-        jsr     clear_w
-        pla
-        tax
-        lda     man_at,x
-        tax
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Puts an operand's digits at the top of W.
-;
-; @param X  where they are in mans
-; ------------------------------------------------------------------------
-w_from_man:
-        ldy     #0
-@digits:
-        lda     mans,x
-        sta     w,y
-        inx
-        iny
-        cpy     #DEC_SIZE
-        bne     @digits
-        rts
-
-; ------------------------------------------------------------------------
-; Clears W, T and Q.
+; Clears W, T, Q, their sign and exponent and the counts. Keeps X.
 ; ------------------------------------------------------------------------
 clear_regs:
-        ldx     #3 * REG - 1
-        bne     clear
+        ldy     #cleared - w_sign - 1
+        bne     clear                   ; always
 
 ; ------------------------------------------------------------------------
-; Clears W.
+; Clears W, its sign and its exponent. Keeps X.
+;
+; @return A  0
 ; ------------------------------------------------------------------------
 clear_w:
-        ldx     #REG - 1
+        ldy     #3 + REG - 1
 clear:
         lda     #0
 @byte:
-        sta     w,x
-        dex
+        sta     w_sign,y
+        dey
         bpl     @byte
         rts
+
+; ------------------------------------------------------------------------
+; Makes T an operand, one digit right (W too).
+;
+; @param X  the operand: FIRST or SECOND
+; ------------------------------------------------------------------------
+t_tenth:
+        jsr     w_tenth
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Copies W into T.
@@ -1385,6 +1189,51 @@ w_to_t:
         sta     t,x
         dex
         bpl     @byte
+        rts
+
+; ------------------------------------------------------------------------
+; Makes W an operand, one digit right.
+;
+; @param X  the operand: FIRST or SECOND
+; ------------------------------------------------------------------------
+w_tenth:
+        jsr     w_from_operand
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Moves W one digit right (a tenth); from shift_in, C comes in as its
+; first digit. X runs up to 0 over W's bytes, so that the carry goes
+; from one to the next.
+; ------------------------------------------------------------------------
+shift_right_w:
+        clc
+shift_in:
+        ldy     #4
+@bit:
+        ldx     #$100 - REG
+@byte:
+        ror     w + REG - $100,x
+        inx
+        bne     @byte
+        clc
+        dey
+        bne     @bit
+        rts
+
+; ------------------------------------------------------------------------
+; Moves W one digit left (ten times).
+; ------------------------------------------------------------------------
+shift_left_w:
+        ldy     #4
+@bit:
+        ldx     #REG - 1
+        clc
+@byte:
+        rol     w,x
+        dex
+        bpl     @byte
+        dey
+        bne     @bit
         rts
 
 ; ------------------------------------------------------------------------
@@ -1402,19 +1251,16 @@ q_to_w:
 ; ------------------------------------------------------------------------
 ; Says whether W is 0.
 ;
-; @return C  set when it is
+; @return Z  set when it is (A = 0)
 ; ------------------------------------------------------------------------
 w_is_zero:
         ldx     #REG - 1
+        lda     #0
 @byte:
-        lda     w,x
-        bne     @not
+        ora     w,x
         dex
         bpl     @byte
-        sec
-        rts
-@not:
-        clc
+        tax
         rts
 
 ; ------------------------------------------------------------------------
@@ -1454,51 +1300,14 @@ w_minus_t:
         rts
 
 ; ------------------------------------------------------------------------
-; 0 - W, into W: a complement turned back into its size.
+; Lowers W's exponent by one when N is set, else raises it. Keeps X.
 ; ------------------------------------------------------------------------
-negate_w:
-        sed
-        sec
-        ldx     #REG - 1
-@byte:
-        lda     #0
-        sbc     w,x
-        sta     w,x
-        dex
-        bpl     @byte
-        cld
-        rts
+step_exp:
+        bmi     dec_exp
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Moves W one digit right (a tenth). Keeps X.
-; ------------------------------------------------------------------------
-shift_right_w:
-        ldy     #4
-@bit:
-        lsr     w
-    .repeat REG - 1, i
-        ror     w + 1 + i
-    .endrep
-        dey
-        bne     @bit
-        rts
-
-; ------------------------------------------------------------------------
-; Moves W one digit left (ten times). Keeps X.
-; ------------------------------------------------------------------------
-shift_left_w:
-        ldy     #4
-@bit:
-        asl     w + REG - 1
-    .repeat REG - 1, i
-        rol     w + REG - 2 - i
-    .endrep
-        dey
-        bne     @bit
-        rts
-
-; ------------------------------------------------------------------------
-; Raises W's exponent by one.
+; Raises W's exponent by one. Keeps X.
 ; ------------------------------------------------------------------------
 inc_exp:
         inc     w_lo
@@ -1508,7 +1317,7 @@ inc_exp:
         rts
 
 ; ------------------------------------------------------------------------
-; Lowers W's exponent by one.
+; Lowers W's exponent by one. Keeps X.
 ; ------------------------------------------------------------------------
 dec_exp:
         lda     w_lo
