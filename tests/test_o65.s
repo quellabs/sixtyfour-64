@@ -51,8 +51,10 @@ newer:  .incbin "newer.o65"
 newer_end:
 older:  .incbin "older.o65"
 older_end:
-packed: .incbin "packed.o65"    ; the sample, packed (KIND_PACKED)
-packed_end:
+packed: .incbin "packed.o65"    ; the sample, packed (KIND_PACKED), its
+packed_end:                     ; relocation tables plain
+packed_rest: .incbin "packed_rest.o65"  ; and with them packed (O65_PACKED)
+packed_rest_end:
 
         .segment "DATA"
 
@@ -299,8 +301,9 @@ refusal_checks:
         rts
 
 ; ------------------------------------------------------------------------
-; The sample packed: unpacked as it loads, the same as the sample, and the
-; block it was unpacked into given back; cut short, refused, nothing kept.
+; The sample packed: its parts unpacked straight into their places, the
+; same as the sample; with its relocation tables packed too, the block
+; they were unpacked into given back. Cut short, refused, nothing kept.
 ; ------------------------------------------------------------------------
 packed_checks:
         lda     #<TEST_END
@@ -325,12 +328,12 @@ packed_checks:
         EXPECT_CC
         jsr     loaded_checks
 
-        ; 42: given back, all is free again: no unpacking block is left.
+        ; 42: given back, all is free again.
         jsr     o65_give_back
         jsr     mem_largest
         EXPECT_AX_VAR before
 
-        ; 43-45: cut short in the packed bytes: refused, nothing kept.
+        ; 43-45: cut short in its relocation tables: refused, nothing kept.
         LOAD    packed, packed_end, 20
         EXPECT_CS
         EXPECT_A O65_BAD
@@ -342,6 +345,24 @@ packed_checks:
         LOAD    older, older_end, 0
         EXPECT_CS
         EXPECT_A O65_TOO_OLD
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+
+        ; 49-57: with its relocation tables packed, it loads as the sample
+        ; does.
+        LOAD    packed_rest, packed_rest_end, 0
+        EXPECT_CC
+        jsr     loaded_checks
+
+        ; 58: given back, all is free again: no unpacking block is left.
+        jsr     o65_give_back
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+
+        ; 59-61: cut short in the packed tables: refused, nothing kept.
+        LOAD    packed_rest, packed_rest_end, 20
+        EXPECT_CS
+        EXPECT_A O65_BAD
         jsr     mem_largest
         EXPECT_AX_VAR before
         rts

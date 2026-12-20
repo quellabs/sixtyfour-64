@@ -316,28 +316,55 @@ function Add-TagOption([string]$o65) {
     [IO.File]::WriteAllBytes($o65, $result)
 }
 
-# Packs all of an o65 file after its header with exomizer ("level -f",
-# the address it starts with left off: the loader gives its own), adds
-# its size unpacked as an option (O65_PACKED) and sets KIND_PACKED in the
-# tag's copy (src/io/o65.s). A file packing does not make smaller is
-# left as it is, unless -Always (for the tests).
-function Pack-O65([string]$o65, [switch]$Always) {
+# Packs bytes with exomizer ("level -f") as one stream, the address it
+# starts with left off: the loader gives its own.
+function Pack-Stream([byte[]]$bytes) {
+    $plain = Join-Path $build 'pack.prg'
+    $exo = Join-Path $build 'pack.exo'
+    [IO.File]::WriteAllBytes($plain, [byte[]](@([byte]0, [byte]0x10) + $bytes))
+    Invoke-Tool $exomizer @('level', '-f', '-q', $plain, '-o', $exo)
+    $packed = [IO.File]::ReadAllBytes($exo)
+    return ,[byte[]]$packed[2..($packed.Length - 1)]
+}
+
+# Packs an o65 file's text and data (src/io/o65.s), each as a stream of
+# its own (none for an empty part), so the loader unpacks each straight
+# into its place, and sets KIND_PACKED in the tag's copy. What follows
+# them, the references and the relocation tables, stays plain, or with
+# -PackRest is packed as a third stream, its size unpacked in an option
+# (O65_PACKED): smaller on the disk, but unpacked into a block of its
+# own while the file loads. A file packing does not make smaller is left
+# as it is, unless -Always (for the tests).
+function Pack-O65([string]$o65, [switch]$PackRest, [switch]$Always) {
     $data = [IO.File]::ReadAllBytes($o65)
+    $textLength = $data[10] + 256 * $data[11]
+    $dataLength = $data[14] + 256 * $data[15]
     $body = 26
     while ($data[$body] -ne 0) {
         $body += $data[$body]
     }
-    $rest = [byte[]]$data[($body + 1)..($data.Length - 1)]
-    $plain = Join-Path $build 'pack.prg'
-    $exo = Join-Path $build 'pack.exo'
-    [IO.File]::WriteAllBytes($plain, [byte[]](@([byte]0, [byte]0x10) + $rest))
-    Invoke-Tool $exomizer @('level', '-f', '-q', $plain, '-o', $exo)
-    $packed = [IO.File]::ReadAllBytes($exo)
-    $packed = [byte[]]$packed[2..($packed.Length - 1)]
-    if (-not $Always -and $packed.Length + 4 -ge $rest.Length) {
+    $at = $body + 1
+    $packed = [byte[]]@()
+    foreach ($length in @($textLength, $dataLength)) {
+        if ($length -gt 0) {
+            $part = [byte[]]::new($length)
+            [Array]::Copy($data, $at, $part, 0, $length)
+            $packed += Pack-Stream $part
+            $at += $length
+        }
+    }
+    $rest = [byte[]]::new($data.Length - $at)
+    [Array]::Copy($data, $at, $rest, 0, $rest.Length)
+    $option = [byte[]]@()
+    if ($PackRest) {
+        $packed += Pack-Stream $rest
+        $option = [byte[]]@(4, $O65_PACKED, ($rest.Length -band 0xFF), ($rest.Length -shr 8))
+    } else {
+        $packed += $rest
+    }
+    if (-not $Always -and $packed.Length + $option.Length -ge $data.Length - $body - 1) {
         return
     }
-    $option = [byte[]]@(4, $O65_PACKED, ($rest.Length -band 0xFF), ($rest.Length -shr 8))
     $head = [byte[]]$data[0..($body - 1)]
     $head[26 + 2 + 3] = $head[26 + 2 + 3] -bor $KIND_PACKED    # TAG_KIND
     [IO.File]::WriteAllBytes($o65, [byte[]]($head + $option + @([byte]0) + $packed))
@@ -354,7 +381,7 @@ function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack) 
     }
     Add-TagOption $out
     if ($Pack) {
-        Pack-O65 $out
+        Pack-O65 $out -PackRest
     }
 }
 
@@ -373,18 +400,20 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
 # The main program DESKTOP (src/desk/main.s): the desktop's objects with
 # the kernel's jump table (src/desk/kernel.s), as an o65 file, on the
 # disk as a USR file like the programs; its icon (src/desk/main.icn) for
-# the splash screen. Not packed: a packed file is unpacked whole into a
-# block of its own while its parts are taken, about twice its size at
-# once, more than the heap has while the boot loader is in memory.
+# the splash screen. Packed, its relocation tables plain: unpacking them
+# would take a block of their size (some 4.5 KiB) while it loads, when
+# the heap is shortest, as the boot loader is in memory.
 $desktop = Join-Path $build 'desktop.o65'
 Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
     '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
 Add-IconOption $desktop (Join-Path $root 'src\desk\main.icn')
 Add-TagOption $desktop
+Pack-O65 $desktop
 $extensions += '-write', $desktop, 'desktop,u'
 
 # The other main programs (programs), each linked like DESKTOP but on
-# its own, packed, on the disk as a USR file of its name.
+# its own, packed (its relocation tables plain, as DESKTOP's), on the
+# disk as a USR file of its name.
 foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -ErrorAction SilentlyContinue) {
     $obj = Join-Path $build ('main_' + $src.BaseName + '.o')
     $out = Join-Path $build ($src.BaseName.ToLower() + '.o65')
@@ -397,7 +426,8 @@ foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -Error
 
 # The applications, the libraries and the widgets, each on the disk as a
 # USR file of its name, like the extensions; they are read by name, not
-# listed. All are packed; the extensions are not (yet): the extension
+# listed. All are packed, their relocation tables too (they load once
+# the boot loader is gone); the extensions are not (yet): the extension
 # manager reads their kind from the header, where packing sets bit 7.
 $programs = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s') +
     @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
@@ -443,11 +473,13 @@ if ($Test) {
         $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
         Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65'))
     }
-    # The sample and LIBONE once more, packed.
-    foreach ($pair in @(@('sample', 'packed'), @('libone', 'libone_p'))) {
-        $copy = Join-Path $build ($pair[1] + '.o65')
-        Copy-Item (Join-Path $build ($pair[0] + '.o65')) $copy
-        Pack-O65 $copy -Always
+    # The sample and LIBONE once more, packed: the sample with its
+    # relocation tables plain and packed, LIBONE with them packed.
+    foreach ($copy in @(@('sample', 'packed', $false), @('sample', 'packed_rest', $true),
+            @('libone', 'libone_p', $true))) {
+        $out = Join-Path $build ($copy[1] + '.o65')
+        Copy-Item (Join-Path $build ($copy[0] + '.o65')) $out
+        Pack-O65 $out -PackRest:$copy[2] -Always
     }
 
     $failed = 0

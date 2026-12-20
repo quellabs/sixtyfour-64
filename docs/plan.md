@@ -544,14 +544,22 @@ library that also gives view classes.
     (`KIND_PACKED`), in the copy of the tag in the file's header, says
     the file is packed; the system unpacks it with the routine the
     system is unpacked with at start (exomizer's decruncher).
-- **How packing works:** the build packs all after the header (text,
-  data, relocation tables) with exomizer's `level -f`, leaves off the
-  address the stream starts with, and adds the size unpacked as a
-  header option (`O65_PACKED`). The loader, once it has taken the
-  parts' room, unpacks the stream as it reads it (the decruncher reads
-  through the caller's reading routine) into a block of that size,
-  reads the file on from there, and gives the block back. The packed
-  bytes never sit in memory; only the unpacked file does, for a moment.
+- **How packing works** (as built 2026-12-20; before, all after the
+  header was one stream, unpacked whole into a block of its own, about
+  twice the file's size in memory at once): the build packs the text
+  and the data with exomizer's `level -f`, each a stream of its own
+  (none for an empty part), the address each starts with left off. The
+  loader, once it has taken the parts' room, unpacks each stream as it
+  reads it (the decruncher reads through the caller's reading routine)
+  straight into its place, so a packed file takes no more memory while
+  it loads than a plain one. The references and the relocation tables
+  after them stay plain, or are packed as a third stream, with its size
+  unpacked in a header option (`O65_PACKED`): the loader unpacks that
+  into a block of its own, reads the tables from there and gives the
+  block back. Applications, libraries and widgets pack them (1 to 3
+  blocks smaller each); main programs (DESKTOP) do not, as they load
+  while the boot loader is in memory and the heap is shortest. The
+  packed bytes never sit in memory.
   Packing all saves 35-45% of a library (the text alone only some 22%:
   the relocation tables pack well); FILEDLG went from 7 blocks to 5
   (4 once DIRECTORY was out of it), LISTBOX from 6 to 4, SCROLLBAR from
@@ -1672,7 +1680,8 @@ As *Libraries* above; built 2026-12-19.
   filer needed FILEDLG only for reading and no longer loads it; FILEDLG's
   `FD_READ` stays, passed on to DIRECTORY, for programs built before.
 - Packed applications, libraries and widgets (*Libraries* above):
-  `src/io/decrunch.s` and the loader's `unpack`; `Pack-O65` in
+  `src/io/decrunch.s` and the loader's `unpack` (since 2026-12-20
+  `read_into` and `unpack_rest`); `Pack-O65` in
   `build.ps1`. The applications went from 41 blocks to 29 (the filer
   from 14 to 9, the extension manager from 11 to 8); the shell, read at
   start through the boot loader, unpacks as the rest. Extensions are
@@ -2122,6 +2131,16 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   more heap than before 10g once FONT is purged. A main program that cannot be read for want
   of memory now says so (`kxt_load` keeps the loader's reason).
 
+  DESKTOP packed again (2026-12-20, the user's question): a packed
+  file's text and data are now unpacked straight into their places,
+  each its own stream, and its relocation tables may stay plain (*How
+  packing works*). DESKTOP keeps them plain, so loading it takes no
+  more memory than loading it unpacked: 58 blocks on the disk (79
+  unpacked, 48 with its tables packed too, which would take 4.5 KiB
+  more while it loads). The loader's code in the low part went from
+  186 bytes to 181; `test_o65` loads the sample packed both ways.
+  Checked in VICE: the desktop starts, with its font.
+
 - **10h: loading without the C64's KERNAL** (planned 2026-12-20, not
   built). Today the kernel still uses the C64's KERNAL ROM at start:
   `kxt.s` loads the extensions, the main program and its start-up
@@ -2139,7 +2158,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   It bears on the kernel's room. The part under the KERNAL ROM
   (`$E000`-`$FFF9`, 8 KiB, costing no heap) is full; code that does
   not fit goes to the low part, which the heap starts after, so it
-  costs heap: 186 bytes of `o65.s`, and `mem_set_size` (336 bytes,
+  costs heap: 181 bytes of `o65.s`, and `mem_set_size` (336 bytes,
   CALC64's branch, a stopgap). `kxt.s` is about 1.1 KiB under
   `$E000` that is needed only at start; whatever 10h makes of it should
   not stay there for good (in the boot loader, whose memory the heap
