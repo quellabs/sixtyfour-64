@@ -2157,6 +2157,12 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   the IRQ then goes through the boot loader's own handler. Free after
   boot: 26,815 bytes (954 more).
 
+  The kernel's code shortened further (2026-12-20): `o65.s` by 201
+  bytes (its steps chained, the deltas set as each part is placed),
+  `library.s` by 59, `error.s` by 123 (one `print`, the title stored
+  reversed), `video.s`, `file.s`, `io.s` and `mainprog.s` by 39. The
+  kernel now ends at `$FD60`, 665 bytes below the vectors.
+
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,
   each its own stream, and its relocation tables may stay plain (*How

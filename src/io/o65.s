@@ -444,6 +444,7 @@ check_tag:
         sta     r0
         lda     o65_text + 1
         sta     r0+1
+        .assert TAG_MAGIC = 0, error, "the magic is indexed from the tag's start"
         ldy     #TAG_MAGIC + 1
 @magic:
         lda     (r0),y
