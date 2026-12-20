@@ -38,26 +38,36 @@ Order of work: `DECIMAL` and its tests (built: `libraries/decimal.s`,
 numbers and text, loading and saving (built: `apps/calc64.s`, checked
 in VICE: typing, moving and scrolling, saving, a new sheet, opening a
 sheet of more than one disk block); formulas and recalculation (built:
-`apps/calc64.s`, with `tests/test_calc64.s`, 140 cases); a VICE test
+`apps/calc64.s`, with `tests/test_calc64.s`, 156 cases); a VICE test
 with a small budget.
 
 The sheet as built: one column width (8), the cell's address and what it
-holds on the top line, the column letters under it. Typing starts an
-edit; RETURN puts it in the cell and moves down, the arrows put it in
-and move, STOP drops it, DEL takes a character off or empties the cell,
-F1 edits what the cell holds. What reads entirely as a number is a
-number (right-aligned, `#######` when too wide), a leading `'` makes
-text, a leading `=` a formula. A formula is kept in capitals without
-spaces (`=sum( a1:a3 )` becomes `=SUM(A1:A3)`); one that does not read
-is refused with a message, and the typing goes on. Its cell shows its
-value, right-aligned as a number, or its error, right-aligned too; the
-top line shows the formula. Empty cells are 0 in a sum, text there is
-`#VALUE`; the functions take only the numbers of their range (an error
-in it is theirs), `AVG` of none is `#DIV/0`, `MIN` and `MAX` of none 0.
-`(` may nest five deep. A file is a SEQ file of lines: `CALC64 1`, then
-one line a cell (`A1 123.45`, `B2 'text`, `C3 =SUM(C1:C2)`, the `'`
-only when needed); formulas' values are not saved but worked out after
-loading, and a formula line that does not read loads as text.
+holds on the top line (the input line, a view of its own), the column
+letters under it. When not typing, the cursor keys move the cell cursor,
+HOME goes to A1, DEL empties the cell, a character starts a new text for
+the cell, and F1 or a click on the input line puts what the cell holds
+there to edit (the text cursor at the end, or at the character clicked).
+While typing, the input line is an ordinary text field with a blinking
+text cursor: characters go in at the cursor (30 at most), LEFT and RIGHT
+move it, HOME and CLR take it to the start and the end, DEL deletes the
+character before it and INST (shift+DEL) the one under it, a click on
+the input line puts it there; the line scrolls to keep it in sight when
+the window is narrow. RETURN and DOWN put the text in the cell and move
+down, UP puts it in and moves up, a click on a cell puts it in and goes
+there, STOP drops it. What reads entirely as a number is a number
+(right-aligned, `#######` when too wide), a leading `'` makes text, a
+leading `=` a formula. A formula is kept in capitals without spaces
+(`=sum( a1:a3 )` becomes `=SUM(A1:A3)`); one that does not read is
+refused with a message, and the typing goes on where it was. Its cell
+shows its value, right-aligned as a number, or its error, right-aligned
+too; the top line shows the formula. Empty cells are 0 in a sum, text
+there is `#VALUE`; the functions take only the numbers of their range
+(an error in it is theirs), `AVG` of none is `#DIV/0`, `MIN` and `MAX`
+of none 0. `(` may nest five deep. A file is a SEQ file of lines:
+`CALC64 1`, then one line a cell (`A1 123.45`, `B2 'text`,
+`C3 =SUM(C1:C2)`, the `'` only when needed); formulas' values are not saved
+but worked out after loading, and a formula line that does not read
+loads as text.
 
 ## What it does
 
@@ -65,8 +75,9 @@ loading, and a formula line that does not read loads as text.
   down the side, a scroll bar each way. The cell cursor moves with the
   cursor keys or a click. Several sheets can be open, a window each.
 - **The input line** at the top of the window shows the current cell as
-  it was typed; RETURN puts it in the cell, ESC leaves the cell as it
-  was.
+  it was typed, and edits it as an ordinary text field (a blinking
+  cursor, the cursor keys, DEL and INST); RETURN puts it in the cell,
+  RUN/STOP leaves the cell as it was.
 - **What a cell holds**: a number (`1250.75`, `-3`, `1.5E6`), text
   (anything that does not read as a number or a formula; a leading `'`
   makes digits text), or a formula: `=A1*B2+3`, `=SUM(A1:A10)/4`.
