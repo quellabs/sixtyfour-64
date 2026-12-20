@@ -826,8 +826,16 @@ are, so matching works where the hardware can answer:
   finds a firmware it does not know), and the next match gets it.
 - **Everything else is probed.** A pointer, memory expansion, clock or
   serial extension's `probe` looks for its own hardware: the REU's
-  registers at `$DF00`, a SwiftLink at `$DE00`, the 1351 on the SID's pot
-  lines. The first that finds it, by priority, gets it.
+  registers at `$DF00`, a SwiftLink at `$DE00`. The first that finds it,
+  by priority, gets it. It is probed as it is loaded (`ext_add`), before
+  its icon is on the splash: one whose hardware is not there is given
+  back at once (`LOAD_NOT_THERE`), so the splash shows only what was
+  found (2026-12-20, the user's wish; before, every listed extension's
+  icon showed and the probe came later). One with no `probe` is always
+  kept. The 1351 has none: a mouse can be plugged in later, and the
+  pointer has the joystick (JOY, port 2) meanwhile. While its lines read
+  nothing it leaves the pointer alone, and the first reading after takes
+  it up from there, without a jump.
 
 A device's identity is its device number for drives, its kind and
 address for the rest; a later `SHOW DEVICES` window in the shell lists
