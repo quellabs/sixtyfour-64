@@ -13,7 +13,8 @@
 LISTING_SIZE    = 2048          ; the most of the directory read
 FILES_MAX       = 128           ; the most files listed
 BLOCK_SIZE      = LISTING_SIZE + 2 * FILES_MAX
-at_zp           = r3            ; at, for (at_zp),y
+at              = r3            ; parse's: where in the listing
+ends            = r2            ; and its end
 
         .segment "TAG"
 
@@ -33,6 +34,7 @@ hidden:         .byte "EXTENSIONS", 0
 
         .segment "DATA"
 
+; Drives are filled in each time.
 open_rq:    REQUEST 8, 0, IO_OPEN, dollar, 1, 0
 read_rq:    REQUEST 8, 0, IO_READ, 0, LISTING_SIZE, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
@@ -43,9 +45,6 @@ filter:     .res 1              ; DIR_, the files listed
 block:      .res 2              ; the directory, then the table of names
 table:      .res 2              ; where the table starts in it
 count:      .res 1              ; how many names
-at:         .res 2              ; parse's: where in the listing
-ends:       .res 2              ; and its end
-owner:      .res 1              ; whose the block is
 
         .segment "CODE"
 
@@ -74,8 +73,9 @@ read:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads a drive's directory into a block. Block stays 0 when there is no
-; room; nothing is listed when the drive does not answer.
+; Reads a drive's directory into a block, the table after the listing's
+; room. Block stays 0 when there is no room; nothing is listed when the
+; drive does not answer. do_io keeps read_rq's length.
 ;
 ; @param A  the drive
 ; @param X  the block's owner
@@ -84,27 +84,28 @@ read_directory:
         sta     open_rq + RQ_DEVICE
         sta     read_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
-        stx     owner
+        txa
+        tay
         lda     #<BLOCK_SIZE
         ldx     #>BLOCK_SIZE
-        ldy     owner
         jsr     mem_new_block
-        bcs     @done
+        bcs     done
         sta     block
         stx     block + 1
         sta     read_rq + RQ_DATA
         stx     read_rq + RQ_DATA + 1
-        jsr     table_at
+        clc
+        adc     #<LISTING_SIZE
+        sta     table
+        txa
+        adc     #>LISTING_SIZE
+        sta     table + 1
 
         lda     #<open_rq
         ldx     #>open_rq
         jsr     do_io
         cmp     #IO_OK
-        bne     @done
-        lda     #<LISTING_SIZE
-        sta     read_rq + RQ_LENGTH
-        lda     #>LISTING_SIZE
-        sta     read_rq + RQ_LENGTH + 1
+        bne     done
         lda     #<read_rq
         ldx     #>read_rq
         jsr     do_io
@@ -114,9 +115,8 @@ read_directory:
         jsr     do_io
         pla
         cmp     #IO_END + 1
-        bcs     @done
-        jmp     parse
-@done:
+        bcc     parse
+done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -140,49 +140,36 @@ parse:
         adc     #0
         sta     at + 1
         jsr     next_line               ; the disk's name, all of it
-        bcs     @done
+        bcc     done
 @header:
         jsr     find_char
-        bcc     @header
+        bcs     @header
 @line:
         jsr     next_line
-        bcs     @done
+        bcc     done
         jsr     file_name
         jmp     @line
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Points table after the listing's room in the block.
-; ------------------------------------------------------------------------
-table_at:
-        lda     block
-        clc
-        adc     #<LISTING_SIZE
-        sta     table
-        lda     block + 1
-        adc     #>LISTING_SIZE
-        sta     table + 1
-        rts
 
 ; ------------------------------------------------------------------------
 ; Moves at past the link and number of the line it starts, to its text.
 ;
-; @return C  set at the listing's end
+; @return C  clear at the listing's end
 ; ------------------------------------------------------------------------
 next_line:
         jsr     at_end
-        bcs     @done
+        bcc     @done
         ldy     #1
-        lda     (at_zp),y               ; the link's high byte: 0 at the end
-        beq     @end
-        lda     #4
-        jsr     move_at
-        clc
-@done:
-        rts
-@end:
+        lda     (at),y                  ; the link's high byte: 0 at the end
+        cmp     #1
+        bcc     @done
+        lda     at                      ; C set: 4 on
+        adc     #4 - 1
+        sta     at
+        bcc     @moved
+        inc     at + 1
+@moved:
         sec
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -191,7 +178,7 @@ next_line:
 file_name:
         ; The opening quote; the last line, BLOCKS FREE, has none.
         jsr     find_char
-        bcs     @done
+        bcc     @done
         cmp     #'"'
         bne     file_name
         lda     at
@@ -202,67 +189,58 @@ file_name:
         ; The closing quote becomes the name's end.
 @name:
         jsr     find_char
-        bcs     @done
+        bcc     @done
         cmp     #'"'
         bne     @name
+        lda     at                      ; the name's length: under 256
+        sec
+        sbc     r1
+        tay
+        dey
+        sty     r0
         lda     #0
-        jsr     put_before_at
+        sta     (r1),y
 
         ; The type's first letter, past spaces and a splat's *, kept after
-        ; the name's end.
+        ; the name's end; then the name listed if of the type asked for.
 @type:
         jsr     find_char
-        bcs     @done
+        bcc     @done
         cmp     #' ' + 1
         bcc     @type
         cmp     #'*'
         beq     @type
-        ldy     #1
-        sta     (r0),y                  ; r0: the name's end, put_before_at's
-        jsr     wanted
+        ldy     r0
+        iny
+        sta     (r1),y
+        ldx     filter
+        beq     @add
+        cmp     filter
         bne     @skip
+@add:
         jsr     add_name
 @skip:
         jsr     find_char
-        bcc     @skip
+        bcs     @skip
 @done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Gives the character at at and moves past it.
 ;
-; @return A  it; C set at the line's 0 (or the listing's end)
+; @return A  it; C clear at the line's 0 (or the listing's end). Keeps X.
 ; ------------------------------------------------------------------------
 find_char:
         jsr     at_end
-        bcs     @done
+        bcc     @done
         ldy     #0
-        lda     (at_zp),y
-        pha
-        lda     #1
-        jsr     move_at
-        pla
-        beq     @zero
-        clc
-        rts
-@zero:
-        sec
+        lda     (at),y
+        inc     at
+        bne     @moved
+        inc     at + 1
+@moved:
+        cmp     #1                      ; C clear at the 0
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether a file's type is one listed.
-;
-; @param A  its type's first letter
-; @return Z  set when it is
-; ------------------------------------------------------------------------
-wanted:
-        ldx     filter
-        beq     @all
-        cmp     filter
-        rts
-@all:
-        lda     #0
         rts
 
 ; ------------------------------------------------------------------------
@@ -299,52 +277,14 @@ add_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes A at the byte just before at, and points r0 at it.
-; ------------------------------------------------------------------------
-put_before_at:
-        pha
-        lda     at
-        sec
-        sbc     #1
-        sta     r0
-        lda     at + 1
-        sbc     #0
-        sta     r0 + 1
-        pla
-        ldy     #0
-        sta     (r0),y
-        rts
-
-; ------------------------------------------------------------------------
-; Moves at on by A bytes; at_zp follows it.
-; ------------------------------------------------------------------------
-move_at:
-        clc
-        adc     at
-        sta     at
-        bcc     at_to_zp
-        inc     at + 1
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Copies at into at_zp, for (at_zp),y.
-; ------------------------------------------------------------------------
-at_to_zp:
-        lda     at
-        sta     at_zp
-        lda     at + 1
-        sta     at_zp + 1
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether at is at the listing's end. Points at_zp at it.
+; Tells whether at is at the listing's end: ends - at - 1, borrowing.
 ;
-; @return C  set when it is
+; @return C  clear when it is
 ; ------------------------------------------------------------------------
 at_end:
-        jsr     at_to_zp
-        lda     at
-        cmp     ends
-        lda     at + 1
-        sbc     ends + 1
+        lda     ends
+        clc
+        sbc     at
+        lda     ends + 1
+        sbc     at + 1
         rts
