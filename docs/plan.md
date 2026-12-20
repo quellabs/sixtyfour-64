@@ -293,10 +293,10 @@ system puts the screen and its character set in bank 3:
 | `$0200`–`$03FF` | free (the KERNAL's work area; the start-up's copier runs at `$0340`) |
 | `$0400`–`$04FF` | the kernel's jump table (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
-| `$0800`–`$11FF` | the kernel, first part: 2.4 KiB (2.7 before step 10g) |
-| `$1200`–`$BFFF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 43.5 KiB |
+| `$0800`–`$0FFF` | the kernel, first part: code and constant data, 1.9 KiB (its variables moved to `$C506` on 2026-12-20; 2.7 KiB before step 10g) |
+| `$1000`–`$BFFF` | the heap: the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 44 KiB |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`) |
-| `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then variables (`HIBSS`: the event queue, the applications', the widgets') |
+| `$C400`–`$C7FF` | the mouse pointer's sprite (64 bytes), then the kernel's variables: `HIBSS` (the event queue, files, libraries) and from `$C506` its `BSS`, to `$C731`; the rest free |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
 | `$E000`–`$FFF9` | the kernel, second part: 7.8 KiB of code, where the KERNAL ROM was |
@@ -322,7 +322,7 @@ writes the second part into the RAM under the KERNAL ROM (writes go to
 the RAM even while the ROM is in), sets the vectors and banks the ROMs
 out.
 
-The area from `$1200` (`$4E00` before step 10, `$1300` before 10g) is one heap of blocks, as the first Macintosh's
+The area from `$1000` (`$4E00` before step 10, `$1300` before 10g, `$1200` before its variables moved up) is one heap of blocks, as the first Macintosh's
 (built in step 7a, `src/kernel/memory.s`). Each block has a header of 6 bytes:
 its size, its kind (free, fixed or a handle's), whether it is locked,
 purgeable or never moved, its owner (the system, an extension or an
@@ -2130,6 +2130,16 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   near that limit. With the font a library, a desktop has 512 bytes
   more heap than before 10g once FONT is purged. A main program that cannot be read for want
   of memory now says so (`kxt_load` keeps the loader's reason).
+
+  The kernel's variables out of the low part (2026-12-20, from a review
+  of the kernel): its `BSS` (556 bytes) now follows `HIBSS` at `$C506`,
+  in `$C440`-`$C7FF`, of which the kernel used 198 bytes and nothing
+  else any. The heap starts at `$1000` (was `$1200`): 512 bytes more.
+  `clear_bss` clears the one area. The same review found that the
+  extensions' icons kept being copied after boot: `o65_icon` still
+  pointed at the splash's buffer, in the boot loader's memory, which is
+  the heap's by then, so reading SHELL again (after it ended) wrote up
+  to 73 bytes into whatever block was there. `kxt_finish` clears it.
 
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,

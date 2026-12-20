@@ -25,9 +25,12 @@
         .import mem_grow
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
+        .import __DATA_RUN__, __DATA_SIZE__
 
-; The heap starts at the page after the kernel's first part.
-HEAP_START      = (__BSS_RUN__ + __BSS_SIZE__ + $FF) & $FF00
+; The heap starts at the page after the kernel's first part, which ends
+; with its data: its variables are all at $C440 (HIBSS, then BSS).
+HEAP_START      = (__DATA_RUN__ + __DATA_SIZE__ + $FF) & $FF00
+        .assert __BSS_RUN__ = __HIBSS_RUN__ + __HIBSS_SIZE__, error, "BSS must follow HIBSS"
 
         .segment "BSS"
 
@@ -183,23 +186,15 @@ screen_on:
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the kernel's variables: those in the first part, and those at
-; $C440 (HIBSS).
+; Clears the kernel's variables, all at $C440: HIBSS, then BSS.
 ; ------------------------------------------------------------------------
 clear_bss:
-        lda     #<__BSS_RUN__
-        sta     r0
-        lda     #>__BSS_RUN__
-        sta     r0+1
-        lda     #<__BSS_SIZE__
-        ldx     #>__BSS_SIZE__
-        jsr     clear_area
         lda     #<__HIBSS_RUN__
         sta     r0
         lda     #>__HIBSS_RUN__
         sta     r0+1
-        lda     #<__HIBSS_SIZE__
-        ldx     #>__HIBSS_SIZE__
+        lda     #<(__HIBSS_SIZE__ + __BSS_SIZE__)
+        ldx     #>(__HIBSS_SIZE__ + __BSS_SIZE__)
         ; fall through
 
 ; ------------------------------------------------------------------------
