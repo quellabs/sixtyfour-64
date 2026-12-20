@@ -171,12 +171,12 @@ key_down:
 key_char:
         tay
         txa
-        and     #MOD_SHIFT
-        bne     @shifted
-        lda     keys_normal,y
-        rts
-@shifted:
+        lsr     a                       ; MOD_SHIFT in C
+        bcc     @normal
         lda     keys_shifted,y
+        rts
+@normal:
+        lda     keys_normal,y
         rts
 
 ; ------------------------------------------------------------------------

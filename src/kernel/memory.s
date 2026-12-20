@@ -29,11 +29,12 @@ groups:     .res 2              ; the first group of master pointers, or 0
 clock:      .res 1              ; counts locks: the age of a purgeable handle
 
 want:       .res 2              ; allocate's arguments: the whole block,
-kind:       .res 1              ; its H_FLAGS, its owner, its data's
-owner:      .res 1              ; alignment (a page or AT_TARGET) and its
-align:      .res 1              ; master pointer
+kind:       .res 1              ; its H_FLAGS, its owner and its master
+owner:      .res 1              ; pointer (in the header's order, for
+master:     .res 2              ; take), its data's alignment (a page or
+align:      .res 1              ; AT_TARGET)
 ARGS        = align + 1 - want  ; new_handle keeps want to align
-master:     .res 2
+        .assert H_OWNER = H_FLAGS + 1 && H_MASTER = H_FLAGS + 2, error, "take writes the header from kind on"
 
 req_owner:  .res 1              ; a caller's owner and handle
 req_last:   .res 1              ; mem_dispose_owner's: the last owner to go
@@ -324,18 +325,17 @@ fill_handle:
 ; Changes r1 and r3; keeps C clear.
 ; ------------------------------------------------------------------------
 point_master_r0:
-        jsr     data_of_r0
-        sta     r1
-        stx     r1+1
         lda     handle
         sta     r3
         lda     handle + 1
         sta     r3+1
+        jsr     data_of_r0
+        sta     r1
+        stx     r1+1
         ldy     #MP_ADDRESS
-        lda     r1
         sta     (r3),y
         iny
-        lda     r1+1
+        txa
         sta     (r3),y
 point_done:
         rts
@@ -370,12 +370,8 @@ mem_set_size:
 mem_cut_block:
         jsr     set_want
         lda     r1
-        sec
-        sbc     #HEADER
-        sta     r0
-        lda     r1+1
-        sbc     #0
-        sta     r0+1
+        ldx     r1+1
+        jsr     r0_from_data
         lda     #0
         sta     master
         sta     master + 1
@@ -506,20 +502,16 @@ room_after:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether block_size holds want.
+; Tells whether block_size holds want: want - block_size - 1, borrowing.
 ;
 ; @return C  clear when it does
 ; ------------------------------------------------------------------------
 holds_want:
-        lda     block_size
-        cmp     want
-        lda     block_size + 1
-        sbc     want + 1
-        bcc     @no
+        lda     want
         clc
-        rts
-@no:
-        sec
+        sbc     block_size
+        lda     want + 1
+        sbc     block_size + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -646,16 +638,13 @@ dispose:
 ; Tells whether an owner is one of req_owner to req_last.
 ;
 ; @param A  the owner
-; @return C  clear when it is
+; @return C  clear when it is (A changed)
 ; ------------------------------------------------------------------------
 owner_wanted:
         cmp     req_owner
         bcc     @not
-        cmp     req_last
-        beq     @is
-        bcs     @not
-@is:
-        clc
+        clc                             ; A - req_last - 1: borrows when
+        sbc     req_last                ; at most req_last
         rts
 @not:
         sec
@@ -730,7 +719,7 @@ mem_owner_of:
         sta     r0
         lda     r2 + 1
         sta     r0 + 1
-        jmp     @block
+        bne     @block                  ; always: not in page zero
 @found:
         lda     r1
         cmp     heap_start
@@ -772,13 +761,11 @@ mem_largest:
         lda     (r0),y
         sbc     #0
         bcc     @next                   ; smaller than a header
-        cmp     largest + 1
-        bcc     @next
-        bne     @bigger
         cpx     largest
+        tay
+        sbc     largest + 1
         bcc     @next
-@bigger:
-        sta     largest + 1
+        sty     largest + 1
         stx     largest
 @next:
         jsr     next_block
@@ -997,18 +984,14 @@ take:
         jsr     swap_r0_r3
 
 @header:
-        ldy     #H_FLAGS
-        lda     kind
+        ldy     #H_MASTER + 1
+        ldx     #master + 1 - kind
+@field:
+        lda     kind,x
         sta     (r0),y
-        iny
-        lda     owner
-        sta     (r0),y
-        iny
-        lda     master
-        sta     (r0),y
-        iny
-        lda     master + 1
-        sta     (r0),y
+        dey
+        dex
+        bpl     @field
         clc
         rts
 
@@ -1099,16 +1082,13 @@ lead_fits:
         adc     want + 1
         sta     r1+1
         bcs     no_fit
-        ldy     #H_SIZE + 1
-        lda     (r0),y
-        cmp     r1+1
-        bcc     no_fit
-        bne     @yes
-        dey
+        ldy     #H_SIZE
         lda     (r0),y
         cmp     r1
+        iny
+        lda     (r0),y
+        sbc     r1+1
         bcc     no_fit
-@yes:
         lda     lead
         ora     lead + 1
         beq     @done
@@ -1278,9 +1258,10 @@ free_master_in_group:
 
 @found:
         ; It is at r2 + Y - MP_OWNER.
+        .assert MP_OWNER = 2, error, "two deys"
+        dey
+        dey
         tya
-        sec
-        sbc     #MP_OWNER
         clc
         adc     r2
         sta     r1
@@ -1535,13 +1516,11 @@ coalesce:
         adc     r0+1
         sta     r1+1
 
-        cmp     heap_end + 1
-        bcc     @inside
-        bne     @done
         lda     r1
         cmp     heap_end
+        lda     r1+1
+        sbc     heap_end + 1
         bcs     @done
-@inside:
         ldy     #H_FLAGS
         lda     (r1),y
         and     #BK_KIND
