@@ -106,9 +106,9 @@ filer_class:
 windows:    .word window0, window1, window2, window3
 
 ; The commands' routines, less 1 (filer_handle_event).
-.define ROUTINES start_focused, read_list, drive_command, drive_command, drive_command, drive_command, rename_file, delete_file, copy_file
-routines_lo: .lobytes ROUTINES - 1
-routines_hi: .hibytes ROUTINES - 1
+.define ROUTINES start_focused-1, read_list-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, rename_file-1, delete_file-1, copy_file-1
+routines_lo: .lobytes ROUTINES
+routines_hi: .hibytes ROUTINES
         .assert CM_COPY - CM_USER + 1 = COMMANDS, error, "routines follow the commands"
 
 menu_list:  .byte 2
