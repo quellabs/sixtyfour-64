@@ -532,6 +532,10 @@ splash_tick:
 ; Fills the splash screen's bar, and leaves it a moment.
 ; ------------------------------------------------------------------------
 kxt_finish:
+        ; No icon is copied any more: the splash's buffer, in the boot
+        ; loader's memory, becomes the heap's.
+        lda     #0
+        sta     o65_icon + 1
         jsr     BOOT_FINISH
         lda     #SHOW_FULL
         sta     tries

@@ -121,10 +121,8 @@ o65_load:
         sta     read_byte + 1
         stx     read_byte + 2
         sty     owner
-        lda     #0
-        sta     o65_handle
-        sta     o65_handle + 1
-        sta     o65_data
+        lda     #0                      ; o65_give_back tests the high
+        sta     o65_handle + 1          ; bytes only
         sta     o65_data + 1
         sta     tag_seen
         ; unpacked and packed_size are 0: drop_unpacked ends every load.
