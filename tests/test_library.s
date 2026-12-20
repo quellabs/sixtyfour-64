@@ -7,7 +7,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: library o65 decrunch memory zp
+; links: library o65 decrunch memory driver zp
 
         .include "memory.inc"
         .include "tag.inc"

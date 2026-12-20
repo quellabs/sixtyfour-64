@@ -80,7 +80,7 @@ NOT_READY       = $FF           ; receive_byte and send_next: not yet
 
         .segment "TAG"
 
-        EXTENSION KIND_STORAGE, 1, 0, start, 0, 0, 0, take_request, work, 0, "IEC"
+        EXTENSION KIND_STORAGE, 1, 0, start, 0, 0, 0, take_request, work, 0, 0, "IEC"
 
         .segment "BSS"
 

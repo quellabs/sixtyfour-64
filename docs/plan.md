@@ -1912,19 +1912,20 @@ until returns to the same address turn out to clash often.
 ### The REU itself
 
 (Talked over on 2026-12-20, the user's order: first A, the REU's own
-allocator; then B, the REU inside the heap's allocator. Not started.)
+allocator; then B, the REU inside the heap's allocator. A built on
+2026-12-20, as a driver; B not started.)
 
 - **A: the base.** A memory expansion extension, `REU.KXT`, loaded only
-  when its probe finds an REU, and calls in the jump table that go
-  through it and say "no expansion memory" when there is none:
+  when its probe finds an REU. (Planned as calls in the kernel's jump
+  table; built as a driver, below, with these as its entries.)
 
-  | Call | Arguments | Result |
+  | Entry | Arguments | Result |
   |---|---|---|
-  | `xm_size` | none | A/X: free units |
-  | `xm_alloc` | A/X units, Y owner | A/X handle; C set when no room |
-  | `xm_free` | A/X handle | none |
-  | `xm_free_owner` | Y owner | none; also when an application quits |
-  | `xm_stash`, `xm_fetch` | r0 C64 address, r1 handle, r2 offset, A/X length | none |
+  | `XM_SIZE` | none | A/X: free units |
+  | `XM_ALLOC` | A/X units, Y owner | A/X handle; C set when no room |
+  | `XM_FREE` | A/X handle | none |
+  | `XM_ENDED` | Y first owner, A last | none; the kernel's, when an owner's memory goes |
+  | `XM_STASH`, `XM_FETCH` | r0 C64 address, r1 handle, r2 offset, A/X length | none |
 
   - **Finding it:** reading `$DF00` is not enough, as with nothing there
     a read gives whatever the VIC-II fetched last. The probe writes the
@@ -1941,6 +1942,40 @@ allocator; then B, the REU inside the heap's allocator. Not started.)
   - Tests: the allocator in `sim65` with a stand-in that copies in plain
     RAM; finding it and its size in VICE (`-reu -reusize` 128, 512,
     16384), its contents unchanged afterwards.
+  - **Built** 2026-12-20, as a driver, not as calls of the kernel's:
+    - **Drivers** (the user's idea): an extension of a kind that programs
+      call directly. Its tag has its entry table (`TAG_DRIVER`, before
+      its name); once it has started, the kernel takes the table for its
+      kind, the first of a kind only. A program asks for the kind
+      (`driver_find`, jump table, API 10: the table and the version of
+      its entries, C set when there is none), keeps the address and
+      calls through JMPs of its own, as a library's (`LIB_ENTRY`). So it
+      asks for expansion memory, not for an REU, and a GeoRAM driver
+      could take REU's place. Drivers keep their kind and their probe at
+      the start, are the system's and never go, so the address holds.
+      Entry 0 of every kind is the kernel's: when owners' memory goes
+      (`mem_dispose_owner`, `mem_dispose_from`) each driver is told and
+      gives back what it holds for them, so no one else needs to know
+      about expansion memory. A kind's entries are only added to at the
+      end; the byte before the table is their version (`DRIVER_TABLE`).
+      The new tag field moved the name: extensions built before API 10
+      are refused (`EXT_OLDEST`). `src/kernel/driver.s`; some 150 bytes
+      of kernel for step A in all. First built as seven `xm_` calls in
+      the kernel's jump table, then with a `driver_add` call from the
+      driver's start; turned into this at the user's word before it was
+      committed.
+    - The memory kind's entries (`sdk/xmem.inc`): `XM_SIZE`, `XM_ALLOC`,
+      `XM_FREE`, `XM_STASH`, `XM_FETCH`, after `XM_ENDED`.
+    - `ext/reu.s` (the file `REU`, `KIND_MEMORY`): the probe and the size
+      as planned; a handle is the number of its first unit; the table's
+      byte for a block's first unit is its owner, for the units after it
+      `$FF`. The offset for copying is 24 bits (r2, and r3's low byte),
+      so a block of more than 64 KiB can be reached; it is not checked
+      against the block's size.
+    - Checked in VICE with an REU of 128 KiB, 512 KiB, 2 MiB and 16 MiB,
+      and none (no memory driver then): the units found right, and an REU image filled at random
+      unchanged afterwards but for the table. Copying is tested in
+      `sim65` only, as nothing uses it yet.
 - **B: the REU in the heap's allocator.** When room runs out, blocks go
   to the REU instead of failing: purgeable ones and unlocked handles,
   and later whole applications (below). Today only a purgeable handle

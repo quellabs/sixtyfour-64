@@ -21,7 +21,7 @@
         .export chain                   ; for the tests
 
         .import o65_handle, o65_text, o65_data, o65_give_back
-        .import mem_dispose_handle, mem_dispose_block
+        .import mem_dispose_handle, mem_dispose_block, driver_take
         .importzp r0, r1, r2
 
 EXT_MAX         = 8             ; extensions loaded at once
@@ -83,6 +83,10 @@ ext_add:
         beq     @not_extension
         cmp     #KIND_APPLICATION
         bcs     @not_extension
+        ldy     #TAG_API                ; a tag without TAG_DRIVER
+        lda     (r0),y
+        cmp     #EXT_OLDEST
+        bcc     @too_old
 
         jsr     find_same
         bcs     keep_higher
@@ -96,6 +100,9 @@ ext_add:
 
 @not_extension:
         lda     #LOAD_NOT_EXTENSION
+        bne     @refuse
+@too_old:
+        lda     #O65_TOO_OLD
         bne     @refuse
 @too_many:
         lda     #LOAD_TOO_MANY
@@ -305,7 +312,8 @@ start_one:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Adds the slot's interrupt and idle routines, if any, to their chains.
+; Adds the slot's interrupt and idle routines, if any, to their chains,
+; and its entry table, if a driver, to the drivers.
 ; ------------------------------------------------------------------------
 join_chains:
         jsr     slot_tag
@@ -333,6 +341,20 @@ join_chains:
         inx
         stx     idle_count
 @done:
+        jsr     slot_tag
+        ldy     #TAG_DRIVER + 1
+        lda     (r0),y
+        beq     @no_driver
+        tax
+        dey
+        lda     (r0),y
+        pha
+        ldy     #TAG_KIND
+        lda     (r0),y
+        tay
+        pla
+        jmp     driver_take             ; the first of its kind
+@no_driver:
         rts
 
 ; ------------------------------------------------------------------------

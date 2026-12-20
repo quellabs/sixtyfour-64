@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 9             ; the jump tables' version this system has
+API_VERSION     = 10            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size)
 API_OLDEST      = 6             ; the oldest it runs: 6 took queue_get out of
                                 ; the kernel's table (the EVENTS library's)
@@ -60,7 +60,9 @@ TAG_PROBE       = 12            ; 2: is its hardware there? or 0
 TAG_BEGIN_IO    = 14            ; 2: a request, or 0
 TAG_IDLE        = 16            ; 2: a piece of a request's work, or 0
 TAG_INTERRUPT   = 18            ; 2: called each frame, or 0
-TAG_EXTENSION   = 20            ; its name
+TAG_DRIVER      = 20            ; 2: its entry table, for programs (a driver), or 0
+TAG_EXTENSION   = 22            ; its name
+EXT_OLDEST      = 10            ; TAG_DRIVER came then: older ones are refused
 
 ; The main program's.
 TAG_BOOT        = 5             ; 2: called while the boot loader still reads fast
@@ -92,6 +94,22 @@ KIND_WIDGET     = 17            ; a library with view classes
 KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken
 KIND_PROGRAM    = 19            ; a main program (the desktop, a game)
 
+; Drivers: extensions of a kind that programs call directly. One has its
+; entry table in its tag (TAG_DRIVER), which the kernel takes for its
+; kind once it has started (the first of a kind only); a program asks
+; for the kind (driver_find), keeps the table's address and calls
+; through it (LIB_ENTRY). The table is a JMP an entry, the
+; kind's in their order (sdk/xmem.inc for KIND_MEMORY), only ever added
+; to at the end; the byte before it is the version of that order
+; (DRIVER_TABLE). Entry 0 is the kernel's for every kind: owners' memory
+; went (Y the first, A the last, $FF for all from the first on), and
+; what the driver holds for them goes with it.
+DRIVER_ENDED    = 0
+
+.macro DRIVER_TABLE version
+        .byte   version
+.endmacro
+
 ; In the kind the build copies into a file's header (O65_TAG), bit 7 says
 ; that its text is packed (exomizer's "raw -f", unpacked as it is read),
 ; and bit 6 that the splash screen shows no icon for it while the system
@@ -112,10 +130,10 @@ KIND_NO_ICON    = $40
 .endmacro
 
 ; An extension's tag; the routines it has not are 0.
-.macro EXTENSION kind, version, priority, start, stop, matches, probe, begin_io, idle, interrupt, name
+.macro EXTENSION kind, version, priority, start, stop, matches, probe, begin_io, idle, interrupt, driver, name
         TAG     kind, version
         .byte   priority
-        .word   start, stop, matches, probe, begin_io, idle, interrupt
+        .word   start, stop, matches, probe, begin_io, idle, interrupt, driver
         .byte   name, 0
 .endmacro
 
