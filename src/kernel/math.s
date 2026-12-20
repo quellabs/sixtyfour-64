@@ -1,9 +1,6 @@
-; Whole-number arithmetic for the system and for programs, through the jump
-; table: a byte times a byte, and 32 bits times and divided by 32 bits, by
-; shifting and adding. The 32-bit ones work on the zero page's r0 to r3:
-; the first number in r0 and r1 (four bytes, low first, from $02), the
-; second in r2 and r3 (from $06). All are unsigned; a program that wants
-; signs (the calculator) takes them off first and puts them back after.
+; Unsigned whole-number arithmetic: a byte times a byte, and 32 bits times
+; and divided by 32 bits. The 32-bit ones take the first number in r0 and
+; r1 (low byte first), the second in r2 and r3.
 
         .export mul8, mul32, div32
         .importzp r0, r2
@@ -46,10 +43,9 @@ mul8:
         rts
 
 ; ------------------------------------------------------------------------
-; Multiplies the 32 bits in r0 and r1 by those in r2 and r3. The bits of
-; the first go out to the right one by one; for each one that is set the
-; second is added to the top half, and the top half shifts right into
-; where the first was, so that the low 32 bits of the product end there.
+; Multiplies the 32 bits in r0 and r1 by those in r2 and r3. The top half
+; shifts right into r0 and r1 as their bits go out, so the product's low
+; 32 bits end there.
 ;
 ; @return r0  the product's low 32 bits (r0 and r1)
 ; @return C   set when the product does not fit in 32 bits
@@ -69,8 +65,7 @@ mul32:
 @bit:
         bcc     @shift
 
-        ; The second added to the top half: the carry out of it is the
-        ; product's next bit, shifted in below.
+        ; The carry out of this is the product's next bit, shifted in below.
         clc
         lda     high
         adc     r2
@@ -96,7 +91,7 @@ mul32:
         dex
         bne     @bit
 
-        ; Any bit in the top half is a product too large.
+        ; Any bit in the top half: too large.
         lda     high
         ora     high + 1
         ora     high + 2
@@ -105,10 +100,8 @@ mul32:
         rts
 
 ; ------------------------------------------------------------------------
-; Divides the 32 bits in r0 and r1 by those in r2 and r3, long division
-; one bit at a time: the dividend's bits shift into the remainder from
-; the left, and where the divisor fits it is taken off and a 1 goes into
-; the quotient, in the dividend's place.
+; Divides the 32 bits in r0 and r1 by those in r2 and r3, by long
+; division; the quotient's bits replace the dividend's as they shift out.
 ;
 ; @return r0  the quotient (r0 and r1)
 ; @return r2  the remainder (r2 and r3)
@@ -141,9 +134,8 @@ div32:
         rol     rest + 2
         rol     rest + 3
 
-        ; The divisor taken off the remainder if it fits, and the
-        ; quotient's new bit set. The remainder never outgrows 32 bits:
-        ; it is at most the dividend's bits shifted in so far.
+        ; The remainder never outgrows 32 bits: it is at most the
+        ; dividend's bits shifted in so far.
         sec
         lda     rest
         sbc     r2
@@ -169,7 +161,6 @@ div32:
         dex
         bne     @bit
 
-        ; The remainder goes where the divisor was.
         ldx     #3
 @rest:
         lda     rest,x

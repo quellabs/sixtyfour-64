@@ -1,18 +1,12 @@
-; The error page: for an error the system cannot go on from as it was,
-; in the manner of a blue screen. The border turns red, the screen is
-; cleared to the system's blue, the system's name stands reversed at the
-; top, the caller's text below it, and a C64 BASIC cursor blinks after
-; "Press any key to continue" until a key or a mouse button is pressed.
-; The border then gets its colour back; the caller draws its screen
-; again. The interrupt must be running (the keys come through it).
+; The error page, in the manner of a blue screen: red border, the system's
+; name reversed at the top, the caller's text below, and a C64 BASIC
+; cursor blinking after "Press any key to continue" until a key or mouse
+; button. Then the border gets its colour back and the caller redraws.
+; The interrupt must be running (the keys come through it).
 ;
-; A failure of the system itself gets error_halt: the same page without
-; the key, and the machine stopped (it cannot be gone on from); a crash
-; of it (a BRK in no program's memory) gets system_crash, which says
-; where.
-;
-; Things that are not errors (an extension the start leaves out) do not
-; come here.
+; A failure of the system itself gets error_halt: the same page, no key,
+; the machine stopped. A crash (a BRK in no program's memory) gets
+; system_crash, which says where.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -29,9 +23,8 @@ PAGE_TOP        = 5             ; the title's row
 PAGE_MARGIN     = 2             ; the text's column
 PAGE_WIDTH      = 40
 RETURN          = 13
-BLINK           = 17            ; PAL frames between the cursor's changes:
-                                ; a third of a second, as the KERNAL's 20
-                                ; of its 60 Hz interrupts
+BLINK           = 17            ; PAL frames per cursor change: a third of
+                                ; a second, as the KERNAL's 20 at 60 Hz
 
         .segment "BSS"
 
@@ -39,11 +32,11 @@ line:       .res 1              ; the row and column being written
 column:     .res 1
 reverse:    .res 1              ; REVERSED, or 0
 border:     .res 1              ; the border's colour before the page
-times_8:    .res 1              ; cell_at's
-cursor:     .res 2              ; wait_key's: the cursor's cell
+times_8:    .res 1
+cursor:     .res 2              ; the cursor's cell
 let_go:     .res 1              ; 1 once nothing was held
 blink_at:   .res 1              ; ticks when last looked
-blink_left: .res 1              ; and frames before the cursor changes
+blink_left: .res 1              ; frames before the cursor changes
 
         .segment "DATA"
 
@@ -59,7 +52,7 @@ hex_digits: .byte "0123456789ABCDEF"
 
 ; ------------------------------------------------------------------------
 ; Stops the machine with the error page saying where the system crashed
-; (jump table; and irq.s's for a BRK until a main program is there).
+; (jump table; irq.s's BRK handler until a main program is there).
 ;
 ; @param A  the address, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -109,7 +102,6 @@ hex_at:
 error_page:
         jsr     show_page
 
-        ; The key to go on, under the text.
         inc     line
         lda     #PAGE_MARGIN
         sta     column
@@ -124,9 +116,8 @@ error_page:
         jmp     video_restore
 
 ; ------------------------------------------------------------------------
-; Shows the error page for a failure of the system itself, which cannot
-; be gone on from: no key to press, the pointer gone, the interrupt off,
-; and the CPU stopped here until the C64 is switched off or reset.
+; Shows the error page for a failure of the system itself: no key, the
+; interrupt off, the CPU stopped here until the C64 is reset.
 ;
 ; @param A  the text, as error_page takes it
 ; ------------------------------------------------------------------------
@@ -137,9 +128,8 @@ error_halt:
         jmp     @stop
 
 ; ------------------------------------------------------------------------
-; Shows the kernel's text screen (the program's kept, and put back by
-; error_page), clears it with a red border and writes the title and the
-; text.
+; Shows the kernel's text screen (the program's kept), clears it with a
+; red border and writes the title and the text.
 ;
 ; @param A  the text, as error_page takes it
 ; @return line  the row after the text
@@ -147,7 +137,7 @@ error_halt:
 show_page:
         sta     r1
         stx     r1 + 1
-        jsr     video_save              ; the program's screen, no sprites
+        jsr     video_save
         jsr     video_kernel
         lda     VIC_BORDER
         sta     border
@@ -155,7 +145,6 @@ show_page:
         sta     VIC_BORDER
         jsr     clear_page
 
-        ; The title, reversed and in the middle.
         lda     #PAGE_TOP
         sta     line
         lda     #(PAGE_WIDTH - TITLE_LENGTH) / 2
@@ -168,14 +157,13 @@ show_page:
         lda     #0
         sta     reverse
 
-        ; The caller's text.
         lda     #PAGE_TOP + 3
         sta     line
         jmp     print_lines
 
 ; ------------------------------------------------------------------------
-; Writes the caller's text at PAGE_MARGIN, from row line on, a row for
-; each line, and leaves line after the last.
+; Writes the caller's text at PAGE_MARGIN from row line on, a row per
+; line, leaving line after the last.
 ;
 ; @param r1  the text, as error_page takes it
 ; ------------------------------------------------------------------------
@@ -190,7 +178,7 @@ print_lines:
         iny
         cmp     #RETURN
         beq     @line
-        sty     times_8                 ; scratch: where in the text
+        sty     times_8                 ; scratch
         ldy     #0
         sta     (r0),y
         inc     r0
@@ -232,8 +220,8 @@ clear_page:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes a text at row line, column column, each character with reverse
-; added. The character set is indexed by ASCII.
+; Writes a text at row line, column column, with reverse added to each
+; character (the font is indexed by ASCII).
 ;
 ; @param A  the text, ending in 0, low byte (X high byte)
 ; @return r0  the cell after it
@@ -291,11 +279,9 @@ cell_at:
         rts
 
 ; ------------------------------------------------------------------------
-; Waits for a key or a mouse button, with a cursor at r0 blinking as
-; C64 BASIC's does: the cell reversed and back every BLINK frames. It
-; reads the keyboard's and the devices' state (no event queue): first
-; until nothing is held (the key that led here may still be down), then
-; until something is.
+; Waits for a key or mouse button, a cursor blinking at r0 every BLINK
+; frames. Reads the state (no event queue): first until nothing is held
+; (the key that led here may still be down), then until something is.
 ; ------------------------------------------------------------------------
 wait_key:
         lda     #0

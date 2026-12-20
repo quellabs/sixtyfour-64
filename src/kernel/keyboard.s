@@ -1,16 +1,12 @@
-; The keyboard (docs/plan.md, "Step 1"), built from quellabs/c64's
-; keyboard_driver: the same table-driven scan of the 8 by 8 matrix, with
-; several keys at once, C= and CTRL as modifiers, and ASCII codes.
-;
-; Since step 10c it keeps the keyboard's state only (docs/plan.md, "Events,
-; a library"): which keys are down (key_down, key_matrix) and what a key
-; gives (key_char). Events (keys going down and up, repeat) are made of
-; that state by the EVENTS library, for the programs that want them.
+; The keyboard, built from quellabs/c64's keyboard_driver: a table-driven
+; scan of the 8 by 8 matrix, several keys at once, C= and CTRL as
+; modifiers, ASCII codes. It keeps the state only (which keys are down,
+; what a key gives); the EVENTS library makes events of it.
 ;
 ; Called from the interrupt each frame, after the mouse has read the
-; paddle lines (mouse.s). A key's number is row * 8 + column, the row
-; picked by a 0 bit in CIA 1 port A and the column read as a 0 bit in
-; port B, as in the KERNAL's own table.
+; paddle lines. A key's number is row * 8 + column, the row picked by a 0
+; bit in CIA 1 port A and the column read as a 0 bit in port B, as in the
+; KERNAL's own table.
 
         .include "hw.inc"
         .include "event.inc"
@@ -18,7 +14,7 @@
         .export keyboard_init, keyboard_scan, port1_lines
         .export key_down, key_char, key_matrix, key_any
 
-; Keys that are modifiers: their numbers in the matrix.
+; The modifier keys' numbers.
 KEYNUM_LSHIFT   = 1*8 + 7
 KEYNUM_RSHIFT   = 6*8 + 4
 KEYNUM_CTRL     = 7*8 + 2
@@ -33,12 +29,11 @@ port1_idle:  .res 1             ; the same, 1 = not in use
 
         .segment "RODATA"
 
-; Port A values that pick one row: a 0 bit in the row's place.
+; Port A values that pick one row.
 row_select:
         .byte   %11111110, %11111101, %11111011, %11110111
         .byte   %11101111, %11011111, %10111111, %01111111
 
-; The column bits, by column number.
 column_bit:
         .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
@@ -77,9 +72,9 @@ keys_shifted:
 ; ------------------------------------------------------------------------
 keyboard_init:
         lda     #$FF
-        sta     CIA1_DDRA               ; port A: rows, out
+        sta     CIA1_DDRA               ; rows, out
         lda     #$00
-        sta     CIA1_DDRB               ; port B: columns, in
+        sta     CIA1_DDRB               ; columns, in
 
         ldx     #7
 @clear:
@@ -92,8 +87,8 @@ keyboard_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Scans the matrix and the modifiers, from the interrupt each frame.
-; Leaves port 1's paddle lines picked for the mouse.
+; Scans the matrix and modifiers, each frame. Leaves port 1's paddle
+; lines picked for the mouse.
 ; ------------------------------------------------------------------------
 keyboard_scan:
         jsr     read_matrix
@@ -103,18 +98,17 @@ keyboard_scan:
 ; Reads all 8 rows into matrix, 1 for a key that is down.
 ;
 ; Control port 1 shares port B with the columns: a mouse button held
-; there reads as that column down in every row. So its lines are read
-; first with no row picked, and left out of every row.
+; reads as that column down in every row. So its lines are read first
+; with no row picked, and left out of every row.
 ; ------------------------------------------------------------------------
 read_matrix:
         lda     #$FF
         sta     CIA1_PRA
         lda     CIA1_PRB
-        sta     port1_idle              ; 1 = a line not in use
+        sta     port1_idle
         eor     #$FF
         sta     port1_lines
 
-        ; A row's keys are its 0 bits, less port 1's lines in use.
         ldx     #7
 @row:
         lda     row_select,x
@@ -187,8 +181,8 @@ key_down:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells what a key gives with modifiers held (jump table): its ASCII
-; code or KEY_ code, from the tables above. Uses no zero page.
+; Tells what a key gives with modifiers held (jump table): its ASCII or
+; KEY_ code. Uses no zero page.
 ;
 ; @param A  the key's number
 ; @param X  the MOD_ bits: MOD_SHIFT picks the shifted code
@@ -207,9 +201,8 @@ key_char:
 
 ; ------------------------------------------------------------------------
 ; Gives where the keyboard's state is (jump table), for a program that
-; reads it all each frame (EVENTS): the 8 rows of the matrix (a bit for
-; each column, 1 = down; the key row * 8 + column), then the MOD_ bits.
-; The interrupt writes them; read, never write.
+; reads it each frame (EVENTS): the 8 rows (a bit per column, 1 = down),
+; then the MOD_ bits. Read only: the interrupt writes them.
 ;
 ; @return A  the address, low byte (X high byte)
 ; ------------------------------------------------------------------------

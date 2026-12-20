@@ -1,8 +1,6 @@
 ; A drive's DOS from programs (jump table): its status read and a command
-; sent. Every program that reads or writes files
-; needs these, so the system has them once, with one request and one
-; status buffer for all (programs run one at a time, and none is in here
-; when another is).
+; sent. One request and status buffer serve all programs, as only one is
+; ever in here at a time.
 
         .include "event.inc"
         .include "view.inc"
@@ -71,8 +69,7 @@ dos_status:
         cmp     #IO_END + 1
         bcs     @no_answer
 
-        ; Ended in 0 instead of RETURN.
-        ldx     status_rq + RQ_ACTUAL
+        ldx     status_rq + RQ_ACTUAL           ; RETURNs become 0
 @end:
         lda     #0
         sta     status_text,x

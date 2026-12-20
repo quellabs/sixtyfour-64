@@ -1,20 +1,16 @@
 ; The loaded extensions (docs/plan.md, "KERNAL extensions"): the list of
 ; them, starting them, and their interrupt chain.
 ;
-; ext_add takes each file the loader read; of two with the same name the
-; higher version is kept. ext_start_all then gives each drive a storage
-; extension (start_drives), and goes through the others by priority, the
-; highest first: an extension whose probe does not find its hardware, or
-; whose start fails, is given back, as is a storage extension no drive
-; took; the others' interrupt routines join the chain, which the IRQ
-; calls each round, and their idle routines the idle chain, which the
-; event loop calls while there is no event.
+; ext_add keeps the higher version of two with the same name.
+; ext_start_all gives each drive a storage extension, then starts the
+; others by priority. One whose probe or start fails is given back, as is
+; a storage extension no drive took; the rest join the interrupt chain
+; (called by the IRQ) and the idle chain (called by the event loop).
 ;
-; Matching a drive (docs/plan.md, "Matching"): its start-up message
-; (drive_message, read at start by kxt.s) is searched for each storage
-; extension's match texts. One whose text is in it comes before one for
-; any drive (no texts), then the higher priority, then the higher version.
-; Its probe, given the device, may still decline: then the next gets it.
+; Matching a drive (docs/plan.md, "Matching"): an extension whose match
+; text is in the drive's start-up message beats one for any drive (no
+; texts), then higher priority, then higher version wins. If its probe
+; declines the device, the next best gets it.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -69,13 +65,12 @@ call:   jmp     $0000
 ; ------------------------------------------------------------------------
 ; Takes the file o65_load just loaded into the list.
 ;
-; @return C  set when it is refused and given back (A = LOAD_NOT_EXTENSION
-;            or LOAD_TOO_MANY); clear when it is kept, or when a copy of it
-;            with a version as high was there already (it is given back)
+; @return C  set when refused and given back (A = LOAD_NOT_EXTENSION or
+;            LOAD_TOO_MANY); clear when kept, or when an equal or newer
+;            copy was there already (this one is given back)
 ; Changes r0 and r1 (and r2, r3 when giving back).
 ; ------------------------------------------------------------------------
 ext_add:
-        ; An extension's kind, and a tag long enough for its name.
         lda     o65_text
         sta     r0
         lda     o65_text + 1
@@ -111,8 +106,8 @@ ext_add:
         rts
 
 ; ------------------------------------------------------------------------
-; Of the copy in slot and the one just loaded (r0), keeps the one with the
-; higher version; the other is given back.
+; Keeps the higher version of the copy in slot and the one just loaded
+; (r0); gives back the other.
 ;
 ; @return C  clear
 ; ------------------------------------------------------------------------
@@ -126,8 +121,6 @@ keep_higher:
         lda     (r1),y
         cmp     (r0),y
         bcc     @newer
-
-        ; The one there is as new: the loaded one goes.
         jsr     o65_give_back
         clc
         rts
@@ -181,8 +174,6 @@ find_same:
         sta     r1+1
         lda     ext_tag,x
         sta     r1
-
-        ; The names, to their ends.
         ldy     #TAG_EXTENSION
 @char:
         lda     (r0),y
@@ -227,9 +218,7 @@ give_back_slot:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts the extensions, the highest priority first: each is probed and
-; started, or given back when its hardware is not there or its start
-; fails; the interrupt routines of those started join the chain.
+; Starts the extensions: drives first, then the rest by priority.
 ; ------------------------------------------------------------------------
 ext_start_all:
         jsr     start_drives
@@ -242,8 +231,8 @@ ext_start_all:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the extension not started yet with the highest priority (the
-; first of equals), and marks it started.
+; Finds the unstarted extension with the highest priority (first of
+; equals) and marks it started.
 ;
 ; @return C  set when there is one, slot then its slot (times 2) and r0
 ;            its tag
@@ -301,8 +290,8 @@ next_to_start:
         rts
 
 ; ------------------------------------------------------------------------
-; Probes the extension in slot, starts it, and adds its interrupt routine
-; to the chain; gives it back when its probe or its start says no.
+; Probes and starts the extension in slot and joins its chains, or gives
+; it back when either declines.
 ; ------------------------------------------------------------------------
 start_one:
         lda     #0
@@ -319,8 +308,7 @@ start_one:
         jmp     give_back_slot
 
 ; ------------------------------------------------------------------------
-; Adds the interrupt and idle routines of the extension in slot, those it
-; has, to their chains.
+; Adds the slot's interrupt and idle routines, if any, to their chains.
 ; ------------------------------------------------------------------------
 join_chains:
         jsr     slot_tag
@@ -383,9 +371,7 @@ call_field:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives each drive that answered at start a storage extension, as the
-; matching rule says; storage extensions no drive took are given back.
-; All storage extensions count as started afterwards.
+; Gives each drive that answered at start a storage extension.
 ; ------------------------------------------------------------------------
 start_drives:
         ldx     #DRIVES - 1
@@ -447,8 +433,8 @@ settle_storage:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the drive number drive a storage extension, if it answered: the
-; best match first, the next when one's probe or start declines.
+; Gives drive a storage extension if it answered: the best match first,
+; the next when one's probe or start declines.
 ; ------------------------------------------------------------------------
 match_drive:
         lda     drive
@@ -565,8 +551,7 @@ best_storage:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the slot holds a storage extension, and points r0 at its
-; tag.
+; Tells whether slot holds a storage extension; points r0 at its tag.
 ;
 ; @return C  set when it does
 ; ------------------------------------------------------------------------
@@ -669,9 +654,8 @@ in_message:
         rts
 
 ; ------------------------------------------------------------------------
-; The idle chain, from the event loop while there is no event and from
-; do_io: calls each started extension's idle routine, which does a piece
-; of its work. Changes r0 to r3.
+; The idle chain, from the event loop when idle and from do_io: calls
+; each started extension's idle routine. Changes r0 to r3.
 ; ------------------------------------------------------------------------
         .segment "HICODE"
 

@@ -7,9 +7,8 @@ RECT_BX         = 2
 RECT_BY         = 3
 RECT_SIZE       = 4
 
-; Compares A with a memory operand, signed: afterwards N is set when A was
-; less. A is changed. (The 6510's CMP compares unsigned; SBC's overflow
-; flag tells when the sign of the difference is the wrong way round.)
+; Compares A with a memory operand, signed: N set when A was less. A is
+; changed. CMP is unsigned; SBC's V says when the sign is the wrong way.
 .macro LESS_SIGNED operand
         sec
         sbc     operand

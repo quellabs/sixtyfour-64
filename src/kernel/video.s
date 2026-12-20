@@ -1,21 +1,16 @@
 ; The screen and the sprites (docs/plan.md, "The screen is the
-; program's", step 10c). A program chooses the VIC-II's bank, the mode
-; and where the screen and the characters or the bitmap go
-; (video_mode); the memory it needs at a fixed place it takes with
-; mem_reserve (memory.s). The kernel's raster lines are below 256, so
-; video_mode always keeps the raster's bit 8 clear. The kernel's own
-; text screen is bank 3's (video_kernel): at start, when a main program
-; is started again, and while the error page shows (video_save,
-; video_restore), its characters and screen at $C000 to $CFFF, which no
-; program's memory can be.
+; program's"). A program chooses the VIC-II's bank, mode and where the
+; screen and graphics go (video_mode), taking fixed memory with
+; mem_reserve. The kernel's raster lines are below 256, so video_mode
+; keeps the raster's bit 8 clear. The kernel's own text screen is bank
+; 3's, at $C000 to $CFFF, which no program's memory can be.
 ;
-; Sprites are handed out (sprite_take, sprite_give), so the desktop's
-; pointer and a program's sprites do not fight; when the main program
-; ends, they are all free again (sprites_forget).
+; Sprites are handed out, so the desktop's pointer and a program's
+; sprites do not fight; all are freed when the main program ends.
 ;
-; The bank is two bits of CIA 2's port A, which the serial bus shares:
-; IEC keeps them as it finds them, but one read fast may keep them for
-; the file, so a program changes the bank between reads.
+; The bank is two bits of CIA 2's port A, shared with the serial bus:
+; IEC keeps them as it finds them, but a fast read may hold them for the
+; file, so a program changes the bank between reads.
 
         .include "hw.inc"
         .include "video.inc"
@@ -33,8 +28,8 @@ D016_MODE       = %00010000     ; MCM
         .segment "BSS"
 
 sprites_taken: .res 1           ; a bit for each sprite taken
-new_bank:   .res 1              ; video_mode's
-saved:      .res 5              ; video_save's: port A, $D011, $D016, $D018, $D015
+new_bank:   .res 1
+saved:      .res 5              ; port A, $D011, $D016, $D018, $D015
 
         .segment "RODATA"
 
@@ -42,7 +37,6 @@ saved:      .res 5              ; video_save's: port A, $D011, $D016, $D018, $D0
 mode_d011:  .byte   $00, $00, $20, $20, $40
 mode_d016:  .byte   $00, $10, $00, $10, $00
 
-; The sprites' bits.
 sprite_bit: .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
         .segment "HICODE"
@@ -70,7 +64,6 @@ video_mode:
         php
         sei
 
-        ; The bank, then where in it, then the mode.
         lda     CIA2_DDRA
         ora     #%00000011
         sta     CIA2_DDRA
@@ -104,21 +97,16 @@ video_kernel:
 
 
 ; ------------------------------------------------------------------------
-; Makes the kernel's text screen ready while the picture is off: the
-; screen at $C000 empty (spaces; the sprite pointers after it kept), so
-; nothing left there (the splash screen's cells) shows in the new font,
-; and the kernel's font at $C800, for its own text screens (the error
-; page) and a main program that brings none: the character ROM's second
-; set as it is, whose screen codes are ASCII's for capitals, digits and
-; punctuation, with its lowercase letters (screen codes 1 to 26) copied
-; to their ASCII codes (97 to 122), plain and reversed. So text in ASCII
-; reads the same in this font as in the desktop's. Banks the I/O chips
-; out for a moment, with interrupts off. Changes r0 and r1.
+; Makes the kernel's text screen ready while the picture is off: $C000
+; cleared (sprite pointers kept) so the splash's cells do not show, and
+; the font at $C800: the character ROM's second set (ASCII for capitals,
+; digits, punctuation) with its lowercase (screen codes 1 to 26) copied
+; to 97 to 122, plain and reversed. Banks I/O out for a moment,
+; interrupts off. Changes r0 and r1.
 ; ------------------------------------------------------------------------
 video_text:
-        ; The picture is turned off first (system.s's screen_off), but the
-        ; VIC-II reads that bit at line $30 of a frame only: a frame begun
-        ; is drawn to its end. Wait for line $31 (bit 8 clear), past it.
+        ; The VIC-II reads the picture-off bit at line $30 only: a frame
+        ; begun is drawn to its end. Wait for line $31 (bit 8 clear).
 @frame:
         lda     VIC_RASTER
         cmp     #$31
@@ -126,7 +114,6 @@ video_text:
         lda     VIC_CTRL1
         bmi     @frame
 
-        ; The screen's 1000 cells, spaces.
         ldx     #0
         lda     #' '
 @clear:
@@ -137,7 +124,6 @@ video_text:
         inx
         bne     @clear
 
-        ; The whole set, 8 pages, from the ROM.
         php
         sei
         lda     #BANK_CHARROM
@@ -163,7 +149,6 @@ video_text:
         sta     CPU_PORT
         plp
 
-        ; The lowercase letters at their ASCII codes, and reversed.
         ldx     #26 * 8
 @lower:
         lda     CHARSET + 1 * 8 - 1,x
@@ -177,8 +162,8 @@ video_text:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Keeps the program's screen (bank, mode, memory, sprites shown), for the
-; error page, which shows the kernel's.
+; Keeps the program's screen (bank, mode, memory, sprites shown) while
+; the error page shows the kernel's.
 ; ------------------------------------------------------------------------
 video_save:
         lda     CIA2_PRA
@@ -196,8 +181,8 @@ video_save:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the screen video_save kept back. Its bank comes back as it was,
-; the serial bus's lines as they are now.
+; Puts back the screen video_save kept: its bank as it was, the serial
+; bus's lines as they are now.
 ; ------------------------------------------------------------------------
 video_restore:
         php
@@ -282,7 +267,7 @@ sprite_give:
         rts
 
 ; ------------------------------------------------------------------------
-; Every sprite free and off: when the main program ends (mainprog.s).
+; Every sprite free and off, when the main program ends.
 ; ------------------------------------------------------------------------
 sprites_forget:
         lda     #0

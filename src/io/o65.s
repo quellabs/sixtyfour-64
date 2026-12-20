@@ -1,37 +1,24 @@
-; The loader of relocatable files (docs/plan.md, "Applications", "Step
-; 7b"): extensions, applications and widgets, written by ld65 in the o65
-; format (André Fachat's "o65 object file format", version 1.3).
+; The loader of relocatable files (docs/plan.md, "Applications"):
+; extensions, applications and widgets, written by ld65 in the o65 format
+; (André Fachat's "o65 object file format", version 1.3).
 ;
-; It reads the file a byte at a time, through a routine the caller gives,
-; so it loads from memory, from the KERNAL at start, or from a drive. The
-; file's text (its code and constant data, starting with its tag) goes
-; into a code handle whose data starts a page; its data and its bss go
-; into one fixed block, the bss cleared. Then the addresses in them are
-; fixed by the file's relocation tables, as they are read.
+; It reads a byte at a time through a routine the caller gives, so it
+; loads from memory, the KERNAL or a drive. The text (code and constants,
+; starting with the tag) goes into a code handle; the data and bss go into
+; one fixed block, the bss cleared. Addresses are fixed from the
+; relocation tables as they are read. Only 6502 files with 16-bit sizes,
+; byte-wise relocation, no zero page and no open references are loaded.
 ;
-; It loads 6502 files with 16-bit sizes and byte-wise relocation, as
-; ld65 writes them; with no zero page of their own and no references
-; left open (programs reach the system through the jump table).
+; Header options added by build.ps1: O65_ICON carries an icon, copied to
+; o65_icon (if set) for the splash screen and never kept; O65_TAG copies
+; the tag's start, so a file of the wrong kind (o65_want) is turned away
+; before any memory is taken.
 ;
-; An extension's icon rides in a header option of its own (O65_ICON,
-; added by build.ps1): when o65_icon holds an address, the icon is copied
-; there as it is read, for the splash screen; it is never kept. One whose
-; tag's copy has KIND_NO_ICON gets none on the splash screen (o65_no_icon).
-;
-; The build also copies the start of the tag into the first header option
-; (O65_TAG): when o65_want asks for a kind, a file of another is turned
-; away there, its first 33 bytes read, before any memory is taken.
-;
-; A packed file (the kind in that copy with KIND_PACKED, bit 7) has its
-; text and its data packed by exomizer ("level -f", less the address it
-; starts with), each a stream of its own (none for an empty part), each
-; unpacked as it is read (decrunch.s) straight into its place. What
-; follows them, the references and the relocation tables, is plain, or
-; packed as a third stream when a header option (O65_PACKED) gives its
-; size unpacked: that is unpacked into a block of that size, read on
-; from there and the block given back. So a packed file takes no more
-; memory while it loads than a plain one, or that block more; on the
-; disk it is a third smaller and read that much faster.
+; A packed file (KIND_PACKED, bit 7, in that copy) has its text and data
+; each packed by exomizer ("level -f", less the start address) as its
+; own stream, unpacked straight into place (decrunch.s). The references
+; and relocation tables follow plain, or as a third stream when O65_PACKED
+; gives their unpacked size; that is unpacked into a temporary block.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -46,8 +33,8 @@
         .import mem_dispose_handle, mem_dispose_block, decrunch
         .importzp r0
 
-; The decruncher's zero page that a reader may use too (the boot loader's
-; $FB to $FE): its bit buffer and the low byte of where it writes.
+; The decruncher's zero page that a reader may share (the boot loader's
+; $FB to $FE).
 DECRUNCH_ZP     = $FD
 
 ; The header's fields after the marker and version, as kept in head.
@@ -64,8 +51,8 @@ O_STACK         = 18
 O_HEAD          = 20
 O_PACKED        = 20            ; packed_size, kept right after head
 
-; The mode's high byte: what it must not have. A 65816 file, page-wise
-; relocation, 32-bit sizes, an object file (not linked), a chain.
+; Mode high-byte bits refused: 65816, page-wise relocation, 32-bit sizes,
+; object file, chain.
 MODE_REFUSED    = %11110100
 
 ; Relocation entries: the kind in the high nibble, the segment in the low.
@@ -86,8 +73,7 @@ tag_seen:   .res 1              ; 1 once the O65_TAG option was read
 tag_head:   .res TAG_COMMON     ; its bytes
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 head:       .res O_HEAD
-packed_size: .res 2             ; O65_PACKED's: the rest's size unpacked,
-                                ; or 0; read as head's field O_PACKED
+packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
         .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
 left:       .res 2              ; bytes still to copy or clear
 kind:       .res 1              ; a relocation entry's
@@ -106,15 +92,13 @@ magic:  .byte   $36, $34                        ; "64"
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Loads a file: its parts into memory of an owner, its addresses fixed,
-; its tag checked.
+; Loads a file into memory of an owner, relocated, its tag checked.
 ;
 ; @param A  the reading routine, low byte (X high byte): it gives the
 ;           next byte in A, or C set when there is none, and keeps X and Y
 ; @param Y  the owner of the memory it takes
 ; @return C  set when it cannot, A then an O65_ error and nothing kept;
-;            else o65_handle is the code's handle, o65_text where its
-;            text (the tag) went and o65_data its data
+;            else o65_handle, o65_text (the tag) and o65_data are set
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
 o65_load:
@@ -140,7 +124,6 @@ o65_load:
         jmp     drop_unpacked
 
 @fail:
-        ; Nothing of a file that did not load is kept.
         pha
         jsr     o65_give_back
         jsr     drop_unpacked
@@ -183,9 +166,8 @@ read_header:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Reads the header's options: each its length (counting itself), its type
-; and its bytes, up to a length of 0. An icon is kept, at o65_icon; the
-; tag's copy is checked against o65_want.
+; Reads the header's options (length counting itself, type, bytes) up to
+; a length of 0, then checks the tag's copy against o65_want.
 ;
 ; @return C  set when the file ends (A = O65_BAD) or is not what o65_want
 ;            asks for (A = O65_NO_TAG or O65_WRONG_KIND)
@@ -215,7 +197,7 @@ skip_options:
         lda     o65_icon + 1
         beq     @skip
 
-        ; An icon, and somewhere to put it: its bytes, as many as fit.
+        ; An icon with somewhere to go: as many bytes as fit.
         ldy     #0
 @icon:
         txa
@@ -241,9 +223,7 @@ skip_options:
         beq     skip_options
 
 ; ------------------------------------------------------------------------
-; Fails with O65_BAD.
-;
-; @return C  set, A = O65_BAD
+; Fails: C set, A = O65_BAD.
 ; ------------------------------------------------------------------------
 bad:
         lda     #O65_BAD
@@ -251,8 +231,7 @@ bad:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the O65_TAG option's bytes into tag_head (the first TAG_COMMON of
-; them), and goes on with the next option.
+; Reads the O65_TAG option's first TAG_COMMON bytes into tag_head.
 ;
 ; @param X  its bytes left
 ; ------------------------------------------------------------------------
@@ -279,8 +258,7 @@ read_tag_option:
         jmp     skip_options
 
 ; ------------------------------------------------------------------------
-; Tells whether the file is of the kind o65_want asks for, by its tag's
-; copy in the header (as the build adds it).
+; Tells whether the file is the kind o65_want asks for, by the tag's copy.
 ;
 ; @return C  set when not (A = O65_NO_TAG or O65_WRONG_KIND)
 ; ------------------------------------------------------------------------
@@ -327,8 +305,7 @@ check_want:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the room for the parts: a code handle for the text, a fixed block
-; for the data and the bss.
+; Takes a code handle for the text and a fixed block for data and bss.
 ;
 ; @return C  set when they do not fit (A = O65_NO_ROOM)
 ; ------------------------------------------------------------------------
@@ -382,8 +359,7 @@ take_room:
         .segment "BOOT"
 
 ; ------------------------------------------------------------------------
-; Says whether the file read last asked for no icon on the splash screen
-; (KIND_NO_ICON in its tag's copy).
+; Says whether the last file read has KIND_NO_ICON in its tag's copy.
 ;
 ; @return C  set when it did
 ; ------------------------------------------------------------------------
@@ -402,9 +378,8 @@ o65_no_icon:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Unpacks what follows a packed file's parts, when it is packed too
-; (O65_PACKED), into a block of its own, and points read_byte at it; a
-; rest that is plain is left to be read as it is.
+; Unpacks a packed rest (O65_PACKED) into a block of its own and points
+; read_byte at it; a plain rest is left as it is.
 ;
 ; @return C  set when there is no room (A = O65_NO_ROOM) or the file
 ;            ends first (A = O65_BAD)
@@ -425,8 +400,6 @@ unpack_rest:
         ldy     #O_PACKED
         jsr     read_into
         bcs     @bad
-
-        ; From now on the file is read from the block.
         lda     #<mem_byte
         sta     read_byte + 1
         lda     #>mem_byte
@@ -443,10 +416,9 @@ unpack_rest:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the decruncher its next byte: the high byte of where it writes
-; (r0), then the low byte, then the packed bytes, read through read_byte,
-; round which the decruncher's zero page a reader may share is kept. A
-; read that fails returns from read_into with O65_BAD.
+; Gives the decruncher its next byte: r0's high byte, then low byte, then
+; the packed bytes via read_byte, saving the zero page a reader may share.
+; A failed read returns from read_into with O65_BAD.
 ;
 ; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
 ; ------------------------------------------------------------------------
@@ -485,8 +457,7 @@ get_crunched_byte:
         jmp     bad
 
 ; ------------------------------------------------------------------------
-; Gives back the block a packed file's rest was unpacked into, if there
-; is one, and forgets the O65_PACKED option, for the next load.
+; Gives back the unpacked rest's block, if any, and clears packed_size.
 ; Keeps C and A.
 ; ------------------------------------------------------------------------
 drop_unpacked:
@@ -507,8 +478,7 @@ drop_unpacked:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the O65_PACKED option's two bytes into packed_size, and goes on
-; with the next option.
+; Reads the O65_PACKED option's two bytes into packed_size.
 ;
 ; @param X  its bytes left: 2
 ; ------------------------------------------------------------------------
@@ -528,9 +498,8 @@ read_size_option:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Reads the text and the data into their places and clears the bss after
-; the data; unpacks the rest when it is packed; then checks that the file
-; leaves no reference open.
+; Reads the text and data, clears the bss, unpacks a packed rest, and
+; checks that no reference is left open.
 ;
 ; @return C  set when the file is cut short or has open references
 ;            (A = O65_BAD), or there is no room to unpack the rest
@@ -551,7 +520,7 @@ read_parts:
         jsr     unpack_rest
         bcs     @fail
 
-        ; The list of references to other files: it must be empty.
+        ; The list of references must be empty.
         jsr     read_byte
         bcs     @bad
         cmp     #0
@@ -567,8 +536,8 @@ read_parts:
         jmp     bad
 
 ; ------------------------------------------------------------------------
-; Reads a part of the file into memory: a packed file's unpacked from its
-; stream (none when the part is empty), a plain file's as it is.
+; Reads a part into memory, unpacking it when the file is packed (an
+; empty part has no stream).
 ;
 ; @param A  where to, low byte (X high byte)
 ; @param Y  the field of head with its length
@@ -584,8 +553,8 @@ read_into:
         ora     left + 1
         beq     @done
 
-        ; The decruncher writes from r0 on; a read that fails ends it (in
-        ; get_crunched_byte, back to this routine's caller).
+        ; The decruncher writes from r0; a failed read unwinds to our
+        ; caller (get_crunched_byte).
         lda     #2
         sta     address_left
         tsx
@@ -678,8 +647,7 @@ step_r0:
         rts
 
 ; ------------------------------------------------------------------------
-; Works out what each segment moved by, then fixes the addresses in the
-; text and the data, as their relocation tables say.
+; Works out each segment's delta, then relocates the text and the data.
 ;
 ; @return C  set when a table is cut short or asks for what this loader
 ;            does not do (A = O65_BAD)
@@ -697,15 +665,12 @@ relocate_all:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets delta_low and delta_high for each segment: where it went less
-; where it was linked for. Absolute values do not move.
+; Sets each segment's delta: where it went less where it was linked for.
 ; ------------------------------------------------------------------------
 deltas:
         lda     #0
         sta     delta_low + SEG_ABSOLUTE
         sta     delta_high + SEG_ABSOLUTE
-
-        ; The text, then the data.
         lda     o65_text
         sta     r0
         lda     o65_text + 1
@@ -749,11 +714,10 @@ delta:
         rts
 
 ; ------------------------------------------------------------------------
-; Fixes the addresses in a part, as its relocation table says. Each entry
-; is the distance from the last address fixed (255: 254 on, nothing
-; fixed), starting one before the part, then the kind and segment of the
-; value there; 0 ends the table. A high byte carries its low byte after
-; it, so the carry from the low byte is right.
+; Relocates a part by its table. Each entry is the distance from the last
+; address (255: 254 on, nothing fixed), starting one before the part,
+; then kind and segment; 0 ends it. A high-byte entry carries its low
+; byte, for the carry.
 ;
 ; @param A  the part's address, low byte (X high byte)
 ; @return C  set when the table is cut short or asks for what this
@@ -850,8 +814,6 @@ fix:
 
 ; ------------------------------------------------------------------------
 ; Adds A to r0.
-;
-; @param A  how much
 ; ------------------------------------------------------------------------
 add_to_r0:
         clc
@@ -863,8 +825,7 @@ add_to_r0:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks the tag at the start of the text: there, with the magic, and for
-; a jump table this system has.
+; Checks the tag at the text's start: the magic, and a supported API.
 ;
 ; @return C  set when not (A = O65_NO_TAG, O65_TOO_NEW or O65_TOO_OLD)
 ; ------------------------------------------------------------------------
@@ -935,18 +896,16 @@ o65_give_back:
         .segment "DATA"
 
 ; ------------------------------------------------------------------------
-; Reads the next byte of the file, through the caller's routine: o65_load
-; writes its address into the JMP (a JMP (vector) would fail with the
-; vector at $xxFF).
+; Reads the next byte through the caller's routine, patched into the JMP
+; (a JMP (vector) would fail with the vector at $xxFF).
 ;
 ; @return A  the byte; C set when there is none. Keeps X and Y.
 ; ------------------------------------------------------------------------
 read_byte:
         jmp     $0000
 
-; Reads the next byte of a rest that was unpacked into its block: its
-; length is not checked, as the file's own lengths and ends stop the
-; reading.
+; Reads the next byte of the unpacked rest; unchecked, as the file's own
+; ends stop the reading.
 mem_byte:
 mem_at:
         lda     a:$0000                 ; a: absolute, as unpack_rest writes it
@@ -957,8 +916,7 @@ mem_at:
         clc
         rts
 
-; Stores A as byte Y of the icon; o65_icon is where the icon goes, 0 (its
-; high byte) for nowhere.
+; Stores A as byte Y of the icon at o65_icon (high byte 0: nowhere).
 store_icon:
         sta     $0000,y
         rts

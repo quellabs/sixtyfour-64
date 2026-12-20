@@ -1,10 +1,7 @@
-; Reading programs (docs/plan.md, "Applications" and "The kernel on its
-; own"): the main program, applications and libraries alike, from the
-; drive the caller names, through requests: whatever kind of drive the
-; extension that took the device drives. At start they come through the
-; boot loader instead (start_load, kxt.s's kxt_load), from the system
-; drive (SYSTEM_DRIVE, the drive the system was booted from), which it
-; reads fast with its splash screen still on.
+; Reading programs (the main program, applications, libraries) from the
+; drive the caller names, through requests, whatever kind of drive it
+; is. At start they come through the boot loader instead (start_load),
+; from the system drive.
 
         .include "request.inc"
         .include "o65.inc"
@@ -22,7 +19,6 @@ NAME_MAX        = 16
 
 start_load: jmp     $0000       ; kxt_load while the system starts, or 0
 
-; The requests: open the file, read it, close it.
 open_rq:    REQUEST 8, UNIT, IO_OPEN, open_name, 0, 0
 read_rq:    REQUEST 8, UNIT, IO_READ, chunk, CHUNK, 0
 close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
@@ -30,7 +26,7 @@ close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
         .segment "HIBSS"
 
 open_name:  .res NAME_MAX + 4   ; its name and ",U,R"
-chunk:      .res CHUNK          ; file_byte's: what was read
+chunk:      .res CHUNK
 chunk_len:  .res 1
 chunk_at:   .res 1
 ended:      .res 1              ; 1 once the file's end was read
@@ -47,23 +43,21 @@ suffix:     .byte ",U,R"
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Reads a program from a drive: the main program, an application or a
-; library (jump table). At start, while the boot loader reads, it comes
-; from the system drive whatever X says.
+; Reads a program from a drive (jump table). At start, while the boot
+; loader reads, it comes from the system drive whatever X says.
 ;
 ; @param r1  its name, ending in 0
 ; @param A   the kind it must be
-; @param X   the drive (its device number; SYSTEM_DRIVE has the system's)
+; @param X   the drive's device number
 ; @param Y   the owner of its memory
 ; @return C  set when it could not be read: A then why (an O65_ error, or
 ;            0 when the drive could not open it), and for O65_WRONG_KIND
-;            X its kind; else A/X its text, which starts with its tag
-;            (o65_handle and o65_data say where the rest went). Changes
-;            r0 to r3.
+;            X its kind; else A/X its text, which starts with its tag.
+;            Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_file:
         stx     device
-        ldx     start_load + 2          ; at start: through the boot loader
+        ldx     start_load + 2
         beq     @requests
         jsr     start_load
         jmp     @text
@@ -131,8 +125,8 @@ make_open_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file named in open_rq, to be read fast where the drive can;
-; read the usual way, the drive is asked whether it could open it.
+; Opens the file named in open_rq, fast where the drive can; otherwise
+; the drive's status says whether it opened.
 ;
 ; @return C  set when it could not (the file is closed again)
 ; ------------------------------------------------------------------------
@@ -154,7 +148,6 @@ open_file:
         clc                             ; read fast: no status to ask
         rts
 
-        ; The drive's status says whether it was found.
 @status:
         lda     device
         jsr     dos_status
@@ -175,9 +168,8 @@ close_file:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Gives the file's next byte, for the o65 loader: from the chunk read,
-; reading the next CHUNK bytes when it is used up. The loader's r0 to r3
-; are kept round the request.
+; Gives the file's next byte, for the o65 loader, reading the next chunk
+; when needed. The loader's r0 to r3 are kept round the request.
 ;
 ; @return A  the byte; C set when there is none. Keeps X and Y.
 ; ------------------------------------------------------------------------
@@ -206,8 +198,7 @@ file_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the next chunk of the file; at its end, or after an error, ended
-; is set.
+; Reads the next chunk; sets ended at the file's end or on an error.
 ; ------------------------------------------------------------------------
 read_chunk:
         ldx     #7

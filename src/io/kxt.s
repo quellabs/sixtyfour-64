@@ -1,34 +1,22 @@
 ; Loading the extensions at start (docs/plan.md, "Built in and loaded"):
-; those the boot disk's list names (the SEQ file EXTENSIONS, a name a
-; line, which the boot loader read), read before the system has a disk
-; extension of its own. Files have no suffix, and the disk is not
-; searched: a listed file whose tag (its copy at the start of the file)
-; says it is no extension is left after its first block, without a word.
-; With no list, none are loaded.
+; those named in the boot disk's list (the SEQ file EXTENSIONS, which the
+; boot loader read). The disk is not searched; a listed file whose tag
+; says it is no extension, or that cannot be loaded, is left out.
 ;
-; Start-up only: in BOOT, the heap's after start (system.s). The KERNAL
-; is banked in only for each call (kernal_call) and byte read
-; (kernal_byte), BASIC never, so BOOT stays visible. The KERNAL's zero
-; page from $90 and its work area at $0200 to $03FF are left
-; as it had them, and interrupts are off while it is used.
+; Start-up only: in BOOT, which becomes heap after start (system.s). The
+; KERNAL is banked in only for each call and byte read, BASIC never, so
+; BOOT stays visible. The KERNAL's zero page from $90 and $0200 to $03FF
+; are left as it had them; interrupts are off while it is used.
 ;
-; An extension that cannot be loaded (not on the disk, not an extension,
-; no room) is left out: the system starts without it.
+; Each file is read fast when the boot loader can (BOOT_OPEN, a 1541),
+; otherwise through the KERNAL; the splash screen is driven through the
+; loader's table (boot.inc).
 ;
-; The kernel is always started by the boot loader (system.s). Each file
-; is read fast when the loader can (BOOT_OPEN, a 1541), otherwise with
-; the C64's own KERNAL; the splash screen goes on
-; through the loader's table (boot.inc): each file's name while it loads,
-; a unit of progress for each block, its icon once it is in, and the
-; drives' units while they start again; kxt_finish fills the bar.
-;
-; Then each device from 8 to 15 that answers is asked who it is, one at a time (docs/plan.md,
-; "Matching"): sent "UJ", a reset (on a 1541 "UI" only sets the bus's
-; speed), it answers with its start-up message ("73,CBM DOS V2.6
-; 1541,00,00"), kept in drive_message for matching the storage
-; extensions to the drives. Whether a device is there is asked with
-; LISTEN alone: the KERNAL's CHKIN waits for ever for a device that is
-; not there to take the bus, and for one that is still starting.
+; Then each device from 8 to 15 that answers is asked who it is, one at a
+; time (docs/plan.md, "Matching"): sent "UJ", a reset (on a 1541 "UI" only
+; sets the bus speed), it answers with its start-up message, kept in
+; drive_message. Presence is tested with LISTEN alone: the KERNAL's CHKIN
+; waits for ever for a device that is absent or still starting.
 
         .include "hw.inc"
         .include "event.inc"
@@ -101,9 +89,8 @@ message_len: .res 1
         .segment "BOOT"
 
 ; ------------------------------------------------------------------------
-; Banks the KERNAL in (BASIC stays out), keeping A; kernal_out banks it
-; out again, keeping A and C. In between, only the KERNAL, the boot
-; loader and this file (BOOT, its variables) may be used.
+; Banks the KERNAL in, keeping A; kernal_out banks it out, keeping A and
+; C. In between, only the KERNAL, the boot loader and BOOT may be used.
 ; ------------------------------------------------------------------------
 kernal_in:
         pha
@@ -137,8 +124,8 @@ kernal_byte:
         sta     saved_a
         jsr     count_byte
 
-        ; The status: the end is fine (this byte still counts), anything
-        ; else is an error.
+        ; End of file is fine (this byte still counts); anything else is
+        ; an error.
         lda     STATUS                  ; zero page: no banking needed
         and     #STATUS_EOF
         beq     @more
@@ -161,8 +148,7 @@ kernal_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the next byte through the boot loader's fast loader, for the o65
-; loader.
+; Reads the next byte through the boot loader's fast loader.
 ;
 ; @return A  the byte; C set when there is none (the end, or an error:
 ;            disk_error is then 1). Keeps X and Y.
@@ -188,8 +174,7 @@ fast_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Counts a byte read: a block loaded is a unit of progress on the splash
-; screen.
+; Counts a byte read: each block is a unit of progress on the splash.
 ; ------------------------------------------------------------------------
 count_byte:
         lda     counting
@@ -205,9 +190,8 @@ count_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Loads the extensions the boot disk's list names into the list of
-; extensions (ext_add); those that cannot be loaded are left out.
-; Interrupts must be off.
+; Loads the extensions the boot disk's list names (ext_add); those that
+; cannot be loaded are left out. Interrupts must be off.
 ; ------------------------------------------------------------------------
 kxt_load_all:
         lda     #0
@@ -233,13 +217,11 @@ kxt_load_all:
         rts
 
 ; ------------------------------------------------------------------------
-; After the extensions (and the shell, desk.s) are read: asks each device
-; from 8 to 15 who it is, and keeps the answers in
-; drive_message: first which are there, then each in turn is reset,
-; waited for and read. No bus traffic may happen while a drive starts
-; again: a 1541 holds DATA under ATN until its program runs, and misses
-; an ATN that came before, so the bus hangs; resetting all of them first
-; hung the second reset (two drives).
+; Asks each device from 8 to 15 who it is, keeping the answers in
+; drive_message: first finds which are there, then resets, waits for and
+; reads each in turn. No bus traffic may happen while a drive restarts:
+; a 1541 holds DATA under ATN until its program runs and misses an
+; earlier ATN, so resetting all drives at once hangs the bus.
 ; ------------------------------------------------------------------------
 kxt_identify:
         lda     #<looking
@@ -257,7 +239,6 @@ kxt_identify:
         lda     present
         beq     @done
 
-        ; One at a time: reset, its restart waited out, its message read.
         lda     #1
         sta     ticking
         lda     #0
@@ -280,10 +261,8 @@ kxt_identify:
         rts
 
 ; ------------------------------------------------------------------------
-; Waits while a drive starts again, with no bus traffic: a 1541 holds
-; DATA under ATN until its program runs, so a LISTEN to any device on the
-; bus would hang meanwhile. The drives' units of progress go by during
-; the first wait only.
+; Waits while a drive restarts, with no bus traffic (see kxt_identify).
+; The drives' units of progress go by during the first wait only.
 ; ------------------------------------------------------------------------
 wait_restart:
         lda     #RESTART
@@ -321,9 +300,8 @@ find_drive:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends "UJ" on the device's command channel with the KERNAL's bus
-; routines alone: through OPEN and CLOSE, the CLOSE would wait for ever
-; for the drive, which is already starting again.
+; Sends "UJ" on the command channel with the bus routines alone: CLOSE
+; would wait for ever for the drive, which is already restarting.
 ; ------------------------------------------------------------------------
 send_uj:
         jsr     listen_commands
@@ -335,8 +313,7 @@ send_uj:
         jmp     kernal_out
 
 ; ------------------------------------------------------------------------
-; Reads the start-up message of the device, trying again while it is not
-; ready.
+; Reads the device's start-up message, retrying while it is not ready.
 ; ------------------------------------------------------------------------
 identify:
         lda     #TRIES
@@ -364,8 +341,8 @@ set_device:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks whether the device is there: LISTEN and its command channel, then
-; UNLISTEN; one that is not there leaves bit 7 of the status set.
+; Asks whether the device is there: LISTEN, then UNLISTEN; an absent one
+; leaves bit 7 of the status set.
 ;
 ; @return C  set when it is not there
 ; ------------------------------------------------------------------------
@@ -454,8 +431,7 @@ close_file_number:
         jmp     kernal_out
 
 ; ------------------------------------------------------------------------
-; Keeps message, ending in 0, in a block of the system's as drive's
-; message.
+; Keeps message, ending in 0, in a system block as the drive's message.
 ; ------------------------------------------------------------------------
 keep_message:
         ldx     message_len
@@ -489,8 +465,7 @@ keep_message:
 ; Fills the splash screen's bar, and leaves it a moment.
 ; ------------------------------------------------------------------------
 kxt_finish:
-        ; No icon is copied any more: the splash's buffer, in the boot
-        ; loader's memory, becomes the heap's.
+        ; No icon is copied: the splash's buffer becomes heap.
         lda     #0
         sta     o65_icon + 1
         jsr     BOOT_FINISH
@@ -517,8 +492,8 @@ pause:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the extensions' count from the boot loader's list, and points
-; current_name at it, read in place.
+; Takes the count from the boot loader's list and points current_name at
+; the list, read in place.
 ; ------------------------------------------------------------------------
 find_names:
         lda     BOOT_KXTS
@@ -558,8 +533,7 @@ name_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Loads the file named current into the list of extensions; one that
-; cannot be loaded is left out without a word.
+; Loads the file named current as an extension, or silently skips it.
 ; ------------------------------------------------------------------------
 load_file:
         jsr     current_name
@@ -575,10 +549,9 @@ load_file:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads a program at start, as the extensions are read (file.s's
-; load_file, through start_load): the main program, and what it reads in
-; its boot (the desktop: the shell and its widgets), so
-; the boot loader reads them fast, with the splash screen still on.
+; Reads a program at start like the extensions (file.s's load_file, via
+; start_load): the main program and the desktop, read fast with the
+; splash still on.
 ;
 ; @param r1  its name, ending in 0
 ; @param A   the kind it must be (o65_want)
@@ -609,8 +582,8 @@ kxt_load:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the o65 file named file_name, of the kind o65_want asks for (then
-; WANT_ANY again), fast or through the KERNAL, with the splash showing it.
+; Reads the o65 file file_name, of the kind o65_want asks for (then reset
+; to WANT_ANY), fast or through the KERNAL, shown on the splash.
 ;
 ; @param Y  the owner of its memory
 ; @return C  set when it could not be read: A then an O65_ error, or 0
@@ -646,8 +619,8 @@ read_named:
         rts
 
 ; ------------------------------------------------------------------------
-; Has the splash screen show the icon of the file read last, unless its
-; tag asked for none (KIND_NO_ICON).
+; Shows the last file's icon on the splash, unless its tag says
+; KIND_NO_ICON.
 ; ------------------------------------------------------------------------
 show_icon:
         jsr     o65_no_icon
@@ -657,8 +630,8 @@ show_icon:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file named file_name: fast when the boot loader can, otherwise
-; with the KERNAL, on CHANNEL, for reading.
+; Opens file_name for reading: fast when the boot loader can, otherwise
+; through the KERNAL on CHANNEL.
 ;
 ; @return C  set when it cannot be opened
 ; ------------------------------------------------------------------------
@@ -698,8 +671,7 @@ open_file:
         jmp     kernal_out
 
 ; ------------------------------------------------------------------------
-; Closes the file, as it was opened, read to the end or not, and stops
-; counting its blocks.
+; Closes the file, whichever way it was opened, and stops counting blocks.
 ; ------------------------------------------------------------------------
 close_file:
         lda     #0
@@ -713,8 +685,7 @@ close_file:
         jmp     kernal_out
 
 ; ------------------------------------------------------------------------
-; Shows the name current on the splash screen, and counts its blocks
-; while it loads.
+; Shows file_name on the splash and counts its blocks while it loads.
 ; ------------------------------------------------------------------------
 show_file:
         lda     #1
@@ -726,7 +697,7 @@ show_file:
         jmp     BOOT_NAME
 
 ; ------------------------------------------------------------------------
-; Writes the name current and ",U" (a USR file) into open_name.
+; Writes file_name and ",U" (a USR file) into open_name.
 ; ------------------------------------------------------------------------
 make_open_name:
         ldy     #0

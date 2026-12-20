@@ -1,24 +1,17 @@
-; The interrupts (docs/plan.md, "Memory" and "Step 1"). With the KERNAL
-; banked out, the 6510 takes its vectors from the RAM at $FFFA, which are
-; the system's own.
+; The interrupts. With the KERNAL banked out, the 6510 takes its vectors
+; from the RAM at $FFFA, which are the system's own.
 ;
-; The IRQ comes from the VIC-II's raster, twice a frame: below the text
-; area for the whole round (the extensions' interrupt chain, the
-; keyboard, the devices' buttons, the frame hooks), and half a frame
-; later for the chain and the hooks of both rounds. The 1351 gives its position modulo 64, so
-; a mouse moved more than 31 steps between two readings seems to move the
-; other way; calling the chain twice a frame halves the steps.
+; The IRQ comes from the VIC-II's raster twice a frame: below the text
+; area for the whole round, and half a frame later for the extensions'
+; chain and the hooks. The 1351 gives its position modulo 64, so a mouse
+; moved more than 31 steps between readings seems to move the other way;
+; calling the chain twice a frame halves the steps.
 ;
-; The NMI comes from the RESTORE key: with RUN/STOP held, it goes to the
-; main program's entry for it (MAIN_NMI: the desktop ends the active
-; window's application, app.s); otherwise it is ignored.
-;
-; A BRK comes through the IRQ's vector too, told apart by the B bit of
-; the status pushed: code run where there is none (memory that is 0 is
-; BRKs) gets there. It goes to the main program's entry for it (MAIN_BRK:
-; the desktop's shows the error page). Both handlers clear decimal mode
-; first: the 6510 keeps it on in an interrupt, and rti brings back the
-; caller's.
+; The NMI (RESTORE) goes to MAIN_NMI with RUN/STOP held, else is ignored.
+; A BRK (code run where there is none: zeroed memory is BRKs) comes
+; through the IRQ's vector, told apart by the pushed B bit, and goes to
+; MAIN_BRK. Both handlers clear decimal mode first: the 6510 keeps it on
+; in an interrupt, and rti brings back the caller's.
 
         .include "boot.inc"
         .include "hw.inc"
@@ -37,17 +30,17 @@ MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
         .segment "BSS"
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
-booting: .res 1                 ; 1 until boot_end: the splash's frame only
-nmi_keys: .res 1                ; the NMI's: the keyboard's row with RUN/STOP
-brk_at: .res 2                  ; brk_found's: where the BRK was
+booting: .res 1                 ; 1 until boot_end
+nmi_keys: .res 1                ; the keyboard's row with RUN/STOP
+brk_at: .res 2                  ; where the BRK was
 
         .segment "BOOT"                 ; only at start
 
 ; ------------------------------------------------------------------------
 ; Turns every source of interrupts off: the CIAs' (the KERNAL's 60 Hz
-; timer among them) and the VIC-II's. The KERNAL's serial routines turn
-; interrupts on (CLI) while the extensions load, so there must be none to
-; take. Its serial timing reads the CIA's flags, which are set all the same.
+; timer among them) and the VIC-II's. The KERNAL's serial routines CLI
+; while the extensions load, so there must be none to take; its serial
+; timing reads the CIA's flags, which are set all the same.
 ; ------------------------------------------------------------------------
 irq_off:
         sei
@@ -61,13 +54,12 @@ irq_off:
         lda     #0
         sta     VIC_IRQ_ENABLE
         lda     #%00001111
-        sta     VIC_IRQ                 ; and the VIC-II's
+        sta     VIC_IRQ
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps the boot loader's raster interrupt going while the system starts,
-; the others off: each frame the IRQ calls the splash (BOOT_FRAME) and
-; does nothing else, until irq_off (boot_end).
+; Keeps the boot loader's raster interrupt going, the others off: each
+; frame the IRQ only calls the splash (BOOT_FRAME), until irq_off.
 ; ------------------------------------------------------------------------
 irq_boot:
         sei
@@ -106,12 +98,10 @@ irq_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; The IRQ. At FRAME_LINE: the interrupt chain first, while port 1's
-; paddle lines are still picked for the 1351, then the keyboard, the
-; devices' buttons (devices.s), then the frame hooks (frame.s). At
-; MOUSE_LINE: the chain and the hooks of both rounds. Each sets the line
-; of the other. The chain and the hooks get the round in A: 0 for the
-; frame's, 1 for the half-way one.
+; The IRQ. At FRAME_LINE: the chain first, while port 1's paddle lines
+; are still picked for the 1351, then keyboard, buttons and hooks. At
+; MOUSE_LINE: chain and hooks. Each sets the other's line. The chain and
+; hooks get the round in A: 0 for the frame's, 1 for the half-way one.
 ; ------------------------------------------------------------------------
 irq:
         pha
@@ -133,14 +123,14 @@ irq:
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
         lda     booting
         beq     @system
-        jsr     BOOT_FRAME              ; the splash's, while the boot goes on
+        jsr     BOOT_FRAME
         jmp     @done
 
 @system:
         lda     phase
         beq     @frame
 
-        ; Half way: the mouse, and the hooks of both rounds.
+        ; Half way.
         lda     #0
         sta     phase
         lda     #FRAME_LINE
@@ -175,9 +165,9 @@ irq:
         rti
 
 ; ------------------------------------------------------------------------
-; The NMI (RESTORE): with RUN/STOP held (row 7, column 7 of the keyboard),
-; on to the main program's entry for it; otherwise ignored. The keyboard's row is put back, as the
-; IRQ may have been scanning it.
+; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to
+; MAIN_NMI; otherwise ignored. The keyboard's row is put back, as the IRQ
+; may have been scanning it.
 ; ------------------------------------------------------------------------
 nmi:
         cld
@@ -200,10 +190,9 @@ nmi_ignore:
         rti
 
 ; ------------------------------------------------------------------------
-; A BRK (irq): code was run where there is none. The stack is started
-; again, and the main program's entry for it gets where the BRK was (the
-; address pushed is the one after its second byte); until a main program
-; is there, the kernel's own (error.s's system_crash) stops the machine.
+; A BRK: the stack is started again and MAIN_BRK gets where the BRK was
+; (the address pushed is the one after its second byte). Until a main
+; program is there, error.s's system_crash stops the machine.
 ; ------------------------------------------------------------------------
 brk_found:
         tsx
@@ -221,8 +210,8 @@ brk_found:
         jmp     MAIN_BRK
 
 ; ------------------------------------------------------------------------
-; Reset: the reset line banks the ROMs back in by itself, so this only
-; runs on a jump through $FFFC. It banks them in and starts the C64 again.
+; Reset: the reset line banks the ROMs in by itself, so this only runs on
+; a jump through $FFFC. Banks them in and starts the C64 again.
 ; ------------------------------------------------------------------------
 reset:
         sei

@@ -1,10 +1,7 @@
 ; The starting program: a BASIC line that calls the start-up code, and the
-; copier that puts the system's parts where they run (docs/plan.md,
-; "Memory" and "Step 1").
-;
-; The C64's KERNAL loads the whole file at $0801 and BASIC runs it. The
-; first part of the system runs at $0400, over the place it was loaded
-; to, so the copier first moves itself to $0340, out of the way.
+; copier that puts the system's parts where they run. The file loads at
+; $0801 but the first part runs at $0400, over it, so the copier first
+; moves itself to $0340.
 
         .include "hw.inc"
 
@@ -58,9 +55,8 @@ start:
         .segment "COPIER"
 
 ; ------------------------------------------------------------------------
-; Copies the second part and the vectors under the KERNAL ROM (writes go
-; to the RAM even while the ROM is in), then the first part down to
-; $0400, banks BASIC and the KERNAL out and starts the system.
+; Copies the parts into place (writes under the KERNAL ROM reach the RAM),
+; banks BASIC and the KERNAL out and starts the system.
 ; ------------------------------------------------------------------------
 copy_system:
         lda     #<__HICODE_LOAD__
@@ -91,8 +87,8 @@ copy_system:
         ldy     #>__BOOT_SIZE__
         jsr     copy
 
-        ; The first part last: it lands below where it was loaded, which
-        ; a forward copy may do, and over the start-up code at $0801.
+        ; The first part last: it lands over this code's load place at
+        ; $0801, and below it, which a forward copy allows.
         lda     #<__JUMPTAB_LOAD__
         ldx     #>__JUMPTAB_LOAD__
         ldy     #<__JUMPTAB_RUN__
@@ -120,8 +116,8 @@ set_source:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies a block forwards, whole pages first, then the rest. A forward
-; copy is right when the destination lies below the source, or apart.
+; Copies a block forwards, whole pages first: safe when the destination
+; lies below the source or apart from it.
 ;
 ; @param A  the destination's high byte (its low byte from set_source)
 ; @param X  the length's low byte

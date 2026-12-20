@@ -1,10 +1,8 @@
-; Requests (docs/plan.md, "Requests"): begin_io hands a request to the
-; extension that took its device, do_io waits for one, io_reply is how an
-; extension says one is done. Replies (a request that names where it is
-; to go, RQ_REPLY) wait in a list until the main program takes them
-; (io_take_reply; the desktop's get_event delivers them to their views),
-; so a reply is heard of between events, never in the middle of an
-; extension's work.
+; Requests (docs/plan.md, "Requests"): begin_io hands one to the extension
+; that took its device, do_io waits for one, io_reply says one is done.
+; Replies (requests with RQ_REPLY set) wait in a list until the main
+; program takes them, so a reply is heard of between events, never in
+; the middle of an extension's work.
 
         .include "request.inc"
         .include "tag.inc"
@@ -19,15 +17,14 @@ DRIVES          = 8
 
         .segment "BSS"
 
-request:    .res 2              ; begin_io's
-waiting:    .res 2              ; do_io's
-first:      .res 2              ; the replies to deliver, a queue: the oldest
-last:       .res 2              ; and the newest (io_queue)
+request:    .res 2
+waiting:    .res 2
+first:      .res 2              ; the replies' queue: the oldest
+last:       .res 2              ; and the newest
 
         .segment "DATA"
 
-; Calls the extension's begin_io written into it.
-call_begin: jmp     $0000
+call_begin: jmp     $0000       ; the extension's begin_io
 
         .segment "HICODE"
 
@@ -71,7 +68,6 @@ begin_io:
         iny
         sta     (r0),y
 
-        ; The extension of its device, if one took it.
         ldy     #RQ_DEVICE
         lda     (r0),y
         jsr     drive_known             ; A its extension
@@ -119,7 +115,6 @@ io_reply:
         ora     (r0),y
         beq     @done
 
-        ; At the end of the replies' queue.
         lda     #<first
         sta     r1
         lda     #>first
@@ -129,9 +124,9 @@ io_reply:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a request at the end of a queue (jump table, for extensions): a
-; queue is 4 bytes, the address of its first request, then of its last;
-; both 0 when it is empty. Requests are linked through RQ_NEXT.
+; Puts a request at the end of a queue (jump table, for extensions): 4
+; bytes, the first request's address then the last's, 0 when empty.
+; Requests are linked through RQ_NEXT.
 ;
 ; @param A   the request, low byte (X high byte)
 ; @param r1  the queue
@@ -147,7 +142,6 @@ queue_r0:
         iny
         sta     (r0),y
 
-        ; Behind the last, or the first when there is none.
         ldy     #1
         lda     (r1),y
         beq     @first
@@ -178,8 +172,7 @@ queue_r0:
         rts
 
 ; ------------------------------------------------------------------------
-; Forgets the replies waiting: when the main program is ended (system.s),
-; whose they were.
+; Forgets the replies waiting, when the main program that made them ends.
 ; ------------------------------------------------------------------------
 io_forget:
         lda     #0
@@ -188,9 +181,8 @@ io_forget:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the oldest reply waiting off the list, if there is one (jump
-; table): the main program gives it to whoever made the request (the
-; desktop: its view, RQ_REPLY, gets CM_IO_DONE).
+; Takes the oldest reply waiting off the list, if any (jump table), for
+; the main program to give to whoever made the request.
 ;
 ; @return C  set when there was one: A/X the request
 ; ------------------------------------------------------------------------
@@ -218,8 +210,7 @@ io_take_reply:
 
 ; ------------------------------------------------------------------------
 ; Hands a request to its extension and waits until it is done (jump
-; table), doing the extensions' work meanwhile. The pointer keeps moving;
-; events wait in the queue.
+; table), doing the extensions' work meanwhile.
 ;
 ; @param A  the request, low byte (X high byte)
 ; @return A  its RQ_ERROR
