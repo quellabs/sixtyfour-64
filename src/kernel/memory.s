@@ -1,12 +1,7 @@
-; The one allocator (docs/plan.md, "Memory", "Step 7a"), as the first
-; Macintosh's Memory Manager: one heap of blocks, fixed ones and handles.
-;
-; Finding room: the first free block that fits, the free blocks after it
-; joined to it on the way. When none fits, the heap is compacted: every
-; handle that is neither locked nor staying is moved down over the gaps,
-; its master pointer changed. When none fits still, purgeable handles are
-; thrown away, the one locked longest ago first, until one fits or none
-; is left.
+; The one allocator, as the first Macintosh's Memory Manager: one heap of
+; fixed blocks and handles. Room is the first free block that fits; failing
+; that, the heap is compacted (handles neither locked nor staying move
+; down), then purgeable handles go, the one locked longest ago first.
 ;
 ; Every routine changes r0 to r3.
 
@@ -20,6 +15,8 @@
 
         .importzp r0, r1, r2, r3
 
+AT_TARGET       = $80           ; align: the data at reserve_at (mem_reserve)
+
         .segment "BSS"
 
 heap_start: .res 2
@@ -28,9 +25,10 @@ groups:     .res 2              ; the first group of master pointers, or 0
 clock:      .res 1              ; counts locks: the age of a purgeable handle
 
 want:       .res 2              ; allocate's arguments: the whole block,
-kind:       .res 1              ; its H_FLAGS, its owner, whether its data
-owner:      .res 1              ; starts a page, and its master pointer
-align:      .res 1
+kind:       .res 1              ; its H_FLAGS, its owner, its data's
+owner:      .res 1              ; alignment (a page or AT_TARGET) and its
+align:      .res 1              ; master pointer
+ARGS        = align + 1 - want  ; new_handle keeps want to align
 master:     .res 2
 
 req_owner:  .res 1              ; a caller's owner and handle
@@ -51,6 +49,8 @@ old:        .res 2              ; mem_set_size's: the block it had
 
         .segment "HICODE"
 
+        .segment "BOOT"
+
 ; ------------------------------------------------------------------------
 ; Makes the heap one free block, with no master pointers yet.
 ;
@@ -60,31 +60,20 @@ old:        .res 2              ; mem_set_size's: the block it had
 mem_init:
         lda     r0
         sta     heap_start
+        sta     heap_end
         lda     r0+1
         sta     heap_start + 1
-        lda     r1
-        sta     heap_end
-        lda     r1+1
         sta     heap_end + 1
         lda     #0
         sta     groups
         sta     groups + 1
         sta     clock
+        jmp     mem_grow                ; from nothing to r1
 
-        ldy     #H_SIZE
-        lda     r1
-        sec
-        sbc     r0
-        sta     (r0),y
-        iny
-        lda     r1+1
-        sbc     r0+1
-        sta     (r0),y
-        jmp     free_block
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Adds the memory from the heap's end up to a new end to the heap, as a
-; free block (the boot loader's, once the system has started).
+; Adds the memory from the heap's end up to a new end, as a free block.
 ;
 ; @param r1  the new end (the first byte after it)
 ; ------------------------------------------------------------------------
@@ -111,20 +100,13 @@ mem_grow:
 ; ------------------------------------------------------------------------
 ; Allocates a fixed block (NewPtr).
 ;
-; @param A  its size, low byte
-; @param X  its high byte
+; @param A  its size, low byte (X high byte)
 ; @param Y  its owner
 ; @return A  its data, low byte (X high byte); C set when there is no room
 ; ------------------------------------------------------------------------
 mem_new_block:
         jsr     take_request
-        lda     #BK_FIXED
-        sta     kind
-        lda     #0
-        sta     align
-        sta     master
-        sta     master + 1
-        jsr     allocate
+        jsr     allocate_fixed
         bcs     @done
         jmp     data_of_r0
 @done:
@@ -133,8 +115,7 @@ mem_new_block:
 ; ------------------------------------------------------------------------
 ; Gives a fixed block back (DisposePtr).
 ;
-; @param A  its data, low byte
-; @param X  its high byte
+; @param A  its data, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_dispose_block:
         jsr     r0_from_data
@@ -143,11 +124,9 @@ mem_dispose_block:
 ; ------------------------------------------------------------------------
 ; Allocates a handle and its block (NewHandle).
 ;
-; @param A  the size, low byte
-; @param X  its high byte
+; @param A  the size, low byte (X high byte)
 ; @param Y  its owner
-; @return A  the handle, low byte (X high byte); C set when there is no
-;            room
+; @return A  the handle, low byte (X high byte); C set when there is no room
 ; ------------------------------------------------------------------------
 mem_new_handle:
         jsr     take_request
@@ -159,13 +138,11 @@ mem_new_handle:
 
 ; ------------------------------------------------------------------------
 ; Allocates a handle for code relocated by pages: its data starts a page,
-; and its block is never moved (until code can be moved, step 7h).
+; and its block is never moved.
 ;
-; @param A  the size, low byte
-; @param X  its high byte
+; @param A  the size, low byte (X high byte)
 ; @param Y  its owner
-; @return A  the handle, low byte (X high byte); C set when there is no
-;            room
+; @return A  the handle, low byte (X high byte); C set when there is no room
 ; ------------------------------------------------------------------------
 mem_new_code:
         jsr     take_request
@@ -176,52 +153,37 @@ mem_new_code:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Allocates a handle: a master pointer first, then its block, with the
-; kind and alignment set.
+; Allocates a handle: a master pointer, then its block of kind and align.
 ;
-; @return A  the handle, low byte (X high byte); C set when there is no
-;            room
+; @return A  the handle, low byte (X high byte); C set when there is no room
 ; ------------------------------------------------------------------------
 new_handle:
-        ; new_master may allocate a group: keep the block's arguments.
-        lda     want
+        ; Kept across new_master, which may allocate a group.
+        ldx     #ARGS - 1
+@keep:
+        lda     want,x
         pha
-        lda     want + 1
-        pha
-        lda     kind
-        pha
-        lda     align
-        pha
+        dex
+        bpl     @keep
         lda     req_owner
         sta     mp_owner
         jsr     new_master
+        ldx     #<-ARGS
+@back:
         pla
-        sta     align
-        pla
-        sta     kind
-        pla
-        sta     want + 1
-        pla
-        sta     want
+        sta     want + ARGS - 256,x
+        inx
+        bne     @back
         bcs     @done
 
-        lda     r1
-        sta     handle
-        sta     master
-        lda     r1+1
-        sta     handle + 1
-        sta     master + 1
+        jsr     handle_is_r1
         jsr     fill_handle
         bcc     @done
 
-        ; No room for the block: the master pointer is not used after all.
+        ; No room for the block: the master pointer goes back.
         lda     handle
-        sta     r1
-        lda     handle + 1
-        sta     r1+1
-        ldy     #MP_OWNER
-        lda     #OWNER_NONE
-        sta     (r1),y
+        ldx     handle + 1
+        jsr     mem_dispose_handle
         sec
 @done:
         lda     handle
@@ -229,7 +191,7 @@ new_handle:
         rts
 
 ; ------------------------------------------------------------------------
-; Allocates the block of the handle in handle (and master), from want,
+; Allocates the block of the handle in handle (and master) from want,
 ; kind, align and req_owner, and points the master pointer at it.
 ;
 ; @return C  set when there is no room
@@ -239,19 +201,7 @@ fill_handle:
         sta     owner
         jsr     allocate
         bcs     @done
-        lda     handle
-        sta     r1
-        lda     handle + 1
-        sta     r1+1
-        ldy     #MP_ADDRESS
-        lda     r0
-        clc
-        adc     #HEADER
-        sta     (r1),y
-        iny
-        lda     r0+1
-        adc     #0
-        sta     (r1),y
+        jsr     point_master_r0
         clc
 @done:
         rts
@@ -259,8 +209,7 @@ fill_handle:
 ; ------------------------------------------------------------------------
 ; Gives a handle back, its block and its master pointer (DisposeHandle).
 ;
-; @param A  the handle, low byte
-; @param X  its high byte
+; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_dispose_handle:
         jsr     r1_from_handle
@@ -271,29 +220,21 @@ mem_dispose_handle:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives a handle a new block of another size, its old one given back
-; first if it has one: how a purged handle is filled again
-; (ReallocHandle). What was in the block is lost.
+; Gives a handle a new block, its old one given back and its contents
+; lost: how a purged handle is filled again (ReallocHandle).
 ;
-; @param A   the size, low byte
-; @param X   its high byte
+; @param A   the size, low byte (X high byte)
 ; @param r1  the handle
 ; @return C  set when there is no room; the handle then has no block
 ; ------------------------------------------------------------------------
 mem_reallocate:
-        jsr     set_want
-        lda     r1
-        sta     handle
-        sta     master
-        lda     r1+1
-        sta     handle + 1
-        sta     master + 1
+        jsr     want_handle
         jsr     free_handle_block
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Gives the handle r1 (also in handle and master), which has no block, a
-; new one of want bytes: of its owner, one that may move.
+; movable one of want bytes, of its owner.
 ;
 ; @return C  set when there is no room
 ; ------------------------------------------------------------------------
@@ -307,36 +248,24 @@ refill:
         sta     align
         jmp     fill_handle
 
-; Changing a handle's size lives in the low part: the high one is full.
-        .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Changes the size of a handle's block, keeping what it holds
-; (SetHandleSize): the first bytes, as many as both sizes have. It
-; shrinks where it is; it grows where it is when the blocks after it are
-; free, else it moves to a block that fits (compacting or purging other
-; handles, as any allocation), unless it is locked or stays. A purged
-; handle gets a new block, of nothing kept.
+; Changes the size of a handle's block, keeping what fits (SetHandleSize).
+; It stays put when it shrinks or the free blocks after it are enough,
+; else it moves, unless locked or staying. A purged handle gets a new block.
 ;
-; @param A   the size, low byte
-; @param X   its high byte
+; @param A   the size, low byte (X high byte)
 ; @param r1  the handle
 ; @return C  set when there is no room; the handle then stays as it was
 ; ------------------------------------------------------------------------
 mem_set_size:
-        jsr     set_want
-        lda     r1
-        sta     handle
-        sta     master
-        lda     r1+1
-        sta     handle + 1
-        sta     master + 1
+        jsr     want_handle
         jsr     r0_of_handle
         bcc     @has
         jmp     refill                  ; purged: a new block
 @has:
 
-        ; The new header as the old: its kind, flags and owner.
+        ; The new header as the old.
         ldy     #H_FLAGS
         lda     (r0),y
         sta     kind
@@ -355,8 +284,7 @@ mem_set_size:
 
 ; ------------------------------------------------------------------------
 ; Tells whether the block r0 holds want bytes, joined to the free blocks
-; after it if they are needed; it is joined to them only when it then
-; does.
+; after it only if that makes it fit.
 ;
 ; @return C  clear when it does
 ; ------------------------------------------------------------------------
@@ -365,7 +293,6 @@ room_after:
         jsr     holds_want
         bcc     @done
 
-        ; The free blocks after it, joined, if there are any.
         lda     r0
         clc
         adc     block_size
@@ -387,7 +314,6 @@ room_after:
         jsr     coalesce
         jsr     swap_r0_r3
 
-        ; Both together.
         ldy     #H_SIZE
         lda     block_size
         clc
@@ -431,8 +357,8 @@ holds_want:
 
 ; ------------------------------------------------------------------------
 ; Moves the handle's block r0 to a new one of want bytes, with what it
-; holds; the old one given back. It is locked meanwhile, so the
-; allocation neither moves nor purges it.
+; holds. It is locked meanwhile, so the allocation neither moves nor
+; purges it.
 ;
 ; @return C  set when there is no room; the block then stays
 ; ------------------------------------------------------------------------
@@ -468,10 +394,7 @@ move_block:
         lda     (r2),y
         sbc     #0
         sta     block_size + 1
-        jsr     data_of_r0
-        sta     r1
-        stx     r1+1
-        jsr     point_master
+        jsr     point_master_r0
         lda     r2
         clc
         adc     #HEADER
@@ -481,7 +404,6 @@ move_block:
 @copy:
         jsr     copy_down
 
-        ; The old block given back.
         lda     old
         sta     r0
         lda     old + 1
@@ -500,6 +422,16 @@ move_block:
         sta     (r0),y
         sec
         rts
+
+; ------------------------------------------------------------------------
+; Points the master pointer in handle at the data of the block r0.
+; Changes r1 and r3.
+; ------------------------------------------------------------------------
+point_master_r0:
+        jsr     data_of_r0
+        sta     r1
+        stx     r1+1
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Points the master pointer in handle at data.
@@ -548,11 +480,10 @@ swap_r0_r3:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Locks a handle's block: it is not moved nor purged until unlocked
-; (HLock). It counts as used now, for purging.
+; Locks a handle's block against moving and purging (HLock); it counts as
+; used now, for purging.
 ;
-; @param A  the handle, low byte
-; @param X  its high byte
+; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_lock:
         jsr     r1_from_handle
@@ -566,8 +497,7 @@ mem_lock:
 ; ------------------------------------------------------------------------
 ; Unlocks a handle's block (HUnlock).
 ;
-; @param A  the handle, low byte
-; @param X  its high byte
+; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_unlock:
         jsr     r1_from_handle
@@ -577,8 +507,7 @@ mem_unlock:
 ; ------------------------------------------------------------------------
 ; Lets a handle's block be thrown away when room is needed (HPurge).
 ;
-; @param A  the handle, low byte
-; @param X  its high byte
+; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_purgeable:
         jsr     r1_from_handle
@@ -588,8 +517,7 @@ mem_purgeable:
 ; ------------------------------------------------------------------------
 ; Keeps a handle's block from being thrown away (HNoPurge).
 ;
-; @param A  the handle, low byte
-; @param X  its high byte
+; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_unpurgeable:
         jsr     r1_from_handle
@@ -597,9 +525,9 @@ mem_unpurgeable:
         jmp     clear_flag
 
 ; ------------------------------------------------------------------------
-; Gives back every block and handle of the owners from one on: how the
-; main program's memory goes when another takes over (system.s). Not
-; from OWNER_SYSTEM, whose blocks hold the master pointers.
+; Gives back every block and handle of the owners from one on, when
+; another main program takes over. Not from OWNER_SYSTEM, whose blocks
+; hold the master pointers.
 ;
 ; @param Y  the first owner
 ; ------------------------------------------------------------------------
@@ -608,9 +536,8 @@ mem_dispose_from:
         bne     dispose
 
 ; ------------------------------------------------------------------------
-; Gives back every block and handle of an owner: how an application's
-; memory goes when it quits. Not for OWNER_SYSTEM, whose blocks hold the
-; master pointers.
+; Gives back every block and handle of an owner, as when an application
+; quits. Not for OWNER_SYSTEM.
 ;
 ; @param Y  the owner
 ; ------------------------------------------------------------------------
@@ -698,9 +625,8 @@ dispose_owner_in_group:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds whose block an address is in, by walking the heap from its start.
-; A block of size 0, or one running past the heap, ends the walk: the
-; heap may be broken when this is asked (the desktop's app_brk).
+; Finds whose block an address is in. A block of size 0 or running past
+; the heap ends the walk: the heap may be broken when this is asked.
 ;
 ; @param A  the address, low byte (X high byte)
 ; @return A  the block's owner; C set when the address is in no block
@@ -713,7 +639,7 @@ mem_owner_of:
         lda     heap_start + 1
         sta     r0 + 1
 @block:
-        ; The block's end, in r2; past the heap's end, the walk stops.
+        ; The block's end, in r2.
         ldy     #H_SIZE
         lda     (r0),y
         clc
@@ -735,8 +661,8 @@ mem_owner_of:
         sbc     r2 + 1
         bcc     @none
 
-        ; The address before the block's end: it is in this one (the
-        ; blocks before it ended at or before the address).
+        ; Before the block's end: in this one, as the ones before it ended
+        ; at or before the address.
         lda     r1
         cmp     r2
         lda     r1 + 1
@@ -780,7 +706,6 @@ mem_largest:
         bne     @next
         jsr     coalesce
 
-        ; Bigger than the largest so far?
         ldy     #H_SIZE
         lda     (r0),y
         sec
@@ -828,7 +753,6 @@ mem_compact:
         and     #BF_LOCKED | BF_STAYS
         bne     @stays
 
-        ; A block that may move: down to the gap, if there is one.
         lda     have_gap
         beq     @next
         jsr     move_to_gap
@@ -862,17 +786,12 @@ mem_compact:
 
 ; ------------------------------------------------------------------------
 ; Moves the block r0 down to the gap at r3, changes its master pointer,
-; and moves r0 to the block after where it was and r3 past it.
+; and moves r0 and r3 on past it.
 ; ------------------------------------------------------------------------
 move_to_gap:
-        ldy     #H_SIZE
-        lda     (r0),y
-        sta     block_size
-        iny
-        lda     (r0),y
-        sta     block_size + 1
+        jsr     size_of_r0
 
-        ; Copied down: the copy may run over its old place.
+        ; The copy may run over its old place.
         lda     r0
         sta     r2
         lda     r0+1
@@ -883,7 +802,6 @@ move_to_gap:
         sta     r1+1
         jsr     copy_down
 
-        ; Its master pointer to its new data.
         ldy     #H_MASTER
         lda     (r3),y
         sta     r1
@@ -900,7 +818,6 @@ move_to_gap:
         adc     #0
         sta     (r1),y
 
-        ; On past it, at both ends.
         lda     r0
         clc
         adc     block_size
@@ -980,13 +897,10 @@ close_gap:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes memory at a fixed address (jump table), for what must be there: a
-; bank for the VIC-II, a screen, a character set. A fixed block of the
-; main program's (OWNER_MAIN), its data at the address asked for (its
-; header just before it); given back with mem_dispose_block, or when the
-; main program ends. Handles in the way are moved (compacting), and
-; purgeable ones thrown away, as for any block; taken first, before much
-; is loaded, the room is always free.
+; Takes memory at a fixed address, for what must be there (a VIC-II bank,
+; a screen, a character set): a fixed block of OWNER_MAIN's, its header
+; just before the address. Handles in the way are moved or purged; taken
+; before much is loaded, the room is always free.
 ;
 ; @param A  the address, low byte (X high byte)
 ; @param Y  how many pages (256 bytes), 1 to 255
@@ -1001,14 +915,8 @@ mem_reserve:
         sta     want + 1
         lda     #HEADER
         sta     want
-        lda     #BK_FIXED
-        sta     kind
         lda     #OWNER_MAIN
         sta     owner
-        lda     #0
-        sta     align
-        sta     master
-        sta     master + 1
         lda     reserve_at
         sec
         sbc     #HEADER
@@ -1017,113 +925,33 @@ mem_reserve:
         sbc     #0
         sta     target + 1
 
-        ; Free there now, or after compacting, or after purging.
-        jsr     find_at
-        bcc     @take
-        jsr     mem_compact
-@again:
-        jsr     find_at
-        bcc     @take
-        jsr     purge_one
+        lda     #AT_TARGET
+        jsr     allocate_aligned
         bcs     @fail
-        jsr     mem_compact
-        jmp     @again
-@take:
-        jsr     take
         lda     reserve_at
         ldx     reserve_at + 1
-        clc
         rts
 @fail:
         sec
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the free block that holds want bytes from target on, free blocks
-; after one joined to it first, and cuts the room before target off it
-; as a free block of its own.
+; Allocates a fixed block of want bytes for owner, aligned as A says
+; (allocate_aligned) or not (allocate_fixed).
 ;
-; @return C  set when there is none; else r0 is the block at target
+; @param A  allocate_aligned's align
+; @return C  set when there is no room; else r0 is the block
 ; ------------------------------------------------------------------------
-find_at:
-        jsr     first_block
-@block:
-        jsr     at_end
-        bcs     @done
-
-        ; Blocks are in order: one past target means none holds it.
-        lda     target
-        cmp     r0
-        lda     target + 1
-        sbc     r0 + 1
-        bcc     @none
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BK_KIND
-        bne     @next
-        jsr     coalesce
-        jsr     holds_target
-        bcc     @done
-@next:
-        jsr     next_block
-        jmp     @block
-@none:
-        sec
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether the free block r0, which starts at or before target,
-; holds want bytes from target on, with room before target for a free
-; block's header or none; if so, cuts that room off (cut_lead).
-;
-; @return C  clear when it does, r0 then the block at target
-; ------------------------------------------------------------------------
-holds_target:
-        ; lead = target - r0, which must be 0 or a header at least.
-        lda     target
-        sec
-        sbc     r0
-        sta     lead
-        lda     target + 1
-        sbc     r0 + 1
-        sta     lead + 1
-        bne     @room
-        lda     lead
-        beq     @room
-        cmp     #HEADER
-        bcc     @no
-
-@room:
-        ; lead + want <= size?
-        lda     lead
-        clc
-        adc     want
-        sta     r1
-        lda     lead + 1
-        adc     want + 1
-        sta     r1 + 1
-        bcs     @no
-        ldy     #H_SIZE + 1
-        lda     (r0),y
-        cmp     r1 + 1
-        bcc     @no
-        bne     @yes
-        dey
-        lda     (r0),y
-        cmp     r1
-        bcc     @no
-@yes:
-        lda     lead
-        ora     lead + 1
-        beq     @fit
-        jmp     cut_lead
-@fit:
-        clc
-        rts
-@no:
-        sec
-        rts
+allocate_fixed:
+        lda     #0
+allocate_aligned:
+        sta     align
+        lda     #BK_FIXED
+        sta     kind
+        lda     #0
+        sta     master
+        sta     master + 1
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Finds room for a block of want bytes, of kind, owner, align and master:
@@ -1149,8 +977,8 @@ allocate:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the first free block that fits want (and align): free blocks
-; after one are joined to it first.
+; Finds the first free block that fits want (and align), joining free
+; blocks on the way.
 ;
 ; @return C  set when none fits; else r0 is it, cut at the front to start
 ;            the data on a page when align is set
@@ -1174,9 +1002,9 @@ find_fit:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the free block r0 holds want bytes; with align, from the
-; first page start where a free block fits before it (none, or a header
-; at least). Then cuts that room off as a free block of its own.
+; Tells whether the free block r0 holds want bytes: with align, from the
+; first page start leaving no room or a header's at least before it; with
+; AT_TARGET, from target on. The room before is cut off as a free block.
 ;
 ; @return C  clear when it fits, r0 then the part that does
 ; ------------------------------------------------------------------------
@@ -1185,7 +1013,8 @@ fits:
         sta     lead
         sta     lead + 1
         lda     align
-        beq     @check
+        beq     lead_fits
+        bmi     holds_target
 
         ; The room to the next page start for the data: -(r0 + HEADER).
         lda     r0
@@ -1195,13 +1024,41 @@ fits:
         clc
         adc     #1
         sta     lead
-        beq     @check
+        beq     lead_fits
         cmp     #HEADER
-        bcs     @check
+        bcs     lead_fits
         inc     lead + 1                ; too small for a free block: a page on
+        bne     lead_fits               ; (always)
 
-@check:
-        ; lead + want <= size?
+; ------------------------------------------------------------------------
+; Tells whether the free block r0 holds want bytes from target on, with
+; no room or a header's at least before it; if so, cuts that off.
+;
+; @return C  clear when it does, r0 then the block at target
+; ------------------------------------------------------------------------
+holds_target:
+        lda     target
+        sec
+        sbc     r0
+        sta     lead
+        lda     target + 1
+        sbc     r0 + 1
+        sta     lead + 1
+        bcc     no_fit                  ; the block starts past target
+        bne     lead_fits
+        lda     lead
+        beq     lead_fits
+        cmp     #HEADER
+        bcc     no_fit
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Tells whether the free block r0 holds lead + want bytes; if so, cuts
+; the lead off (cut_lead).
+;
+; @return C  clear when it does, r0 then the part after the lead
+; ------------------------------------------------------------------------
+lead_fits:
         lda     lead
         clc
         adc     want
@@ -1209,24 +1066,23 @@ fits:
         lda     lead + 1
         adc     want + 1
         sta     r1+1
+        bcs     no_fit
         ldy     #H_SIZE + 1
         lda     (r0),y
         cmp     r1+1
-        bcc     @no
+        bcc     no_fit
         bne     @yes
         dey
         lda     (r0),y
         cmp     r1
-        bcc     @no
+        bcc     no_fit
 @yes:
         lda     lead
         ora     lead + 1
-        beq     @fit
-        jmp     cut_lead
-@fit:
+        bne     cut_lead
         clc
         rts
-@no:
+no_fit:
         sec
         rts
 
@@ -1237,7 +1093,7 @@ fits:
 ; @return C  clear
 ; ------------------------------------------------------------------------
 cut_lead:
-        ; The rest: lead bytes on, the size less lead.
+        ; The rest: lead bytes on.
         lda     r0
         clc
         adc     lead
@@ -1255,7 +1111,6 @@ cut_lead:
         sbc     lead + 1
         sta     (r1),y
 
-        ; The front: lead bytes.
         ldy     #H_SIZE
         lda     lead
         sta     (r0),y
@@ -1271,11 +1126,10 @@ cut_lead:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes want bytes of the free block r0: what is left after them becomes
-; a free block, if it can hold a header; then the header is written.
+; Takes want bytes of the free block r0, the rest a free block if it can
+; hold a header, and writes the header.
 ; ------------------------------------------------------------------------
 take:
-        ; The rest: size - want.
         ldy     #H_SIZE
         lda     (r0),y
         sec
@@ -1336,8 +1190,7 @@ take:
         rts
 
 ; ------------------------------------------------------------------------
-; Throws away the purgeable handle's block that was locked longest ago,
-; of those not locked now (its master pointer becomes 0).
+; Throws away the unlocked purgeable handle's block locked longest ago.
 ;
 ; @return C  set when there is none
 ; ------------------------------------------------------------------------
@@ -1446,8 +1299,7 @@ new_master:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds a master pointer not in use in the group r2, and gives it to
-; mp_owner.
+; Finds a free master pointer in the group r2 and gives it to mp_owner.
 ;
 ; @return C  set when there is none; else r1 is it
 ; ------------------------------------------------------------------------
@@ -1492,8 +1344,7 @@ free_master_in_group:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds a group of master pointers, none in use: a fixed block of the
-; system's, first in the list.
+; Adds a group of free master pointers, a system block first in the list.
 ;
 ; @return C  set when there is no room
 ; ------------------------------------------------------------------------
@@ -1506,14 +1357,9 @@ new_group:
         sta     kind
         lda     #OWNER_SYSTEM
         sta     owner
-        lda     #0
-        sta     align
-        sta     master
-        sta     master + 1
-        jsr     allocate
+        jsr     allocate_fixed
         bcs     @done
 
-        ; Its data: the link, then the master pointers, all 0.
         jsr     data_of_r0
         sta     r1
         stx     r1+1
@@ -1538,10 +1384,30 @@ new_group:
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps a caller's size, as a whole block in want, and owner.
+; Sets want to a size with the header, and handle_is_r1.
 ;
-; @param A  the size, low byte
-; @param X  its high byte
+; @param A  the size, low byte (X high byte)
+; ------------------------------------------------------------------------
+want_handle:
+        jsr     set_want
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Sets handle and master to the handle r1.
+; ------------------------------------------------------------------------
+handle_is_r1:
+        lda     r1
+        sta     handle
+        sta     master
+        lda     r1+1
+        sta     handle + 1
+        sta     master + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Keeps a caller's size (as a whole block in want) and owner.
+;
+; @param A  the size, low byte (X high byte)
 ; @param Y  the owner
 ; ------------------------------------------------------------------------
 take_request:
@@ -1552,8 +1418,7 @@ take_request:
 ; ------------------------------------------------------------------------
 ; Sets want to a size with the header.
 ;
-; @param A  the size, low byte
-; @param X  its high byte
+; @param A  the size, low byte (X high byte)
 ; ------------------------------------------------------------------------
 set_want:
         clc
@@ -1565,8 +1430,8 @@ set_want:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives back the block of the handle r1, if it has one; the handle keeps
-; its master pointer, at 0.
+; Gives back the block of the handle r1, if any; its master pointer
+; stays, at 0.
 ; ------------------------------------------------------------------------
 free_handle_block:
         ldy     #MP_ADDRESS + 1
@@ -1640,8 +1505,7 @@ r0_of_handle:
 ; ------------------------------------------------------------------------
 ; Points r1 at a handle.
 ;
-; @param A  the handle, low byte
-; @param X  its high byte
+; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 r1_from_handle:
         sta     r1
@@ -1651,8 +1515,7 @@ r1_from_handle:
 ; ------------------------------------------------------------------------
 ; Points r0 at the block whose data is at A and X.
 ;
-; @param A  the data, low byte
-; @param X  its high byte
+; @param A  the data, low byte (X high byte)
 ; ------------------------------------------------------------------------
 r0_from_data:
         sec
@@ -1699,7 +1562,6 @@ free_block:
 ; Joins the free blocks after the free block r0 to it.
 ; ------------------------------------------------------------------------
 coalesce:
-        ; The block after it: r1.
         ldy     #H_SIZE
         lda     (r0),y
         clc
@@ -1710,7 +1572,6 @@ coalesce:
         adc     r0+1
         sta     r1+1
 
-        ; At the end, or not free: done.
         cmp     heap_end + 1
         bcc     @inside
         bne     @done

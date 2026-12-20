@@ -1,20 +1,15 @@
-; The main program (docs/plan.md, "The kernel on its own", step 10b): the
-; one program the kernel runs, of KIND_PROGRAM, which the build names
-; (decision 1; MAIN_NAME in build/main.inc): DESKTOP in the desktop's
-; build, a game in its own.
+; The main program: the one KIND_PROGRAM the kernel runs, named by the
+; build (MAIN_NAME in build/main.inc): DESKTOP, or a game.
 ;
-; At start it is read with the extensions, through the boot loader
-; (main_load); its room is copied to MAIN_ROOM, the libraries it needs
-; are taken, and its boot entry is called while the boot loader still
-; reads fast (the desktop reads the shell then). Once everything is
-; started, main_run calls its run entry.
+; At start it is read with the extensions through the boot loader; its
+; room is copied to MAIN_ROOM, its libraries taken, and its boot entry
+; called while the loader still reads fast. Once everything is started,
+; main_run calls its run entry.
 ;
-; When run returns, the main program is started again from the disk:
-; all the memory from OWNER_LIBRARY on is given back (its own, its
-; libraries' and whatever it gave out), the replies waiting are
-; forgotten, the screen is set up as at start, and it is read through
-; requests, booted and run. One that cannot be read is said so on the
-; error page, and the machine stops.
+; When run returns, everything from OWNER_LIBRARY on is given back, the
+; screen is set up as at start, and the main program is read again
+; through requests, booted and run. One that cannot be read stops the
+; machine with the error page.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -35,7 +30,7 @@ main_why:   .res 1              ; why it could not be read (load_file's A)
 
         .segment "DATA"
 
-main_call:  jmp     $0000       ; to an entry of the main program's tag
+main_call:  jmp     $0000
 
         .segment "RODATA"
 
@@ -45,12 +40,11 @@ no_main:    .byte "The main program ", MAIN_NAME, 13
 no_room:    .byte "There is not enough memory for the", 13
             .byte "main program ", MAIN_NAME, ".", 0
 
-        .segment "HICODE"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
-; Reads the main program at start, with the extensions (kxt.s), so that
-; the boot loader reads it fast with its splash screen still on, and
-; calls its boot entry while it still does. When it cannot be read,
+; Reads the main program at start through the boot loader, as kxt.s reads
+; the extensions, and calls its boot entry. When it cannot be read,
 ; main_tag stays 0 (main_run says so).
 ; ------------------------------------------------------------------------
 main_load:
@@ -65,9 +59,11 @@ main_load:
         sta     start_load + 2          ; requests from now on
         rts
 
+        .segment "HICODE"
+
 ; ------------------------------------------------------------------------
-; Runs the main program read (prepare): its run entry, on a new stack.
-; Never returns: when run does, the main program is started again.
+; Calls the main program's run entry on a new stack. Never returns: when
+; run does, the main program is started again.
 ; ------------------------------------------------------------------------
 main_run:
         ldx     #$FF
@@ -77,7 +73,6 @@ main_run:
         ldy     #TAG_RUN
         jsr     main_entry
 
-        ; It ended: again, from the disk.
         ldx     #$FF
         txs
         jsr     end_main
@@ -97,11 +92,9 @@ main_run:
         jmp     error_halt
 
 ; ------------------------------------------------------------------------
-; Gives back all the memory of the main program that ended, its
-; libraries' and what it gave out (OWNER_LIBRARY on), and forgets them,
-; their frame hooks and the sprites they took;
-; its entries for the kernel go back to the kernel's own until it is
-; there again.
+; Gives back the ended main program's memory and its libraries' (from
+; OWNER_LIBRARY on), forgets them, their hooks and sprites, and points
+; MAIN_NMI and MAIN_BRK back at the kernel's own.
 ; ------------------------------------------------------------------------
 end_main:
         jsr     hooks_forget            ; first: they may be in its memory
@@ -177,8 +170,7 @@ copy_room:
         lda     #>MAIN_ROOM
         sta     r1 + 1
 
-        ; A byte at a time: it is short, and done once.
-        ldy     #0
+        ldy     #0                      ; a byte at a time: short, done once
 @byte:
         lda     r2
         ora     r2 + 1

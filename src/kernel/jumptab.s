@@ -1,15 +1,11 @@
-; The kernel's jump table (docs/plan.md, "The kernel on its own"): at
-; $0400, a JMP to each routine programs may call, in the order
-; sdk/kernel.inc gives, so the kernel can change without breaking them.
-;
-; After it, up to $0800, is the main program's room (tag.inc's MAIN_ROOM),
-; which the kernel fills when it loads the main program (system.s). Until
-; then its two entries for the kernel go to the kernel's own: an NMI is
-; ignored, a BRK stops the machine (error.s's system_crash).
+; The kernel's jump table at $0400: a JMP to each routine programs may
+; call, in sdk/kernel.inc's order, so the kernel can change under them.
+; After it, up to $0800, is the main program's room (MAIN_ROOM), filled
+; when the main program loads; until then an NMI is ignored and a BRK
+; stops the machine.
 
         .include "tag.inc"
 
-; Each entry: a JMP to the routine of that name.
 .macro J name
         .import name
         jmp     name

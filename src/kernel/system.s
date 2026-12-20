@@ -1,15 +1,11 @@
-; The kernel's start (docs/plan.md, "Step 1", "Built in and loaded" and
-; "The kernel on its own"): it clears its variables, sets up the heap,
-; loads the extensions and the build's main program (mainprog.s: the
-; desktop, or a game) through the boot loader, sets up the screen, the
-; character set, the keyboard and the pointing devices' state, starts
-; the extensions and the interrupts, and runs the main program.
+; The kernel's start (docs/plan.md, "Step 1"): clears its variables, sets
+; up the heap, loads the extensions and the main program (mainprog.s)
+; through the boot loader, sets up the screen, keyboard and pointing
+; devices, starts the extensions and interrupts, and runs the main program.
 ;
-; It is always started by the boot loader (docs/plan.md, "The boot
-; loader"), which loads the extensions with it: its splash screen stays
-; while they load, and the heap stays below the loader until then. The
-; system drive is the loader's (SYSTEM_DRIVE). Loaded on its own (LOAD
-; "SYSTEM" and RUN), it says so and stops.
+; Always started by the boot loader, whose splash stays while the
+; extensions load; the heap stays below the loader until then. Loaded on
+; its own (LOAD "SYSTEM" and RUN), it says so and stops.
 
         .include "hw.inc"
         .include "memory.inc"
@@ -25,22 +21,19 @@
         .import mem_grow
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
-        .import __DATA_RUN__, __DATA_SIZE__
+        .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOT_RUN__
 
-; The heap starts at the page after the kernel's first part, which ends
-; with its data: its variables are all at $C440 (HIBSS, then BSS).
-HEAP_START      = (__DATA_RUN__ + __DATA_SIZE__ + $FF) & $FF00
+; The heap starts after the jump table and the main program's room.
+HEAP_START      = (__JUMPTAB_RUN__ + __JUMPTAB_SIZE__ + $FF) & $FF00
         .assert __BSS_RUN__ = __HIBSS_RUN__ + __HIBSS_SIZE__, error, "BSS must follow HIBSS"
 
         .segment "BSS"
 
 
-        .segment "RODATA"
+        .segment "BOOT"                 ; up to boot_done
 
 no_loader:  .byte "SYSTEM is started by the boot", 13
             .byte "loader: load SIXTYFOUR/64 and RUN it.", 0
-
-        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Starts the system: called by the copier with BASIC and the KERNAL
@@ -69,7 +62,7 @@ system_start:
         jsr     ext_start_all
         jsr     irq_init
         jsr     screen_on
-        jmp     main_run
+        jmp     boot_done
 
         ; Loaded without the boot loader: no extensions, no drive.
 @no_loader:
@@ -80,12 +73,9 @@ system_start:
         ldx     #>no_loader
         jmp     error_halt
 
-        .segment "HICODE"
-
 ; ------------------------------------------------------------------------
-; Keeps the system drive in SYSTEM_DRIVE: the boot loader's, as its table
-; says where it keeps it. The loader made it a drive (8 when the KERNAL
-; had none), so it is taken as it is.
+; Keeps the boot loader's drive in SYSTEM_DRIVE (8 when the KERNAL had
+; none: the loader saw to that).
 ; ------------------------------------------------------------------------
 find_drive:
         lda     BOOT_DEVICE
@@ -122,71 +112,43 @@ boot_check:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the memory from the kernel's first part to $BFFF the heap of the
-; one allocator: only up to the boot loader's splash (BOOT_LOW: its table,
-; or memory below it the splash uses) until boot_end.
+; Makes HEAP_START to $BFFF the heap: until boot_done only up to BOOT, or
+; BOOT_LOW if lower.
 ; ------------------------------------------------------------------------
 heap_init:
         lda     #<HEAP_START
         sta     r0
         lda     #>HEAP_START
         sta     r0+1
+        lda     #<__BOOT_RUN__
+        sta     r1
+        lda     #>__BOOT_RUN__
+        sta     r1+1
+        lda     BOOT_LOW
+        cmp     r1
+        lda     BOOT_LOW + 1
+        sbc     r1+1
+        bcs     @init
         lda     BOOT_LOW
         sta     r1
         lda     BOOT_LOW + 1
         sta     r1+1
+@init:
         jmp     mem_init
 
 ; ------------------------------------------------------------------------
 ; Ends the boot loader's part: the bar full, its interrupt off, its table
-; gone (so a system started later on its own does not take it for
-; there), and its memory the heap's.
+; cleared so a system started later on its own does not find it.
 ; ------------------------------------------------------------------------
 boot_end:
         jsr     kxt_finish
         jsr     irq_off
         lda     #0
         sta     BOOT_MAGIC
-        lda     #<BOOT_END
-        sta     r1
-        lda     #>BOOT_END
-        sta     r1+1
-        jmp     mem_grow
-
-        .segment "CODE"
-
-; ------------------------------------------------------------------------
-; Sets the screen up again for the next main program (mainprog.s), as at
-; start: bank 3, text, the theme's colours, the character set.
-; ------------------------------------------------------------------------
-screen_reset:
-        jsr     screen_off
-        jsr     screen_init
-        jsr     video_text
-        jmp     screen_on
-
-; ------------------------------------------------------------------------
-; Turns the picture off (the border colour only), or on again.
-;
-; Bit 7 is cleared in both: written, it is bit 8 of the raster line the
-; IRQ comes at (irq.s's lines are all below 256); read, it is bit 8 of
-; the line the beam is on. Written back as read below line 256, the IRQ
-; would wait for a line past the screen's last, and never come.
-; ------------------------------------------------------------------------
-screen_off:
-        lda     VIC_CTRL1
-        and     #%01101111
-        sta     VIC_CTRL1
-        rts
-screen_on:
-        lda     VIC_CTRL1
-        and     #%01111111
-        ora     #%00010000
-        sta     VIC_CTRL1
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the kernel's variables, all at $C440: HIBSS, then BSS.
+; Clears the kernel's variables: HIBSS, then BSS.
 ; ------------------------------------------------------------------------
 clear_bss:
         lda     #<__HIBSS_RUN__
@@ -226,10 +188,51 @@ clear_area:
 @done:
         rts
 
+        .segment "HICODE"
+
+; ------------------------------------------------------------------------
+; Ends the start: BOOT and the loader's memory join the heap, and the main
+; program runs.
+; ------------------------------------------------------------------------
+boot_done:
+        lda     #<BOOT_END
+        sta     r1
+        lda     #>BOOT_END
+        sta     r1+1
+        jsr     mem_grow
+        jmp     main_run
+
+; ------------------------------------------------------------------------
+; Sets the screen up again for the next main program, as at start.
+; ------------------------------------------------------------------------
+screen_reset:
+        jsr     screen_off
+        jsr     screen_init
+        jsr     video_text
+        jmp     screen_on
+
+; ------------------------------------------------------------------------
+; Turns the picture off (border colour only), or on again.
+;
+; Bit 7 is cleared in both: written, it is bit 8 of the IRQ's raster line
+; (irq.s's are all below 256); read, it is bit 8 of the beam's line.
+; Written back as read below line 256, the IRQ would never come.
+; ------------------------------------------------------------------------
+screen_off:
+        lda     VIC_CTRL1
+        and     #%01101111
+        sta     VIC_CTRL1
+        rts
+screen_on:
+        lda     VIC_CTRL1
+        and     #%01111111
+        ora     #%00010000
+        sta     VIC_CTRL1
+        rts
+
 ; ------------------------------------------------------------------------
 ; Points the VIC-II at bank 3 (screen $C000, characters $C800) and sets
-; the theme's colours: blue paper, light blue border (docs/plan.md,
-; "Colours").
+; the theme's colours: blue paper, light blue border.
 ; ------------------------------------------------------------------------
 screen_init:
         jsr     video_kernel            ; bank 3, text, $C000 and $C800

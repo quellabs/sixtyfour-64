@@ -1,42 +1,29 @@
 ; Libraries (docs/plan.md, "Libraries", "Widgets"): code in files of its
-; own, loaded when a program needs it and shared by all that do. A widget
-; is a library that also gives view classes (controls); below, "widget"
-; stands for both kinds, as the loader takes both (KIND_LIBRARY asked
-; for, KIND_WIDGET taken too).
+; own, loaded when needed and shared. A widget is a library that also
+; gives view classes; below, "widget" stands for both, as the loader
+; takes a KIND_WIDGET when KIND_LIBRARY is asked for.
 ;
-; A widget's tag names its class tables (TAG_CLASSES, 12 bytes each, as
-; the system's) and its entry table (TAG_ENTRIES, a JMP each), then its
-; name and the widgets it needs itself. An application's tag names the
-; widgets it needs after its own name: app_start has each in use before
-; init (use_list), and gives them back when the application ends
-; (release_list). An application finds a widget it uses with
-; lib_find, and may take one while it runs with lib_use and give it
-; back with lib_release (jump table).
+; A widget's tag names its class tables (TAG_CLASSES, 12 bytes each) and
+; entry table (TAG_ENTRIES, a JMP each), then its name and the widgets it
+; needs. An application's tag lists the widgets it needs after its name:
+; app_start takes them before init (use_list) and gives them back when it
+; ends (release_list).
 ;
-; A widget is read (file.s's load_file) into memory of the libraries'
-; (OWNER_LIBRARY), the first time one asks for it: from the drive of the program whose list
-; names it (use_list's X: an application's own, so it may bring widgets
-; of its own), then from the system drive (SYSTEM_DRIVE), where the
-; shared ones are. Widgets a widget needs are looked for the same way.
-; One taken with lib_use outside a list comes from the system drive. It is
-; read and counts its users: its
-; code is locked while it has any, as views point at its classes, and
-; purgeable after, so it stays until the room is wanted; one asked for
-; after its code was thrown away is read again.
+; A widget is read into OWNER_LIBRARY memory the first time it is asked
+; for: from the asking program's drive (use_list's X), then the system
+; drive. Its code is locked while it has users, as views point at its
+; classes, and purgeable after; one asked for after being purged is read
+; again.
 ;
-; So a widget may wait in memory, unused, and be taken into use again with
-; its variables as the last user left them, not as its file has them; and
-; a widget it needs may meanwhile have been thrown away and read again at
-; another address. A widget therefore sets up its variables on each call,
-; and finds the widgets it uses (lib_find) each time, never keeping
-; their addresses between users.
+; So a widget may be reused with its variables as the last user left
+; them, and a widget it needs may have been reloaded elsewhere. A widget
+; therefore sets up its variables on each call and finds the widgets it
+; uses (lib_find) each time, never keeping their addresses.
 ;
-; Widgets needing widgets make a tree: each needed one counts the one
-; needing it as a user, taken (and read) before it and given back after
-; it, depth first. A widget that would need itself through others is
-; refused (taking marks those whose own widgets are being taken), or the
-; two would hold each other for ever. Each level of the tree takes some
-; 12 bytes of stack while it is read.
+; Needed widgets are taken depth first, before the widget needing them,
+; and given back after it. A widget that would need itself is refused
+; (taking), or the two would hold each other for ever. Each level takes
+; some 12 bytes of stack while it is read.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -63,8 +50,7 @@ taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
 look_first: .res 1              ; use_list's drive to look on first, or 0
 keep_a:     .res 1              ; use_list's A, while it puts look_first back
-why:        .res 1              ; why the last one could not be read: an
-                                ; O65_ error, or 0
+why:        .res 1              ; the last read's O65_ error, or 0
 name:       .res 2              ; the name looked for
 list_name:  .res 2              ; release_before's
 handle:     .res 2              ; hold's and drop's
@@ -111,8 +97,8 @@ done_failed:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes a widget into use, reading it first if it is not in memory (jump
-; table): with the widgets it needs, or not at all.
+; Takes a widget into use with the widgets it needs, reading it if need
+; be (jump table).
 ;
 ; @param A  its name, ending in 0, low byte (X high byte)
 ; @return A  its entry table, low byte (X high byte), and r1 its class
@@ -122,9 +108,8 @@ lib_use:
         jsr     find
         bcs     @read
 
-        ; In memory: one user more; the first locks it again and takes
-        ; the widgets it needs. One asked for while its own are being
-        ; taken needs itself through them: a cycle, refused.
+        ; In memory: the first user locks it and takes its widgets. One
+        ; asked for while its own are being taken is a cycle, refused.
         lda     taking,x
         bne     done_failed
         lda     users,x
@@ -166,8 +151,8 @@ lib_use:
         ; fall through to its own widgets
 
 ; ------------------------------------------------------------------------
-; Takes the widgets the widget in slot needs into use, and gives its
-; tables; if one cannot be read, it is let go again.
+; Takes the widgets slot X needs and gives its tables; if one cannot be
+; read, the widget is let go again.
 ;
 ; @param X  its slot
 ; @return as lib_use
@@ -233,8 +218,7 @@ drop:
         jmp     mem_purgeable
 
 ; ------------------------------------------------------------------------
-; Locks the code of the widget in slot X and keeps it from being thrown
-; away. Keeps X.
+; Locks slot X's code and makes it unpurgeable. Keeps X.
 ; ------------------------------------------------------------------------
 hold:
         stx     slot
@@ -261,8 +245,8 @@ slot_handle:
         rts
 
 ; ------------------------------------------------------------------------
-; Forgets every widget, in use or not: when the main program is ended
-; (system.s), which gives their memory back (OWNER_LIBRARY) with its own.
+; Forgets every widget, when the main program ends (system.s), which
+; gives OWNER_LIBRARY memory back with its own.
 ; ------------------------------------------------------------------------
 lib_forget:
         ldx     #WIDGETS_MAX - 1
@@ -292,9 +276,8 @@ read_from:
         jmp     load_file
 
 ; ------------------------------------------------------------------------
-; Takes each widget of a list into use (jump table); when one cannot be,
-; those before it are given back. Each is looked for on the drive X says
-; first, then on the system drive.
+; Takes each widget of a list into use (jump table), or none: on failure
+; those before are given back. Looks on drive X first, then the system's.
 ;
 ; @param r1  the list: names ending in 0, the list in another 0
 ; @param X   the drive to look on first: the program's own (0: only the
@@ -483,8 +466,7 @@ skip_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds a widget in memory by its name: a slot whose code is still there
-; (not thrown away) and whose tag has that name.
+; Finds an unpurged widget in memory by its name.
 ;
 ; @param A  the name, low byte (X high byte)
 ; @return X  its slot, r0 its tag; C set when there is none
@@ -493,8 +475,7 @@ find:
         sta     name
         stx     name + 1
 
-        ; r2 is the name less TAG_WIDGET: with Y from TAG_WIDGET on, the
-        ; tag's name and the one looked for are at the same Y.
+        ; r2 = name - TAG_WIDGET, so one Y indexes both names.
         sec
         sbc     #TAG_WIDGET
         sta     r2
@@ -550,9 +531,9 @@ slot_tag:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds a slot for a widget to read: first one whose code was thrown
-; away, so that its data block (never purgeable) is given back at last;
-; then an empty one; then one no one uses (given back now).
+; Finds a slot for a widget to read: first a purged one, so its data
+; block (never purgeable) is freed at last; then an empty one; then an
+; unused one (given back now).
 ;
 ; @return X  the slot; C set when every one is in use
 ; ------------------------------------------------------------------------

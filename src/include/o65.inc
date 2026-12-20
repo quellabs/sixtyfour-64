@@ -1,4 +1,4 @@
-; Why a file could not be loaded: what the o65 loader (o65.s) answers,
+; Why a file could not be loaded: what the o65 loader (o65.s) answers.
 
 O65_BAD         = 1             ; not an o65 file it can load, or cut short
 O65_NO_ROOM     = 2             ; its parts do not fit
@@ -11,7 +11,7 @@ O65_TOO_OLD     = 6             ; built for a jump table before API_OLDEST
 WANT_ANY        = 0
 WANT_EXTENSION  = $FF
 
-; And what the start-up loader (kxt.s, ext.s) answers.
+; What the start-up loader (kxt.s, ext.s) answers.
 LOAD_NOT_EXTENSION = O65_WRONG_KIND ; a program, not an extension
 LOAD_TOO_MANY   = 6             ; no slot left in the list of extensions
 LOAD_DISK       = 7             ; the drive gave an error

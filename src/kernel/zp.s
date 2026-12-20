@@ -1,11 +1,7 @@
-; The kernel's zero page (docs/plan.md, "Objects in machine code"): the
-; virtual registers r0 to r3 (named as in quellabs/c64), scratch pointers
-; every routine may use; the event being worked on; and the frames
-; counted. Between them, the main program's (tag.inc's MAIN_ZP: the
-; desktop's self, target and vector, src/desk/deskzp.s).
-;
-; Programs use them too, so they sit at fixed addresses, the first of the
-; zero page, as sdk/sixtyfour.inc gives them.
+; The kernel's zero page: the virtual registers r0 to r3 (scratch for every
+; routine), the main program's bytes (tag.inc's MAIN_ZP), the event being
+; worked on and the frame count. Programs use them too, so their addresses
+; are fixed, as sdk/sixtyfour.inc gives them.
 
         .exportzp r0, r1, r2, r3, event, ticks
 

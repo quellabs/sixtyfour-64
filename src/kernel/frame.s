@@ -1,16 +1,8 @@
-; Frames (docs/plan.md, "Frames, not only events", step 10c): waiting for
-; the next frame, and frame hooks: routines of libraries and the main
-; program that the kernel's raster interrupt (irq.s) calls at its own
-; lines, after its own work, as the extensions' chain is called. A hook
-; is called in the frame's round (below the text area) or in both, the
-; frame's and the half-way one; it gets the round in A (0 the frame's, 1
-; the half-way one). It runs in the interrupt: short, nothing that waits,
-; and no zero page the main loop uses.
-;
-; A hook is put in by writing its entry first and counting it after, so
-; the interrupt never calls half of one; taking one out moves the rest
-; with interrupts off. When the main program ends, its hooks and its
-; libraries' go (hooks_forget, mainprog.s).
+; Frames: waiting for the next frame, and frame hooks, routines the raster
+; interrupt (irq.s) calls after its own work, in the frame's round (below
+; the text area) or in that and the half-way one. A hook gets the round in
+; A (0 the frame's, 1 the half-way one). It runs in the interrupt: short,
+; nothing that waits, and no zero page the main loop uses.
 
         .include "tag.inc"
 
@@ -32,14 +24,12 @@ want:       .res 2              ; frame_unhook's routine
 
         .segment "DATA"
 
-; The interrupt's call to a hook.
 hook_call:  jmp     $0000
 
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Waits for the next frame: until ticks, which the interrupt counts once
-; a frame, changes.
+; Waits for the next frame: until the interrupt changes ticks.
 ; ------------------------------------------------------------------------
 frame_wait:
         lda     ticks
@@ -95,7 +85,7 @@ frame_unhook:
         cmp     want + 1
         bne     @find
 
-        ; Moves the ones after it down, with interrupts off.
+        ; The ones after it move down with interrupts off.
         php
         sei
 @move:

@@ -1,15 +1,11 @@
-; The pointing devices' input (docs/plan.md, "Input, not a pointer", step
-; 10c): what the drivers (1351, JOY) report from the interrupt chain, kept
-; as state for the main program to read. The kernel draws no pointer and
-; sends no mouse events: the desktop does (src/desk/pointer.s), from
-; this state, and a game reads it as plain input.
+; The pointing devices' input (docs/plan.md, "Input, not a pointer"):
+; what the drivers (1351, JOY) report from the interrupt chain, kept as
+; state for the main program. The kernel draws no pointer and sends no
+; mouse events; the desktop does, from this state.
 ;
-; A driver reports how far its device moved (pointer_move) and which
-; buttons it holds (pointer_buttons), in each round of the interrupt;
-; the movements of all devices add up until input_read takes them, and
-; the buttons of all devices together count, taken each frame
-; (input_frame). Everything here runs in the interrupt, or before it
-; starts, and uses no zero page.
+; All devices' movements add up until input_read takes them; their
+; buttons are ORed together and taken each frame. Everything here runs in
+; the interrupt, or before it starts, and uses no zero page.
 
         .export devices_init, input_frame, input_read
         .export pointer_move, pointer_buttons, pointer_port1
@@ -22,10 +18,10 @@ move_y:     .res 1              ; kept from -128 to 127; down positive
 held:       .res 1              ; BUTTON_ bits the devices hold this frame
 buttons:    .res 1              ; and those of the last whole frame
 
-        .segment "HICODE"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
-; No movement, no buttons.
+; Forgets movement and buttons.
 ; ------------------------------------------------------------------------
 devices_init:
         lda     #0
@@ -34,6 +30,8 @@ devices_init:
         sta     held
         sta     buttons
         rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Adds a device's movement since its last call (jump table).
@@ -54,8 +52,7 @@ pointer_move:
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps a signed sum within -128 to 127: on an overflow (V), the end it
-; went past.
+; Clamps a signed sum to -128 to 127 on an overflow (V).
 ;
 ; @param A  the sum (V from the addition)
 ; @return A  the sum, or 127 or -128
@@ -71,8 +68,7 @@ limit:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds a device's buttons for this frame (jump table): those of all
-; devices together count.
+; Adds a device's buttons for this frame (jump table).
 ;
 ; @param A  the BUTTON_ bits it holds
 ; ------------------------------------------------------------------------
@@ -92,8 +88,7 @@ pointer_port1:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the buttons the devices held this frame, from the interrupt's
-; frame round, after the chain.
+; Takes this frame's buttons, from the interrupt after the chain.
 ; ------------------------------------------------------------------------
 input_frame:
         lda     held
@@ -103,8 +98,8 @@ input_frame:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the devices' movement since the last call, and the buttons held
-; (jump table). From the main loop or a frame hook.
+; Takes the movement since the last call and the buttons held (jump
+; table).
 ;
 ; @return A  across, signed: right is positive
 ; @return Y  down, signed: down is positive

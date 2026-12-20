@@ -1,29 +1,30 @@
 ; The starting program: a BASIC line that calls the start-up code, and the
-; copier that puts the system's parts where they run (docs/plan.md,
-; "Memory" and "Step 1").
-;
-; The C64's KERNAL loads the whole file at $0801 and BASIC runs it. The
-; first part of the system runs at $0400, over the place it was loaded
-; to, so the copier first moves itself to $0340, out of the way.
+; copier that puts the system's parts where they run. The file loads at
+; $0801 but the first part runs at $0400, over it, so the copier first
+; moves itself to $0340.
 
         .include "hw.inc"
 
         .import system_start
         .import __COPIER_LOAD__, __COPIER_RUN__, __COPIER_SIZE__
         .import __JUMPTAB_LOAD__, __JUMPTAB_RUN__, __JUMPTAB_SIZE__
-        .import __CODE_SIZE__
         .import __RODATA_SIZE__, __DATA_SIZE__
         .import __HICODE_LOAD__, __HICODE_RUN__, __HICODE_SIZE__
         .import __VECTORS_LOAD__, __VECTORS_RUN__, __VECTORS_SIZE__
+        .import __BOOT_LOAD__, __BOOT_RUN__, __BOOT_SIZE__
 
 ; Zero page bytes for copying, used only before the system starts.
 copy_src  = $FB
 copy_dst  = $FD
 copy_len  = $02                 ; 2 bytes: low byte, then whole pages
 
-; The first part: the jump table, code, constant data and data, one block
-; in the file and one block where it runs.
-LOW_SIZE  = __JUMPTAB_SIZE__ + __CODE_SIZE__ + __RODATA_SIZE__ + __DATA_SIZE__
+; Code, constant data and data: one block at $E000.
+HIGH_SIZE = __HICODE_SIZE__ + __RODATA_SIZE__ + __DATA_SIZE__
+        .import __RODATA_LOAD__, __RODATA_RUN__, __DATA_LOAD__, __DATA_RUN__
+        .assert __RODATA_LOAD__ = __HICODE_LOAD__ + __HICODE_SIZE__, error, "RODATA must follow HICODE"
+        .assert __RODATA_RUN__ = __HICODE_RUN__ + __HICODE_SIZE__, error, "RODATA must follow HICODE"
+        .assert __DATA_LOAD__ = __RODATA_LOAD__ + __RODATA_SIZE__, error, "DATA must follow RODATA"
+        .assert __DATA_RUN__ = __RODATA_RUN__ + __RODATA_SIZE__, error, "DATA must follow RODATA"
 
         .segment "LOADADDR"
         .word   $0801
@@ -54,9 +55,8 @@ start:
         .segment "COPIER"
 
 ; ------------------------------------------------------------------------
-; Copies the second part and the vectors under the KERNAL ROM (writes go
-; to the RAM even while the ROM is in), then the first part down to
-; $0400, banks BASIC and the KERNAL out and starts the system.
+; Copies the parts into place (writes under the KERNAL ROM reach the RAM),
+; banks BASIC and the KERNAL out and starts the system.
 ; ------------------------------------------------------------------------
 copy_system:
         lda     #<__HICODE_LOAD__
@@ -64,8 +64,8 @@ copy_system:
         ldy     #<__HICODE_RUN__
         jsr     set_source
         lda     #>__HICODE_RUN__
-        ldx     #<__HICODE_SIZE__
-        ldy     #>__HICODE_SIZE__
+        ldx     #<HIGH_SIZE
+        ldy     #>HIGH_SIZE
         jsr     copy
 
         lda     #<__VECTORS_LOAD__
@@ -77,15 +77,25 @@ copy_system:
         ldy     #>__VECTORS_SIZE__
         jsr     copy
 
-        ; The first part last: it lands below where it was loaded, which
-        ; a forward copy may do, and over the start-up code at $0801.
+        ; The start-up code (BOOT), the heap's after start.
+        lda     #<__BOOT_LOAD__
+        ldx     #>__BOOT_LOAD__
+        ldy     #<__BOOT_RUN__
+        jsr     set_source
+        lda     #>__BOOT_RUN__
+        ldx     #<__BOOT_SIZE__
+        ldy     #>__BOOT_SIZE__
+        jsr     copy
+
+        ; The first part last: it lands over this code's load place at
+        ; $0801, and below it, which a forward copy allows.
         lda     #<__JUMPTAB_LOAD__
         ldx     #>__JUMPTAB_LOAD__
         ldy     #<__JUMPTAB_RUN__
         jsr     set_source
         lda     #>__JUMPTAB_RUN__
-        ldx     #<LOW_SIZE
-        ldy     #>LOW_SIZE
+        ldx     #<__JUMPTAB_SIZE__
+        ldy     #>__JUMPTAB_SIZE__
         jsr     copy
 
         lda     #BANK_IO
@@ -106,8 +116,8 @@ set_source:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies a block forwards, whole pages first, then the rest. A forward
-; copy is right when the destination lies below the source, or apart.
+; Copies a block forwards, whole pages first: safe when the destination
+; lies below the source or apart from it.
 ;
 ; @param A  the destination's high byte (its low byte from set_source)
 ; @param X  the length's low byte
