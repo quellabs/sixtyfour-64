@@ -43,9 +43,8 @@ FIELDS = * - items
 
 width:      .res 1
 height:     .res 1
-want:       .res 2              ; the item to focus
 row:        .res 1              ; draw_list's
-item:       .res 2
+item:       .res 2              ; the item drawn, looked at, or to focus
 bits:       .res 1
 letter:     .res 1              ; find_letter's
 tries:      .res 2
@@ -80,15 +79,14 @@ new_list:
 ; Copies the record's fields and size into the variables.
 ; ------------------------------------------------------------------------
 load_fields:
-        ldy     #LB_ITEMS
-        ldx     #0
+        ldy     #LB_ITEMS + FIELDS - 1
+        ldx     #FIELDS - 1
 @copy:
         lda     (self),y
         sta     items,x
-        iny
-        inx
-        cpx     #FIELDS
-        bne     @copy
+        dey
+        dex
+        bpl     @copy
         ldy     #V_W
         lda     (self),y
         sta     width
@@ -101,15 +99,14 @@ load_fields:
 ; Copies the variables back into the record.
 ; ------------------------------------------------------------------------
 store_fields:
-        ldy     #LB_ITEMS
-        ldx     #0
+        ldy     #LB_ITEMS + FIELDS - 1
+        ldx     #FIELDS - 1
 @copy:
         lda     items,x
         sta     (self),y
-        iny
-        inx
-        cpx     #FIELDS
-        bne     @copy
+        dey
+        dex
+        bpl     @copy
         rts
 
 ; ------------------------------------------------------------------------
@@ -122,12 +119,7 @@ draw_list:
         sta     row
 @row:
         lda     row
-        clc
-        adc     top
-        sta     item
-        lda     top + 1
-        adc     #0
-        sta     item + 1
+        jsr     row_to_item
         jsr     row_look
 
         ; A blank row, then the item's text after a space.
@@ -181,6 +173,18 @@ row_look:
         rts
 
 ; ------------------------------------------------------------------------
+; Makes item the one at a row: top + A.
+; ------------------------------------------------------------------------
+row_to_item:
+        clc
+        adc     top
+        sta     item
+        lda     top + 1
+        adc     #0
+        sta     item + 1
+        ; fall through
+
+; ------------------------------------------------------------------------
 ; Tells whether item is in the list.
 ;
 ; @return C  set when past the end. Keeps X.
@@ -196,14 +200,11 @@ item_in_list:
 ; Points r0 at item's text. Keeps X.
 ; ------------------------------------------------------------------------
 item_text:
+        lda     item + 1
+        sta     r0 + 1
         lda     item
         asl     a
-        sta     r0
-        lda     item + 1
-        rol     a
-        sta     r0 + 1
-        lda     r0
-        clc
+        rol     r0 + 1                  ; C clear: under 32768 items
         adc     items
         sta     r0
         lda     r0 + 1
@@ -240,16 +241,7 @@ list_handle_event:
 click:
         jsr     mouse_rel
         lda     rel_y
-        clc
-        adc     top
-        sta     want
-        lda     top + 1
-        adc     #0
-        sta     want + 1
-        lda     want
-        cmp     count
-        lda     want + 1
-        sbc     count + 1
+        jsr     row_to_item
         bcs     @taken                  ; below the last item
         jsr     focus_item
         lda     event + EVENT_BUTTONS
@@ -279,10 +271,10 @@ broadcast:
         sta     r0
         ldy     #SB_VALUE
         lda     (r0),y
-        sta     want
+        sta     item
         iny
         lda     (r0),y
-        sta     want + 1
+        sta     item + 1
         jmp     focus_item
 @done:
         rts
@@ -296,9 +288,9 @@ key:
         and     #MOD_CBM
         bne     @done
         lda     focused
-        sta     want
+        sta     item
         lda     focused + 1
-        sta     want + 1
+        sta     item + 1
         lda     event + EVENT_CODE
         cmp     #KEY_UP
         beq     @up
@@ -315,30 +307,30 @@ key:
 @done:
         rts
 
-@up:
-        lda     want
-        ora     want + 1
-        beq     @taken
-        lda     want
-        bne     @low
-        dec     want + 1
-@low:
-        dec     want
-        jmp     @focus
 @down:
-        inc     want
+        inc     item
         bne     @focus
-        inc     want + 1
+        inc     item + 1
         bne     @focus
 @first:
         lda     #0
-        sta     want
-        sta     want + 1
+        sta     item
+        sta     item + 1
         beq     @focus
 @last:
         lda     #$FF
-        sta     want
-        sta     want + 1
+        sta     item
+        sta     item + 1
+        bne     @focus
+@up:
+        lda     item
+        ora     item + 1
+        beq     @taken
+        lda     item
+        bne     @low
+        dec     item + 1
+@low:
+        dec     item
 @focus:
         jsr     focus_item
 @taken:
@@ -352,7 +344,7 @@ key:
 ; starts with the letter typed, in either case.
 ;
 ; @param A  the key's code
-; @return C  set when not a letter or no item matches; else want is it
+; @return C  set when not a letter or no item matches; else item is it
 ; ------------------------------------------------------------------------
 find_letter:
         jsr     upper
@@ -375,23 +367,16 @@ find_letter:
 @count:
         dec     tries
 
-        inc     want                    ; the next item, wrapping
+        inc     item                    ; the next item, wrapping
         bne     @wrap
-        inc     want + 1
+        inc     item + 1
 @wrap:
-        lda     want
-        cmp     count
-        lda     want + 1
-        sbc     count + 1
+        jsr     item_in_list
         bcc     @look
         lda     #0
-        sta     want
-        sta     want + 1
-@look:
-        lda     want
         sta     item
-        lda     want + 1
         sta     item + 1
+@look:
         jsr     item_text
         ldy     #0
         lda     (r0),y
@@ -404,17 +389,16 @@ find_letter:
         sec
         rts
 ; ------------------------------------------------------------------------
-; Focuses item want (the last if past it), scrolls it into sight, draws
-; the list, moves the bar and tells the owner.
+; Focuses item (the last if past it), scrolls it into sight, draws the
+; list (which changes item), moves the bar and tells the owner.
 ; ------------------------------------------------------------------------
 focus_item:
         lda     count
         ora     count + 1
         beq     @done
-        lda     want
-        cmp     count
-        lda     want + 1
-        sbc     count + 1
+        jsr     item_in_list
+        ldx     item + 1
+        ldy     item
         bcc     @in
         ldx     count + 1
         ldy     count
@@ -422,13 +406,9 @@ focus_item:
         dex
 @low:
         dey
-        sty     want
-        stx     want + 1
 @in:
-        lda     want
-        sta     focused
-        lda     want + 1
-        sta     focused + 1
+        sty     focused
+        stx     focused + 1
         jsr     into_sight
         jsr     store_fields
         jsr     draw_view
@@ -455,21 +435,16 @@ into_sight:
         rts
 
         ; Below the last row shown: it becomes the last.
-@below:
-        lda     top
-        clc
-        adc     height
+@below:                                 ; focused - top, at least 0
+        lda     focused
+        sec
+        sbc     top
         tax
-        lda     top + 1
-        adc     #0
-        tay
-        cpx     focused
-        tya
-        sbc     focused + 1
-        bcc     @move
-        bne     @done
-        cpx     focused
-        bne     @done
+        lda     focused + 1
+        sbc     top + 1
+        bne     @move
+        cpx     height
+        bcc     @done
 @move:
         lda     focused
         sec
