@@ -2177,6 +2177,12 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   bytes (`ext.s`'s start-only variables into `BOOT`). Free after boot:
   28,724 bytes (1,403 more).
 
+  CALC64 and DECIMAL shortened (2026-12-20): CALC64 719 bytes less code
+  and data in memory (calc64.app 3,450 to 3,114 bytes), DECIMAL 861 less
+  (decimal.app 1,784 to 1,515). DECIMAL was checked against the old
+  library on some 19,700 random calls under sim65, with no difference;
+  test_decimal has 24 more cases.
+
   DESKTOP packed again (2026-12-20, the user's question): a packed
   file's text and data are now unpacked straight into their places,
   each its own stream, and its relocation tables may stay plain (*How
