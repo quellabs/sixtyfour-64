@@ -548,17 +548,29 @@ library that also gives view classes.
   twice the file's size in memory at once): the build packs the text
   and the data with exomizer's `level -f`, each a stream of its own
   (none for an empty part), the address each starts with left off. The
-  loader, once it has taken the parts' room, unpacks each stream as it
+  loader, taking each part's room in turn, unpacks each stream as it
   reads it (the decruncher reads through the caller's reading routine)
-  straight into its place, so a packed file takes no more memory while
-  it loads than a plain one. The references and the relocation tables
-  after them stay plain, or are packed as a third stream, with its size
-  unpacked in a header option (`O65_PACKED`): the loader unpacks that
+  straight into its place, so a packed file takes hardly more memory
+  while it loads than a plain one (96 bytes, below). The references
+  and the relocation tables after them stay plain, or are packed as a
+  third stream, with its size unpacked in a header option
+  (`O65_PACKED`): the loader unpacks that
   into a block of its own, reads the tables from there and gives the
   block back. Applications, libraries and widgets pack them (1 to 3
   blocks smaller each); main programs (DESKTOP) do not, as they load
   while the boot loader is in memory and the heap is shortest. The
   packed bytes never sit in memory.
+  The decruncher writes wherever a stream takes it, so a garbled one
+  (2026-12-20: the disk rewritten under a running VICE) unpacked
+  FILER's tables 3 bytes past their block, onto the next block's
+  header, and the heap walk then looped for ever. Since then the
+  loader checks every stream: exomizer packs with `-M 32` (sequences
+  of at most 32 bytes, some 12 bytes more over all the programs), a
+  stream whose table could give one of 64 or more is refused (the
+  build checks none does), the decruncher may not go past the part's
+  end each time it asks for a byte, and must end at it exactly; else
+  `O65_BAD`. Between two bytes it can still write 96 bytes, so each
+  part is unpacked into a block 96 bytes longer, cut back once read.
   Packing all saves 35-45% of a library (the text alone only some 22%:
   the relocation tables pack well); FILEDLG went from 7 blocks to 5
   (4 once DIRECTORY was out of it), LISTBOX from 6 to 4, SCROLLBAR from

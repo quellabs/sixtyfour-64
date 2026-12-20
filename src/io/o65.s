@@ -19,6 +19,16 @@
 ; own stream, unpacked straight into place (decrunch.s). The references
 ; and relocation tables follow plain, or as a third stream when O65_PACKED
 ; gives their unpacked size; that is unpacked into a temporary block.
+;
+; The decruncher writes wherever a stream takes it, and a garbled one
+; (a disk changed under a read) once wrote past its block into the next
+; block's header. So no stream is unpacked unchecked: its table must
+; give no sequence of MAX_SEQUENCE * 2 or more, get_crunched_byte fails
+; once the decruncher has gone past the part's end, and the stream must
+; end at it exactly. Between two packed bytes it can still write SLACK
+; bytes past (get_crunched_byte), so each packed part is unpacked into a
+; block that much longer, cut back once read. One part is read at a
+; time: a packed file needs SLACK bytes more free while it loads.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -29,13 +39,22 @@
         .export o65_no_icon
         .export o65_want, o65_give_back, get_crunched_byte
 
-        .import mem_new_code, mem_new_block
+        .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
         .import mem_dispose_handle, mem_dispose_block, decrunch
-        .importzp r0
+        .import tabl_bi, tabl_lo, tabl_hi, literal_start1
+        .importzp r0, r1, zp_dest_hi
 
 ; The decruncher's zero page that a reader may share (the boot loader's
 ; $FB to $FE).
 DECRUNCH_ZP     = $FD
+
+; The longest sequence build.ps1 lets exomizer copy (its -M): it must be
+; $MAX_SEQUENCE there. A table made for it reaches less than twice that
+; (at most 58 for 32), which build.ps1 checks for every stream.
+MAX_SEQUENCE    = 32
+
+; The most the decruncher can write past a part's end (get_crunched_byte).
+SLACK           = 96
 
 ; The header's fields after the marker and version, as kept in head.
 O_MODE          = 0
@@ -80,10 +99,14 @@ packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
         .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
 left:       .res 2              ; bytes still to copy or clear
 room        = left              ; an option's bytes to keep, while left is free
+part_end    = left              ; where a packed part ends, while unpacked
 unpacked:   .res 2              ; the block the rest was unpacked into, or 0
-address_left: .res 1            ; bytes of the address still to give
+address_left: .res 1            ; bytes of the address still to give; then
+                                ; 0 (the table), $FF (the main loop)
 stack_at:   .res 1              ; the stack before decrunch, to fail out
 got:        .res 1
+reach:      .res 1              ; what the last length entry adds
+slack:      .res 1              ; SLACK for a packed file, else 0
 
 ; start_part finds a part's segment from its length's field.
         .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
@@ -302,14 +325,27 @@ check_want:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Takes a code handle for the text and a fixed block for data and bss.
+; Takes a code handle for the text and reads the text, then a fixed block
+; for data and bss and reads the data: a packed part's block is SLACK
+; longer while it is read.
 ; ------------------------------------------------------------------------
 take_room:
+        ldx     #0
+        lda     tag_seen
+        beq     @plain
+        lda     tag_head + TAG_KIND
+        bpl     @plain
+        ldx     #SLACK
+@plain:
+        stx     slack
+
         lda     head + O_TLEN
         ldx     head + O_TLEN + 1
+        jsr     add_slack
+        bcs     @no_room
         ldy     owner
         jsr     mem_new_code
-        bcs     no_room
+        bcs     @no_room
         sta     o65_handle
         stx     o65_handle + 1
 
@@ -323,38 +359,81 @@ take_room:
         lda     (r0),y
         sta     o65_text + 1
 
+        tax
+        lda     o65_text
+        ldy     #O_TLEN
+        jsr     read_into
+        bcs     @bad
+        lda     o65_handle              ; shrinking, it stays where it is
+        sta     r1
+        lda     o65_handle + 1
+        sta     r1+1
+        lda     head + O_TLEN
+        ldx     head + O_TLEN + 1
+        jsr     mem_set_size
+
+        jsr     data_size
+        bcs     @no_room
+        jsr     add_slack
+        bcs     @no_room
+        ldy     owner
+        jsr     mem_new_block
+        bcs     @no_room
+        sta     o65_data
+        stx     o65_data + 1
+        ldy     #O_DLEN
+        jsr     read_into
+        bcs     @bad
+        lda     o65_data
+        sta     r1
+        lda     o65_data + 1
+        sta     r1+1
+        jsr     data_size
+        jsr     mem_cut_block
+        jmp     read_parts
+@no_room:
+        jmp     no_room
+@bad:
+        jmp     bad
+
+; ------------------------------------------------------------------------
+; Gives the size of the data and bss.
+;
+; @return A  low byte (X high byte); C set when over 64 KiB
+; ------------------------------------------------------------------------
+data_size:
         lda     head + O_DLEN
         clc
         adc     head + O_BLEN
         tay
         lda     head + O_DLEN + 1
         adc     head + O_BLEN + 1
-        bcs     no_room
         tax
         tya
-        ldy     owner
-        jsr     mem_new_block
-        bcs     no_room
-        sta     o65_data
-        stx     o65_data + 1
-        ; fall through
+        rts
 
 ; ------------------------------------------------------------------------
-; Reads the text and data, clears the bss, unpacks a packed rest, and
-; checks that no reference is left open.
+; Adds slack to a size.
+;
+; @param A  the size, low byte (X high byte)
+; @return A  the sum, low byte (X high byte); C set when over 64 KiB
+; ------------------------------------------------------------------------
+add_slack:
+        clc
+        adc     slack
+        bcc     @done
+        inx
+        clc
+        bne     @done
+        sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Clears the bss, unpacks a packed rest, and checks that no reference is
+; left open.
 ; ------------------------------------------------------------------------
 read_parts:
-        lda     o65_text
-        ldx     o65_text + 1
-        ldy     #O_TLEN
-        jsr     read_into
-        bcs     @bad
-        lda     o65_data
-        ldx     o65_data + 1
-        ldy     #O_DLEN
-        jsr     read_into
-        bcs     @bad
-
         ; The bss, after the data.
         lda     o65_data
         clc
@@ -382,6 +461,8 @@ read_parts:
         tay
         beq     @refs
 @packed:
+        jsr     add_slack
+        bcs     @no_room
         ldy     owner
         jsr     mem_new_block
         bcs     @no_room
@@ -496,14 +577,26 @@ o65_no_icon:
 ; ------------------------------------------------------------------------
 ; Gives the decruncher its next byte: r0's high byte, then low byte, then
 ; the packed bytes via read_byte, saving the zero page a reader may share.
-; A failed read returns from read_into with O65_BAD.
+; A failed read, a bad table or a write past the part's end returns from
+; read_into with O65_BAD.
+;
+; The main loop starts with the first call from literal_start1 (a stream
+; starts with a literal), the table then whole; from there on the
+; decruncher writes at zp_dest_hi * 256 + Y, and asks for a byte for
+; each literal and whenever its 7 buffered bits run out. So from where
+; it asked last it writes at most SLACK bytes: a sequence (at most 63,
+; by the table) whose last bits came with that byte, then one more from
+; the 7 bits: 3 for the length, so the second entry (at most 32 + 1, as
+; the 16 entries reach 63 at most), 4 for the offset. Anything else
+; takes more bits, or bytes.
 ;
 ; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
 ; ------------------------------------------------------------------------
 get_crunched_byte:
         php
         lda     address_left
-        beq     @read
+        bmi     @main
+        beq     @table
         dec     address_left
         beq     @low
         lda     r0+1
@@ -513,6 +606,60 @@ get_crunched_byte:
         lda     r0
         plp
         rts
+
+        ; Still making the table, unless called from literal_start1.
+@table:
+        stx     got
+        tsx
+        lda     $0102,x
+        cmp     #<(literal_start1 + 2)
+        bne     @not_yet
+        lda     $0103,x
+        cmp     #>(literal_start1 + 2)
+        bne     @not_yet
+
+        ; No length entry of 8 bits or more, and the last reaching less
+        ; than MAX_SEQUENCE * 2: its bits are the 1s after bit 7.
+        ldx     #15
+        lda     #0
+@entry:
+        ora     tabl_bi,x
+        dex
+        bpl     @entry
+        asl
+        bcs     @failed
+        lda     tabl_hi + 15
+        bne     @failed
+        lda     #1
+        sta     reach
+        lda     tabl_bi + 15
+        asl
+@bit:
+        asl
+        bcc     @counted
+        asl     reach
+        bcc     @bit                    ; always: at most 7 bits
+@counted:
+        lda     reach
+        clc
+        adc     tabl_lo + 15
+        bcs     @failed
+        cmp     #MAX_SEQUENCE * 2
+        bcs     @failed
+        dec     address_left            ; $FF: the main loop
+@not_yet:
+        ldx     got
+        jmp     @read
+
+        ; Not past the part's end (at it: the end's bits).
+@main:
+        lda     zp_dest_hi
+        cmp     part_end + 1
+        bcc     @read
+        bne     @failed
+        cpy     part_end
+        beq     @read
+        bcs     @failed
 
 @read:
         lda     DECRUNCH_ZP
@@ -564,21 +711,36 @@ drop_unpacked:
 ; ------------------------------------------------------------------------
 read_into:
         jsr     start_part
-        lda     tag_seen
+        lda     slack
         beq     @byte
-        lda     tag_head + TAG_KIND
-        bpl     @byte
         lda     left
         ora     left + 1
         beq     @done
 
-        ; The decruncher writes from r0; a failed read unwinds to our
-        ; caller (get_crunched_byte).
+        ; The decruncher writes from r0 up to part_end; a failed read
+        ; unwinds to our caller (get_crunched_byte).
+        lda     r0
+        clc
+        adc     left
+        sta     part_end
+        lda     r0+1
+        adc     left + 1
+        sta     part_end + 1
         lda     #2
         sta     address_left
         tsx
         stx     stack_at
         jsr     decrunch
+
+        ; It must end where the part does, at zp_dest_hi * 256 + Y.
+        cpy     part_end
+        bne     @wrong
+        lda     zp_dest_hi
+        cmp     part_end + 1
+        beq     @done
+@wrong:
+        sec
+        rts
 @done:
         clc
 @end:
