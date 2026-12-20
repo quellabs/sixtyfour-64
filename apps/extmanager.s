@@ -57,10 +57,10 @@ note:       STATIC_TEXT 2, 13, 26, 2, note_text
 save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
 cancel:     BUTTON 16, 16, 10, cancel_text, CM_CANCEL, 0
 
-; Drive, name and length are filled in at run time.
+; Drives, and lengths and where to read, are filled in at run time.
 open_rq:    REQUEST 8, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST 8, UNIT, IO_READ, 0, 0, 0
-write_rq:   REQUEST 8, UNIT, IO_WRITE, 0, 0, 0
+write_rq:   REQUEST 8, UNIT, IO_WRITE, list_text, 0, 0
 close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST, found at init
@@ -100,6 +100,7 @@ LIST_SCRATCH = * - list_scratch
 tmp_rename: .byte "R0:EXTENSIONS=EXTENSIONS.TMP"
 TMP_RENAME  = * - tmp_rename
 usr_read:   .byte ",U,R"
+box:        .byte "[ ] "            ; a line's start (set_mark)
 
         .segment "BSS"
 
@@ -107,10 +108,10 @@ owner:      .res 1
 count:      .res 1              ; the extensions found (the lines)
 files:      .res 1              ; the USR files found
 file:       .res 1              ; the one looked at
-names:      .res FOUND_MAX * NAME_SIZE ; the USR files', then the extensions'
 kinds:      .res FOUND_MAX      ; each extension's KIND_
 checked:    .res FOUND_MAX      ; 1 when its box is checked
-texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and the name
+texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and a name, the
+                                ; USR files', then the extensions'
 items:      .res FOUND_MAX * 2  ; the list's table of them
 file_head:  .res HEAD_SIZE      ; a file's first bytes
 block:      .res 2              ; DIRECTORY's block, while names are copied
@@ -140,10 +141,7 @@ init:
         sta     write_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
-        jsr     busy
-        lda     #0
-        sta     count
-        sta     files
+        jsr     busy                    ; count starts at 0 (BSS)
         jsr     read_directory
         jsr     find_extensions
         jsr     read_list
@@ -165,17 +163,17 @@ init:
         jmp     arrow
 
 ; ------------------------------------------------------------------------
-; Shows the busy pointer during drive work.
-; ------------------------------------------------------------------------
-busy:
-        lda     #POINTER_BUSY
-        jmp     pointer_set
-
-; ------------------------------------------------------------------------
 ; Shows the arrow pointer again.
 ; ------------------------------------------------------------------------
 arrow:
         lda     #POINTER_ARROW
+        .byte   $2C                     ; bit abs: skips the lda
+
+; ------------------------------------------------------------------------
+; Shows the busy pointer during drive work.
+; ------------------------------------------------------------------------
+busy:
+        lda     #POINTER_BUSY
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
@@ -291,10 +289,8 @@ ext_handle_event:
         sta     r1 + 1
         lda     #MB_OK | MB_INFORMATION
         jsr     message_box
-        jmp     @quit
 @end:
         jsr     clear_event
-@quit:
         ldy     owner
         jmp     app_quit
 
@@ -364,18 +360,16 @@ toggle_focused:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes each line, "[x] name", and the list's table of them.
+; Makes each line, "[x] name", and the list's table of them. The names
+; are in place already.
 ; ------------------------------------------------------------------------
 make_texts:
-        lda     #0
-        sta     item
+        ldx     count
 @item:
-        ldx     item
-        cpx     count
-        bcs     @done
-        jsr     text_place
-        sta     r0
-        sty     r0 + 1
+        dex
+        bmi     @done
+        stx     item
+        jsr     set_mark
         lda     item
         asl     a
         tax
@@ -383,72 +377,60 @@ make_texts:
         sta     items,x
         lda     r0 + 1
         sta     items + 1,x
-
-        ldy     #0
-        lda     #'['
-        sta     (r0),y
-        ldy     #2
-        lda     #']'
-        sta     (r0),y
-        iny
-        lda     #' '
-        sta     (r0),y
-        lda     item
-        jsr     name_place
-        sta     r1
-        sty     r1 + 1
-        ldy     #0
-@char:
-        lda     (r1),y
-        sty     at
-        pha
-        tya
-        clc
-        adc     #TEXT_AT
-        tay
-        pla
-        sta     (r0),y
-        ldy     at
-        iny
-        cmp     #0
-        bne     @char
         ldx     item
-        jsr     set_mark
-        inc     item
-        bne     @item
+        bpl     @item                   ; always
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts line X's check mark, or a space, in its text.
+; Puts line X's start in its text: "[x] ", or "[ ] " when not checked.
 ;
 ; @param X  the line
+; @return r0  its text
 ; ------------------------------------------------------------------------
 set_mark:
         lda     checked,x
         pha
+        txa
         jsr     text_place
         sta     r0
         sty     r0 + 1
+        ldy     #TEXT_AT - 1
+@char:
+        lda     box,y
+        sta     (r0),y
+        dey
+        bpl     @char
         pla
-        beq     @clear
+        beq     @done
         lda     #CH_CHECK
-        bne     @put
-@clear:
-        lda     #' '
-@put:
         ldy     #MARK_AT
         sta     (r0),y
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives line X's text: texts + X * TEXT_SIZE.
+; Gives name A's place, in its line's text: after the "[x] ".
 ;
-; @param X  the line
+; @param A  the name's number
+; @return A  its low byte (Y the high byte)
+; ------------------------------------------------------------------------
+name_place:
+        jsr     text_place
+        clc
+        adc     #TEXT_AT
+        bcc     @done
+        iny
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives line A's text: texts + A * TEXT_SIZE.
+;
+; @param A  the line
 ; @return A  its low byte (Y the high byte)
 ; ------------------------------------------------------------------------
 text_place:
-        txa
         ldx     #TEXT_SIZE
         jsr     mul8
         clc
@@ -461,30 +443,11 @@ text_place:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives name A's place: names + A * NAME_SIZE.
-;
-; @param A  the name's number
-; @return A  its low byte (Y the high byte)
-; ------------------------------------------------------------------------
-name_place:
-        ldx     #NAME_SIZE
-        jsr     mul8
-        clc
-        adc     #<names
-        pha
-        txa
-        adc     #>names
-        tay
-        pla
-        rts
-
-; ------------------------------------------------------------------------
 ; Reads the system drive's directory and copies up to FOUND_MAX USR file
-; names into names, then frees the directory's block.
+; names into the lines, then frees the directory's block. files starts at
+; 0 (BSS).
 ; ------------------------------------------------------------------------
 read_directory:
-        lda     #0
-        sta     files
         lda     #<dir_name
         ldx     #>dir_name
         jsr     lib_find
@@ -516,7 +479,8 @@ read_directory:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies name files of DIRECTORY's table (r1) into names, cut to NAME_MAX.
+; Copies name files of DIRECTORY's table (r1) into line files, cut to
+; NAME_MAX.
 ; ------------------------------------------------------------------------
 copy_found:
         asl     a
@@ -544,12 +508,10 @@ copy_found:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the extensions among the USR files, moving each name to names
-; count and its kind into kinds.
+; Finds the extensions among the USR files, moving each name to line
+; count and its kind into kinds. file starts at 0 (BSS).
 ; ------------------------------------------------------------------------
 find_extensions:
-        lda     #0
-        sta     file
 @file:
         lda     file
         cmp     files
@@ -568,7 +530,8 @@ look_at_file:
         jsr     name_place
         sta     r1
         sty     r1 + 1
-        jsr     command_clear
+        lda     #0                      ; the command emptied
+        sta     command_len
         jsr     add_name
         ldx     #0
 @usr:
@@ -700,18 +663,14 @@ check_line:
         inx
         stx     at
 
-        lda     #0
-        sta     item
+        ldx     count
 @item:
-        lda     item
-        cmp     count
-        bcs     @done
+        dex
+        bmi     @done
+        stx     item
         jsr     item_matches
-        bcc     @check
-        inc     item
-        bne     @item
-@check:
         ldx     item
+        bcs     @item
         lda     #1
         sta     checked,x
 @done:
@@ -877,14 +836,6 @@ make_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Empties the command.
-; ------------------------------------------------------------------------
-command_clear:
-        lda     #0
-        sta     command_len
-        rts
-
-; ------------------------------------------------------------------------
 ; Adds a character to the command. Keeps X and Y.
 ; ------------------------------------------------------------------------
 add_char:
@@ -936,10 +887,6 @@ command_copy:
 ; @return C  set when it failed (the drive's error shown)
 ; ------------------------------------------------------------------------
 open_unit:
-        lda     #<command
-        sta     open_rq + RQ_DATA
-        lda     #>command
-        sta     open_rq + RQ_DATA + 1
         lda     command_len
         sta     open_rq + RQ_LENGTH
         lda     #<open_rq
@@ -958,9 +905,8 @@ open_unit:
 read_unit:
         sta     read_rq + RQ_DATA
         stx     read_rq + RQ_DATA + 1
-        sty     read_rq + RQ_LENGTH
+        sty     read_rq + RQ_LENGTH     ; its high byte stays 0
         lda     #0
-        sta     read_rq + RQ_LENGTH + 1
         sta     read_rq + RQ_ACTUAL
         lda     #<read_rq
         ldx     #>read_rq
@@ -970,16 +916,8 @@ read_unit:
 ; Writes the list to the unit.
 ; ------------------------------------------------------------------------
 write_unit:
-        lda     #UNIT
-        sta     write_rq + RQ_UNIT
-        lda     #<list_text
-        sta     write_rq + RQ_DATA
-        lda     #>list_text
-        sta     write_rq + RQ_DATA + 1
         lda     list_len
-        sta     write_rq + RQ_LENGTH
-        lda     #0
-        sta     write_rq + RQ_LENGTH + 1
+        sta     write_rq + RQ_LENGTH    ; its high byte stays 0
         lda     #<write_rq
         ldx     #>write_rq
         jmp     do_io
