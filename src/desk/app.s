@@ -46,6 +46,11 @@ APPS_MAX        = 6             ; running at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
 NAME_MAX        = 16
 
+; An owner is made with ORA and its slot taken back with AND.
+.if OWNER_FIRST_APP <> 16 || APPS_MAX > 16
+        .error "owners need OWNER_FIRST_APP = 16 and APPS_MAX <= 16"
+.endif
+
         .segment "DATA"
 
 desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
@@ -54,8 +59,8 @@ desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
 
         .segment "BSS"
 
-app_tag_lo: .res APPS_MAX       ; each slot's application: its tag, or 0
-app_tag_hi: .res APPS_MAX
+app_tag_lo: .res APPS_MAX       ; each slot's application: its tag, or a
+app_tag_hi: .res APPS_MAX       ; high byte of 0 when the slot is free
 owner:      .res 1              ; the application being started or ended
 argument:   .res 1              ; init gets it in X: app_open's, or 0
 app_drive:  .res 1              ; the drive the application is read from
@@ -99,7 +104,7 @@ app_open:
         lda     r0
         ldx     r0 + 1
         ldy     SYSTEM_DRIVE
-        jmp     start_it
+        bcs     start_it                ; always: C set from running
 
 @tell:
         txa
@@ -240,8 +245,7 @@ read_app:
 
 @free:
         txa
-        clc
-        adc     #OWNER_FIRST_APP
+        ora     #OWNER_FIRST_APP        ; the slot is below it
         sta     owner
         jsr     make_message
 
@@ -465,16 +469,6 @@ open_window:
         jmp     desk_open
 
 ; ------------------------------------------------------------------------
-; Asks for an application to be quit once its code is done (jump table);
-; it ends if its windows agree.
-;
-; @param Y  its owner
-; ------------------------------------------------------------------------
-app_quit:
-        lda     #CM_APP_QUIT
-        jmp     post
-
-; ------------------------------------------------------------------------
 ; A window of an application was closed (window.s): if it was the last,
 ; the application ends once its code is done.
 ;
@@ -483,6 +477,16 @@ app_quit:
 app_window_closed:
         tay
         lda     #CM_APP_ENDED
+        .byte   $2C                     ; BIT abs (of RAM): skips the LDA below
+
+; ------------------------------------------------------------------------
+; Asks for an application to be quit once its code is done (jump table);
+; it ends if its windows agree.
+;
+; @param Y  its owner
+; ------------------------------------------------------------------------
+app_quit:
+        lda     #CM_APP_QUIT
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -538,92 +542,6 @@ desk_menus:
         jmp     redraw_menu_bar
 
 ; ------------------------------------------------------------------------
-; The system's commands for applications, after the program's views had
-; the event: Quit, an application's quitting or ending, and bringing one
-; forward from the system menu.
-; ------------------------------------------------------------------------
-app_handle_event:
-        lda     event + EVENT_TYPE
-        cmp     #EV_COMMAND
-        bne     @done
-        ldx     event + EVENT_INFO      ; before clear_event (which keeps X) takes it
-        lda     event + EVENT_COMMAND
-        cmp     #CM_QUIT
-        beq     @quit
-        cmp     #CM_APP_QUIT
-        beq     @app_quit
-        cmp     #CM_APP_ENDED
-        beq     @ended
-        sec
-        sbc     #CM_APP_FIRST
-        cmp     #APPS_MAX
-        bcc     @bring
-
-        ; Any other goes to the shell.
-        lda     desk_handler + 2
-        beq     @done
-        jmp     desk_handler
-@done:
-        rts
-
-@bring:
-        adc     #OWNER_FIRST_APP        ; C clear
-        tax
-        jsr     clear_event
-        txa
-        jsr     first_window
-        bcs     @done
-        jmp     select_target
-@ended:
-        jsr     clear_event
-        txa
-        pha
-        jsr     first_window
-        pla
-        bcc     @done                   ; it has windows still
-        jmp     end_app
-@app_quit:
-        jsr     clear_event
-        txa
-        jmp     ask_to_end
-@quit:
-        jsr     clear_event
-        jsr     active_owner
-        beq     @done
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Ends an application if each of its windows agrees (valid with
-; CM_QUIT, which may ask about unsaved work).
-;
-; @param A  its owner
-; ------------------------------------------------------------------------
-ask_to_end:
-        cmp     desk_owner              ; the shell is not quit
-        bne     @ask
-        rts
-@ask:
-        sta     owner
-        PUSH_SELF
-        jsr     desktop_to_self
-        ldy     #G_FIRST
-@link:
-        jsr     next_link
-        beq     @agreed
-        jsr     owns_self
-        bne     @next
-        lda     #CM_QUIT
-        METHOD  CLASS_VALID
-        bcs     pop_self                ; refused
-@next:
-        ldy     #V_NEXT
-        bne     @link
-@agreed:
-        POP_SELF
-        lda     owner
-        jmp     end_app
-
-; ------------------------------------------------------------------------
 ; Moves self to the view a field of self points at.
 ;
 ; @param Y  the field: G_FIRST or V_NEXT
@@ -660,7 +578,7 @@ owns_self:
 ; ------------------------------------------------------------------------
 ; Finds an application's frontmost window on the desktop. Keeps self.
 ;
-; @param A  its owner
+; @param A  its owner, put in owner
 ; @return target  the window; C set when it has none
 ; ------------------------------------------------------------------------
 first_window:
@@ -693,16 +611,95 @@ pop_self:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends an application: calls its quit, then remove_app. Keeps self.
+; The system's commands for applications, after the program's views had
+; the event: Quit, an application's quitting or ending, and bringing one
+; forward from the system menu.
+; ------------------------------------------------------------------------
+app_handle_event:
+        lda     event + EVENT_TYPE
+        cmp     #EV_COMMAND
+        bne     @done
+        ldx     event + EVENT_INFO      ; before clear_event (which keeps X) takes it
+        lda     event + EVENT_COMMAND
+        cmp     #CM_QUIT
+        beq     @quit
+        cmp     #CM_APP_QUIT
+        beq     @app_quit
+        cmp     #CM_APP_ENDED
+        beq     @ended
+        sbc     #CM_APP_FIRST           ; one less below CM_APP_ENDED (C clear):
+                                        ; still far past APPS_MAX
+        cmp     #APPS_MAX
+        bcc     @bring
+
+        ; Any other goes to the shell.
+        lda     desk_handler + 2
+        beq     @done
+        jmp     desk_handler
+@done:
+        rts
+
+@bring:
+        adc     #OWNER_FIRST_APP        ; C clear
+        tax
+        jsr     clear_event
+        txa
+        jsr     first_window
+        bcs     @done
+        jmp     select_target
+@ended:
+        jsr     clear_event
+        txa
+        cmp     desk_owner              ; the shell is not ended when its
+        beq     @done                   ; windows close
+        jsr     first_window            ; owner the application
+        bcs     end_app                 ; it has no windows left
+        rts
+@quit:
+        jsr     clear_event
+        jsr     active_owner
+        bne     ask_to_end
+        rts
+@app_quit:
+        jsr     clear_event
+        txa
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Ends an application if each of its windows agrees (valid with
+; CM_QUIT, which may ask about unsaved work).
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
-end_app:
-        cmp     desk_owner              ; nor ended when its windows close
-        bne     @end
+ask_to_end:
+        cmp     desk_owner              ; the shell is not quit
+        bne     @ask
         rts
-@end:
+@ask:
         sta     owner
+        PUSH_SELF
+        jsr     desktop_to_self
+        ldy     #G_FIRST
+@link:
+        jsr     next_link
+        beq     @agreed
+        jsr     owns_self
+        bne     @next
+        lda     #CM_QUIT
+        METHOD  CLASS_VALID
+        bcs     pop_self                ; refused
+@next:
+        ldy     #V_NEXT
+        bne     @link
+@agreed:
+        POP_SELF
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Ends the application owner, which is not the shell: calls its quit,
+; then remove_app. Keeps self.
+; ------------------------------------------------------------------------
+end_app:
         lda     #POINTER_ARROW          ; whatever shape it left
         jsr     pointer_set
         ldy     #TAG_QUIT
@@ -718,10 +715,10 @@ remove_app:
         cmp     desk_owner
         bne     @not_desk
 
-        ; Forgets the shell's menus and routine, as its code is removed.
+        ; Forgets the shell's menus and routine (its high byte is the one
+        ; looked at), as its code is removed.
         lda     #0
         sta     desk_owner
-        sta     desk_handler + 1
         sta     desk_handler + 2
         sta     default_menus
         sta     default_menus + 1
@@ -752,7 +749,6 @@ remove_app:
         jsr     mem_dispose_owner
         jsr     owner_slot
         lda     #0
-        sta     app_tag_lo,x
         sta     app_tag_hi,x
         jsr     build_menu
         jmp     pop_self
@@ -1065,8 +1061,7 @@ slot_name_to_r1:
 ; ------------------------------------------------------------------------
 owner_slot:
         lda     owner
-        sec
-        sbc     #OWNER_FIRST_APP
+        and     #OWNER_FIRST_APP - 1
         tax
         rts
 

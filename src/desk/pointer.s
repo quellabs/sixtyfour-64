@@ -159,16 +159,14 @@ button_events:
         sta     auto_wait
 
         ; A newly held button is a press; otherwise one was let go.
+        ldy     #EV_MOUSE_UP
         lda     buttons
         eor     #$FF
         stx     buttons
         and     buttons
-        beq     @release
-        jsr     double_click
-        lda     #EV_MOUSE_DOWN
-        bne     send
-@release:
-        lda     #EV_MOUSE_UP
+        beq     send
+        jsr     double_click            ; keeps Y
+        ldy     #EV_MOUSE_DOWN
         bne     send
 
 ; ------------------------------------------------------------------------
@@ -182,7 +180,7 @@ auto_repeat:
         bne     no_event
         lda     #AUTO_RATE
         sta     auto_wait
-        lda     #EV_MOUSE_AUTO
+        ldy     #EV_MOUSE_AUTO
         bne     send
 no_event:
         rts
@@ -199,16 +197,16 @@ cell_event:
         cpy     cell_row
         beq     no_event
 @moved:
-        lda     #EV_MOUSE_MOVE
+        ldy     #EV_MOUSE_MOVE
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Sends a mouse event with the pointer's cell and buttons.
 ;
-; @param A  the event's type
+; @param Y  the event's type
 ; ------------------------------------------------------------------------
 send:
-        sta     mouse_event + EVENT_TYPE
+        sty     mouse_event + EVENT_TYPE
         lda     column
         sta     mouse_event + EVENT_COLUMN
         lda     cell_row
@@ -224,7 +222,8 @@ send:
 
 ; ------------------------------------------------------------------------
 ; Marks a press in the last press's cell within DOUBLE_TIME frames as a
-; double click. A third press soon after is a first again.
+; double click. A third press soon after is a first again. Changes only
+; A.
 ; ------------------------------------------------------------------------
 double_click:
         lda     ticks
@@ -242,11 +241,10 @@ double_click:
         sta     double
         lda     ticks
         sbc     #DOUBLE_TIME            ; the next is no double click (CMP set the carry)
-        sta     last_down
-        rts
+        .byte   $2C                     ; BIT abs (RAM): skips the LDA below
 @first:
         lda     ticks
-        sta     last_down
+        sta     last_down               ; and its cell (on a double, the same)
         lda     column
         sta     last_column
         lda     cell_row
