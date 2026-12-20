@@ -39,11 +39,10 @@ mark_ink:   .res 1              ; put_marked's colours, code bits and end
 mark_hot:   .res 1
 mark_bits:  .res 1
 mark_end:   .res 1
-in_hot:     .res 1
+colour:     .res 1              ; put_marked's current colour
 key_want:   .res 1              ; key_matches'
 text_at:    .res 2              ; draw_static_text's
 row:        .res 1
-width:      .res 1
 
         .segment "CODE"
 
@@ -55,33 +54,30 @@ width:      .res 1
 ; @param r1  the text
 ; ------------------------------------------------------------------------
 put_marked:
+        lda     mark_ink
+        sta     colour
         ldy     #0
-        sty     in_hot
 @char:
         lda     (r1),y
         beq     @done
         iny
         cmp     #'~'
         bne     @put
-        lda     in_hot
-        eor     #1
-        sta     in_hot
-        jmp     @char
+        lda     colour                  ; a tilde swaps the colours
+        eor     mark_ink
+        eor     mark_hot
+        sta     colour
+        bcs     @char                   ; always: C set by the cmp
 @put:
         ldx     buf_at
         cpx     mark_end
         bcs     @done
         ora     mark_bits
         sta     buf_code,x
-        lda     mark_ink
-        ldx     in_hot
-        beq     @ink
-        lda     mark_hot
-@ink:
-        ldx     buf_at
+        lda     colour
         sta     buf_color,x
         inc     buf_at
-        jmp     @char
+        bcc     @char                   ; always: C clear by the cpx
 @done:
         rts
 
@@ -114,14 +110,12 @@ hotkey:
         ldy     #0
 @char:
         lda     (r1),y
-        beq     @done
+        beq     upper_done
         iny
         cmp     #'~'
         bne     @char
         lda     (r1),y
-        jmp     upper
-@done:
-        rts
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; @param A  a character
@@ -129,11 +123,11 @@ hotkey:
 ; ------------------------------------------------------------------------
 upper:
         cmp     #'a'
-        bcc     @done
+        bcc     upper_done
         cmp     #'z' + 1
-        bcs     @done
+        bcs     upper_done
         and     #$DF
-@done:
+upper_done:                             ; also hotkey's, with Z set
         rts
 
 ; ------------------------------------------------------------------------
@@ -229,32 +223,40 @@ field_to_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; Fills the draw buffer across self's width with light blue blanks, and
-; sets buf_at and mark_end to its start and self's width.
+; Fills the draw buffer across self's width with light blue blanks, or
+; (fill_row) with the cell in A and X, and sets buf_at and mark_end to its
+; start and self's width.
+;
+; @param A  the screen code (fill_row)
+; @param X  its colour (fill_row)
 ; ------------------------------------------------------------------------
 blank_row:
+        lda     #' '
+        ldx     #COLOR_LIGHTBLUE
+fill_row:
+        pha
         lda     #0
         sta     buf_at
         ldy     #V_W
         lda     (self),y
         sta     mark_end
         tay
-        lda     #' '
-        ldx     #COLOR_LIGHTBLUE
+        pla
         jsr     buf_fill
         lda     #0
         sta     buf_at
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the draw buffer across row 0 of self.
+; Writes the draw buffer across row 0 of self, or (write_row_x) row X.
 ; ------------------------------------------------------------------------
 write_first_row:
+        ldx     #0
+write_row_x:
         ldy     #V_W
         lda     (self),y
         tay
         lda     #0
-        tax
         jmp     write_row
 
 ; ------------------------------------------------------------------------
@@ -267,9 +269,6 @@ draw_static_text:
         iny
         lda     (self),y
         sta     text_at + 1
-        ldy     #V_W
-        lda     (self),y
-        sta     width
         lda     #0
         sta     row
 
@@ -280,18 +279,17 @@ draw_static_text:
         bcs     @done
         jsr     blank_row
         jsr     put_line
-        lda     #0
         ldx     row
-        ldy     width
-        jsr     write_row
+        jsr     write_row_x
         inc     row
-        jmp     @row
+        bne     @row                    ; always
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the line at text_at in the draw buffer, cut to the width, and moves
-; text_at to the next line; at the 0 at the end it stays.
+; Puts the line at text_at in the draw buffer, cut to the width (mark_end,
+; from blank_row), and moves text_at to the next line; at the 0 at the end
+; it stays.
 ; ------------------------------------------------------------------------
 put_line:
         lda     text_at
@@ -305,7 +303,7 @@ put_line:
         iny
         cmp     #KEY_RETURN
         beq     @end
-        cpy     width
+        cpy     mark_end
         beq     @put
         bcs     @char                   ; past the width: left out
 @put:
@@ -406,15 +404,9 @@ select_link:
 ; ------------------------------------------------------------------------
 draw_button:
         jsr     button_colours
-        lda     #0
-        sta     buf_at
-        ldy     #V_W
-        lda     (self),y
-        sta     mark_end
-        tay
         lda     #' ' | REVERSED
         ldx     mark_ink
-        jsr     buf_fill
+        jsr     fill_row
 
         ldy     #BT_FLAGS
         lda     (self),y
@@ -431,10 +423,9 @@ draw_button:
         ldy     #BT_TITLE
         jsr     field_to_r1
         jsr     marked_length
-        sta     width
-        lda     mark_end
+        eor     #$FF                    ; mark_end less it
         sec
-        sbc     width
+        adc     mark_end
         bcs     @fits
         lda     #0
 @fits:
@@ -457,19 +448,18 @@ button_colours:
         sta     mark_hot
         rts
 @enabled:
-        ldx     #COLOR_WHITE
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED
         beq     @plain
         lda     #COLOR_WHITE
-        ldx     #COLOR_LIGHTBLUE
         bne     @set
 @plain:
         lda     #COLOR_LIGHTBLUE
 @set:
         sta     mark_ink
-        stx     mark_hot
+        eor     #COLOR_WHITE ^ COLOR_LIGHTBLUE  ; the other one
+        sta     mark_hot
         rts
 
 ; ------------------------------------------------------------------------
@@ -533,9 +523,7 @@ button_handle_event:
 ; ------------------------------------------------------------------------
 track_click:
         jsr     enabled
-        bcs     @track
-        rts
-@track:
+        bcc     @done
         lda     #1
 @show:
         jsr     show_down
@@ -548,7 +536,7 @@ track_click:
         cmp     #EV_MOUSE_MOVE
         bne     @event
         jsr     over_self
-        jmp     @show
+        bpl     @show                   ; always: A is 0 or 1
 
 @up:
         jsr     over_self
@@ -556,25 +544,10 @@ track_click:
         lda     #0
         jsr     show_down
         pla
-        bne     @press
-        rts
-@press:
+        beq     @done
         jmp     press
-
-; ------------------------------------------------------------------------
-; Presses self from the keyboard, shown pressed for a moment first.
-; ------------------------------------------------------------------------
-key_press:
-        jsr     enabled
-        bcs     @press
+@done:
         rts
-@press:
-        lda     #1
-        jsr     show_down
-        jsr     pause
-        lda     #0
-        jsr     show_down
-        jmp     press
 
 ; ------------------------------------------------------------------------
 ; Tells whether the mouse in event is over self in either its up or its
@@ -682,6 +655,19 @@ enabled:
         ldy     #BT_COMMAND
         lda     (self),y
         jmp     command_enabled
+
+; ------------------------------------------------------------------------
+; Presses self from the keyboard, shown pressed for a moment first.
+; ------------------------------------------------------------------------
+key_press:
+        jsr     enabled
+        bcc     press_done
+        lda     #1
+        jsr     show_down
+        jsr     pause
+        lda     #0
+        jsr     show_down
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Presses a button: posts its command, with the button as the info, if
