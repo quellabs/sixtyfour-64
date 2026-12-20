@@ -26,10 +26,36 @@ part:        .res 1             ; a waiting part's offset in dirty
 end_offset:  .res 1             ; the offset after the last
 new_area:    .res 2
 waste:       .res 2
-best:        .res 1             ; the part that wastes least, or $FF
+best:        .res 1             ; the part that wastes least
 best_waste:  .res 2
 
         .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Points r0 at new_part.
+; ------------------------------------------------------------------------
+point_at_new_part:
+        lda     #<new_part
+        sta     r0
+        lda     #>new_part
+        sta     r0+1
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 and r1 at the waiting part at offset part.
+; ------------------------------------------------------------------------
+point_at_part:
+        lda     #<dirty
+        clc
+        adc     part
+        sta     r0
+        sta     r1
+        lda     #>dirty
+        adc     #0
+        sta     r0+1
+        sta     r1+1
+no_part:                                ; mark_dirty's way out
+        rts
 
 ; ------------------------------------------------------------------------
 ; Asks for a part of the screen to be redrawn.
@@ -52,141 +78,32 @@ mark_dirty:
         sta     r1+1
         jsr     rect_intersect
         jsr     rect_empty
-        bcs     @done
+        bcs     no_part
 
-        ; Merge partners into the new part until none is left, then add it.
+        ; Merge partners into the new part until none is left, then add
+        ; it. A partner wastes no cells, else, when the list is full, it
+        ; is the one that wastes fewest.
 @partner:
-        jsr     merge_partner
-        cmp     #$FF
-        beq     @append
-        sta     part
-        jsr     point_at_new_part
-        jsr     point_r1_at_part
-        jsr     rect_union
-        jsr     remove_part
-        beq     @partner                ; always: it leaves Z set
-
-@append:
-        lda     dirty_count
-        asl     a
-        asl     a
-        tax
-        ldy     #0
-@store:
-        lda     new_part,y
-        sta     dirty,x
-        inx
-        iny
-        cpy     #RECT_SIZE
-        bne     @store
-        inc     dirty_count
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Points r0 at new_part.
-; ------------------------------------------------------------------------
-point_at_new_part:
-        lda     #<new_part
-        sta     r0
-        lda     #>new_part
-        sta     r0+1
-        rts
-
-; ------------------------------------------------------------------------
-; Points r1 at the waiting part at offset part.
-; ------------------------------------------------------------------------
-point_r1_at_part:
-        lda     #<dirty
-        clc
-        adc     part
-        sta     r1
-        lda     #>dirty
-        adc     #0
-        sta     r1+1
-        rts
-
-; ------------------------------------------------------------------------
-; Removes the part at offset part; the last one moves into its place.
-; ------------------------------------------------------------------------
-remove_part:
-        dec     dirty_count
-        lda     dirty_count
-        asl     a
-        asl     a
-        tax
-        ldy     part
-        lda     #RECT_SIZE
-        sta     joined                  ; as a counter
-@move:
-        lda     dirty,x
-        sta     dirty,y
-        inx
-        iny
-        dec     joined
-        bne     @move
-        rts
-
-; ------------------------------------------------------------------------
-; Finds the waiting part to join the new one with: one that wastes no
-; cells, else, when the list is full, the one that wastes fewest.
-;
-; @return A  its offset in dirty, or $FF to keep the new part apart
-; ------------------------------------------------------------------------
-merge_partner:
         jsr     point_at_new_part
         jsr     rect_area
         sta     new_area
         stx     new_area+1
-        lda     #$FF
-        sta     best
+        lda     #$FF                    ; more than any waste
+        sta     best_waste+1
         lda     dirty_count
         asl     a
         asl     a
         sta     end_offset
 
         lda     #0
-        sta     part
 @part:
-        lda     part
+        sta     part
         cmp     end_offset
         beq     @none
-        jsr     waste_with_part
-        lda     waste+1
-        bmi     @take
-        ora     waste
-        beq     @take
-        jsr     keep_if_best
-        lda     part
-        clc
-        adc     #RECT_SIZE
-        sta     part
-        bne     @part                   ; always
 
-@take:
-        lda     part
-        rts
-@none:
-        lda     #$FF
-        ldx     dirty_count
-        cpx     #PARTS
-        bcc     @apart
-        lda     best
-@apart:
-        rts
-
-; ------------------------------------------------------------------------
-; Sets waste to the area of the rectangle holding the part at offset part
-; and the new one, less their two areas. Overlapping parts give less
-; than 0.
-; ------------------------------------------------------------------------
-waste_with_part:
-        ; Their two areas.
-        jsr     point_r1_at_part
-        lda     r1
-        sta     r0
-        lda     r1+1
-        sta     r0+1
+        ; waste: the area of the rectangle holding the part and the new
+        ; one, less their two areas. Overlapping parts give less than 0.
+        jsr     point_at_part           ; r0 and r1
         jsr     rect_area
         clc
         adc     new_area
@@ -194,14 +111,12 @@ waste_with_part:
         txa
         adc     new_area+1
         sta     waste+1
-
-        ; Less from the area holding both.
         ldy     #RECT_SIZE - 1
-@copy:
+@join:
         lda     new_part,y
         sta     joined,y
         dey
-        bpl     @copy
+        bpl     @join
         lda     #<joined
         sta     r0
         lda     #>joined
@@ -214,29 +129,68 @@ waste_with_part:
         txa
         sbc     waste+1
         sta     waste+1
-        rts
+        bmi     @merge
+        ora     waste
+        beq     @merge
 
-; ------------------------------------------------------------------------
-; Makes the part at offset part the best if its waste is the least yet.
-; ------------------------------------------------------------------------
-keep_if_best:
-        bit     best
-        bmi     @take                   ; none yet ($FF)
-        lda     waste+1
-        cmp     best_waste+1
-        bcc     @take
-        bne     @done
+        ; The best yet if its waste is less than best_waste.
         lda     waste
         cmp     best_waste
-        bcs     @done
-@take:
+        lda     waste+1
+        sbc     best_waste+1
+        bcs     @next
         lda     part
         sta     best
         lda     waste
         sta     best_waste
         lda     waste+1
         sta     best_waste+1
-@done:
+@next:
+        lda     part
+        clc
+        adc     #RECT_SIZE
+        bne     @part                   ; always
+
+@none:
+        ; Kept apart while there is room.
+        ldx     dirty_count
+        cpx     #PARTS
+        bcc     @append
+        lda     best
+        sta     part
+
+@merge:
+        ; Into the new part, and out of the list: the last part moves
+        ; into its place.
+        jsr     point_at_part
+        jsr     point_at_new_part
+        jsr     rect_union
+        dec     dirty_count
+        lda     dirty_count
+        asl     a
+        asl     a
+        tax
+        ldy     part
+@move:
+        lda     dirty,x
+        sta     dirty,y
+        inx
+        iny
+        cpx     end_offset
+        bne     @move
+        jmp     @partner
+
+@append:
+        ldx     end_offset
+        ldy     #0
+@store:
+        lda     new_part,y
+        sta     dirty,x
+        inx
+        iny
+        cpy     #RECT_SIZE
+        bne     @store
+        inc     dirty_count
         rts
 
 ; ------------------------------------------------------------------------
@@ -246,15 +200,15 @@ keep_if_best:
 redraw:
         PUSH_SELF
         lda     #0
-        sta     part
 @part:
+        sta     part
+        tax
         lda     dirty_count
         asl     a
         asl     a
         cmp     part
         beq     @done
 
-        ldx     part
         ldy     #0
 @copy:
         lda     dirty,x
@@ -263,22 +217,19 @@ redraw:
         iny
         cpy     #RECT_SIZE
         bne     @copy
+        txa                             ; the next part's offset
+        pha
 
         lda     root_view
         sta     self
         lda     root_view+1
         sta     self+1
         jsr     paint
-
-        lda     part
-        clc
-        adc     #RECT_SIZE
-        sta     part
+        pla
         bne     @part                   ; always
 
 @done:
-        lda     #0
-        sta     dirty_count
-        jsr     full_paint_area
         POP_SELF
+        jsr     full_paint_area
+        sta     dirty_count             ; A is 0
         rts

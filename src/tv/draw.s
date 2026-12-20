@@ -37,11 +37,16 @@ SHADED          = %00000001     ; in mask: only a shadow covers the cell
 HIDDEN          = %00000010     ; a view in front covers it
 FRONT_MAX       = 24            ; views in front of one, at most
 
+        ; The loops over the two axes step through V_X and V_Y, and
+        ; V_W and V_H, two on, as through a rectangle's bytes.
+        .assert V_Y = V_X + 1 && V_W = V_X + 2 && V_H = V_Y + 2, error
+        .assert RECT_AY = RECT_AX + 1 && RECT_BX = RECT_AX + 2, error
+        .assert RECT_BY = RECT_AY + 2, error
+
         .segment "BSS"
 
 
 paint_area: .res RECT_SIZE      ; the part being drawn
-clip:       .res RECT_SIZE      ; where write_row may write
 vrect:      .res RECT_SIZE      ; a view's rectangle on the screen
 
 origin_x:   .res 1              ; view_origin's result
@@ -49,35 +54,40 @@ origin_y:   .res 1
 owner_x:    .res 1              ; the origin of the current level's owner
 owner_y:    .res 1
 
-row:        .res 1              ; the screen row being written
-base:       .res 1              ; the screen column of buffer cell 0
-base_high:  .res 1              ; its sign
+        ; cut_span reaches these from clip by X: keep them in this order.
+clip:       .res RECT_SIZE      ; where write_row may write
 lo:         .res 1              ; the columns written: lo to hi - 1
+row:        .res 1              ; the screen row being written
 hi:         .res 1
+row_end:    .res 1              ; cut_span's other result for row
+mark_a:     .res 1              ; mark_columns' columns, cut
+mark_bits:  .res 1              ; and its bits
+mark_b:     .res 1
+
+base:       .res 1              ; the screen column of buffer cell 0
 mask:       .res SCREEN_COLUMNS ; SHADED and HIDDEN, by column
 
 front_ax:   .res FRONT_MAX      ; the front list: screen rectangles of the
 front_ay:   .res FRONT_MAX      ; views in front that reach into clip
 front_bx:   .res FRONT_MAX
 front_by:   .res FRONT_MAX
-front_sh:   .res FRONT_MAX      ; SF_SHADOW, or 0
+front_sh:   .res FRONT_MAX      ; not 0 when it casts a shadow
 front_count: .res 1
 entry:      .res 1              ; build_mask's place in the list
-reach_x:    .res 1              ; a view's right and bottom edges, with
-reach_y:    .res 1              ; its shadow
-
-mark_a:     .res 1              ; mark_columns' arguments
-mark_b:     .res 1
-mark_bits:  .res 1
 
 outline:    .res RECT_SIZE      ; invert_outline's rectangle
-cell_x:     .res 1              ; invert_outline's place, and cells left
-cell_y:     .res 1
-cell_n:     .res 1
+cell_y:     .res 1              ; invert_outline's row
 
 fill_code:  .res 1              ; buf_fill's and buf_text's arguments
 fill_color: .res 1
 count:      .res 1
+
+        .if lo - clip <> 4 || row - lo <> 1 || hi - lo <> 2
+        .error "cut_span needs lo, row and hi 4, 5 and 6 bytes after clip"
+        .endif
+        .if row_end - row <> 2 || mark_a - lo <> 4 || mark_b - hi <> 4
+        .error "cut_span needs row_end, mark_a and mark_b in their places"
+        .endif
 
         .segment "RODATA"
 
@@ -97,6 +107,8 @@ row_high:
 
 ; ------------------------------------------------------------------------
 ; Makes the whole screen the part being drawn.
+;
+; @return A  0 (full_screen's first byte)
 ; ------------------------------------------------------------------------
 full_paint_area:
         ldx     #RECT_SIZE - 1
@@ -165,48 +177,34 @@ no_cells:                               ; write_row's way out
 ; ------------------------------------------------------------------------
 ; Writes cells from the start of the draw buffer into a row of self
 ; (TView::writeLine for one row). Only inside a draw that paint called.
-; Changes r0 to r3.
+; May change r0 to r3.
 ;
 ; @param A  the first column, in self
 ; @param X  the row, in self
 ; @param Y  how many cells
 ; ------------------------------------------------------------------------
 write_row:
-        ; base: the screen column of buffer cell 0; lo and hi: the columns
-        ; written, cut to clip below; row: the screen row.
+        ; base: the screen column of buffer cell 0; row: the screen row,
+        ; if it is inside clip; lo and hi: the columns written, cut to clip.
         clc
         adc     origin_x
         sta     base
-        sta     lo
         tya
         clc
         adc     base
-        sta     hi
+        sta     hi                      ; uncut, until cut_span below
         txa
         clc
         adc     origin_y
-        sta     row
-
-        LESS_SIGNED clip + RECT_AY
-        bmi     no_cells
-        lda     row
-        LESS_SIGNED clip + RECT_BY
+        tay
+        iny
+        ldx     #row - lo
+        jsr     cut_span
         bpl     no_cells
-
-        lda     lo
-        LESS_SIGNED clip + RECT_AX
-        bpl     @lo_done
-        lda     clip + RECT_AX
-        sta     lo
-@lo_done:
-        lda     hi
-        LESS_SIGNED clip + RECT_BX
-        bmi     @hi_done
-        lda     clip + RECT_BX
-        sta     hi
-@hi_done:
-        lda     lo
-        LESS_SIGNED hi
+        lda     base
+        ldy     hi
+        ldx     #0
+        jsr     cut_span
         bpl     no_cells
         ; fall through
 
@@ -251,199 +249,33 @@ put_cells:
         adc     #>(COLOR_RAM - SCREEN)
         sta     r1+1
 
-        ; r2 and r3: the draw buffer less base, so screen column Y reads
-        ; its cell.
-        ldx     #0
-        lda     base
-        bpl     @positive
-        dex
-@positive:
-        stx     base_high
-        lda     #<buf_code
+        ; Screen column Y reads buffer cell X, Y less base.
+        ldy     lo
+        tya
         sec
         sbc     base
-        sta     r2
-        lda     #>buf_code
-        sbc     base_high
-        sta     r2+1
-        lda     r2
-        clc
-        adc     #<(buf_color - buf_code)
-        sta     r3
-        lda     r2+1
-        adc     #>(buf_color - buf_code)
-        sta     r3+1
-
-        ldy     lo
+        tax
 @cell:
         lda     mask,y
         beq     @plain
         and     #HIDDEN
         bne     @next
-        lda     (r2),y
+        lda     buf_code,x
         ora     #REVERSED
         sta     (r0),y
         lda     #COLOR_SHADOW
         sta     (r1),y
         beq     @next                   ; always: COLOR_SHADOW is 0
 @plain:
-        lda     (r2),y
+        lda     buf_code,x
         sta     (r0),y
-        lda     (r3),y
+        lda     buf_color,x
         sta     (r1),y
 @next:
+        inx
         iny
         cpy     hi
         bne     @cell
-        rts
-
-; ------------------------------------------------------------------------
-; Cuts clip to self and each of its owners, all of which must be visible.
-;
-; Leaves r0 pointing at clip.
-;
-; @return C  set when one is not visible
-; ------------------------------------------------------------------------
-clip_to_owners:
-        lda     #<clip
-        sta     r0
-        lda     #>clip
-        sta     r0+1
-        lda     #<vrect
-        sta     r1
-        lda     #>vrect
-        sta     r1+1
-        jsr     self_owner_origin
-
-@view:
-        ldy     #V_STATE
-        lda     (r2),y
-        and     #SF_VISIBLE
-        beq     @hidden
-        jsr     rect_of_r2
-        jsr     rect_intersect          ; keeps r0 and r1
-
-        jsr     up_a_level
-        bcc     @view
-        clc
-        rts
-@hidden:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Points r2 at self and sets owner_x and owner_y to the origin of self's
-; owner, from origin_x and origin_y (view_origin's).
-; ------------------------------------------------------------------------
-self_owner_origin:
-        lda     self
-        sta     r2
-        lda     self+1
-        sta     r2+1
-        lda     origin_x
-        sta     owner_x
-        lda     origin_y
-        sta     owner_y
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Takes (r2)'s place from owner_x and owner_y, giving its owner's origin.
-;
-; @return C  clear
-; ------------------------------------------------------------------------
-less_r2:
-        ldy     #V_X
-        lda     owner_x
-        sec
-        sbc     (r2),y
-        sta     owner_x
-        ldy     #V_Y
-        lda     owner_y
-        sec
-        sbc     (r2),y
-        sta     owner_y
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Moves r2 up to its owner, and owner_x and owner_y to the new r2's
-; owner's origin.
-;
-; @return C  set when r2 had no owner (r2 is then 0)
-; ------------------------------------------------------------------------
-up_a_level:
-        jsr     owner_of_r2
-        bne     less_r2
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Points r2 at its owner.
-;
-; @return Z  set when it has none
-; ------------------------------------------------------------------------
-owner_of_r2:
-        ldy     #V_OWNER
-        lda     (r2),y
-        tax
-        iny
-        lda     (r2),y
-        sta     r2+1
-        stx     r2
-        ora     r2
-        rts
-
-; ------------------------------------------------------------------------
-; Sets vrect to (r2)'s rectangle on the screen, from its owner's origin
-; in owner_x and owner_y.
-; ------------------------------------------------------------------------
-rect_of_r2:
-        ldy     #V_X
-        lda     (r2),y
-        clc
-        adc     owner_x
-        sta     vrect + RECT_AX
-        ldy     #V_W
-        clc
-        adc     (r2),y
-        sta     vrect + RECT_BX
-
-        ldy     #V_Y
-        lda     (r2),y
-        clc
-        adc     owner_y
-        sta     vrect + RECT_AY
-        ldy     #V_H
-        clc
-        adc     (r2),y
-        sta     vrect + RECT_BY
-        rts
-
-; ------------------------------------------------------------------------
-; Sets origin_x and origin_y to self's top left on the screen.
-; ------------------------------------------------------------------------
-view_origin:
-        lda     self
-        sta     r2
-        lda     self+1
-        sta     r2+1
-        lda     #0
-        sta     origin_x
-        sta     origin_y
-
-@view:
-        ldy     #V_X
-        lda     (r2),y
-        clc
-        adc     origin_x
-        sta     origin_x
-        ldy     #V_Y
-        lda     (r2),y
-        clc
-        adc     origin_y
-        sta     origin_y
-        jsr     owner_of_r2
-        bne     @view
         rts
 
 ; ------------------------------------------------------------------------
@@ -466,14 +298,13 @@ mark_view_in_front:
         ldx     entry
         lda     front_sh,x
         beq     @done
-        lda     row
-        cmp     front_ay,x
+        ldy     front_ay,x              ; the shadow's column, if not the
+        cpy     row                     ; top row
         beq     @done
         lda     front_bx,x
-        tay
-        iny
-        ldx     #SHADED
-        jmp     mark_columns
+        bcc     @shadow                 ; always: row is below the top
+@done:
+        rts
 
 @below:
         ; Only the row just below it has shadow.
@@ -482,135 +313,19 @@ mark_view_in_front:
         lda     row
         cmp     front_by,x
         bne     @done
+        ldy     front_ax,x
+        iny
+        tya
+@shadow:
+        ; From column A to the shadow's column.
         ldy     front_bx,x
         iny
-        lda     front_ax,x
-        clc
-        adc     #1
         ldx     #SHADED
-        jmp     mark_columns
-@done:
-        rts
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Sets clip to where self may write, and fills the front list. self_rect
-; must have set origin_x and origin_y.
-;
-; @return C  set when self may write nowhere
-; ------------------------------------------------------------------------
-prepare_view:
-        ; The part being drawn, cut to self and its owners.
-        ldx     #RECT_SIZE - 1
-@copy:
-        lda     paint_area,x
-        sta     clip,x
-        dex
-        bpl     @copy
-        jsr     clip_to_owners
-        bcs     @done
-        jsr     rect_empty              ; r0 at clip
-        bcs     @done
-
-        lda     #0
-        sta     front_count
-        jsr     self_owner_origin
-@level:
-        ; The views in front of r2 at this level.
-        lda     r2
-        sta     r3
-        lda     r2+1
-        sta     r3+1
-@in_front:
-        ldy     #V_PREV
-        lda     (r3),y
-        tax
-        iny
-        lda     (r3),y
-        sta     r3+1
-        stx     r3
-        ora     r3
-        beq     @up
-        jsr     add_front
-        jmp     @in_front
-
-@up:
-        jsr     up_a_level
-        bcc     @level
-        clc
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Puts the view (r3) on the front list if it is visible and it or its
-; shadow reaches into clip. Views past FRONT_MAX are left out.
-; ------------------------------------------------------------------------
-add_front:
-        ldy     #V_STATE
-        lda     (r3),y
-        and     #SF_VISIBLE
-        beq     @done
-        ldx     front_count
-        cpx     #FRONT_MAX
-        beq     @done
-
-        jsr     front_rect
-
-        ; Counted only if it, with its shadow, reaches into clip.
-        lda     front_bx,x
-        sta     reach_x
-        lda     front_by,x
-        sta     reach_y
-        ldy     #V_STATE
-        lda     (r3),y
-        and     #SF_SHADOW
-        sta     front_sh,x
-        beq     @overlap
-        inc     reach_x
-        inc     reach_y
-@overlap:
-        lda     front_ax,x
-        LESS_SIGNED clip + RECT_BX
-        bpl     @done
-        lda     front_ay,x
-        LESS_SIGNED clip + RECT_BY
-        bpl     @done
-        lda     clip + RECT_AX
-        LESS_SIGNED reach_x
-        bpl     @done
-        lda     clip + RECT_AY
-        LESS_SIGNED reach_y
-        bpl     @done
-        inc     front_count
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sets entry X of the front list to the view (r3)'s rectangle on the
-; screen, from its owner's origin in owner_x and owner_y. Keeps X.
-; ------------------------------------------------------------------------
-front_rect:
-        ldy     #V_X
-        lda     (r3),y
-        clc
-        adc     owner_x
-        sta     front_ax,x
-        ldy     #V_W
-        clc
-        adc     (r3),y
-        sta     front_bx,x
-        ldy     #V_Y
-        lda     (r3),y
-        clc
-        adc     owner_y
-        sta     front_ay,x
-        ldy     #V_H
-        clc
-        adc     (r3),y
-        sta     front_by,x
-        rts
-
-; ------------------------------------------------------------------------
-; Sets bits in mask for columns A to X - 1, cut to lo and hi.
+; Sets bits in mask for columns A to Y - 1, cut to lo and hi. A column
+; with HIDDEN is left whatever else it has, so ORing is enough.
 ;
 ; @param A  the first column
 ; @param Y  the column after the last
@@ -618,35 +333,10 @@ front_rect:
 ; ------------------------------------------------------------------------
 mark_columns:
         stx     mark_bits
-        sta     mark_a
-        sty     mark_b
-
-        LESS_SIGNED lo
-        bpl     @a_done
-        lda     lo
-        sta     mark_a
-@a_done:
-        lda     mark_b
-        LESS_SIGNED hi
-        bmi     @b_done
-        lda     hi
-        sta     mark_b
-@b_done:
-        lda     mark_a
-        LESS_SIGNED mark_b
+        ldx     #mark_a - lo
+        jsr     cut_span
         bpl     @done
-
-        ; HIDDEN wins over SHADED, so it is stored, not ORed.
         ldx     mark_a
-        lda     mark_bits
-        cmp     #HIDDEN
-        bne     @column
-@hide:
-        sta     mask,x
-        inx
-        cpx     mark_b
-        bne     @hide
-        rts
 @column:
         lda     mask,x
         ora     mark_bits
@@ -658,58 +348,151 @@ mark_columns:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets vrect to self's rectangle on the screen, and origin_x and origin_y
-; to its top left.
+; Cuts the span A to Y - 1 (signed) to the one at clip + X and clip + X
+; + 2, and stores it at lo + X and lo + X + 2. So X 0 cuts columns to
+; clip's into lo and hi; X 1 a row to clip's rows, into row (kept when it
+; is inside) and row_end; X 4 columns to lo and hi, into mark_a and
+; mark_b.
+;
+; @param X  which: 0, 1 or 4
+; @return N  set when something is left
 ; ------------------------------------------------------------------------
-self_rect:
-        jsr     view_origin
-        lda     origin_x
-        sta     vrect + RECT_AX
-        ldy     #V_W
-        clc
-        adc     (self),y
-        sta     vrect + RECT_BX
-        lda     origin_y
-        sta     vrect + RECT_AY
-        ldy     #V_H
-        clc
-        adc     (self),y
-        sta     vrect + RECT_BY
+cut_span:
+        sta     lo,x
+        tya
+        sta     hi,x
+        LESS_SIGNED {clip + RECT_BX,x}
+        bmi     @end_done
+        lda     clip + RECT_BX,x
+        sta     hi,x
+@end_done:
+        lda     lo,x
+        LESS_SIGNED {clip + RECT_AX,x}
+        bpl     @start_done
+        lda     clip + RECT_AX,x
+        sta     lo,x
+@start_done:
+        lda     lo,x
+        LESS_SIGNED {hi,x}
         rts
 
 ; ------------------------------------------------------------------------
-; Draws self, if it is visible and touches the part being drawn: a group
-; by painting its views, any other view by its class's draw. Keeps self.
+; Points r2 at self and sets owner_x and owner_y to the origin of self's
+; owner, from origin_x and origin_y (view_origin's).
 ; ------------------------------------------------------------------------
-paint:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_VISIBLE
-        beq     @done
+self_owner_origin:
+        lda     self
+        sta     r2
+        lda     self+1
+        sta     r2+1
+        ldx     #1
+@copy:
+        lda     origin_x,x
+        sta     owner_x,x
+        dex
+        bpl     @copy
+        ; fall through
 
-        jsr     self_rect
-        lda     #<vrect
-        sta     r0
-        lda     #>vrect
-        sta     r0+1
-        lda     #<paint_area
-        sta     r1
-        lda     #>paint_area
-        sta     r1+1
-        jsr     rect_intersect
-        jsr     rect_empty
-        bcs     @done
+; ------------------------------------------------------------------------
+; Takes (r2)'s place from owner_x and owner_y, giving its owner's origin.
+; Keeps X.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+less_r2:
+        ldy     #V_X
+@axis:
+        lda     owner_x - V_X,y
+        sec
+        sbc     (r2),y
+        sta     owner_x - V_X,y
+        iny
+        cpy     #V_Y + 1
+        bne     @axis                   ; leaves C set
+        rts
 
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_GROUP
-        bne     paint_views
+; ------------------------------------------------------------------------
+; Moves r2 up to its owner, and owner_x and owner_y to the new r2's
+; owner's origin.
+;
+; @return C  clear when r2 had no owner (r2 is then 0)
+; ------------------------------------------------------------------------
+up_a_level:
+        jsr     owner_of_r2
+        bne     less_r2
+        clc
+        rts
 
-        jsr     prepare_view
-        bcs     @done
-        ldy     #CLASS_DRAW
-        jmp     call_method
-@done:
+; ------------------------------------------------------------------------
+; Points r2 at its owner.
+;
+; @return Z  set when it has none
+; ------------------------------------------------------------------------
+owner_of_r2:
+        ldy     #V_OWNER
+        lda     (r2),y
+        tax
+        iny
+        lda     (r2),y                  ; 0 only for none: no view is in
+        sta     r2+1                    ; page 0
+        stx     r2
+        rts
+
+; ------------------------------------------------------------------------
+; Sets origin_x and origin_y to self's top left on the screen.
+; ------------------------------------------------------------------------
+view_origin:
+        lda     self
+        sta     r2
+        lda     self+1
+        sta     r2+1
+        lda     #0
+        sta     origin_x
+        sta     origin_y
+
+@view:
+        ldy     #V_X
+@axis:
+        lda     (r2),y
+        clc
+        adc     origin_x - V_X,y
+        sta     origin_x - V_X,y
+        iny
+        cpy     #V_Y + 1
+        bne     @axis
+        jsr     owner_of_r2
+        bne     @view
+        rts
+
+; ------------------------------------------------------------------------
+; Sets vrect to self's rectangle on the screen, and origin_x and origin_y
+; to its top left. Leaves r2 at self, and owner_x and owner_y at its
+; owner's origin.
+; ------------------------------------------------------------------------
+self_rect:
+        jsr     view_origin
+        jsr     self_owner_origin
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Sets vrect to (r2)'s rectangle on the screen, from its owner's origin
+; in owner_x and owner_y. Keeps X.
+; ------------------------------------------------------------------------
+rect_of_r2:
+        ldy     #V_X
+@axis:
+        lda     (r2),y
+        clc
+        adc     owner_x - V_X,y
+        sta     vrect + RECT_AX - V_X,y
+        iny
+        iny
+        clc
+        adc     (r2),y                  ; the width, then the height
+        sta     vrect + RECT_BX - V_W,y
+        dey
+        cpy     #V_W
+        bne     @axis
         rts
 
 ; ------------------------------------------------------------------------
@@ -724,16 +507,133 @@ paint_views:
         tax
         iny
         lda     (self),y
+        beq     @done                   ; no view is in page 0
         sta     self+1
         stx     self
-        ora     self
-        beq     @done
         jsr     paint
         ldy     #V_NEXT
         bpl     @view                   ; always
 @done:
         POP_SELF
+paint_done:
         rts
+
+; ------------------------------------------------------------------------
+; Draws self, if it is visible and touches the part being drawn: a group
+; by painting its views, any other view by its class's draw. Keeps self.
+;
+; Before the draw it sets clip to where self may write: the part being
+; drawn, cut to self and each of its owners, all of which must be
+; visible. And it fills the front list.
+; ------------------------------------------------------------------------
+paint:
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_VISIBLE
+        beq     paint_done
+
+        ; clip: the part being drawn, cut to self.
+        jsr     self_rect               ; r2 at self, owner_x and owner_y
+        ldx     #RECT_SIZE - 1
+@copy:
+        lda     paint_area,x
+        sta     clip,x
+        dex
+        bpl     @copy
+        lda     #<clip
+        sta     r0
+        lda     #>clip
+        sta     r0+1
+        lda     #<vrect
+        sta     r1
+        lda     #>vrect
+        sta     r1+1
+        jsr     rect_intersect          ; keeps r0 and r1
+        jsr     rect_empty
+        bcs     paint_done
+
+        ldy     #V_OPTIONS
+        lda     (self),y
+        bmi     paint_views             ; OF_GROUP
+        bpl     @up                     ; always
+
+        ; Cut to each owner.
+@owner:
+        ldy     #V_STATE
+        lda     (r2),y
+        and     #SF_VISIBLE
+        beq     paint_done
+        jsr     rect_of_r2
+        jsr     rect_intersect
+@up:
+        jsr     up_a_level
+        bcs     @owner
+        jsr     rect_empty              ; r0 at clip
+        bcs     paint_done
+
+        ; The front list: the views in front of self and of each owner.
+        ; From here r0 is at vrect and r1 at clip.
+        ldx     #1
+@swap:
+        lda     r0,x
+        ldy     r1,x
+        sta     r1,x
+        sty     r0,x
+        dex
+        bpl     @swap
+        inx
+        stx     front_count
+        jsr     self_owner_origin
+@in_front:
+        ; r2 to the view in front of it, if there is one.
+        ldy     #V_PREV + 1
+        lda     (r2),y
+        beq     @up_level               ; no view is in page 0
+        tax
+        dey
+        lda     (r2),y
+        sta     r2
+        stx     r2+1
+
+        ; It goes on the list if it is visible, there is room, and it,
+        ; with its shadow, reaches into clip. Views past FRONT_MAX are
+        ; left out.
+        ldy     #V_STATE
+        lda     (r2),y
+        lsr     a                       ; SF_VISIBLE
+        bcc     @in_front
+        ldx     front_count
+        cpx     #FRONT_MAX
+        beq     @in_front
+        and     #SF_SHADOW >> 1
+        sta     front_sh,x
+        jsr     rect_of_r2              ; keeps X
+        lda     vrect + RECT_AX
+        sta     front_ax,x
+        lda     vrect + RECT_AY
+        sta     front_ay,x
+        lda     vrect + RECT_BX
+        sta     front_bx,x
+        lda     vrect + RECT_BY
+        sta     front_by,x
+        lda     front_sh,x
+        beq     @reach
+        inc     vrect + RECT_BX
+        inc     vrect + RECT_BY
+@reach:
+        jsr     rect_intersect
+        jsr     rect_empty
+        bcs     @in_front
+        inc     front_count
+        bne     @in_front               ; always
+
+@up_level:
+        ; r2 is the frontmost at its level, with the same owner.
+        jsr     up_a_level
+        bcs     @in_front
+
+        ldy     #CLASS_DRAW
+        jmp     call_method
 
 ; ------------------------------------------------------------------------
 ; Reverses the on-screen cells along the edge of outline, as the Mac's XOR
@@ -741,66 +641,50 @@ paint_views:
 ; least 2 by 2, or a cell would be reversed twice.
 ; ------------------------------------------------------------------------
 invert_outline:
-        lda     outline + RECT_AY
+        ldx     outline + RECT_AY
         jsr     invert_line
-        lda     outline + RECT_BY
-        sec
-        sbc     #1
-        jsr     invert_line
+        ldx     outline + RECT_BY
+        dex
+        jsr     invert_line             ; leaves cell_y at the bottom line
 
-        ; The sides, between the top and bottom lines.
-        lda     outline + RECT_AY
-        sta     cell_y
-        lda     outline + RECT_BY
-        sec
-        sbc     outline + RECT_AY
-        sec
-        sbc     #2
-        beq     @done
-        sta     cell_n
+        ; The sides, between the bottom and top lines, going up.
 @side:
-        inc     cell_y
-        lda     outline + RECT_AX
+        dec     cell_y
+        lda     cell_y
+        cmp     outline + RECT_AY
+        beq     @done
+        ldy     outline + RECT_AX
         jsr     invert_at
-        lda     outline + RECT_BX
-        sec
-        sbc     #1
+        ldy     outline + RECT_BX
+        dey
         jsr     invert_at
-        dec     cell_n
-        bne     @side
+        jmp     @side
 @done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Reverses a line of outline's width.
 ;
-; @param A  its row
+; @param X  its row
 ; ------------------------------------------------------------------------
 invert_line:
-        sta     cell_y
-        lda     outline + RECT_AX
-        sta     cell_x
-        lda     outline + RECT_BX
-        sec
-        sbc     outline + RECT_AX
-        sta     cell_n
+        stx     cell_y
+        ldy     outline + RECT_AX
 @cell:
-        lda     cell_x
         jsr     invert_at
-        inc     cell_x
-        dec     cell_n
+        iny
+        cpy     outline + RECT_BX
         bne     @cell
         rts
 
 ; ------------------------------------------------------------------------
-; Reverses one cell in row cell_y, if it is on the screen.
+; Reverses one cell in row cell_y, if it is on the screen. Keeps Y.
 ;
-; @param A  its column, signed
+; @param Y  its column, signed
 ; ------------------------------------------------------------------------
 invert_at:
-        cmp     #SCREEN_COLUMNS         ; unsigned: below 0 is above 127
+        cpy     #SCREEN_COLUMNS         ; unsigned: below 0 is above 127
         bcs     @done
-        tay
         ldx     cell_y
         cpx     #SCREEN_ROWS
         bcs     @done
