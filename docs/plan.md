@@ -1507,8 +1507,9 @@ Built:
   much at start, so it keeps small (some 800 bytes, no widgets): an
   icon on the desktop for each drive that answered at start, down the
   right edge, put there with `desk_add`. A click picks an icon (shown
-  reversed), a double click opens the drive in FILER (`app_open`); the
-  Special menu starts EXTMANAGER.
+  reversed), a double click opens the drive in FILER (`app_open`).
+  (The Special menu, which started EXTMANAGER, was removed on
+  2026-12-20: it is started from the filer.)
 - The icons are a 2 by 2 floppy in the character set (`CH_DRIVE_TL` to
   `CH_DRIVE_BR`): every printable ASCII code is typeable and the upper
   128 codes are the reversed copies shadows need, so the user chose to
@@ -1529,9 +1530,9 @@ Built:
   focused file with the drive's DOS commands (`R0:`, `S0:`, `C0:`), or,
   copying to another drive, a block of 254 bytes at a time; the drive's
   error is shown as it gives it, and the directory read again.
-- The shell's menus are the desk's (`desk_menus`): shown while the
-  active window has none, their commands come to its handler when no
-  window took them. Jump table: `app_start`, `desk_menus`, `drive_known`,
+- The shell is the desk (`desk_menus`, so it is neither quit nor
+  ended), with no menus or command routine of its own (both 0): with no
+  window active the bar has only the system menu. Jump table: `app_start`, `desk_menus`, `drive_known`,
   `app_open`, `desk_add`.
 - FILER and its three widgets (34 blocks) are read through IEC, without
   the fast loader: its first start takes some 35 s. Loading through the
@@ -1554,7 +1555,7 @@ Built:
 - Drives are reset and asked who they are one at a time: resetting them
   all first hung the bus with two drives (a 1541 holds DATA while it
   starts again).
-- `EXTMANAGER` (`apps/extmanager.s`), from the shell's Special menu:
+- `EXTMANAGER` (`apps/extmanager.s`), started from the filer:
   the USR files on drive 8 whose tag is an extension's (read from the
   first header option, as the system does), as check boxes, checked as
   EXTENSIONS names them. Save writes `EXTENSIONS.TMP` first, then

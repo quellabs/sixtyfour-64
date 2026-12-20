@@ -1,18 +1,16 @@
 ; The shell: the application started at boot, which never ends. It shows
 ; an icon for each drive that answered, down the desktop's right edge, and
 ; the desk's menus. A click picks an icon; a double click opens the drive
-; in the filer (a running filer opens another window). Special's
-; Extensions starts the extension manager.
+; in the filer (a running filer opens another window).
 ;
-; Its menus are the desk's (desk_menus): shown while the active window has
-; none of its own; commands no window took come to desk_command. It needs
-; no widgets, so the boot loader reads it alone.
+; It is the desk (desk_menus), so it is neither quit nor ended, but it
+; has no menus of its own: with no window active the bar has only the
+; system menu. It needs no widgets, so the boot loader reads it alone.
 
         .include "sixtyfour.inc"
         .include "event.inc"
         .include "commands.inc"
         .include "view.inc"
-        .include "menu.inc"
         .include "charset.inc"
         .include "hw.inc"
 
@@ -28,9 +26,6 @@ ICON_STEP       = ICON_H + 1
 ICON_DRIVE      = VIEW_SIZE     ; 1: its drive
 ICON_NAME       = VIEW_SIZE + 1 ; 2: its name, under the picture
 ICON_SIZE       = VIEW_SIZE + 3
-
-; Its own commands.
-CM_EXTENSIONS   = CM_USER       ; start the extension manager
 
         .segment "TAG"
 
@@ -58,15 +53,6 @@ icon_class:
         .word   draw_icon, icon_handle_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-menu_list:  .byte 1
-            .word special_menu
-special_menu: .word special_title
-            .byte 1
-            ITEM  CM_EXTENSIONS, 0, extensions_text
-
-special_title:  .byte "Special", 0
-extensions_text: .byte "Extensions...", 0
-manager_name:   .byte "EXTMANAGER", 0
 filer_name:     .byte "FILER", 0
 
 ; The picture: a floppy, in the character set's drive shapes.
@@ -87,19 +73,18 @@ bits:       .res 1              ; draw_icon's: REVERSED when picked
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts the shell: the desk's menus and an icon for each drive found.
+; Starts the shell: the desk, with no menus or commands of its own, and
+; an icon for each drive found.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
 init:
         sta     owner
-        lda     #<desk_command
+        tay
+        lda     #0
         sta     r1
-        lda     #>desk_command
         sta     r1 + 1
-        lda     #<menu_list
-        ldx     #>menu_list
-        ldy     owner
+        tax
         jsr     desk_menus
 
         lda     #1
@@ -154,21 +139,6 @@ add_icon:
 ; Ends the shell: never; RUN/STOP+RESTORE frees its memory by owner.
 ; ------------------------------------------------------------------------
 quit:
-        rts
-
-; ------------------------------------------------------------------------
-; The desk's commands that no window took: Special's Extensions.
-; ------------------------------------------------------------------------
-desk_command:
-        lda     event + EVENT_COMMAND
-        cmp     #CM_EXTENSIONS
-        bne     @done
-        jsr     clear_event
-        lda     #<manager_name
-        ldx     #>manager_name
-        ldy     SYSTEM_DRIVE
-        jmp     app_start
-@done:
         rts
 
 ; ------------------------------------------------------------------------

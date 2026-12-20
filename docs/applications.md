@@ -203,7 +203,8 @@ disabled command's buttons and menu items are grey.
 ## Menus
 
 The menu bar shows the active window's menus (`W_MENU`), or the desk's
-(the shell's File, Drives and Special) when the window has none. A menu
+(`desk_menus`; the shell gives none, leaving the system menu) when the
+window has none. A menu
 list is a count and the menus; a menu its title, a count, and its items
 (`sdk/menu.inc`):
 
