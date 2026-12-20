@@ -56,6 +56,23 @@ packed_end:                     ; relocation tables plain
 packed_rest: .incbin "packed_rest.o65"  ; and with them packed (O65_PACKED)
 packed_rest_end:
 
+; That spoilt (build.ps1): a part's length in the header shorter or
+; longer than its stream unpacks, and the text's table garbled.
+text_long:  .incbin "spoilt_text_long.o65"
+text_long_end:
+text_short: .incbin "spoilt_text_short.o65"
+text_short_end:
+data_long:  .incbin "spoilt_data_long.o65"
+data_long_end:
+data_short: .incbin "spoilt_data_short.o65"
+data_short_end:
+rest_long:  .incbin "spoilt_rest_long.o65"
+rest_long_end:
+rest_short: .incbin "spoilt_rest_short.o65"
+rest_short_end:
+table_bad:  .incbin "spoilt_table.o65"
+table_bad_end:
+
         .segment "DATA"
 
 ; Calls the routine whose address is written into it.
@@ -100,18 +117,28 @@ call:   jmp     $0000
 
 ; Loads a file held from first to last (less cut bytes, cut short).
 .macro LOAD first, last, cut
-        lda     #<first
+        lda     #<(first)
         sta     src
-        lda     #>first
+        lda     #>(first)
         sta     src + 1
-        lda     #<(last - first - cut)
+        lda     #<(last - (first) - cut)
         sta     left
-        lda     #>(last - first - cut)
+        lda     #>(last - (first) - cut)
         sta     left + 1
         lda     #<read_file
         ldx     #>read_file
         ldy     #OWNER
         jsr     o65_load
+.endmacro
+
+; Loads a spoilt file: refused as bad, the heap whole, nothing kept.
+.macro SPOILT first, last
+        LOAD    first, last, 0
+        EXPECT_CS
+        EXPECT_A O65_BAD
+        jsr     heap_walk
+        jsr     mem_largest
+        EXPECT_AX_VAR before
 .endmacro
 
 ; ------------------------------------------------------------------------
@@ -131,6 +158,7 @@ _main:
         jsr     no_room_checks
         jsr     icon_checks
         jsr     packed_checks
+        jsr     spoilt_checks
 
         lda     #0
         tax
@@ -318,29 +346,29 @@ packed_checks:
         sta     before
         stx     before + 1
 
-        ; 32: the file says it is packed.
+        ; 31: the file says it is packed.
         lda     packed + 26 + 2 + TAG_KIND
         and     #KIND_PACKED
         EXPECT_A KIND_PACKED
 
-        ; 33-41: it loads, as the sample does.
+        ; 32-40: it loads, as the sample does.
         LOAD    packed, packed_end, 0
         EXPECT_CC
         jsr     loaded_checks
 
-        ; 42: given back, all is free again.
+        ; 41: given back, all is free again.
         jsr     o65_give_back
         jsr     mem_largest
         EXPECT_AX_VAR before
 
-        ; 43-45: cut short in its relocation tables: refused, nothing kept.
+        ; 42-44: cut short in its relocation tables: refused, nothing kept.
         LOAD    packed, packed_end, 20
         EXPECT_CS
         EXPECT_A O65_BAD
         jsr     mem_largest
         EXPECT_AX_VAR before
 
-        ; 46-48: built for a jump table before API_OLDEST: refused,
+        ; 45-47: built for a jump table before API_OLDEST: refused,
         ; nothing kept.
         LOAD    older, older_end, 0
         EXPECT_CS
@@ -348,23 +376,132 @@ packed_checks:
         jsr     mem_largest
         EXPECT_AX_VAR before
 
-        ; 49-57: with its relocation tables packed, it loads as the sample
+        ; 48-56: with its relocation tables packed, it loads as the sample
         ; does.
         LOAD    packed_rest, packed_rest_end, 0
         EXPECT_CC
         jsr     loaded_checks
 
-        ; 58: given back, all is free again: no unpacking block is left.
+        ; 57: given back, all is free again: no unpacking block is left.
         jsr     o65_give_back
         jsr     mem_largest
         EXPECT_AX_VAR before
 
-        ; 59-61: cut short in the packed tables: refused, nothing kept.
+        ; 58-60: cut short in the packed tables: refused, nothing kept.
         LOAD    packed_rest, packed_rest_end, 20
         EXPECT_CS
         EXPECT_A O65_BAD
         jsr     mem_largest
         EXPECT_AX_VAR before
+        rts
+
+; ------------------------------------------------------------------------
+; The sample packed with its tables, in the heap packed_checks left: its
+; blocks cut back to its parts. Then spoilt (build.ps1): each refused,
+; the heap's headers whole (nothing written past a block), nothing kept.
+; ------------------------------------------------------------------------
+spoilt_checks:
+        ; 61-64: it loads; the code handle's block holds just the text,
+        ; the data block just the data and bss; given back, all is free.
+        LOAD    packed_rest, packed_rest_end, 0
+        EXPECT_CC
+        lda     o65_text
+        ldx     o65_text + 1
+        jsr     size_of
+        EXPECT_AX_VAR packed_rest + 10          ; the header's text length
+        lda     packed_rest + 14                ; data length
+        clc
+        adc     packed_rest + 18                ; bss length
+        sta     free
+        lda     packed_rest + 15
+        adc     packed_rest + 19
+        sta     free + 1
+        lda     o65_data
+        ldx     o65_data + 1
+        jsr     size_of
+        EXPECT_AX_VAR free
+        jsr     o65_give_back
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+
+        ; 65-92: each stream unpacking longer or shorter than its part, and
+        ; a table giving sequences too long: each four checks.
+        SPOILT  text_long, text_long_end
+        SPOILT  text_short, text_short_end
+        SPOILT  data_long, data_long_end
+        SPOILT  data_short, data_short_end
+        SPOILT  rest_long, rest_long_end
+        SPOILT  rest_short, rest_short_end
+        SPOILT  table_bad, table_bad_end
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the size of a block less its header.
+;
+; @param A  its data, low byte (X high byte)
+; @return A  the size, low byte (X high byte)
+; ------------------------------------------------------------------------
+size_of:
+        sec
+        sbc     #HEADER
+        sta     p
+        txa
+        sbc     #0
+        sta     p + 1
+        ldy     #H_SIZE
+        lda     (p),y
+        sec
+        sbc     #HEADER
+        pha
+        iny
+        lda     (p),y
+        sbc     #0
+        tax
+        pla
+        rts
+
+; ------------------------------------------------------------------------
+; Fails unless the heap's blocks, each as long as its header says (at
+; least a header), end just at TEST_END.
+; ------------------------------------------------------------------------
+heap_walk:
+        inc     check
+        lda     #<TEST_HEAP
+        sta     p
+        lda     #>TEST_HEAP
+        sta     p + 1
+@block:
+        lda     p
+        cmp     #<TEST_END
+        lda     p + 1
+        sbc     #>TEST_END
+        bcs     @end
+        ldy     #H_SIZE + 1
+        lda     (p),y
+        tax
+        dey
+        lda     (p),y
+        cpx     #0
+        bne     @long
+        cmp     #HEADER
+        bcc     @fail
+@long:
+        clc
+        adc     p
+        sta     p
+        txa
+        adc     p + 1
+        sta     p + 1
+        bcc     @block
+@fail:
+        jmp     fail
+@end:
+        lda     p
+        cmp     #<TEST_END
+        bne     @fail
+        lda     p + 1
+        cmp     #>TEST_END
+        bne     @fail
         rts
 
 ; ------------------------------------------------------------------------

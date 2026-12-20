@@ -13,6 +13,7 @@
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
         .export mem_grow_fixed, mem_grow_down
+        .export mem_cut_block           ; the o65 loader's, not in the jump table
 
         .importzp r0, r1, r2, r3
 
@@ -352,19 +353,46 @@ mem_set_size:
         jsr     want_handle
         jsr     r0_of_handle
         bcs     refill                  ; purged: a new block
+        jsr     kind_of_r0              ; the new header as the old
 
-        ; The new header as the old.
+        ; Smaller, or room in the free blocks after it: where it is.
+        jsr     room_after
+        bcs     move_block
+        jmp     take
+
+; ------------------------------------------------------------------------
+; Cuts a fixed block down to a smaller size, where it is, the rest a free
+; block when it can hold a header.
+;
+; @param A   the size, low byte (X high byte)
+; @param r1  the block (its data)
+; ------------------------------------------------------------------------
+mem_cut_block:
+        jsr     set_want
+        lda     r1
+        sec
+        sbc     #HEADER
+        sta     r0
+        lda     r1+1
+        sbc     #0
+        sta     r0+1
+        lda     #0
+        sta     master
+        sta     master + 1
+        jsr     kind_of_r0
+        jmp     take
+
+; ------------------------------------------------------------------------
+; Reads the block r0's kind and owner from its header.
+; ------------------------------------------------------------------------
+kind_of_r0:
         ldy     #H_FLAGS
         lda     (r0),y
         sta     kind
         iny
         lda     (r0),y
         sta     owner
-
-        ; Smaller, or room in the free blocks after it: where it is.
-        jsr     room_after
-        bcs     move_block
-        jmp     take
+        rts
 
 ; ------------------------------------------------------------------------
 ; Moves the handle's block r0 to a new one of want bytes, with what it

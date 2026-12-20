@@ -316,15 +316,54 @@ function Add-TagOption([string]$o65) {
     [IO.File]::WriteAllBytes($o65, $result)
 }
 
-# Packs bytes with exomizer ("level -f") as one stream, the address it
-# starts with left off: the loader gives its own.
+# The longest sequence a stream may copy (exomizer's -M). The loader
+# (src/io/o65.s, whose MAX_SEQUENCE it must be) refuses a stream whose
+# table could give one of twice that or more, which no table for it
+# does (at most 58 for 32), and leaves room for what a stream can write
+# past its part's end. 32 costs some 12 bytes over all the programs.
+$MAX_SEQUENCE = 32
+
+# The longest sequence a stream's table can give: the sum of its 16
+# length entries' ranges. The decruncher reads each entry as 4 bits
+# from a buffer of bits (a byte, then 7 bits a byte read), the lowest
+# bit meaning 8 bits more.
+function Get-TableReach([byte[]]$stream) {
+    $at = 1
+    $buffer = [int]$stream[0]
+    $reach = 0
+    for ($entry = 0; $entry -lt 16; $entry++) {
+        $value = 0
+        for ($i = 0; $i -lt 4; $i++) {
+            $buffer = $buffer -shl 1
+            $bit = $buffer -shr 8
+            $buffer = $buffer -band 0xFF
+            if ($buffer -eq 0) {
+                $buffer = ([int]$stream[$at] -shl 1) -bor $bit
+                $at++
+                $bit = $buffer -shr 8
+                $buffer = $buffer -band 0xFF
+            }
+            $value = ($value -shl 1) -bor $bit
+        }
+        $reach += 1 -shl (($value -shr 1) + 8 * ($value -band 1))
+    }
+    return $reach
+}
+
+# Packs bytes with exomizer ("level -f", sequences at most $MAX_SEQUENCE
+# long) as one stream, the address it starts with left off: the loader
+# gives its own. Fails on a stream the loader would refuse.
 function Pack-Stream([byte[]]$bytes) {
     $plain = Join-Path $build 'pack.prg'
     $exo = Join-Path $build 'pack.exo'
     [IO.File]::WriteAllBytes($plain, [byte[]](@([byte]0, [byte]0x10) + $bytes))
-    Invoke-Tool $exomizer @('level', '-f', '-q', $plain, '-o', $exo)
+    Invoke-Tool $exomizer @('level', '-f', '-q', '-M', $MAX_SEQUENCE, $plain, '-o', $exo)
     $packed = [IO.File]::ReadAllBytes($exo)
-    return ,[byte[]]$packed[2..($packed.Length - 1)]
+    $stream = [byte[]]$packed[2..($packed.Length - 1)]
+    if ((Get-TableReach $stream) -ge 2 * $MAX_SEQUENCE) {
+        throw "a packed stream the loader would refuse: its table reaches too far"
+    }
+    return ,$stream
 }
 
 # Packs an o65 file's text and data (src/io/o65.s), each as a stream of
@@ -480,6 +519,38 @@ if ($Test) {
         $out = Join-Path $build ($copy[1] + '.o65')
         Copy-Item (Join-Path $build ($copy[0] + '.o65')) $out
         Pack-O65 $out -PackRest:$copy[2] -Always
+    }
+    # The sample packed with its tables, spoilt for the loader to refuse
+    # (build\spoilt_*.o65): a part's length in the header made shorter
+    # than its stream unpacks (by 150, past the room left after a part;
+    # the data's by 2 of its 3 bytes), or longer (by 40); and the text's
+    # table garbled.
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $build 'packed_rest.o65'))
+    $option = 26
+    while ($bytes[$option + 1] -ne $O65_PACKED) {
+        $option += $bytes[$option]
+    }
+    $body = $option
+    while ($bytes[$body] -ne 0) {
+        $body += $bytes[$body]
+    }
+    foreach ($spoil in @(@('text_long', 10, -150), @('text_short', 10, 40),
+            @('data_long', 14, -2), @('data_short', 14, 40),
+            @('rest_long', ($option + 2), -150), @('rest_short', ($option + 2), 40),
+            @('table', 0, 0))) {
+        $spoilt = [byte[]]$bytes.Clone()
+        $at = $spoil[1]
+        if ($at) {
+            $length = $spoilt[$at] + 256 * $spoilt[$at + 1] + $spoil[2]
+            $spoilt[$at] = [byte]($length -band 0xFF)
+            $spoilt[$at + 1] = [byte]($length -shr 8)
+        } else {
+            # Every length entry 15 bits long.
+            for ($i = 1; $i -le 10; $i++) {
+                $spoilt[$body + $i] = 0xFF
+            }
+        }
+        [IO.File]::WriteAllBytes((Join-Path $build ('spoilt_' + $spoil[0] + '.o65')), $spoilt)
     }
 
     $failed = 0
