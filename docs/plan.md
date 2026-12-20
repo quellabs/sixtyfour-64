@@ -1921,8 +1921,8 @@ until returns to the same address turn out to clash often.
 
 (Talked over on 2026-12-20, the user's order: first A, the REU's own
 allocator; then B, the REU inside the heap's allocator. A built on
-2026-12-20, as a driver. B dropped the same day for larger documents,
-below.)
+2026-12-20, as a driver. B redrawn the same day: handles that may live
+in the REU, below.)
 
 - **A: the base.** A memory expansion extension, `REU.KXT`, loaded only
   when its probe finds an REU. (Planned as calls in the kernel's jump
@@ -1985,79 +1985,102 @@ below.)
       and none (no memory driver then): the units found right, and an REU image filled at random
       unchanged afterwards but for the table. Copying is tested in
       `sim65` only, as nothing uses it yet.
-- **B: the REU in the heap's allocator: dropped** (2026-12-20). The
-  plan was that blocks go to the REU when room runs out, instead of
-  failing. Looked at closely, it fits badly:
-  - The only purgeable handles are the code of widgets with no users,
-    and that code was relocated for the address it was loaded at. Kept
-    in the REU, it could only come back to its old place, which by then
-    may be taken (the limit that sank moving code, *Before the REU*).
-  - Unlocked handles (CALC64's records) can come back anywhere, but
-    every program would have to lock a handle, or ask for it back,
-    before reading its address, and that could fail.
+- **B: handles that may live in the REU** (2026-12-20, the user's design;
+  to be designed in detail, and approved by the user, before it is
+  built). More memory for programs, larger documents for CALC64 and a
+  future word processor, from the kernel's allocator itself: a program
+  asks the heap for memory as now, and the allocator may keep it in the
+  REU while it is not used. The program never deals with the REU.
+  - **Marked by the program:** a handle may go to the REU only when its
+    program says so, so nothing changes for existing programs (CALC64's
+    records, which it reads without locking). The call, or flag, that
+    marks it is to be settled: its name and form are the user's to
+    choose (beside `mem_purgeable`, or given to `mem_new_handle`).
+  - **Brought in by `mem_lock`:** before using such a handle the
+    program locks it; when its block is in the REU the allocator brings
+    it back into the heap, to any address (it is data, never code), and
+    the program reads the address from the handle as now. `mem_lock`
+    then answers C set when there is no room for it; only marked
+    handles can fail.
+  - **Sent out when room runs out:** after compacting and purging, the
+    allocator sends unlocked marked handles to the REU, the one locked
+    longest ago first (`MP_USED`), and uses their room.
+  - **Without an REU** (no memory driver) they stay in the heap, as any
+    handle; the program's code is the same either way.
+  - **A locked block must fit in the heap,** so a large document is
+    many handles of a few hundred bytes (CALC64's records split so),
+    and the program locks only those it works on.
+  - **Underneath:** the allocator takes REU memory from the memory
+    driver (`driver_find`, `KIND_MEMORY`), packing blocks in pages of
+    256 bytes inside its units (the user's choice); an owner's handles
+    in the REU go when its memory goes.
+  - **To settle:** the marking call; where a handle's place in the REU
+    is kept while it is out (a master pointer has 4 bytes, its address
+    0 then); what the kernel's high area (some 570 bytes left) can
+    hold, or what goes in its low part.
+  - **Not the way:** code and purgeable widget code stay as they are
+    (relocated for their address, they can come back only to it); the
+    heap pages nothing by itself without the program's mark. An earlier
+    sketch, a document store library with calls of its own, was
+    dropped: memory is the kernel allocator's.
 
-  Both limits come from the heap, not the REU. In the user's judgement
-  the best use of the REU now is larger documents, for CALC64 and a
-  future word processor, without the application handling the REU
-  itself: the document store below.
+### The RAM disk
 
-### Larger documents: the document store
+(Talked over on 2026-12-20. First planned as a file cache, filling
+itself, below; the user would rather it worked like a RAM disk: a drive
+the user fills. To be designed in detail, and approved by the user,
+before it is built.)
 
-(Talked over on 2026-12-20; to be designed in detail, and approved by
-the user, before it is built.)
+- **What:** the REU as a drive of its own, served by a storage
+  extension (`KIND_STORAGE`, as `IEC.KXT` serves the 1541s), with its
+  own drive icon and window in the filer. Nothing goes there by itself:
+  the user copies onto it the applications (and their widgets, or
+  documents) wanted at hand, with the filer's Copy, and starts them
+  from there.
+- **Why it works for code:** a file on it is the file as on a disk,
+  relocation table and all, so starting a program from it is loading
+  it as from a disk, to wherever there is room. Only starting goes
+  through it, never a program that runs.
+- **What it gains:** loading is the slowest part of the system (FILER
+  takes some 14 s from a 1541); from the RAM disk a fraction of a
+  second. And the user decides what is there, and sees it.
+- **Its contents go when the power goes.** The originals stay on the
+  real disks; a file saved only on the RAM disk is lost. An REU keeps
+  its contents through a reset while the power stays on: the boot
+  could find a RAM disk still there and keep it.
+- **It acts as a drive** for the filer and programs: opening files by
+  name to read and write, the directory, and the commands the filer
+  sends (rename `R`, scratch `S`, copy `C`), with errors as a drive
+  gives them. So the filer and the loader need no change for it.
+- **To settle when designing:**
+  - its device number: one no real drive answered to; the filer has
+    windows for drives 8 to 11 only today;
+  - how much of the REU it takes, and how it shares the REU with the
+    handles in the REU and applications' own memory (the memory
+    driver's units);
+  - how files lie in the REU: its directory, and files in blocks of
+    the memory driver's units;
+  - how much of a drive's DOS it acts as (the directory's format, file
+    types, the error channel);
+  - widgets and libraries: a program looks for them first on its own
+    drive, then on the system drive (*Libraries*), so a program on the
+    RAM disk finds them either way, faster when they are copied too;
+  - keeping it through a reset;
+  - its cost: the extension's size in the heap.
+- The plan had it as a later idea, after a clipboard and a trash can
+  (*Other uses*); the user put it first.
 
-- **What for:** documents larger than the heap allows, for CALC64 (its
-  records, in one heap handle today) and a future word processor (its
-  text). The application never deals with the REU: it keeps its
-  document in a store the system gives, and the system decides where
-  the bytes live.
-- **Transparent, as far as a 6510 allows:** with no MMU an application
-  cannot follow a pointer into memory that is not there, so it reads
-  and writes through calls instead. The calls are the same with an REU
-  and without one:
-  - with an REU (any memory driver: `driver_find`, `KIND_MEMORY`), the
-    document is in expansion memory, as large as it allows, a few of
-    its pieces cached in the C64's memory;
-  - without one, it is in heap handles, as large as the heap allows, as
-    documents are today.
-
-  The application's code is the same either way and does not learn
-  which it got.
-- **The calls** (a sketch):
-  - `doc_new`: a new, empty document of the calling owner. It goes when
-    the owner's memory goes, as its other memory does (the memory
-    driver's `XM_ENDED`, or its heap handles).
-  - `doc_read`, `doc_write`: bytes copied between the C64's memory and
-    an offset in the document. Offsets are 24 bits, so a document may
-    pass 64 KiB.
-  - `doc_insert`, `doc_delete`: a gap opened or closed at an offset; a
-    word processor does this at every key, CALC64 when a record grows.
-  - `doc_size`.
-- **Inside:** the document is a chain of pieces of a few hundred bytes
-  to 1 KiB, so an insert touches only the piece it falls in, not all
-  after it, and typing in the middle of a long text stays quick. With an
-  REU the pieces are blocks of expansion memory, without one heap
-  handles.
-- **Where it lives:** a library, not the kernel (whose high area has
-  some 570 bytes left), loaded by the applications that keep documents.
-- **To settle when designing:** the piece size; how many pieces the
-  cache in the C64's memory holds, and which goes first; finding the
-  piece for an offset quickly in a long chain; CALC64's records moved
-  into a store, and its recalculation, which reaches cells anywhere in
-  the sheet; what a full REU or heap answers.
-
-### The file cache
-
-(Talked over on 2026-12-20, after the document store; the user turned
-to it as the next REU step. To be designed in detail, and approved by
-the user, before it is built.)
+**The file cache** (the first plan for this step): files read from a
+disk kept in the REU by themselves and read from there the next time,
+the copy dropped when the disk changes. Set aside for the RAM disk;
+kept here as the other way to do it.
 
 - **What:** files read from a disk are kept in the REU as they are on
   the disk, and read from there the next time instead of from the
   drive. Much like a RAM disk, but a copy, not a drive: the file stays
   on the disk, the user never sees the cache, saves nothing to it and
-  loses nothing when the power goes. (The RAM disk in *Other uses*, a
-  drive of its own, is something else.)
+  loses nothing when the power goes. (The RAM disk, above, is a drive
+  of its own.)
 - **Why it works for code:** the copy is the file as on the disk, its
   relocation table included, so loading it is loading the file: the
   program starts afresh and the loader relocates it wherever there is
@@ -2086,7 +2109,7 @@ the user, before it is built.)
   - how a copy is found: drive, name, and the disk it came from;
   - the boot filling it with what it reads, and whether an REU's
     contents surviving a reset may be trusted;
-  - how it shares the REU with the document store and applications'
+  - how it shares the REU with the handles in the REU and applications'
     own memory (it is only a copy, so it should give way);
   - its cost in kernel or extension memory.
 
@@ -2135,14 +2158,13 @@ copier inside the C64 too. Every use needs a way to work without one:
 reading from the disk again, or going without. Roughly by what they
 would gain:
 
-1. **A cache of loaded files** (now *The file cache*, above). Each
-   file the system reads (the extensions, the desktop, libraries,
-   widgets, applications) is kept in the REU as it is on the disk, and
-   read from there the next time:
-   milliseconds instead of the 14 s FILER takes now. The boot fills it
-   with what it reads. A file written, or a disk changed, drops what is
-   cached of that drive. Loading is the slowest part of the system, so
-   this comes first.
+1. **A cache of loaded files** (*The file cache*, above, set aside for
+   the RAM disk). Each file the system reads (the extensions, the
+   desktop, libraries, widgets, applications) is kept in the REU as it
+   is on the disk, and read from there the next time: milliseconds
+   instead of the 14 s FILER takes now. The boot fills it with what it
+   reads. A file written, or a disk changed, drops what is cached of
+   that drive.
 2. **A clipboard.** Copy and paste between applications (Notepad, the
    spreadsheet), large, and kept after the application that copied
    has quit. Without an REU, a small one in a block of the system's.
@@ -2155,7 +2177,8 @@ would gain:
 5. **Moving memory** through the REU: closing gaps in the heap and
    moving code, both faster than with the 6510.
 6. **Undo** for Notepad and the spreadsheet. (**Documents larger than
-   memory** were here too; now the document store, above.)
+   memory** were here too; now step B, handles that may live in the
+   REU, above.)
 7. **Resources:** character sets, icons, help texts, read once and
    fetched when needed.
 8. **Restarting fast:** an REU keeps its contents through a reset while
@@ -2168,7 +2191,8 @@ would gain:
 Left out: saving and restoring screen areas (behind menus and dialogs)
 through the REU: not worth it (the user's judgement).
 
-**Later, also an idea: a RAM disk.** The REU as a drive of its own, through a storage
+**Later, also an idea: a RAM disk** (now *The RAM disk*, above, put
+first by the user). The REU as a drive of its own, through a storage
 extension like IEC.KXT, with a drive icon and the filer working on it.
 It needs other things in place first: the clipboard, a trash can, and
 whatever else makes working with files on it comfortable.
