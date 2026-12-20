@@ -2,6 +2,8 @@
 ; run under sim65: cells are put in as typed and the formulas worked out
 ; again after each (as commit does), then a cell must show the text
 ; expected, or hold it as typed; formulas that do not read are refused.
+; Keys go through edit_key as typed into the input line, and the text
+; must come out as expected.
 ; The records live in a buffer behind a master pointer of the test's
 ; own; DECIMAL is linked in, and the desktop's upper and pointer_set are stubs.
 ;
@@ -21,7 +23,9 @@ T_ROOM          = 8192          ; the records' buffer
 ; A case: what to do, the cell (a column letter and a row from 1), a
 ; text. 'p' puts the text in the cell, 's' checks what the cell shows,
 ; 'h' what it holds as typed, 'x' that the text is refused as a formula,
-; 'f' fills the cell's column with 1s, all 255 rows.
+; 'f' fills the cell's column with 1s, all 255 rows; 'e' types the keys
+; of the text (at most 31) into the input line, 'k' checks its text and
+; empties it.
 .macro PUT col, row, text
         .byte   'p', row - 1, col - 'A', text, 0
 .endmacro
@@ -36,6 +40,12 @@ T_ROOM          = 8192          ; the records' buffer
 .endmacro
 .macro FILL col
         .byte   'f', 0, col - 'A', 0
+.endmacro
+.macro TYPE keys
+        .byte   'e', 0, 0, keys, 0
+.endmacro
+.macro TYPED text
+        .byte   'k', 0, 0, text, 0
 .endmacro
 
         .segment "ROOM"                 ; the desktop's upper and pointer_set,
@@ -208,12 +218,31 @@ t_cases:
         SHOWS   'M', 2, "510"
         PUT     'M', 3, "=AVG(K1:L255)*MAX(K1:L255)"
         SHOWS   'M', 3, "1"
+        ; Editing in the middle of the input line.
+        TYPE    {"=A1+A3", KEY_LEFT, KEY_LEFT, KEY_DELETE, "-"}
+        TYPED   "=A1-A3"
+        TYPE    {"abc", KEY_HOME, KEY_INSERT, "x", KEY_CLEAR, "y"}
+        TYPED   "xbcy"
+        TYPE    {"abcd", KEY_LEFT, KEY_LEFT, KEY_INSERT, KEY_INSERT, KEY_INSERT, KEY_RIGHT, "e"}
+        TYPED   "abe"
+        TYPE    {KEY_DELETE, KEY_LEFT, "ab", KEY_INSERT, KEY_RIGHT, KEY_HOME, KEY_DELETE, KEY_LEFT, "c"}
+        TYPED   "cab"
+        TYPE    {"12", KEY_LEFT, KEY_RIGHT, KEY_RIGHT, "3", KEY_HOME, KEY_RIGHT, KEY_DELETE, KEY_DELETE}
+        TYPED   "23"
+        ; At most EDIT_MAX characters, at the end or in the middle.
+        TYPE    "012345678901234567890123456789"
+        TYPE    {"!", KEY_HOME, "x", KEY_LEFT, KEY_RIGHT, KEY_INSERT, "y"}
+        TYPED   "0y2345678901234567890123456789"
         .byte   0
 
         .segment "BSS"
 
 t_check:    .res 1                      ; the number of the check running
 t_end:      .res 1                      ; t_read's: where the case's 0 is
+t_keys:     .res EDIT_MAX + 2           ; the keys a TYPE case types
+t_line:     .res EDIT_MAX + 2           ; the input line between them
+t_len:      .res 1                      ; its length
+t_pos:      .res 1                      ; and its text cursor
 t_master:   .res MP_ADDRESS + 2         ; the handle: where the records are
 t_room:     .res T_ROOM
 
@@ -252,6 +281,8 @@ _main:
         sta     cells_end
         sta     cells_end + 1
         sta     t_check
+        sta     t_len
+        sta     t_pos
         jsr     get_base
 
         lda     #<t_cases
@@ -319,6 +350,58 @@ t_read:
 ; @return C  set when it failed
 ; ------------------------------------------------------------------------
 t_run:
+        cmp     #'e'
+        bne     @typed
+        ldx     #EDIT_MAX + 1           ; the keys out of edit, the line in
+@swap:
+        lda     edit,x
+        sta     t_keys,x
+        lda     t_line,x
+        sta     edit,x
+        dex
+        bpl     @swap
+        lda     t_len
+        sta     edit_len
+        lda     t_pos
+        sta     edit_pos
+        lda     #0
+        sta     t_end
+@key:
+        ldx     t_end
+        lda     t_keys,x
+        beq     @made
+        jsr     edit_key
+        inc     t_end
+        bne     @key
+@made:
+        ldx     #EDIT_MAX + 1           ; the line kept for the next
+@keep:
+        lda     edit,x
+        sta     t_line,x
+        dex
+        bpl     @keep
+        lda     edit_len
+        sta     t_len
+        lda     edit_pos
+        sta     t_pos
+        lda     #0                      ; and put into text
+        sta     text_at
+        tax
+@char:
+        cpx     edit_len
+        bcs     @yes                    ; done: C clear there
+        lda     edit,x
+        jsr     put_char
+        inx
+        bne     @char
+@typed:
+        cmp     #'k'
+        bne     @is_fill
+        lda     #0                      ; the next TYPE starts anew
+        sta     t_len
+        sta     t_pos
+        jmp     t_same
+@is_fill:
         cmp     #'f'
         bne     @put
         lda     #0

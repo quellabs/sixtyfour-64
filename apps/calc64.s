@@ -1,8 +1,11 @@
 ; CALC64, the spreadsheet: one window with a sheet of 26 columns by 255
-; rows. The sheet view draws the input line, the column letters, then the
-; rows of cells. The cursor keys or a click move the cell cursor; typing
-; replaces a cell, F1 edits it, RETURN puts it in, RUN/STOP cancels, DEL
-; takes a character back (or clears the cell when not typing). A cell
+; rows. A view of its own draws the input line (so that its blinking
+; cursor redraws only that line); the sheet view draws the column
+; letters, then the rows of cells. The cursor keys or a click move the
+; cell cursor; typing replaces a cell, F1 or a click on the input line
+; edits it, RETURN puts it in, RUN/STOP cancels. While typing, LEFT,
+; RIGHT, HOME and CLR move in the text, DEL and INST delete before and
+; after the cursor; DEL clears the cell when not typing. A cell
 ; holds a DECIMAL number; a formula, typed with = first; or text:
 ; anything that does not read as a number, or starts with '.
 ;
@@ -33,7 +36,7 @@ COLUMNS         = 26            ; A to Z
 ROWS            = 255           ; 1 to 255
 COL_W           = 8             ; a column's characters
 HEAD_W          = 4             ; the row numbers' ("255 ")
-TOP_ROWS        = 2             ; the input line and the column letters
+TOP_ROWS        = 1             ; the sheet's column letters
 EDIT_MAX        = 30            ; the characters a cell's text may have
 TEXT_MAX        = 40            ; text's room: a line of the file, with 0
 MAX_DEPTH       = 5             ; how deep a formula's ( may nest
@@ -87,7 +90,8 @@ CM_CALC_QUIT    = CM_USER + 4
         .segment "DATA"
 
 window:     WINDOW_OF calc_class, 0, 1, 40, 23, title, 0, WF_ALL, file_list, commands
-sheet:      VIEW   sheet_class, 1, 1, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN, GF_GROW_SIZE
+input:      VIEW   input_class, 1, 1, 38, 1, SF_VISIBLE, 0, EV_MOUSE_DOWN, GF_GROW_HI_X
+sheet:      VIEW   sheet_class, 1, 2, 38, 20, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN, GF_GROW_SIZE
 decimal_name    = need_1        ; the tag's names
 dialog_name     = need_2
 
@@ -110,6 +114,9 @@ calc_class:
         .word   group_change_bounds, calc_valid, view_shutdown
 sheet_class:
         .word   sheet_draw, sheet_handle_event, sheet_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
+input_class:
+        .word   input_draw, input_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
 file_list:  .byte 1
@@ -178,6 +185,8 @@ width:      .res 1              ; the view's
 ; Typing into a cell.
 editing:    .res 1              ; 1 while the input line is typed into
 edit_len:   .res 1
+edit_pos:   .res 1              ; the text cursor, 0 to edit_len
+edit_first: .res 1              ; the first character shown
 edit:       .res EDIT_MAX + 2   ; its text, ending in 0; a ' put first
                                 ; (needs_quote) may make it 1 longer
 
@@ -270,6 +279,11 @@ init:
         lda     #<sheet
         sta     target
         lda     #>sheet
+        sta     target + 1
+        jsr     insert
+        lda     #<input
+        sta     target
+        lda     #>input
         sta     target + 1
         jsr     insert
         lda     #0
@@ -451,11 +465,10 @@ measure:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the sheet: the input line, the column letters, then the rows.
+; Draws the sheet: the column letters, then the rows.
 ; ------------------------------------------------------------------------
 sheet_draw:
         jsr     measure
-        jsr     draw_input
         jsr     draw_letters
         jsr     at_first
         lda     #0
@@ -471,22 +484,49 @@ sheet_draw:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the input line: the cursor's cell, then what is being typed
-; (with a block where the next character goes), or what the cell holds.
+; The input line's view: drawn as the sheet is measured.
+; ------------------------------------------------------------------------
+input_draw:
+        jsr     measure
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Draws the input line: the cursor's cell, then what is being typed,
+; scrolled so that the text cursor is in sight (blinking while the sheet
+; has the focus), or what the cell holds.
 ; ------------------------------------------------------------------------
 draw_input:
-        lda     #0
-        sta     text_at
-        lda     cur_col
-        ldx     cur_row
-        jsr     put_address
-        lda     #':'
-        jsr     put_char
-        lda     #' '
-        jsr     put_char
+        jsr     put_head
         lda     editing
         beq     @contents
-        ldx     #0
+
+        ; The room after the head; the first shown moved so that the
+        ; text cursor is within it.
+        lda     width
+        sec
+        sbc     text_at
+        sta     size
+        lda     edit_pos
+        cmp     edit_first
+        bcs     @after
+        sta     edit_first
+@after:
+        sec
+        sbc     edit_first
+        cmp     size
+        bcc     @shown
+        lda     edit_pos
+        sbc     size                    ; C set: pos is size or more
+        adc     #0                      ; C still set: + 1
+        sta     edit_first
+@shown:
+        lda     edit_pos                ; where the text cursor is drawn
+        sec
+        sbc     edit_first
+        clc
+        adc     text_at
+        sta     col
+        ldx     edit_first
 @typed:
         cpx     edit_len
         beq     @line
@@ -506,18 +546,35 @@ draw_input:
         ldx     #COLOR_WHITE
         jsr     buf_text
 
-        ; The block after what is typed.
+        ; The text cursor, reversed in the blink's shown half.
         lda     editing
         beq     @write
-        lda     text_at
-        sta     buf_at
-        lda     #' ' | REVERSED
-        ldx     #COLOR_WHITE
-        ldy     #1
-        jsr     buf_fill
+        lda     sheet + V_STATE
+        and     #SF_FOCUSED
+        beq     @write
+        lda     cursor_on
+        beq     @write
+        ldx     col
+        lda     buf_code,x
+        eor     #REVERSED
+        sta     buf_code,x
 @write:
         ldx     #0
         jmp     write_line
+
+; ------------------------------------------------------------------------
+; Puts the cursor's cell's address into text, then ": ".
+; ------------------------------------------------------------------------
+put_head:
+        lda     #0
+        sta     text_at
+        lda     cur_col
+        ldx     cur_row
+        jsr     put_address
+        lda     #':'
+        jsr     put_char
+        lda     #' '
+        jmp     put_char
 
 ; ------------------------------------------------------------------------
 ; Draws the column letters over the cells, reversed.
@@ -546,7 +603,7 @@ draw_letters:
         inc     col
         bne     @letter
 @write:
-        ldx     #1
+        ldx     #0
         jmp     write_line
 
 ; ------------------------------------------------------------------------
@@ -602,7 +659,6 @@ draw_row:
 
 @write:
         ldx     row
-        inx
         inx
         ; fall through
 
@@ -1003,7 +1059,8 @@ end_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the sheet again when the focus changes (the cursor's colour).
+; Draws the window again when the focus changes (the cursor's colour),
+; and starts or stops the text cursor's blinking.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -1014,7 +1071,7 @@ sheet_set_state:
         pla
         cmp     #SF_FOCUSED
         bne     @done
-        jmp     draw_view
+        jmp     refresh
 @done:
         rts
 
@@ -1078,19 +1135,25 @@ click:
         stx     cur_row
         sta     cur_col
 @draw:
-        jsr     draw_view
+        jsr     refresh
 @taken:
         jmp     clear_event
 
 ; ------------------------------------------------------------------------
-; A key: those in key_codes, or a character typed. With C= they are the
-; menus'. The first MOVES of key_routines put in what is typed first.
+; A key: while typing first those edit_key takes, then those in
+; key_codes, or a character typed. With C= they are the menus'. The
+; first MOVES of key_routines put in what is typed first.
 ; ------------------------------------------------------------------------
 key:
         lda     event + EVENT_MODS
         and     #MOD_CBM
         bne     @done
         lda     event + EVENT_CODE
+        ldx     editing
+        beq     @keys
+        jsr     edit_key
+        bcs     @taken
+@keys:
         ldx     #KEYS - 1
 @find:
         cmp     key_codes,x
@@ -1109,7 +1172,7 @@ key:
 @routine:
         jsr     @call
 @taken:
-        jsr     draw_view
+        jsr     refresh
         jmp     clear_event
 
         ; The routine's address is pushed, for rts to go to; a move only
@@ -1211,23 +1274,15 @@ key_stop:
         rts
 
 ; ------------------------------------------------------------------------
-; DEL: takes the last character back, or clears the cell when not typing.
+; DEL when not typing: clears the cell.
 ; ------------------------------------------------------------------------
 key_delete:
-        lda     editing
-        beq     @clear
-        lda     edit_len
-        beq     @done
-        dec     edit_len
-@done:
-        rts
-@clear:
         jsr     want_cursor
         jsr     clear_cell
         jmp     recalc
 
 ; ------------------------------------------------------------------------
-; F1: typing starts with what the cell holds.
+; F1: typing starts with what the cell holds, the text cursor at its end.
 ; ------------------------------------------------------------------------
 key_edit:
         lda     editing
@@ -1247,26 +1302,122 @@ key_edit:
         bne     @copy
 @copied:
         stx     edit_len
-        inc     editing
+        stx     edit_pos
+        bcs     start_edit              ; always: C set by cpx
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds a typed character, starting anew when not already typing.
+; A character typed when not typing: the text starts anew with it.
 ;
 ; @param A  the character
 ; ------------------------------------------------------------------------
 type_char:
-        ldx     editing
-        bne     @add
+        ldx     #0
         stx     edit_len
-        inc     editing
-@add:
+        stx     edit_pos
+        jsr     start_edit
+        jmp     insert_char
+
+; ------------------------------------------------------------------------
+; Starts typing, the text from its first character shown. Keeps A.
+; ------------------------------------------------------------------------
+start_edit:
+        ldx     #0
+        stx     edit_first
+        inx
+        stx     editing
+        rts
+
+; ------------------------------------------------------------------------
+; Acts on a key while typing: moves the text cursor, deletes before it
+; (DEL) or after it (INST), or inserts a character there.
+;
+; @param A  the key's code
+; @return C  set when it took the key
+; ------------------------------------------------------------------------
+edit_key:
+        cmp     #KEY_DELETE
+        beq     @delete
+        cmp     #KEY_INSERT
+        beq     @forward
+        cmp     #KEY_LEFT
+        beq     @left
+        cmp     #KEY_RIGHT
+        beq     @right
+        ldx     edit_len
+        cmp     #KEY_CLEAR
+        beq     @to
+        ldx     #0
+        cmp     #KEY_HOME
+        beq     @to
+        cmp     #' '
+        bcc     @not
+        cmp     #$7F
+        bcc     insert_char
+@not:
+        clc
+        rts
+
+@left:
+        ldx     edit_pos
+        beq     @taken
+        dex
+        bpl     @to                     ; always
+@right:
+        ldx     edit_pos
+        cpx     edit_len
+        bcs     @taken
+        inx
+@to:
+        stx     edit_pos
+@taken:
+        sec
+        rts
+
+@delete:
+        lda     edit_pos
+        beq     @taken
+        dec     edit_pos
+@forward:
+        ; Each one after the cursor one place down.
+        ldx     edit_pos
+        cpx     edit_len
+        bcs     @taken
+@down:
+        lda     edit + 1,x
+        sta     edit,x
+        inx
+        cpx     edit_len
+        bcc     @down
+        dec     edit_len
+        rts                             ; C set by cpx
+
+; ------------------------------------------------------------------------
+; Inserts a character at the text cursor, if there is room.
+;
+; @param A  the character
+; @return C  set: the key is taken
+; ------------------------------------------------------------------------
+insert_char:
         ldx     edit_len
         cpx     #EDIT_MAX
         bcs     @full
+        pha
+
+        ; Each one from the end down to the cursor one place up.
+@up:
+        cpx     edit_pos
+        beq     @put
+        lda     edit - 1,x
+        sta     edit,x
+        dex
+        bne     @up                     ; at 0 the cursor is 0 too
+@put:
+        pla
         sta     edit,x
         inc     edit_len
+        inc     edit_pos                ; C set by cpx
 @full:
         rts
 
@@ -1319,6 +1470,62 @@ want_cursor:
         sta     want_row
         lda     cur_col
         sta     want_col
+        rts
+
+; ------------------------------------------------------------------------
+; Starts the input line's blinking cursor while typing with the focus
+; (shown at once, so steady while keys come), else stops it; then draws
+; the window again.
+; ------------------------------------------------------------------------
+refresh:
+        lda     #<input
+        sta     target
+        lda     #>input
+        sta     target + 1
+        lda     sheet + V_STATE
+        and     #SF_FOCUSED
+        beq     @stop
+        lda     editing
+        beq     @stop
+        lda     #<cursor_start
+        ldx     #>cursor_start
+        bne     @call                   ; always: the jump table is not in page 0
+@stop:
+        lda     #<cursor_stop
+        ldx     #>cursor_stop
+@call:
+        jsr     target_call
+        jmp     draw_window
+
+; ------------------------------------------------------------------------
+; The input line's events: a click starts typing what the cursor's cell
+; holds, as F1 does, and puts the text cursor at the character clicked,
+; or at the end when past it.
+; ------------------------------------------------------------------------
+input_event:
+        lda     event + EVENT_TYPE      ; not selectable: no view_handle_event
+        cmp     #EV_MOUSE_DOWN
+        bne     @done
+        jsr     measure
+        jsr     key_edit
+        jsr     put_head
+        jsr     mouse_rel
+        lda     rel_x
+        sec
+        sbc     text_at
+        bcs     @in
+        lda     #0                      ; on the address: the first shown
+@in:
+        clc
+        adc     edit_first
+        cmp     edit_len
+        bcc     @at
+        lda     edit_len
+@at:
+        sta     edit_pos
+        jsr     refresh
+        jmp     clear_event
+@done:
         rts
 
         .segment "RODATA"
