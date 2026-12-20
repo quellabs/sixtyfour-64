@@ -1613,27 +1613,9 @@ it gains less than hoped, and nothing runs short of memory yet.
   of its own code in its variables. One that breaks it crashes only
   after another application quits.
 - The REU needs moving anyway (code coming back goes wherever there is
-  room), so it is built there, with this design:
-  - **The table kept.** Code moves by whole pages, so a low byte never
-    changes and a word changes only in its high byte. The loader keeps
-    one list of byte positions per segment (text and data), each
-    position a byte that holds the high byte of an address in the text:
-    a word's second byte, or a `HIGH` entry. That is one byte per
-    entry (o65's step encoding), in a purgeable block. Once thrown
-    away, the code is no longer moved; it is not read from the file
-    again.
-  - **Checked before changing.** A byte is changed only when it still
-    lies in the old code's pages, so code that changed its own
-    operands is safe, and so is a data byte set at run time to point
-    elsewhere.
-  - **What the system fixes itself:** the application's tag in its
-    table, the class pointer of every view of its windows (walking the
-    desktop), and the menu bar, drawn again.
-  - **When:** only from the main event loop (`desk_run`), after an
-    application ended, never in a modal dialog's loop, where an
-    application's code is on the stack.
-  - Unit tests in `sim65`: moving a loaded file, its table thrown away,
-    a self-changed operand left alone.
+  room), so it is built in step 9. The design first written here (a
+  purgeable table, moving only after an application ended) was replaced
+  on 2026-12-20: see *Step 9, before the REU: the heap made ready*.
 
 ### Loading fast after boot
 
@@ -1737,15 +1719,226 @@ Next: formulas.
 
 ## Step 9: the REU
 
-- Finding an REU (1700, 1764, 1750, and the larger ones of today's
-  cartridges) and its size.
-- The REU as a memory expansion extension (GeoRAM later, through the same
-  interface); copying blocks to and from it, for the jump table.
+### Before the REU: the heap made ready
+
+(Planned 2026-12-20, not started; the user's decision: keep the
+relocation table, so that code can be moved at any time.)
+
+**The heap today.** Its blocks lie back to back, each with a header of
+6 bytes (its whole size, kind and flags, owner, master pointer), so the
+next block is at a block's address plus its size; free room is blocks of
+kind free in the same chain. A block is exactly the bytes asked for and
+the header (code alone starts a page); there is no unit to round to.
+Every block is placed first fit. When none fits, the heap is compacted
+(`mem_compact`): each unlocked handle's block moves down over the free
+room before it, its master pointer set again, and purgeable handles go,
+the one locked longest ago first. Everything else is a wall the
+compaction stops at: fixed blocks (programs' data blocks, the system's,
+master pointer groups, applications' own), code (`BF_STAYS`) and locked
+handles. With several programs loaded, their code and data cut the heap
+into pieces, and free room between two walls cannot come together.
+
+A handle's block is moved, not relocated: its bytes are copied as they
+are and only its master pointer changes, so a handle holds offsets, not
+addresses into itself. Code needs relocating to move, as it is full of
+addresses into itself; hence the table below.
+
+That works, but it is also in the way of swapping later: an
+application's views and variables must come back to the very address
+they had, and a block that can never move, sitting in those pages,
+keeps it out for good. Four changes, made before any REU code:
+
+1. **Blocks that never move at the bottom.** The system's fixed blocks
+   made after the start, and the master pointers, kept low in the heap.
+   The master pointers get a pool made at the start, growing from
+   there, as applications hold their addresses and a group can never
+   move.
+2. **The loader keeps the relocation table.** Code moves by whole pages,
+   so a low byte never changes and a word changes only in its high
+   byte; addresses into the data block do not change at all, as data
+   does not move. So the table keeps only the entries that hold the high
+   byte of an address into the code (a word's second byte, or a `HIGH`
+   entry), in the code and the data, one byte each (o65's step
+   encoding). Measured on 2026-12-20, linked unpacked:
+
+   | Program | Code | Entries into the code | Of the code |
+   |---|---|---|---|
+   | CALC64 | 4,668 | 271 | 5.8% |
+   | FILER | 1,553 | 120 | 7.7% |
+   | EXTMANAGER | 1,641 | 82 | 5.0% |
+   | DECIMAL | 1,499 | 103 | 6.9% |
+   | LISTBOX | 823 | 29 | 3.5% |
+   | NOTEPAD | 780 | 42 | 5.4% |
+   | all 13 programs | 15,755 | 824 | 5.2% |
+
+   So 4 to 8% of the code, some 0.8 KiB for everything there is now.
+   The table is the application's (or library's), kept as long as its
+   code, and not purgeable: thrown away, it would pin the code without
+   anyone noticing.
+3. **Code a handle that moves by pages.** No longer `BF_STAYS`: a
+   handle whose data starts a page and moves by whole pages, with its
+   table. Compaction can then close gaps round code as round any
+   handle, with or without an REU, and code in the pages an
+   application's data must come back to can be moved aside.
+   - **Only at a safe moment.** An application may allocate from its own
+     handler (`mem_new_handle`), and moving its code then would pull it
+     from under itself. So allocating never moves code; a compaction of
+     its own, run from the main event loop (`desk_run`) when no
+     application's code is on the stack (never in a modal dialog's
+     loop), does.
+   - **Checked before changing.** A byte is changed only when it still
+     lies in the old code's pages, so an operand the code changed
+     itself, or a data byte set at run time to point elsewhere, is
+     left alone.
+   - **What the system fixes itself:** the addresses into the code it
+     holds outside the table: the application's tag (its `init` and
+     `quit`), the class pointer of every view of its windows (walking
+     the desktop), class pointers copied from widgets at run time
+     (`WIDGET_CLASS`), its menus (the bar drawn again), the shell's
+     `desk_handler`, and frame hooks.
+   - **The rule for applications** stays as before: no address of their
+     own code kept in their variables at run time.
+   - Unit tests in `sim65`: moving a loaded file, an operand changed at
+     run time left alone, the safe compaction closing a gap round code.
+4. **Data blocks in a zone of their own.** The loader makes one fixed
+   block for a program's data and BSS together (`mem_new_block`, beside
+   the code's handle from `mem_new_code`); it holds all of its views and
+   variables, and cannot move (below). It is not a space set aside but
+   a rule of placement:
+
+   ```
+   low  [blocks that never move][data blocks ->    free    <- code, handles]  high
+   ```
+
+   - **Placed low,** just above the blocks that never move, starting a
+     page and rounded to whole pages; code and handles are placed from
+     the top. The walls then lie together at the bottom, and the free
+     room above them stays in one piece; an application coming back
+     (see *Swapping applications*) mostly meets only other data blocks
+     in its pages, and the headers say whose they are.
+   - **Marked:** a flag of its own in the header tells a program's data
+     block from the fixed blocks a program asks for itself, which look
+     the same today.
+   - **Kept small: large buffers in handles.** Everything in the data
+     block is fixed; a buffer in a handle can move, and later go to the
+     REU by itself. The rule for applications: the data block holds
+     views and small variables, anything large is a handle, and a handle
+     holds offsets, not addresses. Fixed blocks an application asks for
+     are for what is short-lived (FILER's and DIRECTORY's directory
+     buffers, given back again).
+   - **NOTEPAD first:** its text is a buffer of 3,072 bytes in its BSS
+     (`TEXT_SIZE`), taken in full even for an empty file, and no file
+     can be larger. In a handle that grows as the text does
+     (`mem_set_size`) it takes only what the text needs, a file may be
+     as large as memory allows, and the text can move. The memo
+     (`src/tv/memo.s`) then copes with its buffer moving: the handle
+     locked while it works, or its address taken again after each
+     allocation. The word processor needs the same.
+
+**What can go to the REU and come back, once code moves:**
+
+| In memory | Comes back |
+|---|---|
+| Code (applications, libraries, widgets) | anywhere, relocated with its table |
+| Handles | anywhere: the master pointer is set again |
+| An application's data block (views, variables), and other fixed blocks | only to the very same address |
+| The kernel, the desktop, extensions | never out: they do the swapping, and take the interrupts |
+
+The data block cannot be relocated as code is: besides the addresses the
+table knows (the code's references to it), it is pointed at by addresses
+set at run time that no table holds: the links between its views
+(owner, next, previous), the desktop's list of windows and its current
+view, the menus, the I/O requests' replies, the blinking cursor's view,
+a modal view's saved frame on the stack, and the application's own
+variables. Nothing records which bytes those are.
+
+Deciding where the data goes is not the trouble: the loader does, and
+relocates every address the file holds before the code runs. Moving it
+afterwards is, as by then copies of those addresses are in the places
+above.
+
+**An idea, not decided: data that may move.** In part it could be done:
+the system sets its own pointers into the data again (its lists, menus,
+cursor, requests), walks the application's views for their links, uses
+the whole relocation table rather than the entries into the code (some
+15% of the code rather than 5%), and an application that says so in its
+tag gets a message that its data moved, and sets its own variables
+again. That last part cannot be checked: one pointer forgotten works
+until the data happens to move, and then fails somewhere else. Left
+until returns to the same address turn out to clash often.
+
+### The REU itself
+
+(Talked over on 2026-12-20, the user's order: first A, the REU's own
+allocator; then B, the REU inside the heap's allocator. Not started.)
+
+- **A: the base.** A memory expansion extension, `REU.KXT`, loaded only
+  when its probe finds an REU, and calls in the jump table that go
+  through it and say "no expansion memory" when there is none:
+
+  | Call | Arguments | Result |
+  |---|---|---|
+  | `xm_size` | none | A/X: free units |
+  | `xm_alloc` | A/X units, Y owner | A/X handle; C set when no room |
+  | `xm_free` | A/X handle | none |
+  | `xm_free_owner` | Y owner | none; also when an application quits |
+  | `xm_stash`, `xm_fetch` | r0 C64 address, r1 handle, r2 offset, A/X length | none |
+
+  - **Finding it:** reading `$DF00` is not enough, as with nothing there
+    a read gives whatever the VIC-II fetched last. The probe writes the
+    address registers (`$DF02`-`$DF05`) and reads them back, then copies
+    a pattern to the REU and back into another buffer and compares.
+  - **Its size:** a mark in bank 0, then writes at banks 1, 2, 4, 8 and on
+    until bank 0 changes (the address wrapped); the bytes there saved
+    first and put back, so the REU's contents survive.
+  - **Copying in pieces** of about 512 bytes, so the raster interrupts
+    stay on time while the DMA holds the processor.
+  - **Units of 4 KiB,** each with an owner, as the heap's blocks; the
+    table of owners in the REU's first unit (4,096 of them cover 16 MiB),
+    read only when allocating or freeing.
+  - Tests: the allocator in `sim65` with a stand-in that copies in plain
+    RAM; finding it and its size in VICE (`-reu -reusize` 128, 512,
+    16384), its contents unchanged afterwards.
+- **B: the REU in the heap's allocator.** When room runs out, blocks go
+  to the REU instead of failing: purgeable ones and unlocked handles,
+  and later whole applications (below). Today only a purgeable handle
+  can lose its block (its master pointer 0); a handle that may go to
+  the REU means every application locks a handle, or asks for it back,
+  before using it. CALC64 is the only one with handles so far. To be
+  designed after A.
+
+### Swapping applications
+
+(Talked over on 2026-12-20; the details below are design to be
+settled when swapping is built.)
+
+- **When an application goes out:** only when memory has run out (an
+  allocation finds no room after compacting and purging) and there is
+  an REU. Not when it quits: quitting frees its memory, and there is
+  nothing to keep. The one whose windows were active least recently
+  goes, never the active one, one whose header says it must keep
+  running (a clock, a terminal, one with frame hooks), nor one in the
+  middle of something (an I/O request, a modal dialog). As long as
+  everything fits, nothing goes out and nothing moves.
+- **Why suspending it does not show:** the multitasking is cooperative;
+  an application runs only when it is handed an event or idle time, and
+  an inactive NOTEPAD, CALC64 or FILER waits for a key or click that
+  comes only once it is switched to. Those that work in the background
+  are the ones that say they must keep running.
+- **Its pages while it is out** are lent, not kept: they must be free
+  again for its data when it comes back. Code and handles may always
+  use them, as they can be moved aside then. Another application's data
+  block goes there only when there is no other room; bringing the first
+  back then sends that one out (a cascade, its order to be designed:
+  code and handles moved aside first, a data block sent out last, the
+  least recently active first). Without an REU none of this happens, and
+  the data zone only keeps the heap in fewer pieces.
+
 - Swapping applications out and back (code to any free pages, views and
   variables to their own), the window snapshots, and suspending; the
   header flag that keeps an application in memory.
-- Moving code after loading, as designed in 7h, for code coming back
-  from the REU and to close gaps when an application quits.
+- Moving code after loading, as designed in *Before the REU* above, for
+  code coming back from the REU and to close gaps.
 - Tests in VICE (which emulates REUs of every size): more applications
   started than fit, switching between them, a swapped-out window
   uncovered and drawn from its snapshot.
