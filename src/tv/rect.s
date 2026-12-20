@@ -81,20 +81,22 @@ next_byte:
 ; @return C  set when it is empty
 ; ------------------------------------------------------------------------
 rect_empty:
-        ldy     #RECT_AX
+        ldy     #RECT_BY
 @axis:
-        lda     (r0),y                  ; a's x, then its y
-        iny
-        iny
-        LESS_SIGNED {(r0),y}            ; b's, two bytes on
-        bpl     @empty
-        dey                             ; a's y after the x; 2 after the y
-        cpy     #RECT_AY
-        beq     @axis
-        clc
-        rts
-@empty:
-        sec
+        lda     (r0),y                  ; b's y, then its x
+        dey
+        dey
+        clc                             ; less a's, two bytes back, less 1:
+        sbc     (r0),y                  ; below 0 when b <= a (signed)
+        bvc     @signed
+        eor     #$80
+@signed:
+        asl     a                       ; C set when it is empty
+        bcs     @done
+        iny                             ; b's x after the y; 1 after the x
+        cpy     #RECT_BX
+        beq     @axis                   ; leaves C clear when it is not
+@done:
         rts
 
 ; ------------------------------------------------------------------------
