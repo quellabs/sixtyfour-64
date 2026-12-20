@@ -2046,10 +2046,49 @@ the user, before it is built.)
   into a store, and its recalculation, which reaches cells anywhere in
   the sheet; what a full REU or heap answers.
 
-**A cache of loaded files** (*Other uses*, below) also stays a good use:
-a file kept as it is on the disk, relocation table and all, can be
-loaded again from the REU to any address, as from the disk; the limit
-above is only for code already relocated in the heap.
+### The file cache
+
+(Talked over on 2026-12-20, after the document store; the user turned
+to it as the next REU step. To be designed in detail, and approved by
+the user, before it is built.)
+
+- **What:** files read from a disk are kept in the REU as they are on
+  the disk, and read from there the next time instead of from the
+  drive. Much like a RAM disk, but a copy, not a drive: the file stays
+  on the disk, the user never sees the cache, saves nothing to it and
+  loses nothing when the power goes. (The RAM disk in *Other uses*, a
+  drive of its own, is something else.)
+- **Why it works for code:** the copy is the file as on the disk, its
+  relocation table included, so loading it is loading the file: the
+  program starts afresh and the loader relocates it wherever there is
+  room. Only starting a program goes through it, never one that runs,
+  so the limit of moving code (the addresses a running program holds,
+  *Before the REU*) does not come in.
+- **What it gains:** loading is the slowest part of the system (FILER
+  takes some 14 s from a 1541). The first time a file is read it comes
+  from the disk; after that in a fraction of a second. Applications,
+  libraries, widgets (read again after being purged), the desktop.
+- **Keeping it right:** the copy must never differ from the disk.
+  - A file written, renamed or deleted through the system drops what
+    is cached of that drive.
+  - A disk changed behind the system's back: to be designed, for
+    instance checking the disk's ID (its directory header) before
+    trusting the cache, at the cost of a short read.
+  - When the REU is full, the copy used least recently goes.
+- **Without an REU** (no memory driver), everything is read from the
+  disk, as now.
+- **To settle when designing:**
+  - where it sits: under the file reading (the storage extensions'
+    requests, `IEC.KXT`), so every reader gains, or under loading
+    programs only;
+  - which files: programs, libraries and widgets only, or every file
+    read (documents too);
+  - how a copy is found: drive, name, and the disk it came from;
+  - the boot filling it with what it reads, and whether an REU's
+    contents surviving a reset may be trusted;
+  - how it shares the REU with the document store and applications'
+    own memory (it is only a copy, so it should give way);
+  - its cost in kernel or extension memory.
 
 ### Swapping applications
 
@@ -2096,9 +2135,10 @@ copier inside the C64 too. Every use needs a way to work without one:
 reading from the disk again, or going without. Roughly by what they
 would gain:
 
-1. **A cache of loaded files.** Each file the system reads (the
-   extensions, the desktop, libraries, widgets, applications) is kept
-   in the REU as it is on the disk, and read from there the next time:
+1. **A cache of loaded files** (now *The file cache*, above). Each
+   file the system reads (the extensions, the desktop, libraries,
+   widgets, applications) is kept in the REU as it is on the disk, and
+   read from there the next time:
    milliseconds instead of the 14 s FILER takes now. The boot fills it
    with what it reads. A file written, or a disk changed, drops what is
    cached of that drive. Loading is the slowest part of the system, so
