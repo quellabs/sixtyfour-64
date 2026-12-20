@@ -107,7 +107,7 @@ desk_start:
         bit     no_shell
         bmi     desk_shell
         jsr     app_run
-        jmp     desk_run
+        bcc     desk_run                ; always: app_run clears C
 
 ; ------------------------------------------------------------------------
 ; Reads the shell and starts it, then runs the program (app.s's end_owner
@@ -214,8 +214,7 @@ show_about:
         sta     target
         lda     #>about
         sta     target + 1
-        ldy     #V_OWNER + 1
-        lda     (target),y
+        lda     about + V_OWNER + 1
         bne     select_target
         ; fall through
 

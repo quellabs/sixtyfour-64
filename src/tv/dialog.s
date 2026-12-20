@@ -13,20 +13,28 @@
         .export dialog_run, message_box, dialog_handle_event
 
         .import dialog_class
-        .importzp r0, r1, self, target, event
+        .importzp r1, self, target, event
         .import window_handle_event, window_set_state, window_init, for_self
         .import view_draw, view_shutdown, group_change_bounds, group_valid
-        .import message, msg_info, end_modal, exec_view, insert, select
-        .import clear_event, the_desktop
+        .import message, msg_info, end_modal, exec_view, insert
+        .import clear_event, desktop_to_self, select_target
         .import static_text_class, button_class, frame_class
 
         .segment "RODATA"
 
 
-; For each MB_ value: how many buttons, and where their commands start
-; (OK; OK, Cancel; Yes, No; Yes, No, Cancel).
-button_counts:  .byte 1, 2, 2, 3
+BUTTONS = 3
+BUTTON_W = 9                    ; a button's width, and the room between two
+BUTTON_GAP = 2
+
+; For each MB_ value (OK; OK, Cancel; Yes, No; Yes, No, Cancel): where its
+; buttons end, as an offset from the first; where their commands start;
+; and how wide they are together.
+.define SHOWN(n) n * BUTTON_SIZE
+.define ROW(n) n * (BUTTON_W + BUTTON_GAP) - BUTTON_GAP
+shown_end:      .byte SHOWN(1), SHOWN(2), SHOWN(2), SHOWN(3)
 first_command:  .byte 0, 0, 2, 2
+row_width:      .byte ROW(1), ROW(2), ROW(2), ROW(3)
 commands:       .byte CM_OK, CM_CANCEL, CM_YES, CM_NO, CM_CANCEL
 
 ; The buttons' titles, by command from CM_OK on.
@@ -44,15 +52,14 @@ error:          .byte " Error ", 0
 confirmation:   .byte " Confirm ", 0
 
 ; The message box's views, in the order message_box inserts them.
-views:          .word box_text
-buttons:        .word box_button1, box_button2, box_button3
-BUTTONS = 3
-BUTTON_W = 9                    ; a button's width, and the room between two
-BUTTON_GAP = 2
+.define VIEWS box_text, box_button1, box_button2, box_button3
+views_low:      .lobytes VIEWS
+views_high:     .hibytes VIEWS
 
         .segment "DATA"
 
-; The message box; sizes and places are set for each message.
+; The message box; sizes and places are set for each message. The
+; buttons follow each other, BUTTON_SIZE bytes apart.
 box:            DIALOG 0, 0, 30, 8, information
 box_text:       STATIC_TEXT 3, 2, 24, 1, 0
 box_button1:    BUTTON 0, 0, BUTTON_W, ok_text, CM_OK, BF_DEFAULT
@@ -60,18 +67,211 @@ box_button2:    BUTTON 0, 0, BUTTON_W, cancel_text, CM_CANCEL, 0
 box_button3:    BUTTON 0, 0, BUTTON_W, no_text, CM_NO, 0
 box_made:       .byte 0         ; the views are inserted
 
+BUTTON_SIZE = box_button2 - box_button1
+.if box_button3 - box_button2 <> BUTTON_SIZE
+        .error "message_box takes the buttons to be BUTTON_SIZE apart"
+.endif
+
         .segment "BSS"
 
 flags:      .res 1              ; message_box's
 lines:      .res 1              ; the text's lines, and its longest one
 longest:    .res 1
-line_len:   .res 1
-count:      .res 1              ; the buttons shown
-command_at: .res 1
-button:     .res 1
+shown:      .res 1              ; where the buttons shown end
+command_at: .res 1              ; the next button's command, in commands
 column:     .res 1
 
         .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Shows a message in a message box, and waits for one of its buttons
+; (messageBox). Keeps self.
+;
+; @param r1  the text: lines ended by RETURN, the last by 0, at most 32
+;            characters long
+; @param A   MB_OK, MB_OK_CANCEL, MB_YES_NO or MB_YES_NO_CANCEL, plus
+;            MB_INFORMATION, MB_WARNING, MB_ERROR or MB_CONFIRMATION
+; @return A  the command of the button: CM_OK, CM_CANCEL, CM_YES or CM_NO;
+;            CM_CANCEL also for RUN/STOP and the close box
+; ------------------------------------------------------------------------
+message_box:
+        sta     flags
+        lda     r1
+        sta     box_text + ST_TEXT
+        lda     r1+1
+        sta     box_text + ST_TEXT + 1
+
+        ; The text's lines, and its longest one; X counts the line's
+        ; length.
+        lda     #1
+        sta     lines
+        lda     #0
+        sta     longest
+        tax
+        tay
+@char:
+        lda     (r1),y
+        beq     @measured
+        iny
+        cmp     #KEY_RETURN
+        bne     @more
+        inc     lines
+        ldx     #0
+        beq     @char                   ; always
+@more:
+        inx
+        cpx     longest
+        bcc     @char
+        stx     longest
+        bcs     @char                   ; always
+@measured:
+
+        ; The first time, the box's views are inserted.
+        lda     box_made
+        bne     @made
+        inc     box_made
+        PUSH_SELF
+        lda     #<box
+        sta     self
+        lda     #>box
+        sta     self+1
+        jsr     window_init
+        ldx     #0
+@insert:
+        lda     views_low,x
+        sta     target
+        lda     views_high,x
+        sta     target+1
+        txa
+        pha
+        jsr     insert
+        pla
+        tax
+        inx
+        cpx     #1 + BUTTONS
+        bne     @insert
+        POP_SELF
+@made:
+
+        ; Where the buttons shown end, where their commands start, and
+        ; how wide they are.
+        lda     flags
+        and     #3
+        tax
+        lda     shown_end,x
+        sta     shown
+        lda     first_command,x
+        sta     command_at
+        lda     row_width,x
+
+        ; The box is sized to its text and buttons, and centred on the
+        ; desktop: the text from row 2, a blank row, the buttons with
+        ; their shadows, the frame. The width: the text or the buttons,
+        ; whichever is wider, with 3 cells either side (frame, blank, and
+        ; the shadow); at most 38.
+        sta     column                  ; the buttons' width
+        cmp     longest
+        bcs     @wide
+        lda     longest
+@wide:
+        clc
+        adc     #6
+        cmp     #38
+        bcc     @width
+        lda     #38
+@width:
+        sta     box + V_W
+        sta     box + W_FRAME + V_W
+        sec
+        sbc     #6
+        sta     box_text + V_W
+
+        lda     lines
+        sta     box_text + V_H
+        clc
+        adc     #6
+        sta     box + V_H
+        sta     box + W_FRAME + V_H
+        lda     #40
+        sec
+        sbc     box + V_W
+        lsr     a
+        sta     box + V_X
+        lda     #24
+        sec
+        sbc     box + V_H
+        lsr     a
+        sta     box + V_Y
+
+        ; The buttons are centred in a row under the text and a blank
+        ; row, less 1 for the shadow on the right.
+        lda     box + V_W
+        clc
+        sbc     column
+        lsr     a
+        sta     column
+
+        ; Each button gets its command, title and place, or is hidden. Y
+        ; is the button's offset from the first.
+        ldy     #0
+@button:
+        lda     box_button1 + V_STATE,y
+        and     #$FF ^ (SF_VISIBLE | SF_SELECTED | SF_FOCUSED)
+        cpy     shown
+        bcs     @hidden
+        ora     #SF_VISIBLE
+@hidden:
+        sta     box_button1 + V_STATE,y
+        bcs     @next
+
+        ldx     command_at
+        inc     command_at
+        lda     commands,x
+        sta     box_button1 + BT_COMMAND,y
+        asl     a                       ; C clear: the commands are small
+        tax
+        lda     button_titles - 2 * CM_OK,x
+        sta     box_button1 + BT_TITLE,y
+        lda     button_titles - 2 * CM_OK + 1,x
+        sta     box_button1 + BT_TITLE + 1,y
+
+        lda     column
+        sta     box_button1 + V_X,y
+        adc     #BUTTON_W + BUTTON_GAP  ; C clear, and after it too
+        sta     column
+        lda     lines
+        adc     #3
+        sta     box_button1 + V_Y,y
+@next:
+        tya
+        clc
+        adc     #BUTTON_SIZE
+        tay
+        cpy     #BUTTONS * BUTTON_SIZE
+        bne     @button
+
+        ; The title of its kind.
+        lda     flags
+        lsr     a
+        lsr     a
+        lsr     a
+        and     #6
+        tax
+        lda     box_titles,x
+        sta     box + W_TITLE
+        lda     box_titles + 1,x
+        sta     box + W_TITLE + 1
+
+        ; The first button is the current view.
+        lda     #<box_button1
+        sta     target
+        lda     #>box_button1
+        sta     target+1
+        jsr     select_target
+
+        lda     #<box
+        ldx     #>box
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Runs a dialog modally on the desktop (the desktop's execView). Keeps self.
@@ -91,10 +291,7 @@ dialog_run:
         sta     (target),y
 
         PUSH_SELF
-        lda     the_desktop
-        sta     self
-        lda     the_desktop + 1
-        sta     self+1
+        jsr     desktop_to_self
         jsr     exec_view
         tax
         POP_SELF
@@ -173,220 +370,3 @@ is_modal:
         lda     (self),y
         and     #SF_MODAL
         rts
-
-; ------------------------------------------------------------------------
-; Shows a message in a message box, and waits for one of its buttons
-; (messageBox). Keeps self.
-;
-; @param r1  the text: lines ended by RETURN, the last by 0, at most 32
-;            characters long
-; @param A   MB_OK, MB_OK_CANCEL, MB_YES_NO or MB_YES_NO_CANCEL, plus
-;            MB_INFORMATION, MB_WARNING, MB_ERROR or MB_CONFIRMATION
-; @return A  the command of the button: CM_OK, CM_CANCEL, CM_YES or CM_NO;
-;            CM_CANCEL also for RUN/STOP and the close box
-; ------------------------------------------------------------------------
-message_box:
-        sta     flags
-        lda     r1
-        sta     box_text + ST_TEXT
-        lda     r1+1
-        sta     box_text + ST_TEXT + 1
-
-        ; The text's lines, and its longest one.
-        lda     #1
-        sta     lines
-        lda     #0
-        sta     longest
-        sta     line_len
-        tay
-@char:
-        lda     (r1),y
-        beq     @measured
-        iny
-        cmp     #KEY_RETURN
-        bne     @more
-        inc     lines
-        lda     #0
-        sta     line_len
-        beq     @char
-@more:
-        inc     line_len
-        lda     line_len
-        cmp     longest
-        bcc     @char
-        sta     longest
-        bcs     @char
-@measured:
-
-        ; The first time, the box's views are inserted.
-        lda     box_made
-        bne     @made
-        inc     box_made
-        PUSH_SELF
-        lda     #<box
-        sta     self
-        lda     #>box
-        sta     self+1
-        jsr     window_init
-        ldy     #0
-@insert:
-        lda     views,y
-        sta     target
-        lda     views + 1,y
-        sta     target+1
-        sty     button
-        jsr     insert
-        ldy     button
-        iny
-        iny
-        cpy     #2 * (1 + BUTTONS)
-        bne     @insert
-        POP_SELF
-@made:
-
-        ; How many buttons, and where their commands start.
-        lda     flags
-        and     #3
-        tax
-        lda     button_counts,x
-        sta     count
-        lda     first_command,x
-        sta     command_at
-
-        ; The box is sized to its text and buttons, and centred on the
-        ; desktop: the text from row 2, a blank row, the buttons with
-        ; their shadows, the frame. The width: the text or the buttons,
-        ; whichever is wider, with 3 cells either side (frame, blank, and
-        ; the shadow); at most 38.
-        ldx     count
-        lda     #0
-@buttons:
-        clc
-        adc     #BUTTON_W + BUTTON_GAP
-        dex
-        bne     @buttons
-        sec
-        sbc     #BUTTON_GAP
-        sta     column                  ; the buttons' width
-        cmp     longest
-        bcs     @wide
-        lda     longest
-@wide:
-        clc
-        adc     #6
-        cmp     #38
-        bcc     @width
-        lda     #38
-@width:
-        sta     box + V_W
-        sta     box + W_FRAME + V_W
-        sec
-        sbc     #6
-        sta     box_text + V_W
-
-        lda     lines
-        sta     box_text + V_H
-        clc
-        adc     #6
-        sta     box + V_H
-        sta     box + W_FRAME + V_H
-        lda     #40
-        sec
-        sbc     box + V_W
-        lsr     a
-        sta     box + V_X
-        lda     #24
-        sec
-        sbc     box + V_H
-        lsr     a
-        sta     box + V_Y
-
-        ; The buttons are centred in a row under the text and a blank
-        ; row, less 1 for the shadow on the right.
-        lda     box + V_W
-        clc
-        sbc     column
-        lsr     a
-        sta     column
-
-        ; Each button gets its command, title and place, or is hidden.
-        lda     #0
-        sta     button
-@button:
-        ldx     button
-        txa
-        asl     a
-        tay
-        lda     buttons,y
-        sta     r0
-        lda     buttons + 1,y
-        sta     r0+1
-        ldy     #V_STATE
-        lda     (r0),y
-        and     #$FF ^ (SF_VISIBLE | SF_SELECTED | SF_FOCUSED)
-        cpx     count
-        bcs     @hidden
-        ora     #SF_VISIBLE
-@hidden:
-        sta     (r0),y
-        bcs     @next
-
-        txa
-        clc
-        adc     command_at
-        tax
-        lda     commands,x
-        ldy     #BT_COMMAND
-        sta     (r0),y
-        sec
-        sbc     #CM_OK
-        asl     a
-        tax
-        lda     button_titles,x
-        ldy     #BT_TITLE
-        sta     (r0),y
-        lda     button_titles + 1,x
-        iny
-        sta     (r0),y
-
-        ldy     #V_X
-        lda     column
-        sta     (r0),y
-        clc
-        adc     #BUTTON_W + BUTTON_GAP
-        sta     column
-        lda     lines
-        clc
-        adc     #3
-        iny
-        sta     (r0),y                  ; V_Y
-@next:
-        inc     button
-        lda     button
-        cmp     #BUTTONS
-        bne     @button
-
-        ; The title of its kind.
-        lda     flags
-        lsr     a
-        lsr     a
-        lsr     a
-        and     #6
-        tax
-        lda     box_titles,x
-        sta     box + W_TITLE
-        lda     box_titles + 1,x
-        sta     box + W_TITLE + 1
-
-        ; The first button is the current view.
-        PUSH_SELF
-        lda     #<box_button1
-        sta     self
-        lda     #>box_button1
-        sta     self+1
-        jsr     select
-        POP_SELF
-
-        lda     #<box
-        ldx     #>box
-        jmp     dialog_run
