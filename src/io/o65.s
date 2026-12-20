@@ -64,25 +64,30 @@ SEG_BSS         = 4
 
         .segment "BSS"
 
+; o65_load clears o65_handle to delta_high + SEG_ABSOLUTE at once.
 o65_handle: .res 2              ; the code handle, or 0
-o65_text:   .res 2              ; where the text went (the tag)
 o65_data:   .res 2              ; the data and bss block, or 0
+tag_seen:   .res 1              ; 1 once the O65_TAG option was read
+delta_low:  .res SEG_BSS + 1    ; what each segment moved by
+delta_high: .res SEG_BSS + 1
+o65_text:   .res 2              ; where the text went (the tag)
 owner:      .res 1
 o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
-tag_seen:   .res 1              ; 1 once the O65_TAG option was read
-tag_head:   .res TAG_COMMON     ; its bytes
+tag_head:   .res TAG_COMMON     ; the O65_TAG option's bytes
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 head:       .res O_HEAD
 packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
         .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
 left:       .res 2              ; bytes still to copy or clear
-kind:       .res 1              ; a relocation entry's
-delta_low:  .res SEG_BSS + 1    ; what each segment moved by
-delta_high: .res SEG_BSS + 1
+room        = left              ; an option's bytes to keep, while left is free
 unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 address_left: .res 1            ; bytes of the address still to give
 stack_at:   .res 1              ; the stack before decrunch, to fail out
 got:        .res 1
+
+; start_part finds a part's segment from its length's field.
+        .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
+        .assert O_TLEN / 4 = 1 && O_DLEN / 4 = 2 && O_BLEN / 4 = SEG_BSS - 1, error, "segments from lengths"
 
         .segment "RODATA"
 
@@ -105,130 +110,20 @@ o65_load:
         sta     read_byte + 1
         stx     read_byte + 2
         sty     owner
-        lda     #0                      ; o65_give_back tests the high
-        sta     o65_handle + 1          ; bytes only
-        sta     o65_data + 1
-        sta     tag_seen
+        lda     #0                      ; no handles yet, and absolute
+        ldx     #delta_high + SEG_ABSOLUTE - o65_handle
+        jsr     clear                   ; values do not move
         ; unpacked and packed_size are 0: drop_unpacked ends every load.
 
+        ; read_header goes on through every step to check_tag.
         jsr     read_header
-        bcs     @fail
-        jsr     take_room
-        bcs     @fail
-        jsr     read_parts
-        bcs     @fail
-        jsr     relocate_all
-        bcs     @fail
-        jsr     check_tag
-        bcs     @fail
-        jmp     drop_unpacked
-
-@fail:
+        bcc     @kept
         pha
         jsr     o65_give_back
-        jsr     drop_unpacked
         pla
         sec
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the marker, the header and its options, and checks them.
-;
-; @return C  set when the file cannot be loaded (A = O65_BAD)
-; ------------------------------------------------------------------------
-read_header:
-        ldx     #0
-@marker:
-        jsr     read_byte
-        bcs     bad
-        cmp     marker,x
-        bne     bad
-        inx
-        cpx     #6
-        bne     @marker
-
-        ldx     #0
-@field:
-        jsr     read_byte
-        bcs     bad
-        sta     head,x
-        inx
-        cpx     #O_HEAD
-        bne     @field
-
-        ; A 6502 file as ld65 writes it, with no zero page of its own.
-        lda     head + O_MODE + 1
-        and     #MODE_REFUSED
-        bne     bad
-        lda     head + O_ZLEN
-        ora     head + O_ZLEN + 1
-        bne     bad
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Reads the header's options (length counting itself, type, bytes) up to
-; a length of 0, then checks the tag's copy against o65_want.
-;
-; @return C  set when the file ends (A = O65_BAD) or is not what o65_want
-;            asks for (A = O65_NO_TAG or O65_WRONG_KIND)
-; ------------------------------------------------------------------------
-skip_options:
-        jsr     read_byte
-        bcs     bad
-        tax
-        bne     @option
-        jmp     check_want
-@option:
-        dex
-        beq     skip_options
-        jsr     read_byte               ; the type
-        bcs     bad
-        dex
-        cmp     #O65_TAG
-        bne     @packed_option
-        jmp     read_tag_option
-@packed_option:
-        cmp     #O65_PACKED
-        bne     @icon_option
-        jmp     read_size_option
-@icon_option:
-        cmp     #O65_ICON
-        bne     @skip
-        lda     o65_icon + 1
-        beq     @skip
-
-        ; An icon with somewhere to go: as many bytes as fit.
-        ldy     #0
-@icon:
-        txa
-        beq     skip_options
-        jsr     read_byte
-        bcs     bad
-        cpy     #ICON_SIZE
-        bcs     @over
-        jsr     store_icon
-@over:
-        iny
-        dex
-        jmp     @icon
-
-@skip:
-        txa
-        beq     skip_options
-@byte:
-        jsr     read_byte
-        bcs     bad
-        dex
-        bne     @byte
-        beq     skip_options
-
-; ------------------------------------------------------------------------
-; Fails: C set, A = O65_BAD.
-; ------------------------------------------------------------------------
-bad:
-        lda     #O65_BAD
-        sec
-        rts
+@kept:
+        jmp     drop_unpacked
 
 ; ------------------------------------------------------------------------
 ; Reads the O65_TAG option's first TAG_COMMON bytes into tag_head.
@@ -251,11 +146,116 @@ read_tag_option:
         jmp     @byte
 @done:
         cpy     #TAG_COMMON
-        bcc     @short
+        bcc     skip_options
         lda     #1
         sta     tag_seen
-@short:
-        jmp     skip_options
+        bne     skip_options
+
+; ------------------------------------------------------------------------
+; Reads the O65_PACKED option's two bytes into packed_size.
+;
+; @param X  its bytes left: 2
+; ------------------------------------------------------------------------
+read_size_option:
+        cpx     #2
+        bne     bad
+        ldy     #0
+@byte:
+        jsr     read_byte
+        bcs     bad
+        sta     packed_size,y
+        iny
+        dex
+        bne     @byte
+        beq     skip_options
+
+; ------------------------------------------------------------------------
+; Fails: C set, A = O65_BAD.
+; ------------------------------------------------------------------------
+bad:
+        lda     #O65_BAD
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the marker, the header and its options, and checks them; then
+; takes the room, reads the parts, relocates them and checks the tag.
+;
+; @return as o65_load, but all that was taken is still kept
+; ------------------------------------------------------------------------
+read_header:
+        ldx     #0
+@byte:
+        jsr     read_byte
+        bcs     bad
+        cpx     #6
+        bcs     @field
+        cmp     marker,x
+        bne     bad
+        beq     @next
+@field:
+        sta     head - 6,x
+@next:
+        inx
+        cpx     #6 + O_HEAD
+        bne     @byte
+
+        ; A 6502 file as ld65 writes it, with no zero page of its own.
+        lda     head + O_MODE + 1
+        and     #MODE_REFUSED
+        bne     bad
+        lda     head + O_ZLEN
+        ora     head + O_ZLEN + 1
+        bne     bad
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Reads the header's options (length counting itself, type, bytes) up to
+; a length of 0, then checks the tag's copy against o65_want.
+; ------------------------------------------------------------------------
+skip_options:
+        jsr     read_byte
+        bcs     bad
+        tax
+        beq     check_want
+        dex
+        beq     skip_options
+        jsr     read_byte               ; the type
+        bcs     bad
+        dex
+        cmp     #O65_TAG
+        beq     read_tag_option
+        cmp     #O65_PACKED
+        beq     read_size_option
+        ldy     #0                      ; none kept
+        cmp     #O65_ICON
+        bne     @skip
+        lda     o65_icon + 1
+        beq     @skip
+        ldy     #ICON_SIZE              ; an icon with somewhere to go
+@skip:
+        sty     room
+        ldy     #0
+@byte:
+        txa
+        beq     skip_options
+        jsr     read_byte
+        bcs     bad
+        cpy     room
+        bcs     @over
+        jsr     store_icon
+@over:
+        iny
+        dex
+        jmp     @byte
+
+; ------------------------------------------------------------------------
+; Fails: C set, A = O65_NO_ROOM.
+; ------------------------------------------------------------------------
+no_room:
+        lda     #O65_NO_ROOM
+        sec
+        rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether the file is the kind o65_want asks for, by the tag's copy.
@@ -263,133 +263,125 @@ read_tag_option:
 ; @return C  set when not (A = O65_NO_TAG or O65_WRONG_KIND)
 ; ------------------------------------------------------------------------
 check_want:
-        lda     o65_want
-        beq     @yes
+        ldx     o65_want
+        beq     take_room
         lda     tag_seen
         beq     @no_tag
-        lda     tag_head + TAG_MAGIC
-        cmp     magic
+        ldy     #1
+@magic:
+        lda     tag_head + TAG_MAGIC,y
+        cmp     magic,y
         bne     @no_tag
-        lda     tag_head + TAG_MAGIC + 1
-        cmp     magic + 1
-        bne     @no_tag
+        dey
+        bpl     @magic
 
         ; An extension is any kind below the applications'; a library
         ; asked for may be a widget.
         lda     tag_head + TAG_KIND
         and     #<~(KIND_PACKED | KIND_NO_ICON)
-        ldx     o65_want
         cpx     #WANT_EXTENSION
         bne     @exact
         cmp     #KIND_APPLICATION
-        bcs     @wrong
-        bcc     @yes
-@exact:
-        cmp     o65_want
-        beq     @yes
-        cpx     #KIND_LIBRARY
-        bne     @wrong
-        cmp     #KIND_WIDGET
-        bne     @wrong
-@yes:
-        clc
-        rts
-@no_tag:
-        lda     #O65_NO_TAG
-        sec
-        rts
+        bcc     take_room
 @wrong:
         sta     o65_kind
         lda     #O65_WRONG_KIND
         sec
         rts
+@no_tag:
+        lda     #O65_NO_TAG
+        sec
+        rts
+@exact:
+        cmp     o65_want
+        beq     take_room
+        cpx     #KIND_LIBRARY
+        bne     @wrong
+        cmp     #KIND_WIDGET
+        bne     @wrong
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Takes a code handle for the text and a fixed block for data and bss.
-;
-; @return C  set when they do not fit (A = O65_NO_ROOM)
 ; ------------------------------------------------------------------------
 take_room:
         lda     head + O_TLEN
         ldx     head + O_TLEN + 1
         ldy     owner
         jsr     mem_new_code
-        bcs     @no_room
+        bcs     no_room
         sta     o65_handle
         stx     o65_handle + 1
 
-        lda     head + O_DLEN
-        clc
-        adc     head + O_BLEN
-        tax
-        lda     head + O_DLEN + 1
-        adc     head + O_BLEN + 1
-        bcs     @no_room
-        pha
-        txa
-        tay
-        pla
-        tax
-        tya
-        ldy     owner
-        jsr     mem_new_block
-        bcs     @no_room
-        sta     o65_data
-        stx     o65_data + 1
-
         ; The code never moves (BF_STAYS): its address holds from now on.
-        lda     o65_handle
         sta     r0
-        lda     o65_handle + 1
-        sta     r0+1
+        stx     r0+1
         ldy     #MP_ADDRESS
         lda     (r0),y
         sta     o65_text
         iny
         lda     (r0),y
         sta     o65_text + 1
+
+        lda     head + O_DLEN
         clc
-        rts
-
-@no_room:
-        lda     #O65_NO_ROOM
-        sec
-        rts
-
-        .segment "BOOT"
+        adc     head + O_BLEN
+        tay
+        lda     head + O_DLEN + 1
+        adc     head + O_BLEN + 1
+        bcs     no_room
+        tax
+        tya
+        ldy     owner
+        jsr     mem_new_block
+        bcs     no_room
+        sta     o65_data
+        stx     o65_data + 1
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Says whether the last file read has KIND_NO_ICON in its tag's copy.
-;
-; @return C  set when it did
+; Reads the text and data, clears the bss, unpacks a packed rest, and
+; checks that no reference is left open.
 ; ------------------------------------------------------------------------
-o65_no_icon:
-        lda     tag_seen
-        beq     @show
-        lda     tag_head + TAG_KIND
-        and     #KIND_NO_ICON
-        beq     @show
-        sec
-        rts
-@show:
+read_parts:
+        lda     o65_text
+        ldx     o65_text + 1
+        ldy     #O_TLEN
+        jsr     read_into
+        bcs     @bad
+        lda     o65_data
+        ldx     o65_data + 1
+        ldy     #O_DLEN
+        jsr     read_into
+        bcs     @bad
+
+        ; The bss, after the data.
+        lda     o65_data
         clc
-        rts
+        adc     head + O_DLEN
+        pha
+        lda     o65_data + 1
+        adc     head + O_DLEN + 1
+        tax
+        pla
+        ldy     #O_BLEN
+        jsr     start_part
+@clear:
+        jsr     count_down
+        bcc     @rest
+        lda     #0
+        jsr     put
+        bcs     @clear
 
-        .segment "HICODE"
-
-; ------------------------------------------------------------------------
-; Unpacks a packed rest (O65_PACKED) into a block of its own and points
-; read_byte at it; a plain rest is left as it is.
-;
-; @return C  set when there is no room (A = O65_NO_ROOM) or the file
-;            ends first (A = O65_BAD)
-; ------------------------------------------------------------------------
-unpack_rest:
-        lda     packed_size
-        ora     packed_size + 1
-        beq     @plain
+        ; A packed rest (O65_PACKED) goes into a block of its own, and
+        ; read_byte reads on from there.
+@rest:
         lda     packed_size
         ldx     packed_size + 1
+        bne     @packed
+        tay
+        beq     @refs
+@packed:
         ldy     owner
         jsr     mem_new_block
         bcs     @no_room
@@ -404,16 +396,101 @@ unpack_rest:
         sta     read_byte + 1
         lda     #>mem_byte
         sta     read_byte + 2
-@plain:
-        clc
-        rts
 
+        ; The list of references must be empty.
+@refs:
+        ldx     #2
+@ref:
+        jsr     read_byte
+        bcs     @bad
+        cmp     #0
+        bne     @bad
+        dex
+        bne     @ref
+        beq     relocate_all
 @bad:
         jmp     bad
 @no_room:
-        lda     #O65_NO_ROOM
+        jmp     no_room
+
+; ------------------------------------------------------------------------
+; Relocates the text and the data, then checks the tag.
+; ------------------------------------------------------------------------
+relocate_all:
+        lda     o65_text
+        ldx     o65_text + 1
+        jsr     relocate
+        bcs     @done
+        lda     o65_data
+        ldx     o65_data + 1
+        jsr     relocate
+        bcc     check_tag
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Checks the tag at the text's start: the magic, and a supported API.
+;
+; @return C  set when not (A = O65_NO_TAG, O65_TOO_NEW or O65_TOO_OLD)
+; ------------------------------------------------------------------------
+check_tag:
+        lda     head + O_TLEN + 1
+        bne     @long_enough
+        lda     head + O_TLEN
+        cmp     #TAG_COMMON
+        bcc     @no_tag
+@long_enough:
+        lda     o65_text
+        sta     r0
+        lda     o65_text + 1
+        sta     r0+1
+        ldy     #TAG_MAGIC + 1
+@magic:
+        lda     (r0),y
+        cmp     magic,y
+        bne     @no_tag
+        dey
+        bpl     @magic
+
+        ldy     #TAG_API
+        lda     (r0),y
+        cmp     #API_VERSION + 1
+        bcs     @too_new
+        cmp     #API_OLDEST
+        bcc     @too_old
+        clc
+        rts
+@too_old:
+        lda     #O65_TOO_OLD
         sec
         rts
+@no_tag:
+        lda     #O65_NO_TAG
+        sec
+        rts
+@too_new:
+        lda     #O65_TOO_NEW
+        sec
+        rts
+
+        .segment "BOOT"
+
+; ------------------------------------------------------------------------
+; Says whether the last file read has KIND_NO_ICON in its tag's copy.
+;
+; @return C  set when it did
+; ------------------------------------------------------------------------
+o65_no_icon:
+        clc
+        lda     tag_seen
+        beq     @done
+        lda     tag_head + TAG_KIND
+        and     #KIND_NO_ICON
+        cmp     #KIND_NO_ICON
+@done:
+        rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Gives the decruncher its next byte: r0's high byte, then low byte, then
@@ -463,9 +540,8 @@ get_crunched_byte:
 drop_unpacked:
         php
         pha
-        lda     unpacked + 1
+        ldx     unpacked + 1
         beq     @done
-        tax
         lda     unpacked
         jsr     mem_dispose_block
 @done:
@@ -476,64 +552,6 @@ drop_unpacked:
         pla
         plp
         rts
-
-; ------------------------------------------------------------------------
-; Reads the O65_PACKED option's two bytes into packed_size.
-;
-; @param X  its bytes left: 2
-; ------------------------------------------------------------------------
-read_size_option:
-        cpx     #2
-        bne     @bad
-        jsr     read_byte
-        bcs     @bad
-        sta     packed_size
-        jsr     read_byte
-        bcs     @bad
-        sta     packed_size + 1
-        jmp     skip_options
-@bad:
-        jmp     bad
-
-        .segment "HICODE"
-
-; ------------------------------------------------------------------------
-; Reads the text and data, clears the bss, unpacks a packed rest, and
-; checks that no reference is left open.
-;
-; @return C  set when the file is cut short or has open references
-;            (A = O65_BAD), or there is no room to unpack the rest
-;            (A = O65_NO_ROOM)
-; ------------------------------------------------------------------------
-read_parts:
-        lda     o65_text
-        ldx     o65_text + 1
-        ldy     #O_TLEN
-        jsr     read_into
-        bcs     @bad
-        lda     o65_data
-        ldx     o65_data + 1
-        ldy     #O_DLEN
-        jsr     read_into
-        bcs     @bad
-        jsr     clear_bss
-        jsr     unpack_rest
-        bcs     @fail
-
-        ; The list of references must be empty.
-        jsr     read_byte
-        bcs     @bad
-        cmp     #0
-        bne     @bad
-        jsr     read_byte
-        bcs     @bad
-        cmp     #0
-        bne     @bad
-        clc
-@fail:
-        rts
-@bad:
-        jmp     bad
 
 ; ------------------------------------------------------------------------
 ; Reads a part into memory, unpacking it when the file is packed (an
@@ -560,49 +578,21 @@ read_into:
         tsx
         stx     stack_at
         jsr     decrunch
-        clc
-        rts
-@byte:
-        jsr     count_down
-        bcc     @done
-        jsr     read_byte
-        bcs     @end
-        ldy     #0
-        sta     (r0),y
-        jsr     step_r0
-        jmp     @byte
 @done:
         clc
 @end:
         rts
-
-; ------------------------------------------------------------------------
-; Clears the bss, after the data.
-; ------------------------------------------------------------------------
-clear_bss:
-        lda     o65_data
-        clc
-        adc     head + O_DLEN
-        pha
-        lda     o65_data + 1
-        adc     head + O_DLEN + 1
-        tax
-        pla
-        ldy     #O_BLEN
-        jsr     start_part
 @byte:
         jsr     count_down
-        bcc     @done
-        lda     #0
-        tay
-        sta     (r0),y
-        jsr     step_r0
-        jmp     @byte
-@done:
-        rts
+        bcc     @end
+        jsr     read_byte
+        bcs     @end
+        jsr     put
+        bcc     @byte                   ; always: read_byte cleared C
 
 ; ------------------------------------------------------------------------
-; Points r0 at a part's place and sets left to its length.
+; Points r0 at a part's place and sets left to its length; for the text,
+; data and bss, also their segment's delta: the place less its base.
 ;
 ; @param A  where it goes, low byte (X high byte)
 ; @param Y  the field of head with its length
@@ -614,6 +604,21 @@ start_part:
         sta     left
         lda     head + 1,y
         sta     left + 1
+        cpy     #O_PACKED
+        bcs     @done
+        tya
+        lsr
+        lsr
+        tax
+        inx                             ; the segment
+        lda     r0
+        sec
+        sbc     head - 2,y
+        sta     delta_low,x
+        lda     r0+1
+        sbc     head - 1,y
+        sta     delta_high,x
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -622,95 +627,28 @@ start_part:
 ; @return C  set when there was one to count; clear when left was 0
 ; ------------------------------------------------------------------------
 count_down:
-        lda     left
-        ora     left + 1
-        beq     @none
+        clc
         lda     left
         bne     @low
+        lda     left + 1
+        beq     @none
         dec     left + 1
 @low:
         dec     left
         sec
-        rts
 @none:
-        clc
         rts
 
 ; ------------------------------------------------------------------------
-; Moves r0 on by a byte.
+; Stores A at r0 and moves r0 on by a byte. Keeps C.
 ; ------------------------------------------------------------------------
-step_r0:
+put:
+        ldy     #0
+        sta     (r0),y
         inc     r0
         bne     @done
         inc     r0+1
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Works out each segment's delta, then relocates the text and the data.
-;
-; @return C  set when a table is cut short or asks for what this loader
-;            does not do (A = O65_BAD)
-; ------------------------------------------------------------------------
-relocate_all:
-        jsr     deltas
-        lda     o65_text
-        ldx     o65_text + 1
-        jsr     relocate
-        bcs     @done
-        lda     o65_data
-        ldx     o65_data + 1
-        jmp     relocate
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Sets each segment's delta: where it went less where it was linked for.
-; ------------------------------------------------------------------------
-deltas:
-        lda     #0
-        sta     delta_low + SEG_ABSOLUTE
-        sta     delta_high + SEG_ABSOLUTE
-        lda     o65_text
-        sta     r0
-        lda     o65_text + 1
-        sta     r0+1
-        ldx     #SEG_ABSOLUTE + 1
-        ldy     #O_TBASE
-        jsr     delta
-        lda     o65_data
-        sta     r0
-        lda     o65_data + 1
-        sta     r0+1
-        ldy     #O_DBASE
-        jsr     delta
-
-        ; The bss, after the data.
-        lda     o65_data
-        clc
-        adc     head + O_DLEN
-        sta     r0
-        lda     o65_data + 1
-        adc     head + O_DLEN + 1
-        sta     r0+1
-        ldy     #O_BBASE
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Sets one segment's delta: r0 less its base.
-;
-; @param X  its segment number: on to the next
-; @param Y  the field of head with its base
-; ------------------------------------------------------------------------
-delta:
-        lda     r0
-        sec
-        sbc     head,y
-        sta     delta_low,x
-        lda     r0+1
-        sbc     head + 1,y
-        sta     delta_high,x
-        inx
         rts
 
 ; ------------------------------------------------------------------------
@@ -733,15 +671,20 @@ relocate:
 @entry:
         jsr     read_byte
         bcs     @bad
-        cmp     #0
-        beq     @done
-        cmp     #255
-        bne     @offset
+        tax
+        beq     @done                   ; C clear
+        inx
+        bne     @offset                 ; X 0: 255
         lda     #254
-        jsr     add_to_r0
-        jmp     @entry
 @offset:
-        jsr     add_to_r0
+        clc
+        adc     r0
+        sta     r0
+        bcc     @moved
+        inc     r0+1
+@moved:
+        txa
+        beq     @entry                  ; 255: nothing fixed
         jsr     read_byte
         bcs     @bad
         jsr     fix
@@ -749,7 +692,6 @@ relocate:
 @bad:
         jmp     bad
 @done:
-        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -759,138 +701,84 @@ relocate:
 ; @return C  set when they are not ones this loader knows
 ; ------------------------------------------------------------------------
 fix:
-        sta     kind
+        tay
         and     #$0F
         tax
-        beq     @bad                    ; a reference to another file
-        cpx     #SEG_BSS + 1
-        bcs     @bad                    ; zero page, or unknown
-        lda     kind
+        dex                             ; the segment less 1 ($FF: none)
+        cpx     #SEG_BSS
+        bcs     @bad                    ; another file's, zero page, unknown
+        tya
         and     #$F0
-        cmp     #R_WORD
-        beq     @word
         cmp     #R_HIGH
         beq     @high
         cmp     #R_LOW
         beq     @low
-@bad:
-        sec
-        rts
-
-@word:
-        ldy     #0
-        lda     (r0),y
-        clc
-        adc     delta_low,x
-        sta     (r0),y
+        cmp     #R_WORD
+        bne     @bad
+        jsr     add_low
         iny
-        lda     (r0),y
-        adc     delta_high,x
-        sta     (r0),y
-        clc
-        rts
+        bne     @add_high               ; always
 
 @high:
         ; Its low byte, from the table, gives the carry.
         jsr     read_byte
         bcs     @bad
         clc
-        adc     delta_low,x
+        adc     delta_low + 1,x
         ldy     #0
+@add_high:
         lda     (r0),y
-        adc     delta_high,x
+        adc     delta_high + 1,x
         sta     (r0),y
         clc
         rts
 
 @low:
+        jsr     add_low
+        clc
+        rts
+@bad:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Adds segment X + 1's delta to the byte at r0.
+;
+; @return Y  0; C the carry
+; ------------------------------------------------------------------------
+add_low:
         ldy     #0
         lda     (r0),y
         clc
-        adc     delta_low,x
+        adc     delta_low + 1,x
         sta     (r0),y
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Adds A to r0.
-; ------------------------------------------------------------------------
-add_to_r0:
-        clc
-        adc     r0
-        sta     r0
-        bcc     @done
-        inc     r0+1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Checks the tag at the text's start: the magic, and a supported API.
-;
-; @return C  set when not (A = O65_NO_TAG, O65_TOO_NEW or O65_TOO_OLD)
-; ------------------------------------------------------------------------
-check_tag:
-        lda     head + O_TLEN + 1
-        bne     @long_enough
-        lda     head + O_TLEN
-        cmp     #TAG_COMMON
-        bcc     @no_tag
-@long_enough:
-        lda     o65_text
-        sta     r0
-        lda     o65_text + 1
-        sta     r0+1
-        ldy     #TAG_MAGIC + 1
-@magic:
-        lda     (r0),y
-        cmp     magic,y
-        bne     @no_tag
-        dey
-        bpl     @magic
-
-        ldy     #TAG_API
-        lda     #API_VERSION
-        cmp     (r0),y
-        bcc     @too_new
-        lda     (r0),y
-        cmp     #API_OLDEST
-        bcc     @too_old
-        clc
-        rts
-@too_old:
-        lda     #O65_TOO_OLD
-        sec
-        rts
-@no_tag:
-        lda     #O65_NO_TAG
-        sec
-        rts
-@too_new:
-        lda     #O65_TOO_NEW
-        sec
         rts
 
 ; ------------------------------------------------------------------------
 ; Gives back what the file o65_load loaded (or, when it failed, took).
 ; ------------------------------------------------------------------------
 o65_give_back:
-        lda     o65_handle + 1
-        beq     @data
         ldx     o65_handle + 1
+        beq     @data
         lda     o65_handle
         jsr     mem_dispose_handle
 @data:
-        lda     o65_data + 1
-        beq     @done
         ldx     o65_data + 1
+        beq     @done
         lda     o65_data
         jsr     mem_dispose_block
 @done:
         lda     #0
-        sta     o65_handle
-        sta     o65_handle + 1
-        sta     o65_data
-        sta     o65_data + 1
+        ldx     #o65_data + 1 - o65_handle
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Stores A in o65_handle and the X bytes after it.
+; ------------------------------------------------------------------------
+clear:
+        sta     o65_handle,x
+        dex
+        bpl     clear
         rts
 
         .segment "DATA"
@@ -908,7 +796,7 @@ read_byte:
 ; ends stop the reading.
 mem_byte:
 mem_at:
-        lda     a:$0000                 ; a: absolute, as unpack_rest writes it
+        lda     a:$0000                 ; a: absolute, as read_parts writes it
         inc     mem_at + 1
         bne     @done
         inc     mem_at + 2

@@ -49,10 +49,8 @@ users:      .res WIDGETS_MAX
 taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 slot:       .res 1
 look_first: .res 1              ; use_list's drive to look on first, or 0
-keep_a:     .res 1              ; use_list's A, while it puts look_first back
 why:        .res 1              ; the last read's O65_ error, or 0
 name:       .res 2              ; the name looked for
-list_name:  .res 2              ; release_before's
 handle:     .res 2              ; hold's and drop's
 
         .segment "HICODE"
@@ -112,12 +110,11 @@ lib_use:
         ; asked for while its own are being taken is a cycle, refused.
         lda     taking,x
         bne     done_failed
-        lda     users,x
         inc     users,x
-        cmp     #0
+        ldy     users,x
+        dey
         bne     tables
-        jsr     hold
-        jmp     needs
+        beq     @hold
 
 @read:
         jsr     free_slot
@@ -147,6 +144,7 @@ lib_use:
         sta     data_hi,x
         lda     #1
         sta     users,x
+@hold:
         jsr     hold
         ; fall through to its own widgets
 
@@ -236,12 +234,11 @@ hold:
 ; @return A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 slot_handle:
-        lda     handle_lo,x
-        sta     handle
         lda     handle_hi,x
         sta     handle + 1
-        tax
-        lda     handle
+        lda     handle_lo,x
+        sta     handle
+        ldx     handle + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -294,17 +291,11 @@ use_list:
         jsr     take_list
 
         ; look_first as it was, A, X and C kept; Y why.
-        php
-        sta     keep_a
-        pla
         tay
         pla
         sta     look_first
         tya
-        pha
-        lda     keep_a
         ldy     why
-        plp
         rts
 
 ; ------------------------------------------------------------------------
@@ -351,16 +342,9 @@ take_list:
         sta     r1
         pla
         sta     r1 + 1
-        lda     r2 + 1
-        pha
+        jsr     release_before          ; keeps r2
         lda     r2
-        pha
-        jsr     release_before
-        pla
-        sta     name
-        pla
-        tax
-        lda     name
+        ldx     r2 + 1
         sec
         rts
 
@@ -379,15 +363,7 @@ release_list:
 ; list's end).
 ; ------------------------------------------------------------------------
 release_before:
-        lda     r1
-        sta     list_name
         lda     r1 + 1
-        sta     list_name + 1
-@name:
-        lda     list_name
-        sta     r1
-        lda     list_name + 1
-        sta     r1 + 1
         cmp     r2 + 1
         bne     @release
         lda     r1
@@ -401,11 +377,10 @@ release_before:
         pha
         lda     r2
         pha
-        lda     list_name + 1
-        pha
-        lda     list_name
+        lda     r1 + 1
         pha
         lda     r1
+        pha
         ldx     r1 + 1
         jsr     lib_release
         pla
@@ -417,11 +392,7 @@ release_before:
         pla
         sta     r2 + 1
         jsr     next_in_list
-        lda     r1
-        sta     list_name
-        lda     r1 + 1
-        sta     list_name + 1
-        jmp     @name
+        jmp     release_before
 @done:
         rts
 
