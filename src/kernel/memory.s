@@ -8,21 +8,35 @@
 ; the heap's top, away from the handles and code that compacting moves
 ; down. Master pointer groups, which never move either, stay low.
 ;
+; Step B (docs/plan.md): a handle marked swappable (mem_swappable) gets a
+; place in expansion memory from the memory driver (KIND_MEMORY, its
+; XM_VERSION 2 or later), which keeps it; its block then has BF_SWAP,
+; which no block without a place has. When room runs out, after
+; compacting, the unlocked handle's block locked longest ago that is
+; swappable or purgeable goes: a swappable one out to its place (its
+; address then MP_OUT), a purgeable one thrown away. mem_lock brings a
+; block back, wherever there is room. Unmarked handles never go out.
+;
 ; Every routine changes r0 to r3.
 
         .include "memory.inc"
+        .include "tag.inc"
+        .include "xmem.inc"
 
         .export mem_init, mem_new_block, mem_dispose_block
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
+        .export mem_swappable, mem_unswappable
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
         .export mem_grow_fixed, mem_grow_down
         .export mem_cut_block           ; the o65 loader's, not in the jump table
         .export mem_fixed_high          ; the start's end's, not in the jump table
 
         .importzp r0, r1, r2, r3
-        .import drivers_ended
+        .import drivers_ended, driver_find
+
+XM_PAGES        = 2             ; the memory driver's version with places
 
 AT_TARGET       = $80           ; align: the data at target (mem_reserve)
 
@@ -57,6 +71,15 @@ largest:    .res 2              ; mem_largest's
 target:     .res 2              ; mem_reserve's: the block's address
 old:        .res 2              ; mem_set_size's: the block it had
 last:       .res 2              ; find_high's: the last free block that fits
+entry:      .res 1              ; xm_call's: the entry, A and X
+xm_a:       .res 1
+xm_x:       .res 1
+lock_sp:    .res 1              ; mem_lock's caller's stack pointer
+
+        .segment "DATA"
+
+; Calls the memory driver's entry xm_call found.
+xm_jmp: jmp     $0000
 
         .segment "HICODE"
 
@@ -370,6 +393,23 @@ point_done:
 ; @return C  set when there is no room; the handle then stays as it was
 ; ------------------------------------------------------------------------
 mem_set_size:
+        pha
+        txa
+        pha
+        jsr     handle_is_r1
+        jsr     bring_in                ; out: back first, as it was
+        jsr     r1_is_handle            ; keeps C
+        pla
+        tax
+        pla
+        bcs     @done
+        jsr     set_size
+        bcs     @done
+        jmp     reserve                 ; swappable: a place for its size
+@done:
+        rts
+
+set_size:
         jsr     want_handle
         jsr     r0_of_handle
         bcs     refill                  ; purged: a new block
@@ -565,19 +605,219 @@ swap_r0_r3:
         rts
 
 ; ------------------------------------------------------------------------
-; Locks a handle's block against moving and purging (HLock); it counts as
-; used now, for purging.
+; Locks a handle's block against moving, purging and going out (HLock),
+; first bringing it back when it is out; it counts as used now. When
+; there is no room for it (what is locked and fixed fills the heap), the
+; program that asked is stopped, as on a BRK where it called.
 ;
 ; @param A  the handle, low byte (X high byte)
+; @return A  its block's address, low byte (X high byte); 0 when purged
 ; ------------------------------------------------------------------------
 mem_lock:
-        jsr     r1_from_handle
+        sta     r1
+        stx     r1+1
+        tsx
+        stx     lock_sp
+        jsr     handle_is_r1
+        jsr     bring_in
+        bcs     @no_room
+        jsr     r1_is_handle
         inc     clock
         ldy     #MP_USED
         lda     clock
         sta     (r1),y
         lda     #BF_LOCKED
+        jsr     set_flag
+        ldy     #MP_ADDRESS + 1
+        lda     (r1),y
+        tax
+        dey
+        lda     (r1),y
+        rts
+
+        ; The main program's BRK handler gets where it was called from (the
+        ; JSR's address: the address pushed is its last byte's).
+@no_room:
+        ldx     lock_sp
+        lda     $0101,x
+        sec
+        sbc     #2
+        tay
+        lda     $0102,x
+        sbc     #0
+        ldx     #$FF
+        txs
+        tax
+        tya
+        jmp     MAIN_BRK
+
+; ------------------------------------------------------------------------
+; Marks a handle swappable: its block may wait in expansion memory while
+; room is short, when there is expansion memory and a place in it; else
+; it stays as it is. Not code (BF_STAYS).
+;
+; @param A  the handle, low byte (X high byte)
+; ------------------------------------------------------------------------
+mem_swappable:
+        jsr     r1_from_handle
+        jsr     r0_of_handle
+        bcs     done_swap               ; purged, or out (marked)
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BF_STAYS
+        bne     done_swap
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the handle r1's block r0 a place as large as it is, and BF_SWAP;
+; without one, BF_SWAP off.
+;
+; @return C  clear
+; ------------------------------------------------------------------------
+place_block:
+        ldy     #XM_PLACE
+        jsr     xm_call
+        lda     #BF_SWAP
+        bcs     @off
         jmp     set_flag
+@off:
+        jmp     clear_flag
+done_swap:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Takes the mark back (mem_swappable): the block back first if out, its
+; place given back. It stays out when there is no room for it.
+;
+; @param A  the handle, low byte (X high byte)
+; ------------------------------------------------------------------------
+mem_unswappable:
+        sta     r1
+        stx     r1+1
+        jsr     handle_is_r1
+        jsr     bring_in
+        bcs     done_swap
+        jsr     r1_is_handle
+        ldy     #XM_UNPLACE
+        jsr     xm_call
+        lda     #BF_SWAP
+        jmp     clear_flag
+
+; ------------------------------------------------------------------------
+; Gives the swappable handle in handle a new place for its block's size
+; (after mem_set_size).
+;
+; @return C  clear
+; ------------------------------------------------------------------------
+reserve:
+        jsr     r1_is_handle
+        jsr     r0_of_handle
+        bcs     done_swap
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BF_SWAP
+        beq     done_swap
+        bne     place_block             ; always
+
+; ------------------------------------------------------------------------
+; Brings the block of the handle r1 (also in handle and master) back
+; from its place, when it is out, wherever there is room.
+;
+; @return C  set when there is no room; it stays out
+; ------------------------------------------------------------------------
+bring_in:
+        jsr     is_out
+        beq     @out
+        clc                             ; there, or purged
+        rts
+@out:
+        ldy     #XM_LOOK                ; how large, its flags
+        jsr     xm_call
+        bcs     @done
+        sta     want
+        stx     want + 1
+        sty     kind
+        ldy     #MP_OWNER
+        lda     (r1),y
+        sta     owner
+        lda     #0
+        sta     align
+        jsr     allocate
+        bcs     @done
+        jsr     r1_is_handle
+        ldy     #XM_IN                  ; its data into the block r0
+        jsr     xm_call
+        jmp     point_master_r0         ; C clear
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the block of the handle r1 is out.
+;
+; @return Z  set when it is
+; ------------------------------------------------------------------------
+is_out:
+        ldy     #MP_ADDRESS + 1
+        lda     (r1),y
+        bne     @done
+        dey
+        lda     (r1),y
+        cmp     #MP_OUT
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Calls an entry of the memory driver, if there is one with places
+; (XM_PAGES); the entry gets A, X, r0 to r3 as given.
+;
+; @param Y  the entry (XM_)
+; @return C  set when there is no driver; else as the entry returns
+; ------------------------------------------------------------------------
+xm_call:
+        sta     xm_a
+        stx     xm_x
+        sty     entry
+        lda     r0                      ; driver_find changes it
+        pha
+        lda     r0+1
+        pha
+        lda     #KIND_MEMORY
+        jsr     driver_find
+        bcs     @back
+        cpy     #XM_PAGES
+        bcc     @back                   ; C set: too old
+        sta     xm_jmp + 1
+        stx     xm_jmp + 2
+        lda     entry                   ; times 3 (C clear)
+        asl
+        adc     entry
+        adc     xm_jmp + 1
+        sta     xm_jmp + 1
+        bcc     @back
+        inc     xm_jmp + 2
+        clc
+@back:
+        pla
+        sta     r0+1
+        pla
+        sta     r0
+        bcs     @done
+        lda     xm_a
+        ldx     xm_x
+        jmp     xm_jmp
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points r1 at the handle in handle.
+; ------------------------------------------------------------------------
+r1_is_handle:
+        lda     handle
+        sta     r1
+        lda     handle + 1
+        sta     r1+1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Unlocks a handle's block (HUnlock).
@@ -1234,9 +1474,13 @@ purge_one:
 @block:
         ldy     #H_FLAGS
         lda     (r0),y
-        and     #BK_KIND | BF_LOCKED | BF_PURGEABLE
-        cmp     #BK_HANDLE | BF_PURGEABLE
+        tax
+        and     #BK_KIND | BF_LOCKED
+        cmp     #BK_HANDLE
         bne     @next
+        txa
+        and     #BF_SWAP | BF_PURGEABLE
+        beq     @next
 
         ; Its age: the locks since its last one.
         jsr     master_of_r0
@@ -1265,11 +1509,36 @@ purge_one:
         sta     r0+1
         lda     best
         sta     r0
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BF_SWAP
+        bne     @out
         jsr     purge_block
         clc
         rts
 @none:
         sec
+        rts
+
+        ; Swappable: out to its place, its address MP_OUT.
+@out:
+        jsr     master_of_r0
+        ldy     #XM_OUT
+        jsr     xm_call
+        bcs     @no_place
+        ldy     #MP_ADDRESS
+        lda     #MP_OUT
+        sta     (r1),y
+        iny
+        lda     #0
+        sta     (r1),y
+        jsr     free_block
+        clc
+        rts
+@no_place:
+        lda     #BF_SWAP                ; none after all: it stays
+        jsr     clear_flag
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -1566,8 +1835,31 @@ mem_dispose_handle:
 ; stays, at 0.
 ; ------------------------------------------------------------------------
 free_handle_block:
+        jsr     give_place
         jsr     r0_of_handle
         bcc     forget
+        lda     #0                      ; out: no longer
+        ldy     #MP_ADDRESS
+        sta     (r1),y
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the place of the handle r1 back, if its block is out or
+; swappable. Keeps r1.
+; ------------------------------------------------------------------------
+give_place:
+        jsr     is_out
+        beq     @give
+        jsr     r0_of_handle
+        bcs     @done
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BF_SWAP
+        beq     @done
+@give:
+        ldy     #XM_UNPLACE
+        jmp     xm_call
+@done:
         rts
 
 ; ------------------------------------------------------------------------
