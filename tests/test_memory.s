@@ -14,7 +14,7 @@
         .import mem_new_handle, mem_new_code, mem_dispose_handle
         .import mem_reallocate, mem_lock, mem_unlock
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
-        .import mem_compact, mem_largest, mem_grow, mem_owner_of
+        .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
         .import mem_reserve, mem_set_size
         .importzp r0, r1
 
@@ -511,7 +511,8 @@ code_checks:
         rts
 
 ; ------------------------------------------------------------------------
-; Growing: the boot loader's memory added at the end joins the free room.
+; Growing: the boot loader's memory added at the end joins the free room;
+; a fixed block of the system's (the screen) is gone round.
 ; ------------------------------------------------------------------------
 grow_checks:
         ; 22-23: 512 bytes more; a block larger than the old heap fits.
@@ -527,6 +528,33 @@ grow_checks:
         ldy     #2
         jsr     mem_new_block
         EXPECT_CC
+
+        ; 31-34: 256 bytes of the system's, then 768 free after them: the
+        ; system's, the largest free room is after them, and a block goes
+        ; there.
+        lda     #<(TEST_END + 768)
+        sta     r1
+        lda     #>(TEST_END + 768)
+        sta     r1+1
+        jsr     mem_grow_fixed
+        lda     #<(TEST_END + 1536)
+        sta     r1
+        lda     #>(TEST_END + 1536)
+        sta     r1+1
+        jsr     mem_grow
+        lda     #<(TEST_END + 512 + HEADER)
+        ldx     #>(TEST_END + 512 + HEADER)
+        jsr     mem_owner_of
+        ldx     #0
+        EXPECT_AX OWNER_SYSTEM
+        jsr     mem_largest
+        EXPECT_AX 768 - HEADER
+        lda     #<700
+        ldx     #>700
+        ldy     #2
+        jsr     mem_new_block
+        EXPECT_CC
+        EXPECT_AX TEST_END + 768 + HEADER
         rts
 
 ; ------------------------------------------------------------------------

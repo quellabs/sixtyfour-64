@@ -18,7 +18,7 @@
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import kxt_identify, main_load, main_run
-        .import mem_grow
+        .import mem_grow, mem_grow_fixed
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
         .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOT_RUN__
@@ -191,16 +191,28 @@ clear_area:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Ends the start: BOOT and the loader's memory join the heap, and the main
-; program runs.
+; Ends the start: BOOT and the loader's memory join the heap, which goes
+; on round the screen and the pointer's sprite (a fixed block of the
+; system's) up to the character set; then the main program runs.
 ; ------------------------------------------------------------------------
 boot_done:
-        lda     #<BOOT_END
+        lda     #<(SCREEN - HEADER)
+        ldx     #>(SCREEN - HEADER)
+        jsr     grow_to
+        lda     #<(POINTER_SPRITE + 64)
         sta     r1
-        lda     #>BOOT_END
+        lda     #>(POINTER_SPRITE + 64)
         sta     r1+1
-        jsr     mem_grow
+        jsr     mem_grow_fixed
+        lda     #<CHARSET
+        ldx     #>CHARSET
+        jsr     grow_to
         jmp     main_run
+
+grow_to:
+        sta     r1
+        stx     r1+1
+        jmp     mem_grow
 
 ; ------------------------------------------------------------------------
 ; Sets the screen up again for the next main program, as at start.

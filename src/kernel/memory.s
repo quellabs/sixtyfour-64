@@ -12,6 +12,7 @@
         .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
+        .export mem_grow_fixed
 
         .importzp r0, r1, r2, r3
 
@@ -73,11 +74,21 @@ mem_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Adds the memory from the heap's end up to a new end, as a free block.
+; Adds the memory from the heap's end up to a new end, as a free block
+; (mem_grow) or as a fixed block of the system's (mem_grow_fixed: what
+; the heap goes round, such as the screen).
 ;
 ; @param r1  the new end (the first byte after it)
 ; ------------------------------------------------------------------------
+mem_grow_fixed:
+        lda     #BK_FIXED
+        ldx     #OWNER_SYSTEM
+        bne     grow                    ; always
 mem_grow:
+        lda     #BK_FREE
+        tax
+grow:
+        pha
         lda     heap_end
         sta     r0
         lda     heap_end + 1
@@ -95,7 +106,18 @@ mem_grow:
         sta     heap_end
         lda     r1+1
         sta     heap_end + 1
-        jmp     free_block
+        pla
+        ldy     #H_FLAGS
+        sta     (r0),y
+        iny
+        txa
+        sta     (r0),y                  ; H_OWNER
+        lda     #0
+        iny
+        sta     (r0),y                  ; H_MASTER
+        iny
+        sta     (r0),y
+        rts
 
 ; ------------------------------------------------------------------------
 ; Allocates a fixed block (NewPtr).
