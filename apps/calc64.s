@@ -1,21 +1,16 @@
-; CALC64, the spreadsheet (docs/spreadsheet.md, "The first version"):
-; one window with a sheet of 26 columns by 255 rows in it. The sheet
-; view draws itself: the input line on its first row, the column letters
-; on its second, then a row of cells each, the row numbers first. The
-; cell cursor moves with the cursor keys or a click; typing replaces the
-; cell's contents, F1 edits them; RETURN puts them in, RUN/STOP leaves
-; the cell as it was, DEL takes the last character back (or clears the
-; cell, when not typing). A cell holds a number (DECIMAL's, 12 digits),
-; or text: what does not read as a number, or what starts with '.
+; CALC64, the spreadsheet: one window with a sheet of 26 columns by 255
+; rows. The sheet view draws the input line, the column letters, then the
+; rows of cells. The cursor keys or a click move the cell cursor; typing
+; replaces a cell, F1 edits it, RETURN puts it in, RUN/STOP cancels, DEL
+; takes a character back (or clears the cell when not typing). A cell
+; holds a DECIMAL number, or text: anything that does not read as a
+; number, or starts with '.
 ;
-; Only cells with something in them take memory: records in the order of
-; their address (row, then column), one after the other in a handle of
-; the system's, which grows as cells are filled (GROW bytes at a time)
-; and shrinks again for a new sheet. The system may move it between
-; events, so its address is read again at the start of each (get_base).
-; The
-; File menu reads and writes the sheet as a SEQ file of text lines, a
-; cell each, through the file dialog (FILEDLG), on drive 8.
+; Only filled cells take memory: records sorted by row then column, in a
+; system handle that grows GROW bytes at a time and shrinks for a new
+; sheet. The system may move it between events, so its address is read
+; again at the start of each (get_base). The File menu reads and writes
+; the sheet as a SEQ file on drive 8, one line per cell.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -42,8 +37,8 @@ DEVICE          = 8
 UNIT            = 2             ; the channel files go through
 IO_SIZE         = 256           ; the bytes read or written at once
 
-; A cell's record: its address, its kind, the length of what follows,
-; and that: a number (DEC_SIZE bytes), or text (its characters).
+; A cell's record: address, kind, data length, then the data: a number
+; (DEC_SIZE bytes) or text (its characters).
 REC_ROW         = 0
 REC_COL         = 1
 REC_KIND        = 2
@@ -53,7 +48,6 @@ REC_DATA        = 4
 KIND_NUMBER     = 1
 KIND_TEXT       = 2
 
-; Its own commands.
 CM_NEW          = CM_USER
 CM_OPEN         = CM_USER + 1
 CM_SAVE         = CM_USER + 2
@@ -71,12 +65,11 @@ sheet:      VIEW   sheet_class, 1, 1, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MO
 decimal_name    = need_1        ; the tag's names
 dialog_name     = need_2
 
-; DECIMAL's entries and FILEDLG's, found at init.
+; DECIMAL's and FILEDLG's entries, set at init.
 dec_from_text:  jmp     $0000
 dec_to_text:    jmp     $0000
 fd_run:         jmp     $0000
 
-; The requests: open, read, write and close a file.
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST DEVICE, UNIT, IO_READ, io_buf, IO_SIZE, 0
 write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, io_buf, 0, 0
@@ -182,8 +175,7 @@ text_at:    .res 1
 ; The file.
 io_buf:     .res IO_SIZE
 io_at:      .res 1              ; the bytes in io_buf, or the next one
-io_left:    .res 2              ; the bytes left in io_buf (reading):
-                                ; up to 256
+io_left:    .res 2              ; reading: bytes left in io_buf, up to 256
 io_failed:  .res 1              ; 1 once reading or writing failed
 first_line: .res 1              ; 1 while the first line is read
 line_len:   .res 1
@@ -192,8 +184,7 @@ line_len:   .res 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts CALC64: finds DECIMAL and the file dialog, empties the sheet,
-; and puts the window together and opens it.
+; Starts CALC64: finds its libraries, empties the sheet, opens the window.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
@@ -222,7 +213,7 @@ init:
         jmp     open_window
 
 ; ------------------------------------------------------------------------
-; Points the JMPs at DECIMAL's entries and FILEDLG's (the system read
+; Points the JMPs at DECIMAL's and FILEDLG's entries (the system loaded
 ; both for the tag).
 ; ------------------------------------------------------------------------
 find_libraries:
@@ -248,8 +239,7 @@ quit:
         rts
 
 ; ------------------------------------------------------------------------
-; Empties the sheet: no cells, the cursor on A1, nothing typed, nothing
-; changed.
+; Empties the sheet: no cells, cursor on A1, nothing typed or changed.
 ; ------------------------------------------------------------------------
 empty_sheet:
         lda     cells
@@ -305,8 +295,8 @@ quit_calc:
         jmp     app_quit
 
 ; ------------------------------------------------------------------------
-; Tells whether the window may close or CALC64 end: with unsaved
-; changes, it asks whether to save them first.
+; Tells whether the window may close or CALC64 end, asking to save any
+; changes first.
 ;
 ; @param A  the command: CM_CLOSE, CM_QUIT, ...
 ; @return C  set when it may not
@@ -320,8 +310,7 @@ calc_valid:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks whether to save the changes, if there are any, and saves them
-; when the answer is yes.
+; Asks whether to save any changes, and saves them on yes.
 ;
 ; @return C  set when the user cancelled, or the saving failed
 ; ------------------------------------------------------------------------
@@ -349,8 +338,8 @@ ask_save:
         rts
 
 ; ------------------------------------------------------------------------
-; File, New: an empty sheet, without a name, once the changes are saved
-; or let go.
+; File, New: an empty, unnamed sheet, once the changes are saved or let
+; go.
 ; ------------------------------------------------------------------------
 new_sheet:
         jsr     ask_save
@@ -383,8 +372,7 @@ draw_window:
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
-; Works out how many rows and columns of cells the view shows, from its
-; size.
+; Works out how many rows and columns of cells the view shows.
 ; ------------------------------------------------------------------------
 measure:
         ldy     #V_W
@@ -555,9 +543,8 @@ column_at:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws one row of cells: its number, reversed, then each cell shown;
-; the cursor's reversed. The records are worked through in order from
-; scan, which this moves on.
+; Draws one row: its number, then each cell shown. The records are
+; worked through in order from scan, which this moves on.
 ;
 ; @param row  the row of the view, from the first row of cells
 ; ------------------------------------------------------------------------
@@ -569,7 +556,6 @@ draw_row:
         ldy     width
         jsr     buf_fill
 
-        ; The row's number, to the right of its HEAD_W - 1 characters.
         lda     row
         clc
         adc     top_row
@@ -579,7 +565,6 @@ draw_row:
         bcs     @write
         jsr     draw_row_number
 
-        ; The cells, from the first shown column on.
         lda     left_col
         sta     want_col
         jsr     find_from_scan
@@ -607,7 +592,8 @@ draw_row:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Puts a row's number into the buffer, reversed, at the row's start.
+; Puts a row's number into the buffer, reversed and right-aligned in
+; HEAD_W - 1 characters.
 ;
 ; @param want_row  the row, from 0
 ; ------------------------------------------------------------------------
@@ -635,9 +621,9 @@ draw_row_number:
         jmp     buf_text
 
 ; ------------------------------------------------------------------------
-; Puts one cell into the buffer: a number to the right, text to the
-; left, cut to the column; reversed when it is the cursor's. scan is the
-; first record at or after it, and moves past it.
+; Puts one cell into the buffer: numbers right-aligned, text left, cut
+; to the column; reversed for the cursor. scan is the first record at or
+; after it, and moves past it.
 ;
 ; @param want_row, want_col  the cell
 ; @param col                 its column, from the first shown
@@ -661,7 +647,6 @@ draw_cell:
         jsr     buf_fill
 
 @look:
-        ; Its record, if scan is at it.
         jsr     scan_is_want
         bcs     @done
         lda     #0
@@ -691,8 +676,8 @@ draw_cell:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the colour a cell is drawn in: the cursor's light blue while the
-; sheet does not have the focus.
+; Gives a cell's colour: the cursor's is light blue while the sheet does
+; not have the focus.
 ;
 ; @return X  the colour. Keeps A.
 ; ------------------------------------------------------------------------
@@ -711,8 +696,7 @@ cell_colour:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the text a cell shows into text: its number, in the column's
-; width less one, or its text, cut to that.
+; Puts the text a cell shows into text, in the column's width less one.
 ;
 ; @param scan  its record
 ; @return kind  its kind
@@ -729,7 +713,6 @@ cell_text:
         cmp     #KIND_NUMBER
         beq     @number
 
-        ; Text: its characters, as many as fit.
         ldy     #REC_LEN
         lda     (r3),y
         cmp     #COL_W - 1
@@ -803,9 +786,8 @@ number_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts what a cell holds into text, as it would be typed: a number with
-; all its digits, text with a ' first when it would read as a number or
-; starts with '.
+; Puts what a cell holds into text, as it would be typed: a number in
+; full, text with a ' first when needs_quote says so.
 ;
 ; @param at  its record
 ; ------------------------------------------------------------------------
@@ -879,8 +861,7 @@ needs_quote:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a cell's address into text: its column's letter, its row's
-; number.
+; Puts a cell's address into text, such as B12.
 ;
 ; @param A  the column, from 0
 ; @param X  the row, from 0
@@ -975,8 +956,7 @@ text_to_r0:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the sheet again when it gets or loses the focus, which changes
-; the cursor's colour.
+; Draws the sheet again when the focus changes (the cursor's colour).
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -996,7 +976,7 @@ sheet_set_state:
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
-; A click moves the cursor to the cell clicked; a key moves it, or types.
+; The sheet's events: a click or a key.
 ; ------------------------------------------------------------------------
 sheet_handle_event:
         jsr     view_handle_event
@@ -1025,7 +1005,6 @@ click:
         bcs     @taken
         sta     want_row
 
-        ; Its column, from where the click was after the row numbers.
         lda     rel_x
         sec
         sbc     #HEAD_W
@@ -1057,10 +1036,8 @@ click:
         jmp     clear_event
 
 ; ------------------------------------------------------------------------
-; The keys: the cursor keys and HOME move the cursor, putting in what is
-; typed first; RETURN puts it in and moves down; RUN/STOP forgets it;
-; DEL takes a character back, or clears the cell; F1 edits the cell; a
-; character starts typing anew. With C= they are the menus'.
+; A key: those in key_codes, or a character typed. With C= they are the
+; menus'.
 ; ------------------------------------------------------------------------
 key:
         lda     event + EVENT_MODS
@@ -1163,8 +1140,6 @@ move_home:
 ; Moves the first row and column shown so that the cursor is in sight.
 ; ------------------------------------------------------------------------
 into_sight:
-        ; Rows: above the first shown, it becomes the first; past the
-        ; last shown, the last.
         lda     cur_row
         cmp     top_row
         bcs     @below
@@ -1222,8 +1197,7 @@ key_stop:
         rts
 
 ; ------------------------------------------------------------------------
-; DEL: the last character typed taken back; when not typing, the cell
-; cleared.
+; DEL: takes the last character back, or clears the cell when not typing.
 ; ------------------------------------------------------------------------
 key_delete:
         lda     editing
@@ -1276,8 +1250,7 @@ key_edit:
         rts
 
 ; ------------------------------------------------------------------------
-; A character typed: added to what is typed, which starts anew when the
-; cell was not being typed into.
+; Adds a typed character, starting anew when not already typing.
 ;
 ; @param A  the character
 ; ------------------------------------------------------------------------
@@ -1321,8 +1294,8 @@ commit:
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
-; Puts a text into a cell, as typed: nothing clears it; ' makes the rest
-; text; what reads as a number in full is one; anything else is text.
+; Puts a text into a cell, as typed: empty clears it, a leading ' makes
+; the rest text, a full number is a number, anything else is text.
 ;
 ; @param edit, edit_len       the text, ending in 0
 ; @param want_row, want_col   the cell
@@ -1339,7 +1312,6 @@ enter_text:
         jsr     reads_as_number
         bcs     @text
 
-        ; A number: its bytes.
         lda     #KIND_NUMBER
         sta     kind
         lda     #DEC_SIZE
@@ -1351,7 +1323,6 @@ enter_text:
         jmp     set_cell
 
 @quoted:
-        ; The text after the ', from edit + 1.
         ldx     #0
 @shift:
         lda     edit + 1,x
@@ -1377,8 +1348,7 @@ enter_text:
         jmp     set_cell
 
 ; ------------------------------------------------------------------------
-; Tells whether edit reads as a number all through, and reads it into
-; number.
+; Tells whether all of edit reads as a number, read into number.
 ;
 ; @param data_len  edit's length
 ; @return C  set when it does not
@@ -1403,8 +1373,8 @@ reads_as_number:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets a cell: its old record goes, and a new one comes in its place
-; unless the cell is cleared. The sheet has changed.
+; Sets a cell, replacing or removing its record, and marks the sheet
+; changed.
 ;
 ; @param want_row, want_col  the cell
 ; @param kind                the new kind, or 0 to clear it
@@ -1439,7 +1409,7 @@ set_cell:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the record at at out: the records after it move down over it.
+; Removes the record at at.
 ; ------------------------------------------------------------------------
 remove_record:
         jsr     at_to_r3
@@ -1473,8 +1443,7 @@ remove_record:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a new record in at at: the records from there move up to make
-; room.
+; Inserts a new record at at.
 ;
 ; @param want_row, want_col, kind  its address and kind
 ; @param r2, data_len              what it holds
@@ -1517,7 +1486,6 @@ insert_record:
         inc     cells_end + 1
 
 @write:
-        ; Its head, then its bytes.
         lda     data_at
         sta     r2
         lda     data_at + 1
@@ -1556,13 +1524,12 @@ insert_record:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes room for size bytes more: the handle grows when they would not
-; fit, and at moves with the records.
+; Makes room for size more bytes, growing the handle if needed; at moves
+; with the records.
 ;
 ; @return C  set when there is no memory for it
 ; ------------------------------------------------------------------------
 make_room:
-        ; The records' length after it, against the room there is.
         jsr     records_length
         lda     count
         clc
@@ -1577,7 +1544,7 @@ make_room:
         sbc     count + 1
         bcs     @fits
 
-        ; More room: GROW past what is needed; at, as an offset, meanwhile.
+        ; Grow to GROW past what is needed; at is kept as an offset.
         lda     at
         sec
         sbc     cells
@@ -1622,9 +1589,8 @@ shrink:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Gives the records' handle a size, the records kept (the system's
-; mem_set_size); with no handle yet, one is taken. The records may move:
-; cells and cells_end follow.
+; Gives the records' handle a size, taking one if there is none. The
+; records may move: cells and cells_end follow.
 ;
 ; @param count  the size
 ; @return C  set when there is no memory for it (the records stay)
@@ -1640,7 +1606,6 @@ resize:
         lda     count + 1
         sta     moved + 1
 
-        ; The handle that size, or a new one.
         lda     handle + 1
         bne     @set
         lda     new_size
@@ -1661,7 +1626,6 @@ resize:
         bcs     @done
 
 @taken:
-        ; The room it has; cells and cells_end where the records are now.
         lda     new_size
         sta     capacity
         lda     new_size + 1
@@ -1673,15 +1637,14 @@ resize:
 
 ; ------------------------------------------------------------------------
 ; Reads where the records are now (the system may have moved them), and
-; moves cells_end with them. Without a handle, there are none.
+; moves cells_end with them.
 ; ------------------------------------------------------------------------
 get_base:
         jsr     records_length          ; their length, before cells changes
         jmp     base_at
 
 ; ------------------------------------------------------------------------
-; Reads where the records are now, as get_base, with their length in
-; moved (resize's: the handle was just given another size).
+; As get_base, with the records' length from moved (for resize).
 ; ------------------------------------------------------------------------
 get_base_keep:
         lda     moved
@@ -1782,7 +1745,6 @@ move_down_bytes:
 ; Copies count bytes from r0 to r1, which is higher: from the last back.
 ; ------------------------------------------------------------------------
 move_up_bytes:
-        ; r0 and r1 to their last bytes + 1.
         lda     r0
         clc
         adc     count
@@ -1837,8 +1799,7 @@ find:
         jmp     find_on
 
 ; ------------------------------------------------------------------------
-; Finds a cell's record, searching from scan, and leaves scan there (the
-; drawing goes through the records in order).
+; Finds a cell's record from scan, and leaves scan there.
 ;
 ; @param want_row, want_col  the cell
 ; @return as find
@@ -2077,8 +2038,7 @@ read_sheet:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes a character of the file: a line ends at a RETURN and goes into
-; its cell.
+; Takes a character of the file; at RETURN the line goes into its cell.
 ;
 ; @param A  the character
 ; ------------------------------------------------------------------------
@@ -2125,9 +2085,8 @@ check_magic:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a line of the file into its cell: the address (a letter, a row
-; number), a space, then what the cell holds. A line that is not so is
-; left out.
+; Puts a line of the file into its cell: the address, a space, then the
+; contents. Other lines are skipped.
 ; ------------------------------------------------------------------------
 read_line:
         lda     text
@@ -2138,7 +2097,7 @@ read_line:
         bcs     @done
         sta     want_col
 
-        ; The row's number, 1 to 255.
+        ; The row, 1 to 255.
         ldx     #1
         lda     #0
         sta     want_row
@@ -2171,7 +2130,6 @@ read_line:
         beq     @done
         dec     want_row
 
-        ; The rest is typed into the cell.
         inx
         ldy     #0
 @copy:
@@ -2191,8 +2149,7 @@ read_line:
         rts
 
 ; ------------------------------------------------------------------------
-; File, Save: writes the sheet to its file, or asks for a name first if
-; it has none.
+; File, Save: writes the sheet, asking for a name if it has none.
 ; ------------------------------------------------------------------------
 save_file:
         lda     name_length
@@ -2211,8 +2168,7 @@ save_as:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Writes the sheet to the file named, replacing it ("@0:"); the changes
-; are saved once that worked.
+; Writes the sheet to the file named, replacing it ("@0:").
 ; ------------------------------------------------------------------------
 write_file:
         ldx     #0
@@ -2253,8 +2209,8 @@ no_file:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the sheet into the open file: the first line, then a line a
-; record, through io_buf.
+; Writes the sheet into the open file: the first line, then a line per
+; record.
 ;
 ; @return io_failed  1 when writing failed
 ; ------------------------------------------------------------------------
@@ -2396,8 +2352,8 @@ put_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file as command says (its length in X), and asks the drive
-; whether it could. The pointer is the hourglass from here on.
+; Opens the file as command says (its length in X), and checks the
+; drive's status. The pointer is the hourglass from here on.
 ;
 ; @return C  set when it could not (the file is closed again)
 ; ------------------------------------------------------------------------
@@ -2425,8 +2381,8 @@ open_command:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells from the drive's status (r1, dos_status's) whether the file was
-; not there: error 62, FILE NOT FOUND (the 1541's manual), into missing.
+; Sets missing when the drive's status (r1, from dos_status) is 62, FILE
+; NOT FOUND.
 ; ------------------------------------------------------------------------
 not_there:
         ldy     #0
@@ -2458,8 +2414,8 @@ arrow:
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; Asks for a file name in the file dialog (FILEDLG), the current one put
-; in first, with the SEQ files listed.
+; Asks for a file name in the file dialog, the current one put in first,
+; with the SEQ files listed.
 ;
 ; @param A  the dialog's title, low byte (X high byte)
 ; @return C  set when it was cancelled

@@ -1,11 +1,8 @@
-; Check boxes and radio buttons (docs/plan.md, "Step 6"), as Turbo
-; Vision's TCheckBoxes and TRadioButtons: one class, TCluster, with an
-; item a row. Check boxes keep a bit an item in CL_VALUE, radio buttons
-; the chosen item.
-;
-; The mouse: a click on an item checks or chooses it. The keys, while it
-; has the focus: up and down move the cursor (radio buttons choose as
-; they go), SPACE checks or chooses; an item's letter does it at once.
+; Check boxes and radio buttons, as Turbo Vision's TCluster, an item a
+; row. Check boxes keep a bit an item in CL_VALUE, radio buttons the
+; chosen item. With the focus, up and down move the cursor (radio buttons
+; choose as they go) and SPACE checks or chooses; an item's letter or a
+; click does it at once.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -35,8 +32,7 @@ item:   .res 1                  ; the item being drawn or looked at
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Draws every item: its box or circle, its mark, and its text; the one
-; with the cursor white while the cluster has the focus.
+; Draws every item: its box or circle, its mark and its text.
 ; ------------------------------------------------------------------------
 draw_cluster:
         lda     #0
@@ -246,8 +242,7 @@ cursor_key:
         rts
 
 ; ------------------------------------------------------------------------
-; An item's letter: the cluster gets the focus, and the item is checked
-; or chosen.
+; An item's letter: focuses the cluster and checks or chooses the item.
 ; ------------------------------------------------------------------------
 letters:
         lda     #0
@@ -275,8 +270,7 @@ letters:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks or unchecks the item with the cursor (check boxes), or chooses
-; it (radio buttons).
+; Toggles the check box with the cursor, or chooses the radio button.
 ; ------------------------------------------------------------------------
 press:
         ldy     #CL_SEL

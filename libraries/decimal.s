@@ -1,19 +1,14 @@
-; The decimal library, DECIMAL (docs/spreadsheet.md, "Numbers: BCD
-; decimal"): numbers of 12 decimal digits, added, subtracted, multiplied,
-; divided and compared, read from text and written as text, as a pocket
-; calculator does. How it is used is in sdk/decimal.inc.
+; The decimal library, DECIMAL: 12-digit BCD numbers, added, subtracted,
+; multiplied, divided, compared, read from and written as text. Its use is
+; described in sdk/decimal.inc.
 ;
-; The work is done on unpacked numbers: a sign, an exponent of 16 bits
-; and the digits. W holds a result while it is worked out: 26 digits, so
-; that nothing is lost before it is rounded to 12; T and Q are two more
-; of the same size. The 6510 adds and subtracts the digits itself in
-; decimal mode (sed); multiplying is adding per digit, dividing is
-; subtracting per digit, as by hand. Decimal mode is only ever on inside
-; the routines that add and subtract (the system's interrupts clear it
-; for themselves).
-;
-; As every library, it keeps nothing of a caller's between calls: each
-; call sets up all it uses.
+; The work is done on unpacked numbers: a sign, a 16-bit exponent and the
+; digits. W holds a result while it is worked out, with 26 digits so that
+; nothing is lost before rounding to 12; T and Q are the same size. The
+; 6510's decimal mode adds and subtracts the digits; multiplying and
+; dividing are done digit by digit, as by hand. Decimal mode is only on
+; inside the add and subtract routines (the interrupts clear it for
+; themselves). Nothing of a caller's is kept between calls.
 
         .include "sixtyfour.inc"
         .include "decimal.inc"
@@ -132,12 +127,11 @@ negate_second:
 
 ; ------------------------------------------------------------------------
 ; Adds the two operands into W, w_sign and the exponent, not yet
-; rounded: the one with the smaller exponent is moved right to line up
-; with the other, then their digits are added, or the smaller taken from
-; the larger when the signs differ.
+; rounded: the one with the smaller exponent is lined up with the other,
+; then the digits are added, or subtracted when the signs differ.
 ; ------------------------------------------------------------------------
 add_core:
-        ; A 0 adds nothing: the result is the other.
+        ; Either is 0: the result is the other.
         lda     mans + DEC_SIZE
         bne     @second
         ldx     #0
@@ -149,8 +143,8 @@ add_core:
         jmp     w_from_operand
 
 @both:
-        ; The first gets the larger exponent; the second moves right by
-        ; the difference (26 digits at most: all of it gone).
+        ; The second moves right by the exponents' difference (26 digits
+        ; at most: all of it gone).
         jsr     order
         jsr     clear_regs
         ldx     #DEC_SIZE
@@ -166,9 +160,8 @@ add_core:
         ldx     #0
         jsr     w_from_operand
 
-        ; The same sign: the digits added, one more at the top if they
-        ; carry. Signs that differ: the second taken from the first, and
-        ; turned round when it was the larger.
+        ; Same sign: add, with a 1 at the top on a carry. Different
+        ; signs: subtract, negating when the second was the larger.
         lda     signs
         cmp     signs + 1
         bne     @differ
@@ -194,7 +187,7 @@ add_core:
 ; the difference of the exponents in count (26 at most).
 ; ------------------------------------------------------------------------
 order:
-        ; The first's exponent less the second's, signed.
+        ; Signed compare of the exponents.
         sec
         lda     exps_lo
         sbc     exps_lo + 1
@@ -253,9 +246,9 @@ swap:
 
 ; ------------------------------------------------------------------------
 ; DEC_MULTIPLY: r0 * r1, into r2. For each digit of the second, from the
-; last, the first is added to W as often as the digit says, and W moves
-; one digit right. The first goes in one digit right, so W never
-; overflows; W is then a tenth of the product.
+; last, the first is added to W that many times, then W moves one digit
+; right. The first goes in one digit right so W never overflows; W is
+; then a tenth of the product.
 ;
 ; @return C  set when it is too large (A = DEC_ERR_OVER)
 ; ------------------------------------------------------------------------
@@ -291,8 +284,7 @@ multiply:
         dec     count
         bne     @digit
 
-        ; The signs give the sign; the exponents add, one more for the
-        ; tenth.
+        ; The exponents add, plus one for the tenth.
         lda     signs
         eor     signs + 1
         sta     w_sign
@@ -315,10 +307,9 @@ zero_result:
         jmp     store_zero
 
 ; ------------------------------------------------------------------------
-; DEC_DIVIDE: r0 / r1, into r2, by long division: for each of 14 digits
-; of the quotient, the divisor is taken from the rest as often as it
-; goes, and the rest moves one digit left. Both go in one digit right,
-; so the first digit is the quotient's units (it is below 10).
+; DEC_DIVIDE: r0 / r1, into r2, by long division over 14 quotient
+; digits. Both go in one digit right, so the first digit is the
+; quotient's units (it is below 10).
 ;
 ; @return C  set when the divisor is 0 (A = DEC_ERR_DIV0) or the result
 ;            too large (A = DEC_ERR_OVER)
@@ -334,7 +325,7 @@ divide:
         lda     mans
         beq     zero_result
 
-        ; T: the divisor; W: the first, the rest so far.
+        ; T: the divisor; W: the dividend, then the remainder.
         jsr     clear_regs
         ldx     #DEC_SIZE
         jsr     w_from_man
@@ -366,8 +357,7 @@ divide:
         cmp     #DIGITS + 2
         bne     @digit
 
-        ; The quotient into W: the units first, so one more in the
-        ; exponent; the exponents subtract.
+        ; The exponents subtract, plus one as Q starts with the units.
         jsr     q_to_w
         lda     signs
         eor     signs + 1
@@ -383,7 +373,7 @@ divide:
         jmp     finish
 
 ; ------------------------------------------------------------------------
-; DEC_FROM_BYTE: a whole number 0-255, into r2: its three digits into W.
+; DEC_FROM_BYTE: a whole number 0-255, into r2.
 ;
 ; @param A  the number
 ; ------------------------------------------------------------------------
@@ -396,7 +386,6 @@ from_byte:
         lda     #3
         sta     w_lo
 
-        ; The hundreds, the tens, and what is left: the units.
         lda     digit
         ldx     #0
 @hundreds:
@@ -431,10 +420,8 @@ from_byte:
         jmp     finish
 
 ; ------------------------------------------------------------------------
-; DEC_FROM_TEXT: the number a text starts with, into r2. Its digits go
-; into Q, leading zeros left out; each digit before the point raises the
-; exponent, each leading zero after it lowers it. An E is taken only
-; with digits after it.
+; DEC_FROM_TEXT: the number a text starts with, into r2. An E is taken
+; only with digits after it.
 ;
 ; @param r0  the text
 ; @return Y  the characters read
@@ -451,7 +438,6 @@ from_text:
         sta     point
         sta     ndig
 
-        ; A sign.
         ldy     #0
         lda     (r0),y
         cmp     #'-'
@@ -501,9 +487,9 @@ from_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes one digit of the number being read (from_text): a leading zero
-; only moves the exponent; any other is kept in Q, up to 26 of them.
-; Keeps Y.
+; Takes a digit for from_text: leading zeros are left out, the rest kept
+; in Q (up to 26). Each digit before the point raises the exponent, each
+; leading zero after it lowers it. Keeps Y.
 ;
 ; @param digit  the digit
 ; ------------------------------------------------------------------------
@@ -513,7 +499,6 @@ take_digit:
         lda     digit
         bne     @keep
 
-        ; A leading zero after the point makes the number smaller.
         lda     point
         beq     @done
         jmp     dec_exp
@@ -534,9 +519,8 @@ take_digit:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads an E and its exponent, if one follows (from_text), and adds it
-; to W's; without digits after it, the E is not the number's. An
-; exponent over 200 counts as 200 (it is too large either way).
+; Reads an E and its exponent for from_text, if digits follow, and adds
+; it to W's. Over 200 counts as 200 (too large either way).
 ;
 ; @param Y  where the number's digits ended
 ; @return length  past the exponent, when there was one
@@ -619,9 +603,9 @@ read_exponent:
         rts
 
 ; ------------------------------------------------------------------------
-; DEC_TO_TEXT: a number as text, in at most the characters given: as it
-; is when that fits; else rounded to the digits that fit, with the
-; point; else with an exponent (1.5E12).
+; DEC_TO_TEXT: a number as text in at most the characters given: as it
+; is if it fits, else rounded after the point, else with an exponent
+; (1.5E12).
 ;
 ; @param r0  the number
 ; @param r1  where the text goes (the characters, then 0)
@@ -642,7 +626,6 @@ to_text:
         jmp     text_end
 
 @number:
-        ; As it is, if it fits.
         jsr     count_digits
         jsr     plain_length
         cmp     width
@@ -652,7 +635,6 @@ to_text:
         jmp     write_plain
 
 @round:
-        ; Fewer digits after the point; then with an exponent.
         jsr     fewer_decimals
         bcs     @exponent
         jmp     write_plain
@@ -692,9 +674,8 @@ text_setup:
         rts
 
 ; ------------------------------------------------------------------------
-; Rounds the number to the digits that fit before and after the point,
-; when its whole part fits: as many after the point as there is room for
-; (none, if that is all), or, below 1, after its leading zeros.
+; Rounds the number to as many digits after the point (or, below 1,
+; after its leading zeros) as there is room for, if its whole part fits.
 ;
 ; @return C  set when it does not fit that way
 ; ------------------------------------------------------------------------
@@ -703,8 +684,8 @@ fewer_decimals:
         beq     @small
         bmi     @small
 
-        ; Its whole part, and the sign, must fit; a point and decimals
-        ; if there is room left for both.
+        ; The sign and whole part must fit; a point and decimals only if
+        ; there is room for both.
         clc
         adc     neg_len
         cmp     width
@@ -746,14 +727,12 @@ fewer_decimals:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the number with an exponent: its first digit, a point and as
-; many more as fit, E, and the exponent (one less than W's, as a digit
-; comes before the point).
+; Writes the number with an exponent, rounded to the digits that fit.
+; The exponent is one less than W's, as a digit comes before the point.
 ;
 ; @return as to_text
 ; ------------------------------------------------------------------------
 with_exponent:
-        ; The room the digits have.
         jsr     exponent_length
         lda     width
         sec
@@ -792,8 +771,8 @@ with_exponent:
         jmp     no_room
 
 ; ------------------------------------------------------------------------
-; Works out the length of the exponent's part: E, a - when it is below
-; 0, and its one or two digits.
+; Works out the length of the exponent's part: E, any -, one or two
+; digits.
 ;
 ; @return x_len  the length
 ; ------------------------------------------------------------------------
@@ -816,8 +795,7 @@ exponent_length:
         rts
 
 ; ------------------------------------------------------------------------
-; Works out the length the number has written as it is: its sign, then
-; the digits and the zeros to the point, or "0." and the leading zeros.
+; Works out the length of the number written as it is.
 ;
 ; @param ndig  its digits
 ; @return A    the length
@@ -827,7 +805,7 @@ plain_length:
         beq     @small
         bmi     @small
 
-        ; Whole: its digits to the point, and the rest after it.
+        ; Whole: the digits to the point, a point and the rest.
         cmp     ndig
         bcs     @whole
         lda     ndig
@@ -851,9 +829,9 @@ plain_length:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the number as it is: its sign, its digits with the point where
-; it falls (zeros up to the point when the digits end before it), or
-; "0.", its leading zeros and its digits.
+; Writes the number as it is: the digits with the point where it falls
+; (zeros up to it when the digits end first), or "0.", the leading zeros
+; and the digits.
 ;
 ; @return as to_text
 ; ------------------------------------------------------------------------
@@ -864,7 +842,6 @@ write_plain:
         beq     @small
         bmi     @small
 
-        ; Whole digits, then the point, then the rest.
         ldx     #1
 @whole:
         cpx     ndig
@@ -912,8 +889,7 @@ write_plain:
         jmp     text_end
 
 ; ------------------------------------------------------------------------
-; Writes the number with an exponent: its sign, its first digit, the
-; point and the rest when there are more, E and the exponent.
+; Writes the number as d.dddEx, without the point for one digit.
 ;
 ; @return as to_text
 ; ------------------------------------------------------------------------
@@ -945,7 +921,6 @@ write_exponent:
         clc
         adc     #1
 @positive:
-        ; Its tens, if any, and its units.
         ldx     #0
 @tens:
         cmp     #10
@@ -1050,10 +1025,8 @@ count_digits:
         rts
 
 ; ------------------------------------------------------------------------
-; Rounds W to a number of digits, half away from zero: the digits after
-; them become 0, and when the first of those was 5 or more the last kept
-; goes up by one, which may carry to the top (999 to 1000: the exponent
-; goes up).
+; Rounds W to a number of digits, half away from zero; a carry out of
+; the top (999 to 1000) raises the exponent.
 ;
 ; @param digit  the digits kept, from 1
 ; ------------------------------------------------------------------------
@@ -1062,7 +1035,6 @@ round_to:
         cmp     ndig
         bcs     @done
 
-        ; The first digit dropped says which way.
         tax
         inx
         jsr     digit_w
@@ -1076,7 +1048,6 @@ round_to:
         cmp     #5
         bcc     @done
 
-        ; Up by one in the last digit kept.
         lda     digit
         sec
         sbc     #1
@@ -1209,8 +1180,8 @@ put_q:
         rts
 
 ; ------------------------------------------------------------------------
-; Rounds W to 12 digits after moving its first digit that is not 0 to
-; the top, and writes it to r2: or 0, when it is 0 or too small to hold.
+; Normalises W, rounds it to 12 digits and writes it to r2; 0 when it is
+; 0 or too small to hold.
 ;
 ; @return C  set when it is too large (A = DEC_ERR_OVER)
 ; ------------------------------------------------------------------------

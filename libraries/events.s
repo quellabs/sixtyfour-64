@@ -1,23 +1,20 @@
-; The events library, EVENTS (docs/plan.md, "Events, a library", step
-; 10c): the event queue, and what makes key events of the keyboard's
-; state. Any main program may take it: the desktop does (its tag names
-; it); a game with only a frame loop leaves it out, and reads the state
-; itself (key_down, input_read). How it is used is in sdk/events.inc.
+; The events library, EVENTS: the event queue, and key events made from
+; the keyboard's state. A main program may take it (the desktop does); a
+; game with only a frame loop can leave it out and read the state itself
+; (key_down, input_read). Usage is in sdk/events.inc.
 ;
 ; The queue is a ring of 64 events of 4 bytes, one always empty to tell
 ; full from empty, so it holds 63; a full queue loses the new event. Its
 ; head moves only with interrupts off, so events may be put from the
-; interrupt (a frame hook: the desktop's pointer) and from the main loop
-; alike; its tail only from the main loop.
+; interrupt (the desktop's pointer hook) and the main loop alike; its tail
+; moves only from the main loop.
 ;
-; EV_START hooks a routine into the kernel's frame (frame_hook), which
-; compares the keyboard's matrix with the last frame's: a key going down
-; is EV_KEY_DOWN, one going up EV_KEY_UP, with the code key_char gives
-; and the modifiers held; a key held repeats its EV_KEY_DOWN, after
-; REPEAT_DELAY frames, then every REPEAT_RATE. EV_STOP takes the hook
-; out: a program that gives EVENTS back stops it first, as its code may
-; then be thrown away. When the main program ends, the kernel takes its
-; hooks out itself.
+; EV_START hooks a routine into the kernel's frame, which compares the
+; keyboard matrix with the last frame's and sends EV_KEY_DOWN or EV_KEY_UP
+; with key_char's code and the modifiers; a held key repeats after
+; REPEAT_DELAY frames, then every REPEAT_RATE. A program that gives EVENTS
+; back must call EV_STOP first, as the code may then be thrown away. When
+; the main program ends, the kernel removes its hooks itself.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -64,8 +61,8 @@ key_event:   .res EVENT_SIZE    ; the key event being made
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts: an empty queue, the keys held now taken as held (no events for
-; them), and the hook in the kernel's frame.
+; Starts: empties the queue, takes keys held now as held (no events for
+; them) and hooks the kernel's frame.
 ;
 ; @return C  set when the kernel has no room for the hook
 ; ------------------------------------------------------------------------
@@ -88,7 +85,7 @@ start:
         jmp     frame_hook
 
 ; ------------------------------------------------------------------------
-; Stops: the hook out of the kernel's frame.
+; Stops: unhooks the kernel's frame.
 ; ------------------------------------------------------------------------
 stop:
         lda     #<key_frame
@@ -115,8 +112,8 @@ queue_init:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds an event at the head; from the main loop or the interrupt. When the
-; queue is full the event is lost. Uses no zero page.
+; Adds an event at the head, from the main loop or the interrupt; lost if
+; the queue is full. Uses no zero page.
 ;
 ; @param A  the event's 4 bytes, low byte of their address (X high byte)
 ; @return C  set when the queue was full
@@ -127,8 +124,7 @@ queue_put:
         php
         sei
 
-        ; The head after this event; if it meets the tail, the queue is full.
-        lda     head
+        lda     head                    ; full if the new head meets the tail
         clc
         adc     #EVENT_SIZE
         and     #QUEUE_MASK
@@ -145,7 +141,7 @@ queue_put:
         cpy     #EVENT_SIZE
         bne     @from
 
-        ; Only now move the head, so the main loop never sees half an event.
+        ; Move the head last, so the main loop never sees half an event.
         pla
         sta     head
         plp
@@ -159,7 +155,7 @@ queue_put:
 ; ------------------------------------------------------------------------
 ; Takes the event at the tail into event (zero page).
 ;
-; @return C  clear when there was one, set when the queue was empty
+; @return C  set when the queue was empty
 ; ------------------------------------------------------------------------
 queue_get:
         ldx     tail
@@ -224,8 +220,8 @@ key_frame:
         jmp     repeat
 
 ; ------------------------------------------------------------------------
-; Reads a byte of the keyboard's state (key_matrix): a row, or after the
-; 8 rows the MOD_ bits. Its address is written in by matrix_from.
+; Reads a byte of the keyboard's state: a row, or after the 8 rows the
+; MOD_ bits. matrix_from writes in its address.
 ;
 ; @param X  which byte
 ; @return A  the byte; X kept
@@ -272,8 +268,8 @@ row_changed:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends EV_KEY_DOWN for the key in key_event, and makes it the one that
-; repeats. Modifiers on their own send nothing.
+; Sends EV_KEY_DOWN for the key in key_event and makes it repeat.
+; Modifiers on their own send nothing.
 ; ------------------------------------------------------------------------
 went_down:
         lda     #EV_KEY_DOWN
@@ -300,8 +296,8 @@ went_up:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Fills in the key event's type, code and modifiers and puts it in the
-; queue, unless the key is a modifier on its own.
+; Queues the key event with its type, code and modifiers, unless the key
+; is a modifier on its own.
 ;
 ; @param A  the type
 ; @return Z  set when nothing was sent (KEY_NONE)
@@ -323,8 +319,7 @@ send_key:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends the held key again: after REPEAT_DELAY frames, then every
-; REPEAT_RATE frames, while it stays down.
+; Repeats the held key while it stays down.
 ; ------------------------------------------------------------------------
 repeat:
         lda     repeat_key

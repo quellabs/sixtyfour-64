@@ -1,22 +1,17 @@
-; Drawing (docs/plan.md, "Step 2"): views write rows of cells straight
-; into screen RAM, as in Borland's Turbo Vision 1.0, with no screen buffer.
+; Drawing: views write rows of cells straight into screen RAM, as in
+; Turbo Vision 1.0, with no screen buffer.
 ;
 ; A row is cut to the view, its owners, the part being drawn and the
-; screen, and then against the views in front of it at every level: a
-; cell a view in front covers is not written, and one only its shadow
-; covers is written reversed in the shadow colour (docs/plan.md, "Drop
-; shadows"). Instead of splitting the row recursively, as writeView does,
-; the row's 40 columns get a mask: each view in front marks its columns
-; hidden or shaded, and the row is written through the mask in one go.
+; screen. Instead of splitting it recursively, as writeView does, each
+; view in front marks its columns in a 40-column mask as hidden, or as
+; shaded where only its shadow covers them (written reversed in the
+; shadow colour), and the row is written through the mask in one go.
 ;
-; What does not change from row to row is worked out once, when paint
-; calls a view's draw: where the view may write (clip), and the views in
-; front that reach into that (the front list). So write_row only works
-; inside a draw that paint called.
-;
-; So every cell is written only by the view that is frontmost there, and
-; a part of the screen is drawn again by painting every view that touches
-; it, in any order.
+; Where the view may write (clip) and the views in front that reach into
+; it (the front list) are worked out once, when paint calls the view's
+; draw, so write_row only works inside such a draw. As every cell is
+; written only by its frontmost view, an area is redrawn by painting
+; every view that touches it, in any order.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -35,7 +30,7 @@
 
 SCREEN_COLUMNS  = 40
 SCREEN_ROWS     = 25
-COLOR_SHADOW    = COLOR_BLACK   ; the theme's shadow (docs/plan.md, "Colours")
+COLOR_SHADOW    = COLOR_BLACK
 
 SHADED          = %00000001     ; in mask: only a shadow covers the cell
 HIDDEN          = %00000010     ; a view in front covers it
@@ -50,8 +45,8 @@ vrect:      .res RECT_SIZE      ; a view's rectangle on the screen
 
 origin_x:   .res 1              ; view_origin's result
 origin_y:   .res 1
-owner_x:    .res 1              ; the origin of the owner of the view at
-owner_y:    .res 1              ; the level being cut against
+owner_x:    .res 1              ; the origin of the current level's owner
+owner_y:    .res 1
 
 write_x:    .res 1              ; write_row's arguments
 write_y:    .res 1
@@ -63,16 +58,16 @@ lo:         .res 1              ; the columns written: lo to hi - 1
 hi:         .res 1
 mask:       .res SCREEN_COLUMNS ; SHADED and HIDDEN, by column
 
-front_ax:   .res FRONT_MAX      ; the front list: views in front of the
-front_ay:   .res FRONT_MAX      ; one being drawn, on the screen, that
-front_bx:   .res FRONT_MAX      ; reach into its clip
+front_ax:   .res FRONT_MAX      ; the front list: screen rectangles of the
+front_ay:   .res FRONT_MAX      ; views in front that reach into clip
+front_bx:   .res FRONT_MAX
 front_by:   .res FRONT_MAX
 front_sh:   .res FRONT_MAX      ; SF_SHADOW, or 0
 front_count: .res 1
 entry:      .res 1              ; build_mask's place in the list
 sib_sh:     .res 1
-reach_x:    .res 1              ; a view's right and bottom edge, with its
-reach_y:    .res 1              ; shadow
+reach_x:    .res 1              ; a view's right and bottom edges, with
+reach_y:    .res 1              ; its shadow
 
 sib_ax:     .res 1              ; a view in front, on the screen
 sib_ay:     .res 1
@@ -83,8 +78,8 @@ mark_b:     .res 1
 mark_bits:  .res 1
 
 outline:    .res RECT_SIZE      ; invert_outline's rectangle
-cell_x:     .res 1              ; invert_outline's place, and how many
-cell_y:     .res 1              ; cells are left on the line
+cell_x:     .res 1              ; invert_outline's place, and cells left
+cell_y:     .res 1
 cell_n:     .res 1
 
 fill_code:  .res 1              ; buf_fill's and buf_text's arguments
@@ -121,8 +116,7 @@ full_paint_area:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the same cell in the draw buffer several times, from buf_at on,
-; and moves buf_at past them.
+; Puts copies of a cell in the draw buffer at buf_at, and moves buf_at on.
 ;
 ; @param A  the screen code
 ; @param X  its colour
@@ -149,8 +143,8 @@ buf_fill:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a text, ended by 0, in the draw buffer from buf_at on, and moves
-; buf_at past it. The character set is indexed by ASCII (charset.inc).
+; Puts a 0-ended text in the draw buffer at buf_at, and moves buf_at on.
+; The character set is indexed by ASCII (charset.inc).
 ;
 ; @param r0  the text
 ; @param A   bits put into every code: REVERSED, or 0
@@ -176,9 +170,9 @@ buf_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes cells from the draw buffer, from its first on, into a row of
-; self (TView::writeLine for one row). Only inside a draw that paint
-; called. Changes r0 to r3.
+; Writes cells from the start of the draw buffer into a row of self
+; (TView::writeLine for one row). Only inside a draw that paint called.
+; Changes r0 to r3.
 ;
 ; @param A  the first column, in self
 ; @param X  the row, in self
@@ -305,7 +299,7 @@ self_owner_origin:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves r2 up to its owner, and owner_x and owner_y to that owner's
+; Moves r2 up to its owner, and owner_x and owner_y to the new r2's
 ; owner's origin.
 ;
 ; @return C  set when r2 had no owner (r2 is then 0)
@@ -371,8 +365,7 @@ rect_of_r2:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets origin_x and origin_y to self's top left on the screen: the sum of
-; its origin and its owners'.
+; Sets origin_x and origin_y to self's top left on the screen.
 ; ------------------------------------------------------------------------
 view_origin:
         lda     self
@@ -443,7 +436,6 @@ build_mask:
 ; row on, and a row below it, from its second column on.
 ; ------------------------------------------------------------------------
 mark_view_in_front:
-        ; Above it, the row is clear of it.
         lda     row
         LESS_SIGNED sib_ay
         bmi     @done
@@ -451,7 +443,6 @@ mark_view_in_front:
         LESS_SIGNED sib_by
         bpl     @below
 
-        ; A row of its body.
         lda     sib_ax
         ldx     sib_bx
         ldy     #HIDDEN
@@ -468,7 +459,7 @@ mark_view_in_front:
         jmp     mark_columns
 
 @below:
-        ; The row just below it: its shadow's bottom row.
+        ; Only the row just below it has shadow.
         lda     sib_sh
         beq     @done
         lda     row
@@ -491,7 +482,7 @@ mark_view_in_front:
 ; @return C  set when self may write nowhere
 ; ------------------------------------------------------------------------
 prepare_view:
-        ; The part being drawn, cut to self and its owners, all visible.
+        ; The part being drawn, cut to self and its owners.
         ldx     #RECT_SIZE - 1
 @copy:
         lda     paint_area,x
@@ -511,7 +502,7 @@ prepare_view:
         sta     front_count
         jsr     self_owner_origin
 @level:
-        ; The views in front of r2, from the one just in front.
+        ; The views in front of r2 at this level.
         ldy     #V_PREV
         lda     (r2),y
         sta     r3
@@ -541,7 +532,7 @@ prepare_view:
 
 ; ------------------------------------------------------------------------
 ; Puts the view (r3) on the front list if it is visible and it or its
-; shadow reaches into clip. Past FRONT_MAX views, the rest are left out.
+; shadow reaches into clip. Views past FRONT_MAX are left out.
 ; ------------------------------------------------------------------------
 add_front:
         ldy     #V_STATE
@@ -552,14 +543,13 @@ add_front:
         cpx     #FRONT_MAX
         beq     @done
 
-        ; Its rectangle on the screen, straight into the list.
         jsr     front_rect
         ldy     #V_STATE
         lda     (r3),y
         and     #SF_SHADOW
         sta     front_sh,x
 
-        ; With its shadow, does it reach into clip?
+        ; Counted only if it, with its shadow, reaches into clip.
         lda     front_bx,x
         sta     reach_x
         lda     front_by,x
@@ -638,7 +628,7 @@ mark_columns:
         LESS_SIGNED mark_b
         bpl     @done
 
-        ; HIDDEN wins over SHADED, so it is simply stored.
+        ; HIDDEN wins over SHADED, so it is stored, not ORed.
         ldx     mark_a
         lda     mark_bits
         cmp     #HIDDEN
@@ -664,7 +654,7 @@ mark_columns:
 ; HIDDEN cells are left, SHADED ones written reversed in the shadow colour.
 ; ------------------------------------------------------------------------
 put_cells:
-        ; r0 and r1: the row in screen RAM and in colour RAM.
+        ; r0 and r1: the row in screen and colour RAM.
         ldx     row
         lda     row_low,x
         sta     r0
@@ -675,7 +665,8 @@ put_cells:
         adc     #>(COLOR_RAM - SCREEN)
         sta     r1+1
 
-        ; r2 and r3: the draw buffer, moved so that column Y reads its cell.
+        ; r2 and r3: the draw buffer less base, so screen column Y reads
+        ; its cell.
         ldx     #0
         lda     base
         bpl     @positive
@@ -750,7 +741,6 @@ paint:
         and     #SF_VISIBLE
         beq     @done
 
-        ; Does it touch the part being drawn?
         jsr     self_rect
         lda     #<vrect
         sta     r0
@@ -769,7 +759,6 @@ paint:
         and     #OF_GROUP
         bne     paint_views
 
-        ; Its class's draw, once where it may write is known.
         jsr     prepare_view
         bcs     @done
         ldy     #CLASS_DRAW
@@ -778,7 +767,7 @@ paint:
         rts
 
 ; ------------------------------------------------------------------------
-; Paints each view of the group self, and keeps self.
+; Paints each view of the group self. Keeps self.
 ; ------------------------------------------------------------------------
 paint_views:
         ldy     #G_FIRST
@@ -802,7 +791,6 @@ paint_views:
         sta     self+1
         jsr     paint
 
-        ; The next one is behind this one; then self is the group again.
         ldy     #V_NEXT
         lda     (self),y
         sta     child
@@ -818,14 +806,11 @@ paint_views:
         rts
 
 ; ------------------------------------------------------------------------
-; Reverses the cells along the edge of the rectangle outline, as far as
-; they are on the screen: the outline a dragged window shows, as the Mac
-; draws one in XOR (docs/plan.md, "Step 2"). Doing it again puts the
-; cells back. The rectangle must be at least 2 by 2, or a cell would be
-; reversed twice.
+; Reverses the on-screen cells along the edge of outline, as the Mac's XOR
+; drag outline; doing it again puts them back. The rectangle must be at
+; least 2 by 2, or a cell would be reversed twice.
 ; ------------------------------------------------------------------------
 invert_outline:
-        ; The top and bottom lines.
         lda     outline + RECT_AY
         jsr     invert_line
         lda     outline + RECT_BY
@@ -833,7 +818,7 @@ invert_outline:
         sbc     #1
         jsr     invert_line
 
-        ; The sides, between them.
+        ; The sides, between the top and bottom lines.
         lda     outline + RECT_AY
         sta     cell_y
         lda     outline + RECT_BY

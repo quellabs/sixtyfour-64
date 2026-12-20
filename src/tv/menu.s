@@ -1,17 +1,14 @@
-; The menu bar and its menus (docs/plan.md, "The menu bar, Lisa and Mac
-; style", "Step 5"), as Turbo Vision's TMenuBar and TMenuBox with the
-; Mac's ways.
+; The menu bar and its menus, as Turbo Vision's TMenuBar and TMenuBox
+; with the Mac's ways.
 ;
-; The bar shows the system menu (=) and then the active window's menus,
-; or the default list when no window is active. A menu box is drawn
-; straight onto the screen, in front of everything, after the cells it
-; and its shadow cover are saved; closing it puts them back, so nothing
-; under it is drawn again.
+; The bar shows the system menu (=), then the active window's menus or
+; the default list. A menu box is drawn straight onto the screen in front
+; of everything, after saving the cells it and its shadow cover; closing
+; it puts them back, so nothing under it is redrawn.
 ;
 ; The mouse: press a title, drag to an item and let go; or click a title
-; and click an item. The keys: F1 opens the bar, the cursor keys move,
-; RETURN chooses, RUN/STOP closes; C= with an item's letter chooses it
-; without opening the menu. A disabled item is grey and cannot be chosen.
+; then an item. The keys: F1 opens the bar, the cursor keys move, RETURN
+; chooses, RUN/STOP closes; C= with an item's letter chooses it directly.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -50,8 +47,7 @@ quit_text:      .byte "Quit", 0
 
         .segment "DATA"
 
-; The system menu (docs/plan.md, "The menu bar"): About, the running
-; applications (app.s writes them in), Quit.
+; The system menu: About, the running applications (app.s), Quit.
 system_menu:
         .word   system_title
         .byte   3
@@ -99,9 +95,8 @@ saved_color:   .res SAVE_SIZE
 bar_open:      .byte NONE       ; the title shown open, or NONE
 
 ; ------------------------------------------------------------------------
-; Calls the routine at menu_idle while a menu waits for an event, as
-; TProgram::idle. menu_idle is this JMP's address, written by whoever
-; wants the calls (a JMP (vector) would fail with the vector at $xxFF).
+; Called while a menu waits for an event, as TProgram::idle. menu_idle is
+; this JMP's operand (a JMP (vector) would fail with the vector at $xxFF).
 ; ------------------------------------------------------------------------
 idle:
         jmp     no_idle
@@ -110,8 +105,8 @@ menu_idle = idle + 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Asks for the menu bar to be drawn again, as when another window becomes
-; active. Keeps self.
+; Redraws the menu bar, as when another window becomes active. Keeps
+; self.
 ; ------------------------------------------------------------------------
 redraw_menu_bar:
         lda     the_menu_bar
@@ -192,8 +187,8 @@ lay_out_title:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r2 at the menu list shown: that of the frontmost window with one
-; (a dialog has none, and leaves the bar to the window behind it), or the
+; Points r2 at the menu list shown: the frontmost window's that has one
+; (a dialog has none, leaving the bar to the window behind), or the
 ; default.
 ; ------------------------------------------------------------------------
 active_list:
@@ -209,7 +204,7 @@ active_list:
         beq     @done
         ldy     #G_FIRST
 
-        ; The next view, front to back; a window (a group) with a list?
+        ; Front to back: a group with a list?
 @link:
         lda     (r3),y
         tax
@@ -260,9 +255,9 @@ title_to_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; The length of the text r1. Keeps X.
+; Measures the text r1. Keeps X.
 ;
-; @return A  it
+; @return A  its length
 ; ------------------------------------------------------------------------
 text_length:
         ldy     #0
@@ -420,8 +415,8 @@ title_at:
         rts
 
 ; ------------------------------------------------------------------------
-; Turns a C= key into the command of the item with that letter, in the
-; bar's menus, if it is enabled; else leaves it.
+; Turns a C= key into the command of the enabled item with that letter
+; in the bar's menus; else leaves it.
 ; ------------------------------------------------------------------------
 shortcut:
         jsr     collect_menus
@@ -476,9 +471,9 @@ shortcut:
         rts
 
 ; ------------------------------------------------------------------------
-; Runs a menu until an item is chosen or the menu is closed: the event
-; loop of TMenuView::execute. A chosen item's command is put in the queue
-; for the active window. Keeps self.
+; Runs a menu until an item is chosen or the menu is closed, as
+; TMenuView::execute. A chosen item's command becomes the next event
+; (put_event). Keeps self.
 ;
 ; @param A  the menu to open
 ; @param X  0 when the mouse opened it (the button is held), 1 the keys
@@ -505,8 +500,7 @@ run_menu:
         jsr     menu_event
         bcc     @event
 
-        ; The event was the menu's: no view gets it.
-        jmp     clear_event
+        jmp     clear_event             ; the menu's: no view gets it
 
 ; ------------------------------------------------------------------------
 ; Does nothing: menu_idle's first value.
@@ -541,9 +535,9 @@ menu_event:
         jmp     mouse_up
 
 ; ------------------------------------------------------------------------
-; The button goes down while a menu is open (clicked open): on the box it
-; is held to choose; on another title that menu opens; on the open title,
-; or anywhere else, the menu closes.
+; A press while a menu is open: on the box it is held to choose; on
+; another title that menu opens; anywhere else, the open title included,
+; the menu closes.
 ;
 ; @return C  set when the menu has closed
 ; ------------------------------------------------------------------------
@@ -574,9 +568,8 @@ mouse_down:
         jmp     close_menu
 
 ; ------------------------------------------------------------------------
-; The button is let go: over an enabled item, that item is chosen; over
-; the title it went down on, the menu stays open to be clicked in;
-; anywhere else, the menu closes.
+; A release: over an enabled item, chooses it; over the title just
+; pressed, the menu stays open to be clicked in; else the menu closes.
 ;
 ; @return C  set when the menu has closed
 ; ------------------------------------------------------------------------
@@ -602,8 +595,8 @@ mouse_up:
         jmp     close_menu
 
 ; ------------------------------------------------------------------------
-; Follows the pointer while a menu is open: on the bar, another title
-; opens its menu; on the box, the enabled item under it is chosen.
+; Follows the pointer while a menu is open: another title on the bar
+; opens its menu; on the box, the enabled item under it is highlighted.
 ;
 ; @return A  0 outside, 1 on the bar, 2 on the box
 ; ------------------------------------------------------------------------
@@ -644,7 +637,6 @@ track:
         cmp     item_count
         bcs     @outside
 
-        ; That item, if it can be chosen.
         tax
         jsr     item_enabled
         bcs     @enabled
@@ -661,9 +653,8 @@ track:
         rts
 
 ; ------------------------------------------------------------------------
-; A key while a menu is open: left and right go to the menu beside it,
-; up and down to the item above or below, RETURN chooses, RUN/STOP and
-; F1 close.
+; A key while a menu is open: left and right change menu, up and down
+; change item, RETURN chooses, RUN/STOP and F1 close.
 ;
 ; @return C  set when the menu has closed
 ; ------------------------------------------------------------------------
@@ -728,8 +719,7 @@ menu_key:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the chosen item to the next enabled one up or down, round the
-; ends.
+; Moves the highlight to the next enabled item up or down, wrapping.
 ;
 ; @param A  1 down, $FF up
 ; ------------------------------------------------------------------------
@@ -767,7 +757,7 @@ step_selection:
         jmp     select_item
 
 ; ------------------------------------------------------------------------
-; Closes the menu and puts its chosen item's command in the queue.
+; Closes the menu and makes the chosen item's command the next event.
 ;
 ; @return C  set: the menu has closed
 ; ------------------------------------------------------------------------
@@ -810,7 +800,7 @@ item_to_r2:
 
 ; ------------------------------------------------------------------------
 ; Tells whether item X of the open menu can be chosen: not a separator,
-; and its command enabled. Keeps X; points r3 at the open menu.
+; its command enabled. Keeps X; points r3 at the menu, r2 at the item.
 ;
 ; @param X  the item
 ; @return C  set when it can
@@ -846,8 +836,8 @@ switch_menu:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Opens a menu: its title shown open, its box saved under and drawn;
-; with the keys, its first enabled item chosen.
+; Opens a menu: its title shown open, the cells under its box saved and
+; the box drawn; with the keys, its first enabled item highlighted.
 ;
 ; @param A  the menu
 ; ------------------------------------------------------------------------
@@ -868,8 +858,7 @@ open_menu:
         rts
 
 ; ------------------------------------------------------------------------
-; Closes the open menu: the cells under its box back, its title shown
-; closed.
+; Closes the open menu, restoring the cells under its box.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
@@ -890,8 +879,8 @@ draw_bar_now:
         jmp     redraw
 
 ; ------------------------------------------------------------------------
-; Works out the open menu's box: as wide as its widest item, with room
-; for a shortcut; under its title, kept on the screen with its shadow.
+; Places the open menu's box: as wide as its widest item and shortcut,
+; under its title, kept on the screen with its shadow.
 ; ------------------------------------------------------------------------
 place_box:
         ldx     open
@@ -930,7 +919,7 @@ place_box:
 @fits:
         sta     box_w
 
-        ; Under the title, from the cell before it; but on the screen.
+        ; From the cell before the title, the shadow kept on the screen.
         ldx     open
         lda     title_x,x
         sec
@@ -948,9 +937,9 @@ place_box:
         rts
 
 ; ------------------------------------------------------------------------
-; The cells item r2 needs: its text, and 3 for a shortcut. Keeps X.
+; Measures item r2: its text, and 3 for a shortcut. Keeps X.
 ;
-; @return A  it
+; @return A  its width in cells
 ; ------------------------------------------------------------------------
 item_width:
         ldy     #ITEM_TEXT
@@ -978,8 +967,7 @@ item_width:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r0 and r1 at screen row A, column box_x, in screen and colour
-; RAM.
+; Points r0 and r1 at row A, column box_x, in screen and colour RAM.
 ;
 ; @param A  the row
 ; ------------------------------------------------------------------------
@@ -999,8 +987,8 @@ point_at_row:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r2 and r3 at row A of the saved cells (codes and colours): each
-; row is box_w + 1 cells, the shadow's column included. Keeps A.
+; Points r2 and r3 at row A of the saved codes and colours, box_w + 1
+; cells a row with the shadow's column. Keeps A.
 ;
 ; @param A  the row in the box
 ; ------------------------------------------------------------------------
@@ -1033,8 +1021,8 @@ point_at_saved:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r0 and r1 at row A of the box on the screen, and r2 and r3 at the
-; same row of the saved cells.
+; Points r0 and r1 at row A of the box on the screen, r2 and r3 at the
+; same saved row.
 ;
 ; @param A  the row in the box
 ; ------------------------------------------------------------------------
@@ -1093,11 +1081,9 @@ restore_box:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the box: its frame, every item, and its shadow over the saved
-; cells (reversed, in black).
+; Draws the box: its frame, every item, and its shadow.
 ; ------------------------------------------------------------------------
 draw_box:
-        ; The top and bottom lines.
         lda     #CH_TOPLEFT
         ldx     #CH_HLINE
         ldy     #CH_TOPRIGHT
@@ -1128,8 +1114,8 @@ draw_box:
         jmp     draw_shadow
 
 ; ------------------------------------------------------------------------
-; Draws one item of the open box: its text and shortcut, grey when it
-; cannot be chosen, reversed white when it is chosen; or a separator.
+; Draws an item of the open box, grey when disabled and reversed white
+; when highlighted; or a separator.
 ;
 ; @param X  the item
 ; ------------------------------------------------------------------------
@@ -1168,8 +1154,7 @@ draw_item:
         jmp     put_box_row
 
 ; ------------------------------------------------------------------------
-; Puts item r2's text and shortcut in the draw buffer, in the colour in
-; ink.
+; Puts item r2's text and shortcut in the draw buffer, in colour ink.
 ; ------------------------------------------------------------------------
 item_text_to_buffer:
         ldy     #ITEM_TEXT
@@ -1215,8 +1200,7 @@ item_text_to_buffer:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the cells between the box's sides reversed and white: the chosen
-; item.
+; Reverses the cells between the box's sides, in white: the highlight.
 ; ------------------------------------------------------------------------
 reverse_inside:
         ldx     box_w
@@ -1233,7 +1217,7 @@ reverse_inside:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows another item as chosen, drawing the old and the new one again.
+; Moves the highlight, redrawing the old and new items.
 ;
 ; @param A  the item, or NONE
 ; ------------------------------------------------------------------------
@@ -1305,9 +1289,9 @@ put_box_row:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the box's shadow over the saved cells: a column right of it from
-; its second row, and a row below it from its second column; each cell
-; reversed, in black (docs/plan.md, "Drop shadows").
+; Draws the box's shadow from the saved cells, reversed in black: a
+; column to its right from its second row, and a row below from its
+; second column.
 ; ------------------------------------------------------------------------
 draw_shadow:
         lda     #1
@@ -1323,7 +1307,6 @@ draw_shadow:
         bcc     @column
         beq     @column
 
-        ; The row below, from the second column.
         lda     box_h
         jsr     point_at_box_row
         ldy     #1

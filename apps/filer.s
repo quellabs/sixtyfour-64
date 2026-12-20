@@ -1,18 +1,15 @@
-; The filer (docs/plan.md, "Applications", "Step 7g"): drives' directories
-; in windows, as Windows Explorer. The shell starts it with a drive's
-; icon (app_open, the drive the argument); one filer holds every drive's
-; window, so a running one is told (CM_APP_OPEN) and opens or brings
-; forward that drive's window. It ends when its last window closes.
+; The filer: drives' directories in windows, as Windows Explorer. The
+; shell starts it with a drive (app_open's argument). One filer holds
+; every drive's window, so a running one gets CM_APP_OPEN instead and
+; opens or brings forward that drive's window. It ends when its last
+; window closes.
 ;
-; A window a drive, the drive's directory in a list box (LISTBOX, read
-; with the DIRECTORY library); a double click on an application (a USR file),
-; SPACE, or File's Open starts it. File's Rename, Delete and Copy work on
-; the focused file: through the drive's DOS commands (R, S, C), or,
-; copying to another drive, reading it and writing it a block at a time;
-; a DOS error is shown as the drive gives it. The Drives menu opens the
-; other drives' windows, those that answered at start. An application
-; starts from the drive its window shows (app.s's app_start), and finds
-; the widgets it needs there or on the system drive.
+; Each window lists a drive's directory in a list box. A double click on
+; an application (a USR file), SPACE or File's Open starts it from that
+; drive. Rename, Delete and Copy use the drive's DOS commands (R, S, C);
+; a copy to another drive is read and written a block at a time. DOS
+; errors are shown as the drive gives them. The Drives menu opens the
+; windows of other drives that answered at start.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -37,7 +34,7 @@ CM_RENAME       = CM_USER + 6
 CM_DELETE       = CM_USER + 7
 CM_COPY         = CM_USER + 8
 
-UNIT_FROM       = 2             ; the channels files are read and written through
+UNIT_FROM       = 2             ; channels for reading and writing files
 UNIT_TO         = 3
 COMMAND_MAX     = 40
 COPY_BLOCK      = 254           ; bytes copied at a time
@@ -78,7 +75,7 @@ to_drive:   RADIO_BUTTONS 2, 5, 14, 4, drive_items
 copy_ok:    BUTTON 3, 10, 10, ok_text, CM_OK, BF_DEFAULT
 copy_cancel: BUTTON 15, 10, 10, cancel_text, CM_CANCEL, 0
 
-; The requests; their drive and unit are filled in each time.
+; Drive and unit are filled in each time.
 open_rq:    REQUEST 8, 0, IO_OPEN, command, 0, 0
 read_rq:    REQUEST 8, UNIT_FROM, IO_READ, 0, COPY_BLOCK, 0
 write_rq:   REQUEST 8, 0, IO_WRITE, 0, 0, 0
@@ -171,9 +168,9 @@ count:      .res 1              ; read_list's
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts the filer: the widgets' classes and entries in its views and
-; JMPs, its windows put together, and the drive asked for opened; when
-; that drive did not answer at start, it says so and ends.
+; Starts the filer: finds its widgets, builds its windows and opens the
+; drive asked for; if that drive did not answer at start, says so and
+; ends.
 ;
 ; @param A  its owner
 ; @param X  the drive (app_open's argument), or 0 for drive 8
@@ -209,15 +206,15 @@ init:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends the filer: the system takes its windows off and gives its memory
-; back, the directories' blocks with it.
+; Ends the filer: the system frees its windows and memory, directory
+; blocks included.
 ; ------------------------------------------------------------------------
 quit:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the widgets the system read for its tag: DIRECTORY's DIR_READ,
-; LISTBOX's class and LB_NEW_LIST, SCROLLBAR's class (r2 its classes).
+; Finds what the tag loaded: DIRECTORY's DIR_READ, LISTBOX's class and
+; LB_NEW_LIST, and SCROLLBAR's class (widget_find gives classes in r1).
 ; ------------------------------------------------------------------------
 find_widgets:
         lda     #<dir_name
@@ -251,8 +248,8 @@ bar_class:  .res 2              ; SCROLLBAR's
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Puts window index together: its frame, its list box and bar with their
-; classes, the list current. Not on the desktop yet.
+; Builds window index: its frame, list box and bar, the list current.
+; Not on the desktop yet.
 ; ------------------------------------------------------------------------
 put_together:
         jsr     window_to_self
@@ -290,7 +287,7 @@ window_to_self:
         rts
 
 ; ------------------------------------------------------------------------
-; Points target at self's list box (self a drive's window).
+; Points target at self's list box.
 ; ------------------------------------------------------------------------
 list_to_target:
         lda     #LIST
@@ -318,7 +315,7 @@ part_to_target:
 ; ------------------------------------------------------------------------
 ; Finds which drive's window self is.
 ;
-; @return  index set; C set when it is none of them
+; @return  index set; C set when none
 ; ------------------------------------------------------------------------
 self_to_index:
         ldx     #0
@@ -343,9 +340,9 @@ self_to_index:
         rts
 
 ; ------------------------------------------------------------------------
-; Drives' commands: a drive's window opened (or brought forward).
+; The Drives menu: opens or brings forward a drive's window.
 ;
-; @return C  clear when the command was one of them (taken)
+; @return C  clear when the command was taken
 ; ------------------------------------------------------------------------
 drive_command:
         lda     event + EVENT_COMMAND
@@ -364,8 +361,8 @@ drive_command:
         rts
 
 ; ------------------------------------------------------------------------
-; The shell asked for a drive (CM_APP_OPEN, broadcast): its window opened
-; or brought forward, if the broadcast is for this filer.
+; CM_APP_OPEN broadcast: opens or brings forward the drive's window, if
+; meant for this filer.
 ; ------------------------------------------------------------------------
 app_opened:
         lda     event + EVENT_INFO
@@ -382,8 +379,8 @@ app_opened:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens a drive's window, with its directory read; or brings it forward
-; when it is open. Keeps self.
+; Opens a drive's window and reads its directory, or brings it forward if
+; open. Keeps self.
 ;
 ; @param A  the window: the drive less 8
 ; @return C  set when the drive did not answer at start (said so)
@@ -425,8 +422,8 @@ open_drive:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the directory of window index's drive (self the window) and gives
-; it to its list box, the old one given back first. Keeps self.
+; Reads window index's directory (self the window) into its list box,
+; freeing the old one first. Keeps self.
 ; ------------------------------------------------------------------------
 read_list:
         jsr     busy
@@ -453,8 +450,6 @@ read_list:
         sta     count
         sta     r1
         sta     r1 + 1
-
-        ; The list box shows them from the first, drawn.
 @list:
         PUSH_SELF
         jsr     list_to_target
@@ -469,21 +464,21 @@ read_list:
         jmp     arrow
 
 ; ------------------------------------------------------------------------
-; The pointer as the hourglass, while the drive is read or written.
+; Shows the busy pointer during drive work.
 ; ------------------------------------------------------------------------
 busy:
         lda     #POINTER_BUSY
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; The pointer as the arrow again, once the drive's work is done.
+; Shows the arrow pointer again.
 ; ------------------------------------------------------------------------
 arrow:
         lda     #POINTER_ARROW
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; Gives window index's directory back, if it has one.
+; Frees window index's directory, if any.
 ; ------------------------------------------------------------------------
 give_back:
         ldx     index
@@ -502,10 +497,8 @@ give_back:
         rts
 
 ; ------------------------------------------------------------------------
-; A drive's window's events: the window's own first; then Drives opens
-; a drive's window, the shell's CM_APP_OPEN one, a file picked in the list
-; (a double click, SPACE) or File's Open starts it, and Read again reads
-; the directory again.
+; A drive window's events, after the window's own: the Drives and File
+; menus, CM_APP_OPEN, and a file picked in the list, which starts it.
 ; ------------------------------------------------------------------------
 filer_handle_event:
         jsr     window_handle_event
@@ -558,9 +551,8 @@ filer_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts the file focused in window index's list, if it is a USR file,
-; from that window's drive (app_start says so if it is not an
-; application). Keeps self.
+; Starts the focused file, if a USR file, from window index's drive
+; (app_start complains if it is not an application). Keeps self.
 ; ------------------------------------------------------------------------
 start_focused:
         jsr     focused_file
@@ -581,8 +573,8 @@ start_focused:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the file focused in window index's list: its name (file), its
-; type's first letter (type, after the name's end) and its drive.
+; Finds the file focused in window index's list: sets file, type (the
+; letter after the name's end) and drive.
 ;
 ; @return C  set when the list is empty
 ; ------------------------------------------------------------------------
@@ -599,7 +591,6 @@ focused_file:
         lda     (target),y
         beq     @none
 
-        ; Its name, from the table.
         ldy     #LB_FOCUSED
         lda     (target),y
         asl     a
@@ -617,8 +608,7 @@ focused_file:
         sta     file + 1
         sta     r2 + 1
 
-        ; Its type, after the name's end.
-        ldy     #0
+        ldy     #0                      ; the type, after the name's end
 @end:
         lda     (r2),y
         beq     @type
@@ -635,7 +625,7 @@ focused_file:
         rts
 
 ; ------------------------------------------------------------------------
-; A drive's window was closed: its directory is given back.
+; A drive's window closed: frees its directory.
 ; ------------------------------------------------------------------------
 filer_shutdown:
         jsr     self_to_index
@@ -645,8 +635,8 @@ filer_shutdown:
         jmp     view_shutdown
 
 ; ------------------------------------------------------------------------
-; Puts the dialogs together (dialog_views: each dialog, its views in tab
-; order, 0; a 0 after the last), each with its first control current.
+; Builds the dialogs from dialog_views (each dialog, its views in tab
+; order, 0; a final 0), each with its first control current.
 ; ------------------------------------------------------------------------
 put_dialogs:
         ldx     #0
@@ -680,8 +670,7 @@ put_dialogs:
         rts
 
 ; ------------------------------------------------------------------------
-; File, Rename: asks for the focused file's new name, and has the drive
-; rename it (R0:new=old).
+; File, Rename: asks for a new name and renames (R0:new=old).
 ; ------------------------------------------------------------------------
 rename_file:
         jsr     focused_file
@@ -712,8 +701,7 @@ rename_file:
         jmp     send_command
 
 ; ------------------------------------------------------------------------
-; File, Delete: asks first, then has the drive scratch the focused file
-; (S0:name).
+; File, Delete: confirms, then scratches the file (S0:name).
 ; ------------------------------------------------------------------------
 delete_file:
         jsr     focused_file
@@ -735,8 +723,8 @@ done:
         rts
 
 ; ------------------------------------------------------------------------
-; File, Copy: asks for the copy's name and drive; on the same drive the
-; drive copies it (C0:new=old), to another it is read and written.
+; File, Copy: asks for the copy's name and drive. On the same drive the
+; DOS copies it (C0:new=old); to another it is read and written.
 ; ------------------------------------------------------------------------
 copy_file:
         jsr     focused_file
@@ -772,8 +760,7 @@ copy_file:
         jmp     send_command
 
 ; ------------------------------------------------------------------------
-; Copies the file to another drive: opened there for writing with the
-; same type, then a block read, a block written, to its end.
+; Copies the file to another drive with the same type, a block at a time.
 ; ------------------------------------------------------------------------
 copy_across:
         lda     to
@@ -792,7 +779,6 @@ copy_across:
         sta     buffer
         stx     buffer + 1
 
-        ; The file, and its copy.
         jsr     command_clear
         jsr     add_file
         lda     #'R'
@@ -812,8 +798,7 @@ copy_across:
         jsr     open_unit
         bcs     @close_from
 
-        ; A block at a time, to the end or the first failure.
-@block:
+@block:                                 ; to the end or the first failure
         jsr     copy_block
         bcc     @block
         lda     to
@@ -835,7 +820,7 @@ copy_across:
 ; ------------------------------------------------------------------------
 ; Reads a block of the file and writes it to the copy.
 ;
-; @return C  set at the end, or when either failed
+; @return C  set at the end or on failure
 ; ------------------------------------------------------------------------
 copy_block:
         lda     drive
@@ -857,7 +842,6 @@ copy_block:
         cmp     #IO_END + 1
         bcs     @stop
 
-        ; What was read, written.
         lda     read_rq + RQ_ACTUAL
         ora     read_rq + RQ_ACTUAL + 1
         beq     @last
@@ -1019,7 +1003,7 @@ add_input:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds ",t,m" to a name to open: the file's type and a mode.
+; Adds ",t,m" to the name: the file's type and a mode.
 ;
 ; @param A  the mode: 'R' or 'W'
 ; ------------------------------------------------------------------------
@@ -1066,8 +1050,8 @@ close_unit:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Sends the command to a drive, says what went wrong if anything did, and
-; reads its window's directory again.
+; Sends the command to a drive, shows any error and rereads its window's
+; directory.
 ;
 ; @param A  the drive
 ; ------------------------------------------------------------------------
@@ -1085,7 +1069,7 @@ send_command:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Reads a drive's directory again, if its window is open. Keeps self.
+; Rereads a drive's directory, if its window is open. Keeps self.
 ;
 ; @param A  the drive
 ; ------------------------------------------------------------------------
@@ -1107,18 +1091,17 @@ refresh_drive:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads a drive's status; when it is an error (20 and up), shows it as
-; the drive gives it.
+; Reads a drive's status and shows it if an error (20 and up).
 ;
 ; @param A  the drive
 ; @return C  set when it was an error
 ; ------------------------------------------------------------------------
 check_status:
         jsr     dos_status
-        ; Falls through to show_error.
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Shows the status dos_status or dos_command gave, when it is an error.
+; Shows the status from dos_status or dos_command, if an error.
 ;
 ; @param r1  the status
 ; @param C   set when it is an error

@@ -1,11 +1,9 @@
-; Windows and their frames (docs/plan.md, "Step 4"), as Turbo Vision's
-; TWindow and TFrame.
+; Windows and their frames, as Turbo Vision's TWindow and TFrame.
 ;
-; The frame shows the title, after the close box and a space, and the
-; window's number; an active window's frame is double and white, with a
-; close box at its top left and a zoom box at its top right. With the mouse: the close and zoom boxes,
-; the title to move the window and the bottom right corner to size it,
-; both as an outline while the button is held (as on the Mac).
+; The frame shows the title and the window's number; an active window's
+; frame is double and white, with close and zoom boxes. The mouse moves
+; a window by its title and sizes it by its bottom right corner, as an
+; outline while the button is held (as on the Mac).
 
         .include "hw.inc"
         .include "charset.inc"
@@ -73,10 +71,10 @@ window_init:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; A window's events (TWindow::handleEvent): its views' first; then ←
-; and SHIFT+← go to the next and the previous control (Turbo Vision's
-; Tab), the commands for it (cmClose and cmZoom, with it or 0 as the
-; info) are done, and the broadcast that names its number selects it.
+; A window's events (TWindow::handleEvent): its views' first; then ← and
+; SHIFT+← go to the next and previous control (Turbo Vision's Tab),
+; cmClose and cmZoom for it are done, and the broadcast naming its number
+; selects it.
 ; ------------------------------------------------------------------------
 window_handle_event:
         ldy     #V_STATE
@@ -150,10 +148,9 @@ for_self:
         rts
 
 ; ------------------------------------------------------------------------
-; A window's state (TWindow::setState): being selected makes it active,
-; and so its frame and views; and puts its command set in force, or
-; keeps the one in force in it when it stops being selected; the menu
-; bar shows the active window's menus.
+; A window's state (TWindow::setState): being selected makes it active
+; and loads its command set; being deselected saves the set in force
+; into it. The menu bar shows the active window's menus.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -194,8 +191,7 @@ switch_commands:
         rts
 
 ; ------------------------------------------------------------------------
-; Closes self (TWindow::close), if it may be closed and its views agree:
-; it leaves its owner, which makes another window current.
+; Closes self (TWindow::close), if it may be closed and its views agree.
 ; ------------------------------------------------------------------------
 close:
         ldy     #W_FLAGS
@@ -235,7 +231,7 @@ zoom:
         jsr     is_zoomed
         beq     @back
 
-        ; Kept, then the owner's whole size.
+        ; Keep the rectangle, then fill the owner.
         jsr     rect_to_new
         ldx     #RECT_SIZE - 1
         ldy     #W_ZOOM + RECT_SIZE - 1
@@ -367,17 +363,16 @@ frame_set_state:
         rts
 
 ; ------------------------------------------------------------------------
-; A frame's events (TFrame::handleEvent): the left button on the close
-; or zoom box of an active window, on the title to move it, on the bottom
-; right corner to size it.
+; A frame's events (TFrame::handleEvent): clicks on the boxes, the title
+; and the bottom right corner.
 ; ------------------------------------------------------------------------
 frame_handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_DOWN
         bne     @done
-        jsr     mouse_rel               ; the click, in the frame
+        jsr     mouse_rel
 
-        ; Kept: clearing the event overwrites the row.
+        ; Kept, as clearing the event overwrites the row.
         lda     event + EVENT_COLUMN
         sta     press_x
         lda     event + EVENT_ROW
@@ -398,7 +393,7 @@ frame_click:
         lda     rel_y
         bne     @corner
 
-        ; The top row: a box, else the title.
+        ; The top row: a box (only when active), else the title.
         lda     was_active
         beq     @title
         lda     rel_x
@@ -426,7 +421,6 @@ frame_click:
         jmp     drag
 
 @corner:
-        ; The bottom right corner sizes it.
         ldy     #V_H
         lda     (self),y
         sec
@@ -459,9 +453,7 @@ has_flag:
         rts
 
 ; ------------------------------------------------------------------------
-; The column of the zoom box in self's frame.
-;
-; @return A  it
+; @return A  the column of the zoom box in self's frame
 ; ------------------------------------------------------------------------
 zoom_column:
         ldy     #V_W
@@ -471,9 +463,8 @@ zoom_column:
         rts
 
 ; ------------------------------------------------------------------------
-; Waits for the button to be let go over a pressed box (at press_x and
-; press_y); if it is let go over the same cell, the command goes to the
-; window self.
+; Waits for the button to be let go; if over the pressed box (press_x,
+; press_y), posts the command.
 ;
 ; @param A  the command
 ; ------------------------------------------------------------------------
@@ -499,16 +490,14 @@ track_box:
 
 ; ------------------------------------------------------------------------
 ; Drags self's outline until the button is let go, then gives the window
-; the outline's place and size: moving it by the title, or sizing it by
-; the bottom right corner.
+; the outline's place and size.
 ;
 ; @param A  0 to move, 1 to size
 ; ------------------------------------------------------------------------
 drag:
         sta     growing
 
-        ; What waits is drawn first, so the outline goes on the screen
-        ; as it will stay.
+        ; Pending drawing first, so it cannot overwrite the inverted outline.
         lda     dirty_count
         beq     @drawn
         jsr     redraw
@@ -573,16 +562,14 @@ outline_on_self:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the outline with the pointer: all of it, its title row kept from
-; going above the owner, or its bottom right corner, kept from making it
-; smaller than the smallest window.
+; Moves the outline with the pointer, keeping the title row inside the
+; owner and the size at least the smallest window's.
 ; ------------------------------------------------------------------------
 follow:
         jsr     invert_outline
         lda     growing
         bne     @size
 
-        ; Moving: the same size at the pointer's place.
         lda     event + EVENT_ROW
         cmp     min_y
         bcs     @row
@@ -604,7 +591,7 @@ follow:
         jmp     invert_outline
 
 @size:
-        ; Sizing: the corner just past the pointer.
+        ; The corner just past the pointer.
         ldx     event + EVENT_COLUMN
         inx
         txa
@@ -637,7 +624,6 @@ follow:
 drop:
         jsr     rect_to_new
 
-        ; Moved as far as the outline moved.
         ldx     #RECT_AX
         lda     outline + RECT_AX
         sec
@@ -649,7 +635,7 @@ drop:
         sbc     start_y
         jsr     add_to_new
 
-        ; The far corner: as far from the near one as in the outline.
+        ; The far corner from the outline's size.
         lda     outline + RECT_BX
         sec
         sbc     outline + RECT_AX
@@ -665,9 +651,7 @@ drop:
         jmp     bounds_to_new
 
 ; ------------------------------------------------------------------------
-; Draws a frame: the active window's with double white lines, its boxes,
-; and the title reversed in white; the others with single light blue
-; lines.
+; Draws a frame: double white lines when active, else single light blue.
 ; ------------------------------------------------------------------------
 draw_frame:
         jsr     frame_top
@@ -675,9 +659,8 @@ draw_frame:
         jmp     frame_bottom
 
 ; ------------------------------------------------------------------------
-; Puts the drag corner in the draw buffer, if the window can be sized:
-; the bottom right corner in single lines, after Turbo Vision's TFrame
-; drag icon.
+; Puts the single-line sizing corner (TFrame's drag icon) in the draw
+; buffer, if the window can be sized.
 ; ------------------------------------------------------------------------
 put_grip:
         jsr     window_to_r0
@@ -693,7 +676,7 @@ put_grip:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r0 at the frame's window, its owner, to reach the window's fields.
+; Points r0 at the frame's window, its owner.
 ; ------------------------------------------------------------------------
 window_to_r0:
         ldy     #V_OWNER
@@ -716,8 +699,7 @@ is_active:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a frame's top row: the line, the title, the number and, when it
-; is active, the boxes.
+; Draws a frame's top row: line, title, number and, when active, boxes.
 ; ------------------------------------------------------------------------
 frame_top:
         lda     #0
@@ -755,11 +737,10 @@ frame_top:
         jmp     write_whole_row
 
 ; ------------------------------------------------------------------------
-; Puts the title of the window r0 in the draw buffer: from column 3, one
-; space after the close box, cut to fit before the number.
+; Puts the title of the window r0 in the draw buffer from column 3, cut
+; to the width less 8 so it ends before the number.
 ; ------------------------------------------------------------------------
 put_title:
-        ; Its length, and the room: from column 3 to 6 before the end.
         ldy     #W_TITLE
         lda     (r0),y
         sta     r1
@@ -819,7 +800,7 @@ put_number:
 
 ; ------------------------------------------------------------------------
 ; Puts the close and zoom boxes of the window r0 in the draw buffer, as
-; its flags allow: the zoom box shows whether it fills its owner.
+; its flags allow; the zoom box shows whether it fills its owner.
 ; ------------------------------------------------------------------------
 put_boxes:
         ldy     #W_FLAGS
@@ -854,8 +835,7 @@ put_boxes:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a frame's sides on every row but the top and bottom ones, with
-; blank cells between.
+; Draws a frame's sides on every row but the top and bottom.
 ; ------------------------------------------------------------------------
 frame_sides:
         jsr     is_active
@@ -870,7 +850,6 @@ frame_sides:
         sta     side_code
         stx     side_color
 
-        ; One row's cells: side, blanks, side.
         lda     #0
         sta     buf_at
         lda     side_code
@@ -941,16 +920,15 @@ write_whole_row:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Puts a line across self's width in the draw buffer, in light blue: a
-; left end, the middle, a right end.
+; Puts a light blue line across self's width in the draw buffer.
 ;
 ; @param A  the left end
 ; @param X  the middle
 ; @param Y  the right end
 ; ------------------------------------------------------------------------
 buf_line:
-        sty     side_code               ; borrowed: the right end
-        stx     side_color              ; borrowed: the middle
+        sty     side_code               ; borrowed for the right end
+        stx     side_color              ; and the middle
         ldx     #COLOR_LIGHTBLUE
         ldy     #1
         jsr     buf_fill

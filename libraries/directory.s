@@ -1,13 +1,10 @@
-; The directory library, DIRECTORY (docs/plan.md, "Libraries"): reads a
-; drive's directory ("$", as LOAD gives it: a line of BASIC a file) into a
-; block of the caller's, ends each name where its closing quote was (its
-; type's first letter after that), and makes a table of the names of the
-; type asked for, but for the system's own (EXTENSIONS). How it is used
-; is in sdk/directory.inc. FILEDLG, the filer and the extension manager
-; use it.
+; The directory library, DIRECTORY: reads a drive's directory ("$", as
+; LOAD gives it: a BASIC line per file) into a block of the caller's, ends
+; each name where its closing quote was (its type's first letter after
+; that), and makes a table of the names of the type asked for, except the
+; system's own. Usage is in sdk/directory.inc.
 ;
-; As every library, it keeps nothing of a caller's between calls: each
-; call sets up all it uses.
+; Like every library, it keeps no caller state between calls.
 
         .include "sixtyfour.inc"
         .include "request.inc"
@@ -31,13 +28,11 @@ entries:
 
 dollar:         .byte "$"
 
-; The system's own files, never listed: they are not for the user to
-; open or write (the extension manager writes EXTENSIONS).
+; The system's own files, never listed: not for the user to open or write.
 hidden:         .byte "EXTENSIONS", 0
 
         .segment "DATA"
 
-; The requests: open the directory, read it, close it.
 open_rq:    REQUEST 8, 0, IO_OPEN, dollar, 1, 0
 read_rq:    REQUEST 8, 0, IO_READ, 0, LISTING_SIZE, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
@@ -79,8 +74,8 @@ read:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads a drive's directory into a block; nothing listed when there is no
-; room (block stays 0) or the drive does not answer.
+; Reads a drive's directory into a block. Block stays 0 when there is no
+; room; nothing is listed when the drive does not answer.
 ;
 ; @param A  the drive
 ; @param X  the block's owner
@@ -125,10 +120,9 @@ read_directory:
         rts
 
 ; ------------------------------------------------------------------------
-; Goes through the listing read: past its load address and its first line
-; (the disk's name), a file a line, its name in quotes and its type after
-; it. Each name of the type asked for is ended where its closing quote
-; was and put in the table.
+; Parses the listing: past its load address and the disk name line, one
+; file per line, its name in quotes and its type after. Each name of the
+; type asked for is ended at its closing quote and put in the table.
 ; ------------------------------------------------------------------------
 parse:
         lda     block
@@ -172,8 +166,7 @@ table_at:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves at to the next line's text, past the line it is at (its link and
-; number, then its text up to its 0).
+; Moves at past the link and number of the line it starts, to its text.
 ;
 ; @return C  set at the listing's end
 ; ------------------------------------------------------------------------
@@ -196,7 +189,7 @@ next_line:
 ; Takes the name of the line at at, up to its 0, which at is left past.
 ; ------------------------------------------------------------------------
 file_name:
-        ; The opening quote, or none: the last line, BLOCKS FREE.
+        ; The opening quote; the last line, BLOCKS FREE, has none.
         jsr     find_char
         bcs     @done
         cmp     #'"'
@@ -215,8 +208,8 @@ file_name:
         lda     #0
         jsr     put_before_at
 
-        ; The type: its first letter after the spaces (and a splat's *),
-        ; kept after the name's end.
+        ; The type's first letter, past spaces and a splat's *, kept after
+        ; the name's end.
 @type:
         jsr     find_char
         bcs     @done

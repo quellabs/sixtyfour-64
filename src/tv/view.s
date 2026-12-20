@@ -1,6 +1,5 @@
-; Views (docs/plan.md, "Step 3"): calling a class's entry points, the base
-; view's (Turbo Vision's TView), and what every view can do: be drawn
-; again, take the mouse, be selected, be put in front.
+; Views: calling a class's entry points, the base view's (Turbo Vision's
+; TView), and what every view can do.
 
         .include "hw.inc"
         .include "view.inc"
@@ -21,11 +20,9 @@
 
         .segment "RODATA"
 
-; The base view's class: Turbo Vision's TView.
-
         .segment "BSS"
 
-call_a:     .res 1              ; call_method's arguments, kept
+call_a:     .res 1              ; call_method's arguments
 call_x:     .res 1
 call_entry: .res 1
 row:        .res 1              ; view_draw's row
@@ -35,8 +32,8 @@ bounds:     .res RECT_SIZE      ; view_change_bounds' copy of it
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Calls an entry point of self's class (METHOD), with A and X as they
-; were. Changes Y and vector.
+; Calls an entry point of self's class (METHOD), passing A and X on.
+; Changes Y and vector.
 ;
 ; @param Y  the entry (CLASS_)
 ; ------------------------------------------------------------------------
@@ -44,8 +41,6 @@ call_method:
         sta     call_a
         stx     call_x
         sty     call_entry
-
-        ; The class's table, then the entry in it.
         ldy     #V_CLASS
         lda     (self),y
         sta     vector
@@ -107,8 +102,8 @@ fill_view:
         rts
 
 ; ------------------------------------------------------------------------
-; A click selects self if it can be (TView::handleEvent); the click is
-; then used up, unless self has OF_FIRST_CLICK.
+; A click selects self if it can be (TView::handleEvent), and is used up
+; unless self has OF_FIRST_CLICK.
 ; ------------------------------------------------------------------------
 view_handle_event:
         lda     event + EVENT_TYPE
@@ -133,10 +128,9 @@ view_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets or clears a state bit (TView::setState). Showing, hiding or
-; changing the shadow draws the place again; the owner hears when self
-; gets or loses the focus; a view shown or hidden may change the owner's
-; current view.
+; Sets or clears a state bit (TView::setState). SF_VISIBLE and SF_SHADOW
+; redraw, and SF_VISIBLE may change the owner's current view; SF_FOCUSED
+; tells the owner.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -162,8 +156,7 @@ view_set_state:
         cmp     #SF_FOCUSED
         bne     @done
 
-        ; The owner hears of the focus, as cmReceivedFocus or
-        ; cmReleasedFocus with self as the info.
+        ; cmReceivedFocus or cmReleasedFocus, with self as the info.
         lda     #CM_RECEIVED_FOCUS
         cpx     #0
         bne     @tell
@@ -184,8 +177,7 @@ view_set_state:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the frontmost view of self's owner that can be selected its
-; current one.
+; Makes the frontmost selectable view of self's owner its current one.
 ; ------------------------------------------------------------------------
 reset_owner_current:
         PUSH_SELF
@@ -213,13 +205,13 @@ owner_to_self:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives self a new place and size (TView::changeBounds), drawing again
-; where it was and where it comes.
+; Gives self a new place and size (TView::changeBounds), redrawing both
+; the old and the new place.
 ;
 ; @param r0  the rectangle, in its owner
 ; ------------------------------------------------------------------------
 view_change_bounds:
-        ; Copied first: drawing again uses r0.
+        ; Copied first, as draw_view changes r0.
         ldy     #RECT_SIZE - 1
 @copy:
         lda     (r0),y
@@ -247,8 +239,8 @@ view_change_bounds:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Moves self to another place in its owner, keeping its size: through its
-; class's change_bounds. Changes r0.
+; Moves self in its owner, keeping its size, through its class's
+; change_bounds. Changes r0.
 ;
 ; @param A  the column
 ; @param X  the row
@@ -289,8 +281,8 @@ view_shutdown:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks for self to be drawn again, with its shadow's place whether it has
-; one or not (TView::drawView). Changes r0.
+; Marks self for redrawing, with its shadow's place whether it has one or
+; not (TView::drawView). Changes r0; keeps X.
 ; ------------------------------------------------------------------------
 draw_view:
         txa
@@ -344,8 +336,7 @@ contains_mouse:
         rts
 
 ; ------------------------------------------------------------------------
-; Marks the event as taken by self (clearEvent): nothing is left of it,
-; and its info is self.
+; Marks the event as taken by self (clearEvent): EV_NOTHING, info self.
 ; ------------------------------------------------------------------------
 clear_event:
         lda     #EV_NOTHING
@@ -384,9 +375,8 @@ select:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts self in front of the other views of its owner (TView::makeFirst),
-; draws it again there, and makes the frontmost one that can be selected
-; current.
+; Puts self in front of its owner's other views (TView::makeFirst),
+; redraws it, and resets the owner's current view.
 ; ------------------------------------------------------------------------
 make_first:
         ldy     #V_PREV

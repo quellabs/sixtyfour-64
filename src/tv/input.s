@@ -1,11 +1,8 @@
-; The input line (docs/plan.md, "Step 6"), as Turbo Vision's TInputLine:
-; one line of text, scrolled within its width, with arrows at the ends
-; when there is more to the left or right.
+; The input line, as Turbo Vision's TInputLine: one line of text,
+; scrolled within its width, with arrows at the ends when there is more.
 ;
-; It is a reversed bar, white while it has the focus, with the cursor as
-; a cell that is not reversed, blinking while nothing is typed. The keys: characters are put in at the
-; cursor, DEL takes away the one before it, left and right move it, HOME
-; goes to the start, CLR empties the line. A click puts the cursor there.
+; It is a reversed bar, white while it has the focus; the cursor is a
+; cell that is not reversed. HOME goes to the start, CLR empties the line.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -29,8 +26,8 @@
 
 width:  .res 1                  ; self's width
 column: .res 1                  ; the column being drawn
-len:    .res 1                  ; the text's length and the cursor, while
-pos:    .res 1                  ; a key changes them
+len:    .res 1                  ; working copies of IL_LEN and IL_POS
+pos:    .res 1
 pos_offset: .res 1              ; the cursor's offset in self
 state_bit:  .res 1              ; input_set_state's arguments
 state_on:   .res 1
@@ -38,7 +35,7 @@ state_on:   .res 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Draws the line: the characters shown, the arrows, and the cursor.
+; Draws the line.
 ; ------------------------------------------------------------------------
 draw_input_line:
         ldy     #V_W
@@ -66,7 +63,7 @@ draw_input_line:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Puts the characters from the first one shown on, as far as they go.
+; Puts the characters shown in the draw buffer.
 ; ------------------------------------------------------------------------
 put_characters:
         lda     #0
@@ -93,8 +90,7 @@ put_characters:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts an arrow at the left end when the text goes on to the left, and at
-; the right end when it goes on to the right.
+; Puts an arrow at each end the text goes on past.
 ; ------------------------------------------------------------------------
 put_arrows:
         ldy     #IL_FIRST
@@ -103,7 +99,7 @@ put_arrows:
         lda     #CH_ARROWLEFT | REVERSED
         sta     buf_code
 @right:
-        ; More after the last cell: length - first > width.
+        ; Right arrow when length - first > width.
         ldy     #IL_LEN
         lda     (self),y
         ldy     #IL_FIRST
@@ -119,8 +115,8 @@ put_arrows:
         rts
 
 ; ------------------------------------------------------------------------
-; An input line's state, and a memo's (classes.inc): with the focus its
-; cursor blinks, without it there is none.
+; An input line's state, and a memo's (classes.inc): the cursor blinks
+; only while it has the focus.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -141,8 +137,8 @@ input_set_state:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the cursor, while the line has the focus and the cursor is in its
-; shown half of the blink: the cell at it not reversed.
+; Shows the cursor as an unreversed cell, while the line has the focus
+; and the blink is in its shown half.
 ; ------------------------------------------------------------------------
 put_cursor:
         ldy     #V_STATE
@@ -166,8 +162,8 @@ put_cursor:
         rts
 
 ; ------------------------------------------------------------------------
-; An input line's events (TInputLine::handleEvent): a click moves the
-; cursor; the keys edit. Keys with C= are left to others.
+; An input line's events (TInputLine::handleEvent). Keys with C= are left
+; to others.
 ; ------------------------------------------------------------------------
 input_handle_event:
         jsr     view_handle_event
@@ -185,7 +181,7 @@ input_handle_event:
         rts
 
 @click:
-        ; The cursor at the cell clicked, but not past the end.
+        ; The cursor to the cell clicked, at most the end.
         jsr     mouse_rel
         lda     rel_x
         ldy     #IL_FIRST
@@ -217,8 +213,7 @@ load_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Stores len and pos back, and moves the first character shown so that
-; the cursor can be seen.
+; Stores len and pos back, and scrolls so that the cursor is in sight.
 ; ------------------------------------------------------------------------
 store_text:
         lda     len
@@ -228,7 +223,7 @@ store_text:
         iny
         sta     (self),y                ; IL_POS
 
-        ; Before the first shown: it becomes the first.
+        ; Before the first shown: it becomes first.
         ldy     #IL_FIRST
         cmp     (self),y
         bcs     @after
@@ -255,7 +250,7 @@ store_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Acts on a key, in len and pos and the characters.
+; Acts on a key, on len, pos and the characters.
 ;
 ; @return C  set when it took the key
 ; ------------------------------------------------------------------------
@@ -309,8 +304,7 @@ edit_key:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the character in A at the cursor, if there is room, moving the
-; ones after it up.
+; Inserts a character at the cursor, if there is room.
 ;
 ; @param A  the character
 ; @return C  set: the key is taken
@@ -322,7 +316,7 @@ insert_char:
         cmp     (self),y
         bcs     @full
 
-        ; From the end down to the cursor, each one place up.
+        ; Each one from the end down to the cursor one place up.
         jsr     set_pos_offset
         lda     len
         clc
@@ -350,7 +344,7 @@ insert_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes away the character at the cursor, moving the ones after it down.
+; Deletes the character at the cursor.
 ;
 ; @return C  set: the key is taken
 ; ------------------------------------------------------------------------
@@ -375,9 +369,9 @@ delete_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets pos_offset: where the character at the cursor is in self.
+; Sets pos_offset to the cursor's character's offset in self.
 ;
-; @return A  it
+; @return A  pos_offset
 ; ------------------------------------------------------------------------
 set_pos_offset:
         lda     pos

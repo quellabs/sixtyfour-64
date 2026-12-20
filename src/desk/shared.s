@@ -1,9 +1,7 @@
-; Variables applications share with the desktop (docs/plan.md, "Widgets"):
-; a widget or application that draws its own views fills the draw buffer
-; and reads where the mouse is in its view, as the desktop's controls do.
-; Like the zero page (deskzp.s), they sit at fixed addresses: in the main
-; program's room (tag.inc), after the class tables, as sdk/sixtyfour.inc
-; gives them.
+; Variables applications share with the desktop: an application that
+; draws its own views fills the draw buffer and reads the mouse in its
+; view. They sit at fixed addresses in the main program's room, after the
+; class tables, as sdk/sixtyfour.inc gives them.
 
         .include "tag.inc"
 

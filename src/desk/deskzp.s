@@ -1,8 +1,7 @@
-; The desktop's zero page (docs/plan.md, "Objects in machine code"), in
-; the main program's (tag.inc's MAIN_ZP): self, the view being worked on;
-; target, the view a group routine takes or gives; vector, for JMP
-; (vector) to a class's entry point; and group.s's vector_tmp.
-; Applications use the first three too (sdk/sixtyfour.inc).
+; The desktop's zero page, in MAIN_ZP (tag.inc): self, the view being
+; worked on; target, the view a group routine takes or gives; vector, for
+; JMP (vector); and group.s's vector_tmp. Applications use the first
+; three too (sdk/sixtyfour.inc).
 
         .include "tag.inc"
 

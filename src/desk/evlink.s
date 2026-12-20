@@ -1,7 +1,5 @@
-; The desktop's link to the EVENTS library (sdk/events.inc, docs/plan.md,
-; "Events, a library"): the desktop names EVENTS in its tag, so the
-; kernel reads it with DESKTOP; events_link points the desktop's JMPs
-; (evstubs.s) at its entries and starts it.
+; The desktop's link to the EVENTS library (sdk/events.inc). The desktop
+; names EVENTS in its tag, so the kernel loads it with DESKTOP.
 
         .include "events.inc"
 
@@ -20,9 +18,9 @@ events_name: .byte "EVENTS", 0
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Points the JMPs at EVENTS' entries and starts it: its hook in the
-; kernel's frame, an empty queue. The kernel read it for the tag, so it
-; is there.
+; Points the JMPs (evstubs.s) at EVENTS' entries and starts it: its hook
+; in the kernel's frame, an empty queue. The kernel loaded it for the
+; tag, so it is there.
 ; ------------------------------------------------------------------------
 events_link:
         lda     #<events_name
@@ -31,7 +29,6 @@ events_link:
         sta     r2
         stx     r2 + 1
 
-        ; Each JMP at its entry.
         lda     #<queue_get
         ldy     #>queue_get
         ldx     #EV_GET

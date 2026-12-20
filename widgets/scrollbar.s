@@ -1,11 +1,9 @@
-; The scroll bar widget, SCROLLBAR (docs/plan.md, "Widgets", "Step 7f"),
-; as Turbo Vision's TScrollBar: what it is and how it is used is in
-; sdk/scrollbar.inc.
+; The scroll bar widget, SCROLLBAR, as Turbo Vision's TScrollBar; usage is
+; in sdk/scrollbar.inc.
 ;
-; Along the bar: an arrow at each end, the track between them, and the
-; thumb in the track where the value is: at cell value * (track - 1) /
-; highest. Dragging the thumb to a cell sets the value the other way
-; round, rounded.
+; An arrow at each end, the track between, and the thumb in the track at
+; cell value * (track - 1) / highest. Dragging the thumb sets the value
+; the other way round, rounded.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -32,7 +30,7 @@ entries:
 
         .segment "BSS"
 
-value:      .res 2              ; the bar's fields, while worked on
+value:      .res 2              ; working copies of the bar's fields
 highest:    .res 2
 page:       .res 1
 length:     .res 1              ; cells along the bar
@@ -53,8 +51,7 @@ PART_THUMB  = 4
 ; ------------------------------------------------------------------------
 ; SB_SET: sets the bar's value, highest value and page, and draws it.
 ;
-; @param A   the value, low byte (X high byte); more than the highest is
-;            the highest
+; @param A   the value, low byte (X high byte); clamped to the highest
 ; @param r1  the highest value
 ; @param Y   the page
 ; ------------------------------------------------------------------------
@@ -71,8 +68,8 @@ set_bar:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Copies the bar's fields into the variables, and works out the track and
-; where the thumb is.
+; Copies the bar's fields into the variables and works out the track and
+; thumb.
 ; ------------------------------------------------------------------------
 load_fields:
         ldy     #SB_VALUE
@@ -91,7 +88,7 @@ load_fields:
         lda     (self),y
         sta     page
 
-        ; Along its height when it is one column wide, else its width.
+        ; Its height when one column wide, else its width.
         ldy     #V_W
         lda     (self),y
         cmp     #1
@@ -106,8 +103,8 @@ load_fields:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Works out the thumb's cell from the value: value * (track - 1) /
-; highest, rounded; 0 when the highest is 0.
+; Works out the thumb's cell: value * (track - 1) / highest, rounded; 0
+; when the highest is 0.
 ; ------------------------------------------------------------------------
 place_thumb:
         lda     #0
@@ -177,8 +174,8 @@ clamp:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the bar: the arrows, the track, the thumb. Vertical bars a cell a
-; row, horizontal ones in one row.
+; Draws the bar: a vertical one a cell per row, a horizontal one in one
+; row.
 ; ------------------------------------------------------------------------
 draw_bar:
         jsr     load_fields
@@ -203,7 +200,7 @@ draw_bar:
         tax
         jmp     write_row
 
-        ; A row for each cell: the buffer's cell X put first.
+        ; A row per cell: the buffer's cell X moved to the front.
 @vertical:
         ldx     #0
 @row:
@@ -224,8 +221,7 @@ draw_bar:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the code and colour of the bar's cell X: an arrow, the thumb or
-; the track. Keeps X.
+; Gives the code and colour of the bar's cell X. Keeps X.
 ;
 ; @return Y  the screen code; A its colour
 ; ------------------------------------------------------------------------
@@ -252,8 +248,7 @@ cell_code:
         plp
         beq     @arrow
 
-        ; The track: the thumb at its cell.
-        txa
+        txa                             ; the track, or the thumb
         sec
         sbc     #1
         cmp     thumb
@@ -268,9 +263,8 @@ cell_code:
         rts
 
 ; ------------------------------------------------------------------------
-; A click: on an arrow or the track, the value moves, again and again
-; while the button stays down; on the thumb, it follows the mouse until
-; the button is let go.
+; A click on an arrow or the track moves the value, repeating while the
+; button is held; on the thumb, the value follows the mouse until release.
 ; ------------------------------------------------------------------------
 bar_handle_event:
         jsr     view_handle_event
@@ -303,7 +297,7 @@ bar_handle_event:
 ; ------------------------------------------------------------------------
 ; Waits for the mouse's next event while the button is down.
 ;
-; @return C  set once it was let go
+; @return C  set once released
 ; ------------------------------------------------------------------------
 next_mouse:
         jsr     get_event
@@ -348,8 +342,7 @@ find_part:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the mouse's cell along the bar, in along: its row for a vertical
-; bar, its column for a horizontal one.
+; Sets along to the mouse's cell along the bar.
 ; ------------------------------------------------------------------------
 mouse_along:
         jsr     mouse_rel
@@ -366,15 +359,15 @@ mouse_along:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the value as the part clicked says: an arrow by one, the track by
-; a page, towards the mouse; past the thumb, the track stops moving it.
+; Moves the value for the part clicked: an arrow by one, the track by a
+; page towards the mouse, stopping once the thumb reaches the mouse.
 ; ------------------------------------------------------------------------
 step:
         ldx     #1
         lda     part
         cmp     #PART_PAGE_UP
         bcc     @by
-        ; The track: only while the mouse is still on the same side.
+        ; The track: only while the mouse is off the thumb.
         jsr     find_part
         lda     part
         cmp     #PART_THUMB
@@ -409,8 +402,8 @@ step:
         rts
 
 ; ------------------------------------------------------------------------
-; Follows the mouse with the thumb: the value for the cell it is on,
-; value = cell * highest / (track - 1), rounded.
+; Follows the mouse with the thumb: value = cell * highest / (track - 1),
+; rounded.
 ; ------------------------------------------------------------------------
 drag:
         jsr     mouse_along
@@ -456,8 +449,8 @@ drag:
         rts
 
 ; ------------------------------------------------------------------------
-; After the value moved: stored, the bar drawn, and its owner told, if it
-; is another than it was.
+; If the value changed: stores it, draws the bar and sends the owner
+; CM_SCROLLBAR_CHANGED with the bar as the info.
 ; ------------------------------------------------------------------------
 changed:
         ldy     #SB_VALUE
@@ -472,15 +465,13 @@ changed:
         jsr     store_fields
         jsr     place_thumb
         jsr     draw_view
-
-        ; CM_SCROLLBAR_CHANGED to the owner, with the bar as the info.
         lda     #CM_SCROLLBAR_CHANGED
         jmp     message_owner
 @same:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a 16-bit number into the first of mul32's and div32's (r0, r1).
+; Puts a 16-bit number into mul32's and div32's first operand (r0, r1).
 ;
 ; @param A  its low byte
 ; @param X  its high byte

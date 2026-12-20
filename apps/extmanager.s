@@ -1,18 +1,14 @@
-; The extension manager (docs/plan.md, "Step 7g"): which extensions the
-; system loads at start. Started from the shell's Special menu. It finds
-; the extensions on the system drive (the USR files whose tag is an extension's:
-; read from each file's first header option, O65_TAG, as the system
-; does), shows them in a list, a check box on each line, checked when the
-; list EXTENSIONS names them, and Save writes the list again. The changes
-; take effect at the next start, when the system reads the list.
+; The extension manager: chooses which extensions the system loads at
+; start. It finds the extensions on the system drive (USR files whose tag,
+; read from the first header option O65_TAG, is an extension's) and lists
+; them with a check box each, checked when the file EXTENSIONS names them.
+; Save rewrites EXTENSIONS; changes take effect at the next start. A click
+; on a box, SPACE or a double click toggles it.
 ;
-; A click on a line's box, SPACE or a double click checks or clears it.
-; The directory is read with the DIRECTORY library: no file dialog needed.
-;
-; The list is written as EXTENSIONS.TMP first, and only then put in the
-; old one's place (scratched, then the new one renamed): a list cut short
-; would leave a system that cannot start. Nor is a list saved without a
-; storage extension: without one the system cannot read its disk.
+; The list is written as EXTENSIONS.TMP first, then the old one is
+; scratched and the new one renamed: a list cut short would leave a system
+; that cannot start. Nor is a list saved without a storage extension, as
+; the system could not then read its disk.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -33,7 +29,7 @@ NAME_SIZE       = NAME_MAX + 1
 MARK_AT         = 1             ; the check mark's place in a line: "[x] "
 TEXT_AT         = 4             ; and the name's
 TEXT_SIZE       = TEXT_AT + NAME_SIZE
-LIST_W          = 22            ; the list's columns, its bar after them
+LIST_W          = 22            ; the list's columns; the bar follows
 LIST_H          = 8
 
 UNIT            = 2             ; the channel files go through
@@ -41,8 +37,7 @@ COMMAND_MAX     = 40
 LIST_MAX        = EXTENSIONS_MAX * NAME_SIZE ; at most that many checked
 
 ; A file's first bytes, as build.ps1 writes them: the o65 header (26
-; bytes), then the option O65_TAG: its length, its type, the tag's
-; common part (tag.inc).
+; bytes), then option O65_TAG: length, type and the tag's common part.
 HEAD_SIZE       = 26 + 2 + TAG_COMMON
 OPTION_AT       = 26
 O65_TAG         = $11
@@ -62,7 +57,7 @@ note:       STATIC_TEXT 2, 13, 26, 2, note_text
 save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
 cancel:     BUTTON 16, 16, 10, cancel_text, CM_CLOSE, 0
 
-; The requests; their unit, name and length are filled in each time.
+; Drive, name and length are filled in at run time.
 open_rq:    REQUEST 8, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST 8, UNIT, IO_READ, 0, 0, 0
 write_rq:   REQUEST 8, UNIT, IO_WRITE, 0, 0, 0
@@ -132,22 +127,20 @@ command_len: .res 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts the extension manager: the extensions found and checked as the
-; list says, its window put together and opened, the list shown.
+; Starts the extension manager: finds the extensions, checks those the
+; list names, and opens the window.
 ;
 ; @param A  its owner
 ; ------------------------------------------------------------------------
 init:
         sta     owner
-
-        ; The extensions are the system drive's.
         lda     SYSTEM_DRIVE
         sta     open_rq + RQ_DEVICE
         sta     read_rq + RQ_DEVICE
         sta     write_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
-        jsr     busy                    ; the directory, the tags, the list
+        jsr     busy
         lda     #0
         sta     count
         sta     files
@@ -172,28 +165,28 @@ init:
         jmp     arrow
 
 ; ------------------------------------------------------------------------
-; The pointer as the hourglass, while the drive is read or written.
+; Shows the busy pointer during drive work.
 ; ------------------------------------------------------------------------
 busy:
         lda     #POINTER_BUSY
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; The pointer as the arrow again, once the drive's work is done.
+; Shows the arrow pointer again.
 ; ------------------------------------------------------------------------
 arrow:
         lda     #POINTER_ARROW
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; Ends it: the system takes its window off and gives its memory back.
+; Ends it: the system frees its window and memory.
 ; ------------------------------------------------------------------------
 quit:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the widgets the system read for its tag: LISTBOX's class and
-; LB_NEW_LIST, SCROLLBAR's class, put in the list and its bar.
+; Finds what the tag loaded: LISTBOX's class and LB_NEW_LIST, and
+; SCROLLBAR's class, put in the list and its bar.
 ; ------------------------------------------------------------------------
 find_widgets:
         lda     #<list_name
@@ -216,8 +209,8 @@ find_widgets:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the window together: its frame, then its views in tab order, the
-; first that can be selected (the list) current.
+; Builds the window: its frame, then its views in tab order, the list
+; current.
 ; ------------------------------------------------------------------------
 put_together:
         lda     #<window
@@ -253,12 +246,11 @@ list_to_self:
         rts
 
 ; ------------------------------------------------------------------------
-; The window's events. A press on a line's box checks or clears it, once
-; the list has moved its focus there; so do SPACE and a double click on a
-; line (CM_LIST_ITEM_SELECTED), but not the second press of a double
-; click on the box, which counts as a click of its own. Save writes the
-; list and ends it; Cancel (and the close box) closes the window, which
-; ends it too.
+; The window's events. A press on a box toggles it once the list has
+; focused that line; so do SPACE and a double click on a line
+; (CM_LIST_ITEM_SELECTED), except a double click on a box, whose second
+; press counts as a click of its own. Save writes the list and ends;
+; Cancel and the close box close the window, which also ends it.
 ; ------------------------------------------------------------------------
 ext_handle_event:
         lda     event + EVENT_TYPE
@@ -310,8 +302,7 @@ ext_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Notes whether the mouse was pressed on a line's box: box_click set,
-; click_row its row in the list.
+; Sets box_click and click_row if the mouse was pressed on a box.
 ; ------------------------------------------------------------------------
 on_box:
         PUSH_SELF
@@ -332,8 +323,8 @@ on_box:
         rts
 
 ; ------------------------------------------------------------------------
-; After a press on a box: the line it is on checked or cleared, if there
-; is one there (the list then focused it).
+; After a press on a box: toggles its line, if there is one (the list has
+; focused it).
 ; ------------------------------------------------------------------------
 clicked_line:
         lda     list + LB_TOP
@@ -347,7 +338,7 @@ clicked_line:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks the focused line's box, or clears it, and draws the list again.
+; Toggles the focused line's box and redraws the list.
 ; ------------------------------------------------------------------------
 toggle_focused:
         ldx     list + LB_FOCUSED
@@ -365,8 +356,7 @@ toggle_focused:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the lines: each extension's box and name, and the list's table
-; of them.
+; Makes each line, "[x] name", and the list's table of them.
 ; ------------------------------------------------------------------------
 make_texts:
         lda     #0
@@ -386,7 +376,6 @@ make_texts:
         lda     r0 + 1
         sta     items + 1,x
 
-        ; "[", the mark, "] ", the name.
         ldy     #0
         lda     #'['
         sta     (r0),y
@@ -423,7 +412,7 @@ make_texts:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts line X's mark in its text: the check mark, or a space.
+; Puts line X's check mark, or a space, in its text.
 ;
 ; @param X  the line
 ; ------------------------------------------------------------------------
@@ -445,7 +434,7 @@ set_mark:
         rts
 
 ; ------------------------------------------------------------------------
-; Where line X's text is: texts + X * TEXT_SIZE.
+; Gives line X's text: texts + X * TEXT_SIZE.
 ;
 ; @param X  the line
 ; @return A  its low byte (Y the high byte)
@@ -464,7 +453,7 @@ text_place:
         rts
 
 ; ------------------------------------------------------------------------
-; Where name A goes: names + A * NAME_SIZE.
+; Gives name A's place: names + A * NAME_SIZE.
 ;
 ; @param A  the name's number
 ; @return A  its low byte (Y the high byte)
@@ -489,8 +478,8 @@ set_unit:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the system drive's directory with DIRECTORY: the names of the USR files go
-; into names, up to FOUND_MAX; the directory's block is given back.
+; Reads the system drive's directory and copies up to FOUND_MAX USR file
+; names into names, then frees the directory's block.
 ; ------------------------------------------------------------------------
 read_directory:
         lda     #0
@@ -554,8 +543,8 @@ copy_found:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the extensions among the USR files: each one's name moved to
-; names count, its kind into kinds.
+; Finds the extensions among the USR files, moving each name to names
+; count and its kind into kinds.
 ; ------------------------------------------------------------------------
 find_extensions:
         lda     #0
@@ -571,7 +560,7 @@ find_extensions:
         rts
 
 ; ------------------------------------------------------------------------
-; Looks at file: if it is an extension, it becomes a line of the list.
+; Looks at file: if an extension, it becomes a line of the list.
 ; ------------------------------------------------------------------------
 look_at_file:
         lda     file
@@ -590,7 +579,7 @@ look_at_file:
         jsr     read_head
         bcc     @done
 
-        ; Its tag's kind: an extension's is below an application's.
+        ; An extension's kind is non-zero and below an application's.
         lda     file_head + OPTION_AT + 1
         cmp     #O65_TAG
         bne     @done
@@ -606,7 +595,7 @@ look_at_file:
         lda     #0
         sta     checked,x
 
-        ; Its name, to the extensions' (count is not past file).
+        ; Move the name down; count is never past file.
         lda     file
         jsr     name_place
         sta     r1
@@ -649,8 +638,8 @@ read_head:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the list, EXTENSIONS, and checks the extensions it names.
-; A list that cannot be read checks none.
+; Reads EXTENSIONS and checks the extensions it names; none if it cannot
+; be read.
 ; ------------------------------------------------------------------------
 read_list:
         lda     #<list_read
@@ -667,7 +656,7 @@ read_list:
         sta     list_len
         jsr     close_unit
 
-        ; Each line, ended in RETURN (or by the list's end).
+        ; Each line ends in RETURN or at the list's end.
         lda     #0
         sta     at
 @line:
@@ -682,8 +671,8 @@ read_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks the extension named by the line at at, if there is one, and
-; moves at past the line.
+; Checks the extension named by the line at at, if any, and moves at past
+; the line.
 ; ------------------------------------------------------------------------
 check_line:
         lda     #<list_text
@@ -694,7 +683,7 @@ check_line:
         adc     #0
         sta     r1 + 1
 
-        ; The line's end made a 0.
+        ; End the line with a 0.
         ldx     at
 @end:
         cpx     list_len
@@ -710,7 +699,6 @@ check_line:
         inx
         stx     at
 
-        ; The box of that name, if any.
         lda     #0
         sta     item
 @item:
@@ -756,10 +744,10 @@ item_matches:
 
 
 ; ------------------------------------------------------------------------
-; Writes the list again, the checked extensions' names: first as
-; EXTENSIONS.TMP, then in the old list's place.
+; Writes the checked extensions' names as EXTENSIONS.TMP, then puts it in
+; the old list's place.
 ;
-; @return C  set when it was not written (and said why)
+; @return C  set when not written (the reason shown)
 ; ------------------------------------------------------------------------
 write_list:
         jsr     storage_checked
@@ -768,7 +756,7 @@ write_list:
         bcs     @too_many
         jsr     make_list
 
-        ; A copy left over from a write that failed goes first.
+        ; Scratch any copy left by a failed write.
         lda     #<tmp_scratch
         ldx     #>tmp_scratch
         ldy     #TMP_SCRATCH
@@ -810,7 +798,7 @@ write_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Whether a storage extension is checked.
+; Tells whether a storage extension is checked.
 ;
 ; @return C  clear when one is
 ; ------------------------------------------------------------------------
@@ -831,7 +819,7 @@ storage_checked:
         rts
 
 ; ------------------------------------------------------------------------
-; Whether more extensions are checked than the system loads.
+; Tells whether more extensions are checked than the system loads.
 ;
 ; @return C  set when there are
 ; ------------------------------------------------------------------------
@@ -849,7 +837,7 @@ count_checked:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the list: each checked extension's name, ending in RETURN.
+; Makes the list: each checked extension's name and a RETURN.
 ; ------------------------------------------------------------------------
 make_list:
         lda     #0
@@ -923,7 +911,7 @@ add_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes a text the command.
+; Copies a text into the command.
 ;
 ; @param A  the text, low byte (X high byte)
 ; @param Y  its length
@@ -1003,7 +991,7 @@ close_unit:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Sends a DOS command to the drive, and checks its answer.
+; Sends a DOS command to the system drive and checks its status.
 ;
 ; @param A  the command, low byte (X high byte)
 ; @param Y  its length
@@ -1017,10 +1005,10 @@ send_command:
         jmp     status_seen
 
 ; ------------------------------------------------------------------------
-; Reads the drive's status; when it is an error (20 and up, other than
-; 62, a file not found), shows it as the drive gives it.
+; Reads the drive's status and shows it if an error (20 and up), except
+; 62, FILE NOT FOUND.
 ;
-; @return C  set when it was an error
+; @return C  set when it was an error, 62 included
 ; ------------------------------------------------------------------------
 check_status:
         lda     SYSTEM_DRIVE

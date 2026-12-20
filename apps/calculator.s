@@ -1,13 +1,10 @@
-; The calculator (docs/plan.md, "Step 7g"): a pocket calculator for whole
-; numbers, from -2147483648 to 2147483647, worked out with the system's
-; arithmetic (math.s: mul32, div32, through the jump table). Its keys are
-; buttons, and the keyboard's: the digits, + - * /, = or RETURN, DEL
-; takes the last digit back, C clears. A division keeps the whole part,
-; cut toward 0; a result that does not fit, or a division by 0, shows
-; Error until C.
+; The calculator: whole numbers from -2147483648 to 2147483647, using the
+; system's mul32 and div32. Keys: the digits, + - * /, = or RETURN, DEL
+; takes the last digit back, C clears. Division cuts toward 0; overflow or
+; division by 0 shows Error until C.
 ;
-; The buttons cannot be selected: they never take the focus, so every key
-; comes to the window, and RETURN is always =.
+; The buttons cannot be selected, so every key comes to the window and
+; RETURN is always =.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -16,8 +13,7 @@
         .include "window.inc"
         .include "controls.inc"
 
-; Its keys, as commands (CM_KEY + the key's number) and as numbers: the
-; digits 0 to 9, then these.
+; Key numbers (command CM_KEY + number): the digits 0 to 9, then these.
 CM_KEY          = CM_USER
 PAD_ADD         = 10
 PAD_SUBTRACT    = 11
@@ -137,8 +133,7 @@ quit:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the window together: its frame, the display and the keypad, whose
-; buttons cannot be selected.
+; Puts the window together; the keypad's buttons are made unselectable.
 ; ------------------------------------------------------------------------
 put_together:
         lda     #<window
@@ -176,8 +171,7 @@ put_together:
         rts
 
 ; ------------------------------------------------------------------------
-; The window's events: a key of the keypad (a command), or of the
-; keyboard.
+; The window's events: a keypad command or a keyboard key.
 ; ------------------------------------------------------------------------
 calc_handle_event:
         jsr     window_handle_event
@@ -485,8 +479,8 @@ too_large:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts acc's size in r0 and entry's in r2, and the result's sign (the two
-; signs' exclusive or) in sign.
+; Puts acc's size in r0, entry's in r2, and the result's sign (bit 7) in
+; sign.
 ; ------------------------------------------------------------------------
 sizes:
         lda     acc + 3
@@ -501,7 +495,6 @@ sizes:
         dex
         bpl     @copy
 
-        ; Each made positive.
         lda     r0 + 3
         bpl     @second
         jsr     negate_r0

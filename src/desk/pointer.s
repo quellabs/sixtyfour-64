@@ -1,15 +1,8 @@
-; The desktop's pointer (docs/plan.md, "Input, not a pointer", step 10c):
-; its sprite, its place and its buttons, and the mouse events they make.
-; The kernel keeps only what the devices report (src/kernel/devices.s):
-; a frame hook here, in both rounds of the kernel's interrupt, takes
-; their movement and buttons (input_read), moves the sprite, sends
-; EV_MOUSE_MOVE when the pointer comes into another cell, and once a
-; frame EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO (as Turbo Vision's
-; evMouseAuto) when the buttons change or stay down. The events go into
-; the EVENTS library's queue (queue_put).
-;
-; Its shape is the program's to choose (pointer_set): the arrow, the
-; hourglass while it reads from a drive, or a shape of its own.
+; The desktop's pointer: its sprite, place and buttons, and the mouse
+; events they make. A frame hook, in both rounds of the kernel's
+; interrupt, reads the devices (input_read), moves the sprite, sends
+; EV_MOUSE_MOVE when the pointer enters another cell, and once a frame
+; EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO into the EVENTS queue.
 ;
 ; Everything here but pointer_init and pointer_set runs in the
 ; interrupt, and uses no zero page.
@@ -57,8 +50,7 @@ pointer_shape:
         .byte   $06,0,0, $06,0,0
         .res    7 * 3, 0
 
-; The hourglass: 11 by 15 pixels from the top left, where the arrow's
-; tip is.
+; The hourglass: 11 by 15 pixels from the top left, the arrow's tip.
 busy_shape:
         .byte   $FF,$E0,0, $80,$20,0, $40,$40,0, $5F,$40,0, $2E,$80,0
         .byte   $15,$00,0, $0A,$00,0, $04,$00,0, $0A,$00,0, $11,$00,0
@@ -72,9 +64,8 @@ shape_hi:   .byte   >pointer_shape, >busy_shape
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Takes sprite 0 (in front of the others) for the pointer, puts it in
-; the middle of the screen, turns it on, and hooks it into both rounds of
-; the kernel's frame.
+; Takes sprite 0 (in front of the others) for the pointer, centres it,
+; turns it on and hooks it into both rounds of the kernel's frame.
 ; ------------------------------------------------------------------------
 pointer_init:
         lda     #0
@@ -106,11 +97,9 @@ pointer_init:
         jmp     frame_hook
 
 ; ------------------------------------------------------------------------
-; Gives the pointer a shape (jump table): one of the built-in ones, or the
-; program's own. It shows at once, and stays until it is changed: set
-; POINTER_BUSY before reading from a drive, and POINTER_ARROW after. When
-; an application ends, the arrow comes back (app.s). Changes A and X;
-; keeps Y and r1.
+; Gives the pointer a shape (jump table), built in or the program's own.
+; It shows at once and stays until changed; the arrow comes back when an
+; application ends (app.s). Changes A and X; keeps Y and r1.
 ;
 ; @param A  a POINTER_ shape (event.inc); POINTER_OWN: r1 its 63 bytes
 ;           of sprite data (24 by 21 pixels, 3 bytes a row, its point at
@@ -146,8 +135,7 @@ pointer_set:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; The frame hook: the devices' movement and buttons since the last round
-; move the sprite and send the events.
+; The frame hook: moves the sprite and sends the events.
 ;
 ; @param A  0 for the frame's round (buttons too), else the half-way one
 ; ------------------------------------------------------------------------
@@ -180,7 +168,7 @@ move_by:
         tya
         beq     @done
 
-        ; subtract_y counts up as the pointer goes up: the opposite.
+        ; subtract_y takes up as positive.
         eor     #$FF
         clc
         adc     #1
@@ -237,8 +225,7 @@ button_events:
         lda     #AUTO_DELAY
         sta     auto_wait
 
-        ; A button down now that was not before is a press; otherwise
-        ; one was let go.
+        ; A newly held button is a press; otherwise one was let go.
         lda     buttons
         eor     #$FF
         stx     buttons
@@ -252,9 +239,8 @@ button_events:
         jmp     send
 
 ; ------------------------------------------------------------------------
-; Tells a press that is a double click (Turbo Vision's meDoubleClick): in
-; the cell of the last press, within DOUBLE_TIME frames of it. A third
-; press soon after is a first again.
+; Marks a press in the last press's cell within DOUBLE_TIME frames as a
+; double click. A third press soon after is a first again.
 ; ------------------------------------------------------------------------
 double_click:
         lda     ticks
@@ -315,7 +301,6 @@ add_x:
         sta     mouse_x+1
         bmi     @left_edge
 
-        ; Past the right edge?
         cmp     #>WIDTH
         bcc     @done
         lda     mouse_x
@@ -335,8 +320,8 @@ add_x:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves mouse_y by a movement, inverted: a movement up (positive, as
-; move_by hands it on) is towards row 0. Kept from 0 to HEIGHT - 1.
+; Subtracts a movement from mouse_y (up is positive), kept from 0 to
+; HEIGHT - 1.
 ;
 ; @param A  the movement, signed
 ; @param X  its high byte

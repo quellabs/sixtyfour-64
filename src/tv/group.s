@@ -1,9 +1,4 @@
-; Groups (docs/plan.md, "Step 3"): views that hold views, as Turbo
-; Vision's TGroup. Putting views in and taking them out, the current view,
-; state passed on to the views, and events passed on: focused ones (keys
-; and commands) to the views that pre-process, the current view and the
-; views that post-process; mouse events to the view under the pointer;
-; the rest to all.
+; Groups: views that hold views, as Turbo Vision's TGroup.
 ;
 ; The routines here work on the group in self; target is the view they
 ; take or give.
@@ -25,8 +20,6 @@
         .import select
 
         .segment "RODATA"
-
-; A plain group's class: Turbo Vision's TGroup.
 
         .segment "BSS"
 
@@ -55,7 +48,7 @@ link_front:
         lda     self+1
         sta     (target),y
 
-        ; Nothing in front of it; behind it, the one that was first.
+        ; No prev; next is the old first.
         lda     #0
         ldy     #V_PREV
         sta     (target),y
@@ -70,7 +63,7 @@ link_front:
         ldy     #V_NEXT + 1
         sta     (target),y
 
-        ; That one has target in front of it now.
+        ; The old first's prev is target.
         ldy     #V_NEXT
         lda     (target),y
         sta     vector_tmp
@@ -95,9 +88,8 @@ link_front:
         rts
 
 ; ------------------------------------------------------------------------
-; Calls an entry of target's class, as METHOD does for self's: self is
-; target meanwhile, and kept. A and X go to the method as they are;
-; what it returns in C comes back.
+; Calls an entry of target's class, as METHOD does for self's. Keeps self;
+; A and X go to the method, and C comes back from it.
 ;
 ; @param Y  the entry (CLASS_)
 ; ------------------------------------------------------------------------
@@ -123,8 +115,7 @@ draw_view_of:
         ; Falls through to target_call.
 
 ; ------------------------------------------------------------------------
-; Calls a routine with self target meanwhile; self is kept, and what the
-; routine returns in C comes back.
+; Calls a routine with target as self. Keeps self; C comes back from it.
 ;
 ; @param A  the routine, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -164,7 +155,7 @@ first_to_target:
 ; Takes target out of self's list of views, and clears its links.
 ; ------------------------------------------------------------------------
 unlink:
-        ; The one in front of it now has the one behind it behind it.
+        ; Prev's next (or the group's first) becomes target's next.
         ldy     #V_PREV
         lda     (target),y
         sta     vector_tmp
@@ -191,7 +182,7 @@ unlink:
         sta     (vector_tmp),y
 
 @front_of_next:
-        ; And the one behind it has the one in front of it in front.
+        ; Next's prev becomes target's prev.
         ldy     #V_NEXT
         lda     (target),y
         sta     vector_tmp
@@ -218,8 +209,8 @@ unlink:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts target in front of self's views (TGroup::insert): it shares the
-; group's being active, is drawn, and may become the current view.
+; Puts target in front of self's views (TGroup::insert), draws it, and
+; may make it current.
 ; ------------------------------------------------------------------------
 insert:
         jsr     link_front
@@ -249,9 +240,8 @@ insert:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes target out of self (TGroup::remove): its place is drawn again and
-; another view may become current. It keeps its state, and has no owner
-; afterwards.
+; Takes target out of self (TGroup::remove). It keeps its state and has
+; no owner afterwards.
 ; ------------------------------------------------------------------------
 remove:
         lda     target+1
@@ -276,7 +266,6 @@ remove:
         pla
         sta     target+1
 
-        ; No longer current, and out of the list, with its state back.
         ldy     #G_CURRENT
         lda     (self),y
         cmp     target
@@ -290,8 +279,8 @@ remove:
         dey
         sta     (self),y
 @unlink:
-        jsr     unlink                  ; which clears its owner too
-        txa
+        jsr     unlink                  ; clears its owner too
+        txa                             ; its state back
         ldy     #V_STATE
         sta     (target),y
         rts
@@ -352,8 +341,7 @@ reset_current:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Makes target (or 0, none) self's current view (TGroup::setCurrent): the
-; old one loses the focus and its selection, the new one gets them.
+; Makes target (or 0, none) self's current view (TGroup::setCurrent).
 ;
 ; @param A  SELECT_NORMAL, SELECT_ENTER (the old one stays selected) or
 ;           SELECT_LEAVE (the new one is not selected)
@@ -394,11 +382,11 @@ set_current:
         rts
 
 ; ------------------------------------------------------------------------
-; set_current's first half: the old view loses the focus, if the group
-; has it, and its selection, unless the mode is SELECT_ENTER.
+; set_current's first half: the old view loses the focus, and its
+; selection unless the mode is SELECT_ENTER.
 ; ------------------------------------------------------------------------
 old_loses:
-        ; Our caller's locals are 2 bytes further: the return address.
+        ; The caller's locals are 2 bytes further, past the return address.
         tsx
         lda     $0103,x
         sta     target
@@ -424,8 +412,8 @@ old_loses:
         rts
 
 ; ------------------------------------------------------------------------
-; set_current's second half: the new view is selected, unless the mode is
-; SELECT_LEAVE, becomes current, and gets the focus if the group has it.
+; set_current's second half: the new view becomes current, is selected
+; unless the mode is SELECT_LEAVE, and gets the focus if the group has it.
 ; ------------------------------------------------------------------------
 new_gets:
         tsx
@@ -434,7 +422,6 @@ new_gets:
         lda     $0106,x
         sta     target+1
 
-        ; Current, whether there is one or not.
         ldy     #G_CURRENT
         lda     target
         sta     (self),y
@@ -472,8 +459,8 @@ group_focused:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets or clears a state bit of self and passes it on (TGroup::setState):
-; being active to all its views, the focus to its current one.
+; Sets or clears a state bit of self (TGroup::setState): SF_ACTIVE goes
+; on to all its views, SF_FOCUSED to the current one.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -495,7 +482,6 @@ group_set_state:
         cmp     #SF_FOCUSED
         bne     @done
 
-        ; The focus: to the current view.
         ldy     #G_CURRENT
         lda     (self),y
         sta     target
@@ -536,10 +522,9 @@ group_set_state:
         rts
 
 ; ------------------------------------------------------------------------
-; Passes the event in event on (TGroup::handleEvent): keys and commands
-; to the views that pre-process, the current view, and the views that
-; post-process; mouse events to the frontmost view under the pointer;
-; broadcasts to all.
+; Passes the event on (TGroup::handleEvent): keys and commands to the
+; pre-processing views, the current view and the post-processing views;
+; mouse events to the frontmost view under the pointer; the rest to all.
 ; ------------------------------------------------------------------------
 group_handle_event:
         jsr     view_handle_event
@@ -595,7 +580,7 @@ pass_to_all:
         lda     target
         ora     target+1
         beq     @done
-        ; The one behind it, taken now: passing may move it.
+        ; Next taken first, as passing may move target.
         ldy     #V_NEXT + 1
         lda     (target),y
         pha
@@ -612,8 +597,7 @@ pass_to_all:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets target to the frontmost of self's visible views under the pointer,
-; or 0.
+; Sets target to self's frontmost visible view under the pointer, or 0.
 ; ------------------------------------------------------------------------
 view_under_mouse:
         jsr     first_to_target
@@ -686,8 +670,7 @@ pass_event:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks each of self's views whether a command may go ahead
-; (TGroup::valid).
+; Asks each of self's views whether a command may go ahead (TGroup::valid).
 ;
 ; @param A  the command
 ; @return C  set when one refuses
@@ -730,8 +713,8 @@ group_valid:
 ; @param r0  the rectangle, in its owner
 ; ------------------------------------------------------------------------
 group_change_bounds:
-        ; How much the width and the height change: on the stack, as a
-        ; view inside may be a group that changes too.
+        ; The width and height changes go on the stack, as a view inside
+        ; may be a group that recurses here.
         ldy     #RECT_BX
         lda     (r0),y
         ldy     #RECT_AX
@@ -752,7 +735,7 @@ group_change_bounds:
         pha
         jsr     view_change_bounds
 
-        ; Moved only: the views move with it.
+        ; Moved only: the views, placed relative to it, need nothing.
         tsx
         lda     $0101,x
         ora     $0102,x
@@ -780,9 +763,8 @@ group_change_bounds:
         rts
 
 ; ------------------------------------------------------------------------
-; group_change_bounds for one view, target: its edges moved by the size's
-; change, as its grow mode says. The changes are on the stack: the height
-; at $0105 and the width at $0106 from the stack pointer.
+; Moves target's edges by the size change, as its grow mode says. The
+; changes are on the stack: height at $0105, width at $0106 from S.
 ; ------------------------------------------------------------------------
 grow_view:
         tsx
@@ -795,7 +777,6 @@ grow_view:
         sta     grow_bits
         beq     @done
 
-        ; Its rectangle now.
         ldy     #V_X
         lda     (target),y
         sta     child_rect + RECT_AX
@@ -811,7 +792,6 @@ grow_view:
         adc     (target),y
         sta     child_rect + RECT_BY
 
-        ; Each edge its grow mode names moves.
         ldx     #RECT_AX
         lda     #GF_GROW_LO_X
         jsr     move_edge_x
@@ -866,10 +846,9 @@ move_edge_y:
         rts
 
 ; ------------------------------------------------------------------------
-; Selects the next view that can be selected, in the order the views were
-; put in (TGroup::selectNext): how ← and SHIFT+← go from one control to
-; the next in a dialog. The first one put in is the backmost, so going
-; forwards goes to the front, round to the back.
+; Selects the next selectable view in insertion order (TGroup::selectNext).
+; The first inserted is the backmost, so forwards goes towards the front,
+; wrapping to the back.
 ;
 ; @param A  0 forwards, else backwards
 ; ------------------------------------------------------------------------
@@ -917,8 +896,8 @@ select_next:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves target to the next view of self in the order they were put in,
-; or the one before: round the ends; from none, to the first.
+; Steps target forwards or backwards in insertion order, wrapping at the
+; ends; from none, to the first.
 ; ------------------------------------------------------------------------
 step_target:
         lda     target
@@ -939,7 +918,7 @@ step_target:
         bne     @done
 
 @wrap:
-        ; Forwards round to the backmost view, backwards to the frontmost.
+        ; Forwards wraps to the backmost view, backwards to the frontmost.
         jsr     first_to_target
         lda     backwards
         bne     @done

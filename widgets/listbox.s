@@ -1,7 +1,6 @@
-; The list box widget, LISTBOX (docs/plan.md, "Widgets", "Step 7f"), as
-; Turbo Vision's TListBox: what it is and how it is used is in
-; sdk/listbox.inc. It needs SCROLLBAR, whose SB_SET it finds the first
-; time it moves a bar.
+; The list box widget, LISTBOX, as Turbo Vision's TListBox; usage is in
+; sdk/listbox.inc. It needs SCROLLBAR, whose SB_SET it finds each time it
+; moves a bar.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -35,7 +34,7 @@ bar_set:
 
         .segment "BSS"
 
-; The list box's fields, while worked on, in the record's order.
+; Working copies of the list box's fields, in the record's order.
 items:      .res 2
 count:      .res 2
 top:        .res 2
@@ -54,8 +53,8 @@ tries:      .res 2
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; LB_NEW_LIST: gives the list box a list, shown from its first item, the
-; first focused, and draws it.
+; LB_NEW_LIST: gives the list box a list, with its first item at the top
+; and focused, and draws it.
 ;
 ; @param r1  the table of the items' texts
 ; @param A   how many, low byte (X high byte)
@@ -78,7 +77,7 @@ new_list:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Copies the record's fields into the variables, and its size.
+; Copies the record's fields and size into the variables.
 ; ------------------------------------------------------------------------
 load_fields:
         ldy     #LB_ITEMS
@@ -114,8 +113,8 @@ store_fields:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the list: an item a row from the first shown, the focused one
-; reversed: white while the list has the focus, light blue otherwise.
+; Draws the list, an item per row. The focused one is reversed: white
+; while the list has the focus, light blue otherwise.
 ; ------------------------------------------------------------------------
 draw_list:
         jsr     load_fields
@@ -157,7 +156,7 @@ draw_list:
         rts
 
 ; ------------------------------------------------------------------------
-; How the row of item looks: reversed when it is the focused one.
+; How item's row looks: reversed when focused.
 ;
 ; @return bits  REVERSED or 0; X the colour
 ; ------------------------------------------------------------------------
@@ -184,7 +183,7 @@ row_look:
 ; ------------------------------------------------------------------------
 ; Tells whether item is in the list.
 ;
-; @return C  set when it is not (past its end). Keeps X.
+; @return C  set when past the end. Keeps X.
 ; ------------------------------------------------------------------------
 item_in_list:
         lda     item
@@ -289,9 +288,8 @@ broadcast:
         rts
 
 ; ------------------------------------------------------------------------
-; The keys: the cursor keys, HOME and CLR move the focus, SPACE selects,
-; a letter finds the next item starting with it. With C= they are the
-; menus'.
+; Cursor keys, HOME and CLR move the focus, SPACE selects, a letter finds
+; the next item starting with it. Keys with C= are left for the menus.
 ; ------------------------------------------------------------------------
 key:
         lda     event + EVENT_MODS
@@ -350,12 +348,11 @@ key:
         jmp     clear_event
 
 ; ------------------------------------------------------------------------
-; Finds the next item after the focused one, round the list, whose text
-; starts with the letter typed (upper and lower case alike).
+; Finds the next item after the focused one, wrapping round, whose text
+; starts with the letter typed, in either case.
 ;
 ; @param A  the key's code
-; @return C  set when it is no letter or no item starts with it; else
-;            want is the item
+; @return C  set when not a letter or no item matches; else want is it
 ; ------------------------------------------------------------------------
 find_letter:
         jsr     upper
@@ -378,8 +375,7 @@ find_letter:
 @count:
         dec     tries
 
-        ; The next item, the first after the last.
-        inc     want
+        inc     want                    ; the next item, wrapping
         bne     @wrap
         inc     want + 1
 @wrap:
@@ -408,8 +404,8 @@ find_letter:
         sec
         rts
 ; ------------------------------------------------------------------------
-; Focuses the item want (the last when past it), scrolls it into sight,
-; draws the list, moves the bar and tells the owner.
+; Focuses item want (the last if past it), scrolls it into sight, draws
+; the list, moves the bar and tells the owner.
 ; ------------------------------------------------------------------------
 focus_item:
         lda     count
@@ -443,10 +439,10 @@ focus_item:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the first item shown so that the focused one is in sight.
+; Scrolls so that the focused item is in sight.
 ; ------------------------------------------------------------------------
 into_sight:
-        ; Above the first: it becomes the first.
+        ; Above the top: it becomes the top.
         lda     focused
         cmp     top
         lda     focused + 1
@@ -458,7 +454,7 @@ into_sight:
         sta     top + 1
         rts
 
-        ; At or past the first after the last shown: the last shown.
+        ; Below the last row shown: it becomes the last.
 @below:
         lda     top
         clc
@@ -504,16 +500,16 @@ select_item:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets the scroll bar, if the list has one: its value the focused item,
-; its highest the last, a page the rows shown less one.
+; Sets the scroll bar, if any: value the focused item, maximum the last,
+; page the rows shown less one.
 ; ------------------------------------------------------------------------
 set_bar:
         ldy     #LB_BAR + 1
         lda     (self),y
         beq     @done
 
-        ; Found each time: SCROLLBAR may have been read again elsewhere
-        ; while this widget waited unused in memory.
+        ; Found each time: SCROLLBAR may have been reloaded while this
+        ; widget sat unused.
         lda     #<bar_name
         ldx     #>bar_name
         jsr     widget_find
@@ -521,8 +517,7 @@ set_bar:
         sta     bar_set + 1
         stx     bar_set + 2
 
-        ; The highest: the last item, or 0.
-        lda     count
+        lda     count                   ; maximum: the last item, or 0
         sec
         sbc     #1
         sta     r1
@@ -557,7 +552,7 @@ set_bar:
 @done:
         rts
 ; ------------------------------------------------------------------------
-; Draws the list again when it gets or loses the focus, which changes the
+; Redraws the list when it gains or loses the focus, which changes the
 ; focused item's colour.
 ;
 ; @param A  the SF_ bit

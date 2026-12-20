@@ -1,10 +1,8 @@
-; The main program DESKTOP (docs/plan.md, "The kernel on its own"): Turbo
-; Vision and the desk, which the kernel loads at start and runs. Its tag
-; comes first in the file; its room after it, which the kernel copies to
-; MAIN_ROOM: the desktop's jump table (sdk/desktop.inc), then at
-; CLASS_TABLE its classes' tables (sdk/classes.inc), where applications
-; know to find them. The desktop refers to its classes there too, so a
-; class is the same address for all.
+; The main program DESKTOP: Turbo Vision and the desk, which the kernel
+; loads at start. Its tag comes first; then its room, which the kernel
+; copies to MAIN_ROOM: the jump table (sdk/desktop.inc), then at
+; CLASS_TABLE the class tables (sdk/classes.inc). The desktop refers to
+; its classes there too, so a class has the same address for all.
 
         .include "view.inc"
         .include "tag.inc"
@@ -27,8 +25,7 @@ SHARED          = MAIN_ROOM + $01C0     ; shared.s's draw buffer
         jmp     name
 .endmacro
 
-; A class's table: its six entry points; its name is where the kernel
-; puts it.
+; A class's table of six entry points, named by where the kernel puts it.
 .macro CLASS name, draw, handle_event, set_state, change_bounds, valid, shutdown
         .export name
         IMPORT  draw

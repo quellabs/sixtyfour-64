@@ -1,11 +1,10 @@
-; Static text, label and button (docs/plan.md, "Step 6"), as Turbo
-; Vision's TStaticText, TLabel and TButton; and what the controls share:
-; texts with a shortcut letter marked by tildes, and the mouse in a view.
+; Static text, label and button, as Turbo Vision's TStaticText, TLabel
+; and TButton; and what the controls share: texts with a shortcut letter
+; between tildes, and the mouse in a view.
 ;
-; The colours: text light blue, shortcut letters and what has the focus
-; white, what cannot be used grey. A button is a reversed bar with a
-; shadow; the default one has > and < at its ends. Pressed, it sinks into
-; its shadow, as Turbo Vision's: one cell right and down, without it.
+; Colours: text light blue, shortcut letters and the focus white, what
+; cannot be used grey. Pressed, a button sinks into its shadow, as Turbo
+; Vision's: one cell right and down, without the shadow.
 
         .include "hw.inc"
         .include "charset.inc"
@@ -49,9 +48,9 @@ width:      .res 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Puts a text in the draw buffer from buf_at on, without its tildes: the
-; letter between them in mark_hot, the rest in mark_ink, every code with
-; mark_bits; not past mark_end. Moves buf_at past it.
+; Puts a text in the draw buffer at buf_at, without its tildes: the letter
+; between them in mark_hot, the rest in mark_ink, every code ORed with
+; mark_bits, stopping at mark_end. Moves buf_at past it.
 ;
 ; @param r1  the text
 ; ------------------------------------------------------------------------
@@ -87,10 +86,8 @@ put_marked:
         rts
 
 ; ------------------------------------------------------------------------
-; The length of a text without its tildes.
-;
-; @param r1  the text
-; @return A  it
+; @param r1  a text
+; @return A  its length without its tildes
 ; ------------------------------------------------------------------------
 marked_length:
         ldy     #0
@@ -108,11 +105,10 @@ marked_length:
         rts
 
 ; ------------------------------------------------------------------------
-; The shortcut letter of a text: the one after its first tilde, in
-; capitals.
+; The shortcut letter of a text: the one after its first tilde.
 ;
 ; @param r1  the text
-; @return A  it, or 0 (Z set) when it has none
+; @return A  the letter in capitals, or 0 (Z set) when it has none
 ; ------------------------------------------------------------------------
 hotkey:
         ldy     #0
@@ -128,10 +124,8 @@ hotkey:
         rts
 
 ; ------------------------------------------------------------------------
-; A letter in capitals; anything else as it is.
-;
-; @param A  the character
-; @return A  it, in capitals
+; @param A  a character
+; @return A  it in capitals, if a letter
 ; ------------------------------------------------------------------------
 upper:
         cmp     #'a'
@@ -143,9 +137,8 @@ upper:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether event is the key of a text's shortcut letter: with C=, or
-; alone while self's owner passes the event on after its current view
-; (which did not take it: an input line takes letters).
+; Tells whether event is a text's shortcut key: with C=, or alone in the
+; post-process phase, so a current input line gets plain letters first.
 ;
 ; @param r1  the text
 ; @return C  set when it is
@@ -176,8 +169,7 @@ key_matches:
         rts
 
 ; ------------------------------------------------------------------------
-; The phase self's owner is in, passing a focused event on: whether self
-; gets it as the current view, or before or after it. Changes r0.
+; The phase in which self's owner is passing on a focused event. Changes r0.
 ;
 ; @return A  PH_FOCUSED, PH_PRE_PROCESS or PH_POST_PROCESS
 ; ------------------------------------------------------------------------
@@ -208,8 +200,7 @@ mouse_rel:
         rts
 
 ; ------------------------------------------------------------------------
-; A control's state: it is drawn again when it gets or loses the focus,
-; which it shows.
+; A control's state: it is redrawn when it gets or loses the focus.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -238,8 +229,8 @@ field_to_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; Fills the draw buffer across self's width with blanks in light blue,
-; and starts it again at its first cell.
+; Fills the draw buffer across self's width with light blue blanks, and
+; sets buf_at and mark_end to its start and self's width.
 ; ------------------------------------------------------------------------
 blank_row:
         lda     #0
@@ -300,7 +291,7 @@ draw_static_text:
 
 ; ------------------------------------------------------------------------
 ; Puts the line at text_at in the draw buffer, cut to the width, and moves
-; text_at to the next line; at the end it stays there.
+; text_at to the next line; at the 0 at the end it stays.
 ; ------------------------------------------------------------------------
 put_line:
         lda     text_at
@@ -370,7 +361,6 @@ label_handle_event:
         jmp     clear_event
 
 @focus:
-        ; Its control gets or loses the focus?
         ldy     #LB_LINK
         lda     (self),y
         cmp     event + EVENT_INFO
@@ -411,9 +401,8 @@ select_link:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a button: a reversed bar, white when it has the focus, grey when
-; its command is disabled, with > and < at the ends of the default one,
-; and its title in the middle.
+; Draws a button: a reversed bar with its title in the middle, and > and
+; < at the ends of the default one.
 ; ------------------------------------------------------------------------
 draw_button:
         jsr     button_colours
@@ -484,9 +473,9 @@ button_colours:
         rts
 
 ; ------------------------------------------------------------------------
-; A button's events (TButton::handleEvent): a click on it, SPACE or RETURN
-; while it has the focus, or its letter press it; so does cmDefault when
-; it is the default one. It is drawn again when the commands change.
+; A button's events (TButton::handleEvent): a click, SPACE or RETURN with
+; the focus, its letter, or cmDefault for the default one press it. It is
+; redrawn when the command set changes.
 ; ------------------------------------------------------------------------
 button_handle_event:
         jsr     view_handle_event
@@ -539,8 +528,8 @@ button_handle_event:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Follows the mouse until the button is let go: self is shown pressed
-; while the pointer is on it, and pressed when it is let go on it.
+; Follows the mouse until the button is let go, showing self pressed while
+; the pointer is on it; let go on it, presses it.
 ; ------------------------------------------------------------------------
 track_click:
         jsr     enabled
@@ -573,7 +562,7 @@ track_click:
         jmp     press
 
 ; ------------------------------------------------------------------------
-; Presses self from the keyboard: shown pressed for a moment first.
+; Presses self from the keyboard, shown pressed for a moment first.
 ; ------------------------------------------------------------------------
 key_press:
         jsr     enabled
@@ -588,10 +577,9 @@ key_press:
         jmp     press
 
 ; ------------------------------------------------------------------------
-; Tells whether the mouse in event is over self where it is let go or
-; where it sinks to when pressed (one cell right and down), as Turbo
-; Vision's button counts its shadow as its own. The same in both states,
-; so it does not flicker at the edges.
+; Tells whether the mouse in event is over self in either its up or its
+; pressed place, as Turbo Vision's button counts its shadow as its own.
+; The same in both states, so it does not flicker at the edges.
 ;
 ; @return A  1 when it is, else 0
 ; ------------------------------------------------------------------------
@@ -600,7 +588,7 @@ over_self:
         bcs     @yes
 
         ; The other place: one cell left and up of a pressed button, right
-        ; and down of one let go.
+        ; and down of an up one.
         ldy     #BT_DOWN
         lda     (self),y
         beq     @down
@@ -625,8 +613,8 @@ over_self:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows self pressed or not, and draws it at once: pressed, its shadow
-; goes and it moves one cell right and down; let go, back.
+; Shows self pressed (shadow off, one cell right and down) or not, and
+; draws it at once.
 ;
 ; @param A  1 pressed, 0 not
 ; ------------------------------------------------------------------------
@@ -696,8 +684,8 @@ enabled:
         jmp     command_enabled
 
 ; ------------------------------------------------------------------------
-; Presses a button: puts its command in the queue, with the button as the
-; info, if the command is enabled.
+; Presses a button: posts its command, with the button as the info, if
+; the command is enabled.
 ; ------------------------------------------------------------------------
 press:
         ldy     #BT_COMMAND

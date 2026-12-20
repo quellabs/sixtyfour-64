@@ -1,8 +1,7 @@
-; The parts of the screen waiting to be drawn again (docs/plan.md, "Step
-; 2"), as in the C port (tv_mark_dirty): up to four rectangles. A new part
-; goes together with a waiting one when the rectangle holding both has no
-; more cells than the two apart (they overlap, or touch along a side), or,
-; when four are waiting, with the one that wastes fewest cells.
+; The parts of the screen waiting to be redrawn: up to four rectangles. A
+; new part joins a waiting one when the rectangle holding both has no
+; more cells than the two apart (they overlap or share a side), or, when
+; four are waiting, the one that wastes fewest cells.
 
         .include "rect.inc"
         .include "view.inc"
@@ -34,7 +33,7 @@ part_area:   .res 2             ; the waiting part's cells
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Asks for a part of the screen to be drawn again.
+; Asks for a part of the screen to be redrawn.
 ;
 ; @param r0  the part, in screen coordinates
 ; ------------------------------------------------------------------------
@@ -56,8 +55,7 @@ mark_dirty:
         jsr     rect_empty
         bcs     @done
 
-        ; Take each partner out of the list into the new part, until it
-        ; has none; then it goes in.
+        ; Merge partners into the new part until none is left, then add it.
 @partner:
         jsr     merge_partner
         cmp     #$FF
@@ -110,8 +108,7 @@ point_r1_at_part:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the part at offset part out of the list: the last one moves into
-; its place.
+; Removes the part at offset part; the last one moves into its place.
 ; ------------------------------------------------------------------------
 remove_part:
         dec     dirty_count
@@ -132,9 +129,8 @@ remove_part:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the waiting part the new one goes together with: one where that
-; wastes no cells, else, when no more fit apart, the one that wastes
-; fewest (merge_partner in the C port).
+; Finds the waiting part to join the new one with: one that wastes no
+; cells, else, when the list is full, the one that wastes fewest.
 ;
 ; @return A  its offset in dirty, or $FF to keep the new part apart
 ; ------------------------------------------------------------------------
@@ -182,9 +178,9 @@ merge_partner:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets waste to the cells drawing the part at offset part and the new
-; one together draws that drawing them apart would not: the rectangle
-; holding both, less the two. Overlapping parts come to less than 0.
+; Sets waste to the area of the rectangle holding the part at offset part
+; and the new one, less their two areas. Overlapping parts give less
+; than 0.
 ; ------------------------------------------------------------------------
 waste_with_part:
         ldx     part
@@ -232,8 +228,7 @@ waste_with_part:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the part at offset part the best one if its waste is the least
-; so far.
+; Makes the part at offset part the best if its waste is the least yet.
 ; ------------------------------------------------------------------------
 keep_if_best:
         lda     best
@@ -257,7 +252,7 @@ keep_if_best:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws each waiting part again, by painting the root view into it, and
+; Redraws each waiting part by painting the root view into it, and
 ; empties the list. Keeps self.
 ; ------------------------------------------------------------------------
 redraw:
