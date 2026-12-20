@@ -4,7 +4,7 @@
 ; the window closes or the system quits, it offers to save changes.
 ;
 ; quit has nothing to do: the system removes the window and frees its
-; memory.
+; memory. The file's name is kept in the window's title.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -49,9 +49,10 @@ read_rq:    REQUEST DEVICE, UNIT, IO_READ, text, TEXT_SIZE, 0
 write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, text, 0, 0
 close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
 
-; The window's title: the file's name, or Untitled.
+; The window's title: the file's name (named its length), or Untitled.
 title:      .byte " Untitled", 0
             .res  NAME_MAX - 7
+name        = title + 1         ; the name, ending in 0
 
         .segment "RODATA"
 
@@ -77,9 +78,8 @@ quit_text:      .byte "Quit Notepad", 0
 open_title:     .byte " Open ", 0
 save_as_title:  .byte " Save as ", 0
 dialog_name     = need_1
-read_suffix:    .byte ",S,R"
 write_prefix:   .byte "@0:"
-write_suffix:   .byte ",S,W"
+suffix:         .byte ",S,"         ; then R or W
 save_question:  .byte "Save the changes?", 0
 not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
@@ -89,11 +89,10 @@ not_written:    .byte "The file could not be written.", 0
 
 owner:      .res 1
 commands:   .res 32             ; the window's command set
-name:       .res NAME_MAX       ; the file's name; name_length 0: none yet
-name_length: .res 1
-missing:    .res 1              ; 1 when open_command found no such file
+named:      .res 1              ; the name's length; 0: none yet
+missing:    .res 1              ; 1 when open_name found no such file
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
-command:    .res NAME_MAX + 8   ; the open command: "@0:", name, ",S,W"
+command:    .res NAME_MAX + 7   ; the open command: "@0:", name, ",S,W"
 text:       .res TEXT_SIZE
 
         .segment "CODE"
@@ -106,8 +105,6 @@ text:       .res TEXT_SIZE
 ; ------------------------------------------------------------------------
 init:
         sta     owner
-        lda     #0
-        sta     name_length
 
         ; The window, with the memo current.
         lda     #<window
@@ -151,42 +148,37 @@ put_in_self:
         jmp     insert
 
 ; ------------------------------------------------------------------------
+; The window's events, then the File menu's commands: the routine's
+; address is pushed, for clear_event's rts to go to.
+; ------------------------------------------------------------------------
+notepad_handle_event:
+        jsr     window_handle_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_COMMAND
+        bne     quit
+        lda     event + EVENT_COMMAND
+        sec
+        sbc     #CM_OPEN
+        cmp     #COMMANDS
+        bcs     quit
+        asl
+        tax
+        lda     routines + 1,x
+        pha
+        lda     routines,x
+        pha
+        jmp     clear_event
+
+; ------------------------------------------------------------------------
 ; Ends Notepad: nothing to do.
 ; ------------------------------------------------------------------------
 quit:
         rts
 
 ; ------------------------------------------------------------------------
-; The window's events, then the File menu's commands.
+; File, Quit Notepad.
 ; ------------------------------------------------------------------------
-notepad_handle_event:
-        jsr     window_handle_event
-        lda     event + EVENT_TYPE
-        cmp     #EV_COMMAND
-        bne     @done
-        lda     event + EVENT_COMMAND
-        cmp     #CM_OPEN
-        beq     @open
-        cmp     #CM_SAVE
-        beq     @save
-        cmp     #CM_SAVE_AS
-        beq     @save_as
-        cmp     #CM_NOTEPAD_QUIT
-        beq     @quit
-@done:
-        rts
-
-@open:
-        jsr     clear_event
-        jmp     open_file
-@save:
-        jsr     clear_event
-        jmp     save_file
-@save_as:
-        jsr     clear_event
-        jmp     save_as
-@quit:
-        jsr     clear_event
+notepad_quit:
         ldy     owner
         jmp     app_quit
 
@@ -232,25 +224,13 @@ open_file:
         lda     #<open_title
         ldx     #>open_title
         jsr     ask_name
-        bcs     @done
+        bcs     quit                    ; an rts
         ldx     #0
-        jsr     put_name
-        ldy     #0
-@suffix:
-        lda     read_suffix,y
-        sta     command,x
-        inx
-        iny
-        cpy     #4
-        bcc     @suffix
-        jsr     open_command
+        lda     #'R'
+        jsr     open_name
         bcs     @failed
 
-        ; As much as the memo holds; the rest is dropped.
-        lda     #<TEXT_SIZE
-        sta     read_rq + RQ_LENGTH
-        lda     #>TEXT_SIZE
-        sta     read_rq + RQ_LENGTH + 1
+        ; As much as the memo holds (read_rq's length); the rest is dropped.
         lda     #<read_rq
         ldx     #>read_rq
         jsr     do_io
@@ -263,27 +243,32 @@ open_file:
         sta     memo + M_LENGTH
         lda     read_rq + RQ_ACTUAL + 1
         sta     memo + M_LENGTH + 1
-        jsr     show_name
-        jsr     reset_memo
+        jsr     draw_window
+
+        ; The memo reset onto the text read.
+        lda     #<memo
+        sta     target
+        lda     #>memo
+        sta     target + 1
+        lda     #<memo_reset
+        ldx     #>memo_reset
+        jsr     target_call
         jmp     arrow
 @failed:
-        lda     missing
-        bne     @missing
         lda     #<not_read
         ldx     #>not_read
-        jmp     error_box
-@missing:
+        ldy     missing
+        beq     @box
         lda     #<not_found
         ldx     #>not_found
+@box:
         jmp     error_box
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; File, Save: writes the memo to its file, asking for a name if none.
 ; ------------------------------------------------------------------------
 save_file:
-        lda     name_length
+        lda     named
         bne     write_file
         ; fall through
 
@@ -295,7 +280,7 @@ save_as:
         ldx     #>save_as_title
         jsr     ask_name
         bcs     done
-        jsr     show_name
+        jsr     draw_window
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -310,16 +295,8 @@ write_file:
         inx
         cpx     #3
         bcc     @prefix
-        jsr     put_name
-        ldy     #0
-@suffix:
-        lda     write_suffix,y
-        sta     command,x
-        inx
-        iny
-        cpy     #4
-        bcc     @suffix
-        jsr     open_command
+        lda     #'W'
+        jsr     open_name
         bcs     @failed
 
         lda     memo + M_LENGTH
@@ -347,37 +324,42 @@ done:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies the name into command.
+; Opens the file named: command gets the name, ",S," and the mode, after
+; X characters; then checks the drive's status.
 ;
-; @param X  where in command
-; @return X  past the name
+; @param A  the mode: 'R' or 'W'
+; @param X  where the name goes in command
+; @return C  set when it failed (the file is closed again; missing set
+;            when the status was 62, FILE NOT FOUND)
 ; ------------------------------------------------------------------------
-put_name:
+open_name:
+        pha
         ldy     #0
-@char:
-        cpy     name_length
-        beq     @done
+@name:
         lda     name,y
+        beq     @suffix
         sta     command,x
         inx
         iny
-        bne     @char
-@done:
-        rts
+        bne     @name
+@suffix:
+        ldy     #0
+@char:
+        lda     suffix,y
+        sta     command,x
+        inx
+        iny
+        cpy     #3
+        bcc     @char
+        pla
+        sta     command,x
+        inx
 
-; ------------------------------------------------------------------------
-; Opens the file with command (its length in X) and checks the drive's
-; status.
-;
-; @return C  set when it failed (the file is closed again)
-; ------------------------------------------------------------------------
-open_command:
-        stx     open_rq + RQ_LENGTH
+        stx     open_rq + RQ_LENGTH     ; (its high byte stays 0)
         lda     #0
         sta     missing
-        jsr     busy
-        lda     #0
-        sta     open_rq + RQ_LENGTH + 1
+        lda     #POINTER_BUSY
+        jsr     pointer_set
         lda     #<open_rq
         ldx     #>open_rq
         jsr     do_io
@@ -386,36 +368,22 @@ open_command:
         lda     #DEVICE
         jsr     dos_status
         bcc     @done
-        jsr     not_there
+
+        ldy     #0
+        lda     (r1),y
+        cmp     #'6'
+        bne     @close
+        iny
+        lda     (r1),y
+        cmp     #'2'
+        bne     @close
+        inc     missing
+@close:
         jsr     close_file
 @failed:
         sec
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Sets missing if the drive's status (r1, from dos_status) is 62, FILE
-; NOT FOUND.
-; ------------------------------------------------------------------------
-not_there:
-        ldy     #0
-        lda     (r1),y
-        cmp     #'6'
-        bne     @done
-        iny
-        lda     (r1),y
-        cmp     #'2'
-        bne     @done
-        lda     #1
-        sta     missing
-@done:
-        rts
-; ------------------------------------------------------------------------
-; Shows the busy pointer during drive work.
-; ------------------------------------------------------------------------
-busy:
-        lda     #POINTER_BUSY
-        jmp     pointer_set
 
 ; ------------------------------------------------------------------------
 ; Shows the arrow pointer again.
@@ -441,16 +409,17 @@ close_file:
 ; ------------------------------------------------------------------------
 ask_name:
         pha
-        ldy     name_length
-        lda     #0
-        sta     chosen,y
+        ldy     #0
+        ldx     named
+        beq     @empty
 @copy:
-        dey
-        bmi     @run
         lda     name,y
         sta     chosen,y
-        jmp     @copy
-
+        beq     @run
+        iny
+        bne     @copy
+@empty:
+        sty     chosen
 @run:
         lda     #<chosen
         sta     r1
@@ -464,13 +433,15 @@ ask_name:
         ldx     #0
 @name:
         lda     chosen,x
-        beq     @done
         sta     name,x
+        beq     @done
         inx
         cpx     #NAME_MAX
         bcc     @name
+        lda     #0
+        sta     name,x
 @done:
-        stx     name_length
+        stx     named
         clc
         rts
 @no:
@@ -478,34 +449,17 @@ ask_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the name in the window's title and redraws the window.
+; Draws the window again, its title with the name.
 ; ------------------------------------------------------------------------
-show_name:
-        lda     #' '
-        sta     title
-        ldx     #0
-@char:
-        cpx     name_length
-        beq     @end
-        lda     name,x
-        sta     title + 1,x
-        inx
-        bne     @char
-@end:
-        lda     #0
-        sta     title + 1,x
+draw_window:
         lda     #<window
         ldx     #>window
         jmp     draw_view_of
 
-; ------------------------------------------------------------------------
-; Resets the memo onto the text read.
-; ------------------------------------------------------------------------
-reset_memo:
-        lda     #<memo
-        sta     target
-        lda     #>memo
-        sta     target + 1
-        lda     #<memo_reset
-        ldx     #>memo_reset
-        jmp     target_call
+        .segment "RODATA"
+
+; The File menu's commands, from CM_OPEN on (less 1, for rts).
+routines:
+        .word   open_file - 1, save_file - 1, save_as - 1, notepad_quit - 1
+COMMANDS = (* - routines) / 2
+        .assert CM_SAVE = CM_OPEN + 1 && CM_SAVE_AS = CM_OPEN + 2 && CM_NOTEPAD_QUIT = CM_OPEN + 3, error, "commands in the routines' order"
