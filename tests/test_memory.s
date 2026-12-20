@@ -15,6 +15,7 @@
         .import mem_reallocate, mem_lock, mem_unlock
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
+        .import mem_grow_down
         .import mem_reserve, mem_set_size
         .importzp r0, r1
 
@@ -555,6 +556,22 @@ grow_checks:
         jsr     mem_new_block
         EXPECT_CC
         EXPECT_AX TEST_END + 768 + HEADER
+
+        ; 35-36: 256 free bytes added below the heap's start: a block
+        ; that fits nowhere else goes there.
+        lda     #<(TEST_HEAP - 256)
+        sta     r1
+        lda     #>(TEST_HEAP - 256)
+        sta     r1+1
+        lda     #BK_FREE
+        tax
+        jsr     mem_grow_down
+        lda     #<240
+        ldx     #>240
+        ldy     #2
+        jsr     mem_new_block
+        EXPECT_CC
+        EXPECT_AX TEST_HEAP - 256 + HEADER
         rts
 
 ; ------------------------------------------------------------------------

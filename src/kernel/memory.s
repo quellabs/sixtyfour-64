@@ -12,7 +12,7 @@
         .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
         .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
-        .export mem_grow_fixed
+        .export mem_grow_fixed, mem_grow_down
 
         .importzp r0, r1, r2, r3
 
@@ -106,6 +106,7 @@ grow:
         sta     heap_end
         lda     r1+1
         sta     heap_end + 1
+set_kind:
         pla
         ldy     #H_FLAGS
         sta     (r0),y
@@ -118,6 +119,34 @@ grow:
         iny
         sta     (r0),y
         rts
+
+; ------------------------------------------------------------------------
+; Adds the memory from a new start up to the heap's start, before it, as
+; a block of a kind and owner.
+;
+; @param r1  the new start
+; @param A   the block's kind (BK_FREE or BK_FIXED; X its owner, or 0)
+; ------------------------------------------------------------------------
+mem_grow_down:
+        pha
+        lda     r1
+        sta     r0
+        lda     r1+1
+        sta     r0+1
+        ldy     #H_SIZE
+        lda     heap_start
+        sec
+        sbc     r0
+        sta     (r0),y
+        iny
+        lda     heap_start + 1
+        sbc     r0+1
+        sta     (r0),y
+        lda     r0
+        sta     heap_start
+        lda     r0+1
+        sta     heap_start + 1
+        jmp     set_kind
 
 ; ------------------------------------------------------------------------
 ; Allocates a fixed block (NewPtr).
