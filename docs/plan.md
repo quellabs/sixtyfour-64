@@ -1921,7 +1921,8 @@ until returns to the same address turn out to clash often.
 
 (Talked over on 2026-12-20, the user's order: first A, the REU's own
 allocator; then B, the REU inside the heap's allocator. A built on
-2026-12-20, as a driver; B not started.)
+2026-12-20, as a driver. B dropped the same day for larger documents,
+below.)
 
 - **A: the base.** A memory expansion extension, `REU.KXT`, loaded only
   when its probe finds an REU. (Planned as calls in the kernel's jump
@@ -1984,13 +1985,71 @@ allocator; then B, the REU inside the heap's allocator. A built on
       and none (no memory driver then): the units found right, and an REU image filled at random
       unchanged afterwards but for the table. Copying is tested in
       `sim65` only, as nothing uses it yet.
-- **B: the REU in the heap's allocator.** When room runs out, blocks go
-  to the REU instead of failing: purgeable ones and unlocked handles,
-  and later whole applications (below). Today only a purgeable handle
-  can lose its block (its master pointer 0); a handle that may go to
-  the REU means every application locks a handle, or asks for it back,
-  before using it. CALC64 is the only one with handles so far. To be
-  designed after A.
+- **B: the REU in the heap's allocator: dropped** (2026-12-20). The
+  plan was that blocks go to the REU when room runs out, instead of
+  failing. Looked at closely, it fits badly:
+  - The only purgeable handles are the code of widgets with no users,
+    and that code was relocated for the address it was loaded at. Kept
+    in the REU, it could only come back to its old place, which by then
+    may be taken (the limit that sank moving code, *Before the REU*).
+  - Unlocked handles (CALC64's records) can come back anywhere, but
+    every program would have to lock a handle, or ask for it back,
+    before reading its address, and that could fail.
+
+  Both limits come from the heap, not the REU. In the user's judgement
+  the best use of the REU now is larger documents, for CALC64 and a
+  future word processor, without the application handling the REU
+  itself: the document store below.
+
+### Larger documents: the document store
+
+(Talked over on 2026-12-20; to be designed in detail, and approved by
+the user, before it is built.)
+
+- **What for:** documents larger than the heap allows, for CALC64 (its
+  records, in one heap handle today) and a future word processor (its
+  text). The application never deals with the REU: it keeps its
+  document in a store the system gives, and the system decides where
+  the bytes live.
+- **Transparent, as far as a 6510 allows:** with no MMU an application
+  cannot follow a pointer into memory that is not there, so it reads
+  and writes through calls instead. The calls are the same with an REU
+  and without one:
+  - with an REU (any memory driver: `driver_find`, `KIND_MEMORY`), the
+    document is in expansion memory, as large as it allows, a few of
+    its pieces cached in the C64's memory;
+  - without one, it is in heap handles, as large as the heap allows, as
+    documents are today.
+
+  The application's code is the same either way and does not learn
+  which it got.
+- **The calls** (a sketch):
+  - `doc_new`: a new, empty document of the calling owner. It goes when
+    the owner's memory goes, as its other memory does (the memory
+    driver's `XM_ENDED`, or its heap handles).
+  - `doc_read`, `doc_write`: bytes copied between the C64's memory and
+    an offset in the document. Offsets are 24 bits, so a document may
+    pass 64 KiB.
+  - `doc_insert`, `doc_delete`: a gap opened or closed at an offset; a
+    word processor does this at every key, CALC64 when a record grows.
+  - `doc_size`.
+- **Inside:** the document is a chain of pieces of a few hundred bytes
+  to 1 KiB, so an insert touches only the piece it falls in, not all
+  after it, and typing in the middle of a long text stays quick. With an
+  REU the pieces are blocks of expansion memory, without one heap
+  handles.
+- **Where it lives:** a library, not the kernel (whose high area has
+  some 570 bytes left), loaded by the applications that keep documents.
+- **To settle when designing:** the piece size; how many pieces the
+  cache in the C64's memory holds, and which goes first; finding the
+  piece for an offset quickly in a long chain; CALC64's records moved
+  into a store, and its recalculation, which reaches cells anywhere in
+  the sheet; what a full REU or heap answers.
+
+**A cache of loaded files** (*Other uses*, below) also stays a good use:
+a file kept as it is on the disk, relocation table and all, can be
+loaded again from the REU to any address, as from the disk; the limit
+above is only for code already relocated in the heap.
 
 ### Swapping applications
 
@@ -2055,9 +2114,8 @@ would gain:
    the drawing code (`src/tv`), which writes rows itself today.
 5. **Moving memory** through the REU: closing gaps in the heap and
    moving code, both faster than with the 6510.
-6. **Undo** for Notepad and the spreadsheet, and **documents larger
-   than memory** (a long text, a big sheet, with only the part shown in
-   the C64), through the calls for an application's own data.
+6. **Undo** for Notepad and the spreadsheet. (**Documents larger than
+   memory** were here too; now the document store, above.)
 7. **Resources:** character sets, icons, help texts, read once and
    fetched when needed.
 8. **Restarting fast:** an REU keeps its contents through a reset while
