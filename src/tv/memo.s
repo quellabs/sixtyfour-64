@@ -24,7 +24,7 @@
 
         .export draw_memo, memo_handle_event, memo_reset
 
-        .importzp r0, r1, self, event
+        .importzp r0, r1, self, event, vector
         .import view_handle_event, clear_event, draw_view
         .import lib_find
         .import cursor_start, cursor_on, mouse_rel, rel_x, rel_y
@@ -54,7 +54,6 @@ height:     .res 1
 row:        .res 1              ; draw_memo's
 lines:      .res 2              ; set_bar's: RETURNs counted
 span:       .res 2              ; bytes still to count
-bar_set:    .res 3              ; JMP to SCROLLBAR's SB_SET, as found
 
         .segment "HICODE"
 
@@ -90,10 +89,8 @@ set_bar:
 @none:
         rts
 @known:
-        sta     bar_set + 1
-        stx     bar_set + 2
-        lda     #$4C                    ; JMP
-        sta     bar_set
+        sta     vector                  ; SB_SET, called at the end
+        stx     vector + 1
         lda     text
         sta     r0
         lda     text + 1
@@ -119,14 +116,14 @@ set_bar:
         sta     span + 1
         jsr     count_lines
 
-        ; Highest: RETURNs plus one, less the rows.
-        inc     lines
-        bne     @less
-        inc     lines + 1
-@less:
+        ; Highest: RETURNs plus one, less the rows; that is, the RETURNs
+        ; less a page (the rows less one, which SB_SET gets in Y).
+        ldy     height
+        dey
+        sty     r1
         lda     lines
         sec
-        sbc     height
+        sbc     r1
         sta     r1
         lda     lines + 1
         sbc     #0
@@ -141,13 +138,13 @@ set_bar:
         sta     self
         lda     bar + 1
         sta     self + 1
-        ldy     height
-        dey
         lda     pos
         ldx     pos + 1
-        jsr     bar_set
+        jsr     @set
         POP_SELF
         rts
+@set:
+        jmp     (vector)                ; in zero page: no page crossing
 
 ; ------------------------------------------------------------------------
 ; Adds the RETURNs in span bytes from r0 to lines; r0 is left after them.
@@ -172,47 +169,7 @@ count_lines:
         inc     r0
         bne     @byte
         inc     r0 + 1
-        jmp     @byte
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; The scroll bar moved: shows from the line it names.
-; ------------------------------------------------------------------------
-bar_moved:
-        lda     event + EVENT_INFO
-        cmp     bar
-        bne     @done
-        lda     event + EVENT_INFO + 1
-        cmp     bar + 1
-        bne     @done
-        sta     r1 + 1
-        lda     event + EVENT_INFO
-        sta     r1
-        ldy     #SB_VALUE
-        lda     (r1),y
-        sta     lines
-        iny
-        lda     (r1),y
-        sta     lines + 1
-
-        lda     #0
-        sta     pos
-        sta     pos + 1
-@line:
-        lda     lines                   ; one less to go, if any are left
-        bne     @low
-        lda     lines + 1
-        beq     @there
-        dec     lines + 1
-@low:
-        dec     lines
-        jsr     next_line
-        jmp     @line
-@there:
-        jsr     pos_to_top
-        jsr     store_fields
-        jmp     draw_view
+        bne     @byte                   ; always: the text ends below $FFFF
 @done:
         rts
 
@@ -251,15 +208,14 @@ pos_to_field:
 ; Copies the record's fields into the variables, and the view's size.
 ; ------------------------------------------------------------------------
 load_fields:
-        ldy     #M_TEXT
-        ldx     #0
+        ldy     #M_TEXT + FIELDS - 1
+        ldx     #FIELDS - 1
 @copy:
         lda     (self),y
         sta     text,x
-        iny
-        inx
-        cpx     #FIELDS
-        bne     @copy
+        dey
+        dex
+        bpl     @copy
         ldy     #V_W
         lda     (self),y
         sta     width
@@ -272,15 +228,14 @@ load_fields:
 ; Copies the variables back into the record.
 ; ------------------------------------------------------------------------
 store_fields:
-        ldy     #M_TEXT
-        ldx     #0
+        ldy     #M_TEXT + FIELDS - 1
+        ldx     #FIELDS - 1
 @copy:
         lda     text,x
         sta     (self),y
-        iny
-        inx
-        cpx     #FIELDS
-        bne     @copy
+        dey
+        dex
+        bpl     @copy
         rts
 
 ; ------------------------------------------------------------------------
@@ -299,13 +254,30 @@ char_at:
         rts
 
 ; ------------------------------------------------------------------------
-; @return C  set when pos is at or past the end of the text
+; Compares pos with the end of the text, or (pos_vs_field) with the
+; variable at text + Y. Changes Y.
+;
+; @return C  set when pos is at or past it
 ; ------------------------------------------------------------------------
 pos_at_end:
+        ldy     #length - text
+pos_vs_field:
         lda     pos
-        cmp     length
+        cmp     text,y
         lda     pos + 1
-        sbc     length + 1
+        sbc     text + 1,y
+        rts
+
+; ------------------------------------------------------------------------
+; Compares the variable at text + X with the one at text + Y.
+;
+; @return C  set when the first is at or past the second
+; ------------------------------------------------------------------------
+compare:
+        lda     text,x
+        cmp     text,y
+        lda     text + 1,x
+        sbc     text + 1,y
         rts
 
 ; ------------------------------------------------------------------------
@@ -425,6 +397,7 @@ memo_handle_event:
         bne     @done
         jsr     edit_key
         bcs     @changed
+@done:
         rts
 
 @click:
@@ -440,7 +413,45 @@ memo_handle_event:
         lda     event + EVENT_COMMAND
         cmp     #CM_SCROLLBAR_CHANGED
         bne     @done
-        jmp     bar_moved
+        ; fall through
+
+; ------------------------------------------------------------------------
+; The scroll bar moved: shows from the line it names.
+; ------------------------------------------------------------------------
+bar_moved:
+        lda     event + EVENT_INFO
+        cmp     bar
+        bne     @done
+        lda     event + EVENT_INFO + 1
+        cmp     bar + 1
+        bne     @done
+        sta     r1 + 1
+        lda     event + EVENT_INFO
+        sta     r1
+        ldy     #SB_VALUE
+        lda     (r1),y
+        sta     lines
+        iny
+        lda     (r1),y
+        sta     lines + 1
+
+        lda     #0
+        sta     pos
+        sta     pos + 1
+@line:
+        lda     lines                   ; one less to go, if any are left
+        bne     @low
+        lda     lines + 1
+        beq     @there
+        dec     lines + 1
+@low:
+        dec     lines
+        jsr     next_line
+        jmp     @line
+@there:
+        jsr     pos_to_top
+        jsr     store_fields
+        jmp     draw_view
 @done:
         rts
 
@@ -462,10 +473,9 @@ cursor_left:
         rts
 
 cursor_right:
-        lda     cursor
-        cmp     length
-        lda     cursor + 1
-        sbc     length + 1
+        ldx     #cursor - text
+        ldy     #length - text
+        jsr     compare
         bcs     @done
         inc     cursor
         bne     @done
@@ -479,6 +489,14 @@ cursor_right:
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
+cursor_down:
+        jsr     cursor_column
+        jsr     line_end
+        jsr     pos_at_end
+        bcs     cursor_done             ; the last line
+        jsr     pos_next
+        bne     cursor_along            ; always: pos_next leaves Z clear
+
 cursor_up:
         jsr     cursor_column           ; pos at its line's start
         lda     pos
@@ -486,14 +504,6 @@ cursor_up:
         beq     cursor_done             ; the first line
         jsr     pos_back
         jsr     line_start
-        jmp     cursor_along
-
-cursor_down:
-        jsr     cursor_column
-        jsr     line_end
-        jsr     pos_at_end
-        bcs     cursor_done             ; the last line
-        jsr     pos_next
 cursor_along:
         jsr     along_line
         jsr     pos_to_cursor
@@ -530,15 +540,12 @@ edit_key:
         clc
         rts
 @home:
-        jsr     cursor_column
-        jsr     pos_to_cursor
-        sec
-        rts
+        jsr     cursor_column           ; C set
+        jmp     pos_to_cursor           ; which keeps C
 @clear:
-        lda     #0
+        lda     #0                      ; C set from the CMP
         sta     cursor
         sta     cursor + 1
-        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -556,11 +563,11 @@ delete_char:
 @move:
         jsr     pos_at_end
         bcs     @moved
-        jsr     char_at
-        pha
         jsr     pos_back
-        jsr     char_at
-        pla
+        jsr     char_at                 ; r0 the byte before pos
+        iny
+        lda     (r0),y
+        dey
         sta     (r0),y
         jsr     pos_next
         jsr     pos_next
@@ -592,10 +599,9 @@ edited:
 ; ------------------------------------------------------------------------
 insert_char:
         pha
-        lda     length
-        cmp     size
-        lda     length + 1
-        sbc     size + 1
+        ldx     #length - text
+        ldy     #size - text
+        jsr     compare
         bcs     @full
 
         ; Each byte from the end down to the cursor one place up.
@@ -619,10 +625,9 @@ insert_char:
         inc     length + 1
 @on:
         jsr     cursor_right
-        jmp     edited
+        bcs     edited                  ; always: cursor_right sets C
 @full:
-        pla
-        sec
+        pla                             ; C set
         rts
 
 ; ------------------------------------------------------------------------
@@ -650,22 +655,19 @@ click:
 ; ------------------------------------------------------------------------
 into_sight:
         ; Above the first line: its line becomes the first.
-        lda     cursor
-        cmp     top
-        lda     cursor + 1
-        sbc     top + 1
+        ldx     #cursor - text
+        ldy     #top - text
+        jsr     compare
         bcs     @below
-        jsr     cursor_column
-        jsr     pos_to_top
-        jmp     @across
+        jsr     cursor_column           ; pos at its line's start
+        bcs     @top                    ; always: cursor_column sets C
 
         ; Below the last: the first moves down just enough.
 @below:
         jsr     rows_to_cursor
         cmp     height
         bcc     @across
-        sec
-        sbc     height
+        sbc     height                  ; C set
         tax
         inx
         jsr     top_to_pos
@@ -673,6 +675,7 @@ into_sight:
         jsr     next_line
         dex
         bne     @down
+@top:
         jsr     pos_to_top
 
         ; The columns, as the input line does.
@@ -683,15 +686,12 @@ into_sight:
         sta     left
         rts
 @right:
-        sec
-        sbc     left
+        sbc     left                    ; C set
         cmp     width
         bcc     @done
-        lda     column
-        sec
+        lda     column                  ; C set: column less width, plus one
         sbc     width
-        clc
-        adc     #1
+        adc     #0                      ; C set, as column is at least width
         sta     left
 @done:
         rts
@@ -705,10 +705,8 @@ rows_to_cursor:
         jsr     top_to_pos
         ldx     #0
 @char:
-        lda     pos
-        cmp     cursor
-        lda     pos + 1
-        sbc     cursor + 1
+        ldy     #cursor - text
+        jsr     pos_vs_field
         bcs     @done
         jsr     char_at
         cmp     #RETURN
@@ -758,8 +756,8 @@ draw_line:
         jsr     buf_fill
 
         ; After the last line: blank.
-        lda     pos + 1
-        cmp     #$FF
+        ldx     pos + 1
+        inx
         beq     @done
         lda     #0
         sta     column
@@ -775,21 +773,22 @@ draw_line:
         bne     @char                   ; always
 @return:
         ; The cursor may be on the RETURN, or just past the end: a blank.
-        lda     #' '
-        jsr     put_char
+        jsr     put_space
         jmp     pos_next
 @last:
-        lda     #' '
-        jsr     put_char
+        jsr     put_space
         lda     #$FF                    ; no line after the last
         sta     pos + 1
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the character in A at column, if that column is shown; reversed
-; when the cursor is at pos and showing, and the memo has the focus.
+; Puts the character in A (put_space: a blank) at column, if that column
+; is shown; reversed when the cursor is at pos and showing, and the memo
+; has the focus.
 ; ------------------------------------------------------------------------
+put_space:
+        lda     #' '
 put_char:
         tay
         lda     column
