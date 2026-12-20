@@ -21,6 +21,7 @@
 ; (BAR_PIXELS) for the splash.
 
         .include "boot.inc"
+        .include "main.inc"             ; BOOT_NAMES (build.ps1)
 
         .import fast_open, fast_byte, fast_block, fast_close
         .import F_BUF, device
@@ -347,10 +348,11 @@ count_listing:
 
 ; ------------------------------------------------------------------------
 ; Counts the file read (name, blocks) when the start loads it: SYSTEM,
-; or an extension the list names.
+; the main program and what its boot reads (boot_names), or an extension
+; the list names.
 ; ------------------------------------------------------------------------
 note_file:
-        jsr     is_system
+        jsr     is_boot_file
         bcs     @count
         jsr     is_listed
         bcc     @done
@@ -433,33 +435,34 @@ read_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the name read is SYSTEM or SHELL, which the system reads
-; at start with the extensions (src/kernel/system.s).
+; Tells whether the name read is one of boot_names: SYSTEM, and the files
+; the build says the main program reads at start.
 ;
 ; @return C  set when it is
 ; ------------------------------------------------------------------------
-is_system:
+is_boot_file:
+        ldy     #0                      ; the list's place
+@name:
+        lda     boot_names,y
+        beq     @no                     ; the list's end
         ldx     #0
 @char:
-        lda     name,x
-        cmp     system_name,x
-        bne     @shell
+        lda     boot_names,y
+        cmp     name,x
+        bne     @skip
+        iny
         inx
         cmp     #0
         bne     @char
         sec
         rts
-@shell:
-        ldx     #0
-@shell_char:
-        lda     name,x
-        cmp     shell_name,x
-        bne     @no
-        inx
+@skip:
+        ; On to the next name: past this one's 0.
+        lda     boot_names,y
+        iny
         cmp     #0
-        bne     @shell_char
-        sec
-        rts
+        bne     @skip
+        beq     @name
 @no:
         clc
         rts
@@ -781,7 +784,7 @@ get_byte:
 
 system_name:    .byte   "SYSTEM", 0
 SYSTEM_LENGTH = * - system_name - 1
-shell_name:     .byte   "SHELL", 0
+boot_names:     .byte   "SYSTEM", 0, BOOT_NAMES, 0
 cannot:         .byte   "?CANNOT LOAD SYSTEM", 0
 dollar:         .byte   "$", 0
 list_name:      .byte   "EXTENSIONS", 0

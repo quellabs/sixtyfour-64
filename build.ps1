@@ -193,8 +193,21 @@ $Main = $Main.ToUpper()
 if ($Main -ne 'DESKTOP' -and -not (Test-Path (Join-Path $root "programs\$Main.s"))) {
     throw "no main program $($Main): it is DESKTOP or one in programs"
 }
+# The files the start reads besides SYSTEM and the extensions (which the
+# boot loader takes from the list EXTENSIONS on the disk), for its
+# progress bar: the main program, and what it reads in its boot. They
+# are the build's to know: DESKTOP's library EVENTS, and FONT and SHELL,
+# which its boot reads (src/desk/desk.s); another main program's are
+# its own name only.
+$BootFiles = @($Main)
+if ($Main -eq 'DESKTOP') {
+    $BootFiles += @('EVENTS', 'FONT', 'SHELL')
+}
+$bootNames = ($BootFiles | ForEach-Object { "`"$_`", 0" }) -join ', '
 [IO.File]::WriteAllText((Join-Path $build 'main.inc'),
-    "; Written by build.ps1: the main program the kernel starts.`n.define MAIN_NAME `"$Main`"`n")
+    "; Written by build.ps1: the main program the kernel starts, and the`n" +
+    "; files the start reads besides SYSTEM and the extensions.`n" +
+    ".define MAIN_NAME `"$Main`"`n.define BOOT_NAMES $bootNames`n")
 
 # Assemble every source: the kernel's (src\kernel, src\io) and the
 # desktop's (src\tv, src\desk).
@@ -358,15 +371,16 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
 }
 
 # The main program DESKTOP (src/desk/main.s): the desktop's objects with
-# the kernel's jump table (src/desk/kernel.s), as an o65 file, packed, on
-# the disk as a USR file like the programs; its icon (src/desk/main.icn)
-# for the splash screen.
+# the kernel's jump table (src/desk/kernel.s), as an o65 file, on the
+# disk as a USR file like the programs; its icon (src/desk/main.icn) for
+# the splash screen. Not packed: a packed file is unpacked whole into a
+# block of its own while its parts are taken, about twice its size at
+# once, more than the heap has while the boot loader is in memory.
 $desktop = Join-Path $build 'desktop.o65'
 Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
     '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
 Add-IconOption $desktop (Join-Path $root 'src\desk\main.icn')
 Add-TagOption $desktop
-Pack-O65 $desktop
 $extensions += '-write', $desktop, 'desktop,u'
 
 # The other main programs (programs), each linked like DESKTOP but on

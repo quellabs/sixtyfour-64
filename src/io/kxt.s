@@ -647,7 +647,8 @@ current_name:
 ; @param r1  its name, ending in 0
 ; @param A   the kind it must be (o65_want)
 ; @param Y   the owner of its memory
-; @return C  set when it could not be read
+; @return C  set when it could not be read: A then why, as load_file
+;            says (an O65_ error, or 0 when it could not be opened)
 ; ------------------------------------------------------------------------
 kxt_load:
         sta     want
@@ -669,6 +670,7 @@ kxt_load:
         lda     #0
         sta     counting
         jsr     close_channel
+        lda     #0                      ; it could not be opened
         sec
         rts
 
@@ -678,11 +680,13 @@ kxt_load:
         ldy     owner
         jsr     read_o65
         php
+        pha                             ; the loader's error, if any
         lda     #0
         sta     counting
         jsr     close_file
         lda     #WANT_ANY
         sta     o65_want
+        pla
         plp
         bcs     @done
         jsr     show_icon

@@ -92,7 +92,11 @@ their events from the desktop as before.
 ## The screen and sprites
 
 The kernel shows its own text screen (bank 3, `$C000`, its characters
-at `$C800`), which the desktop draws on. A main program that wants
+at `$C800`), which the desktop draws on. Its font is the character
+ROM's second set with the lowercase letters at their ASCII codes, so
+ASCII text shows as it is (capitals, digits, punctuation, lowercase;
+bit 7 reversed); a main program with shapes of its own (the desktop's
+frame lines and marks) writes its font over it. A main program that wants
 another sets it with `video_mode` (`sdk/video.inc`): the mode, the
 VIC-II's bank, and where in the bank the screen and the characters or
 the bitmap are (`VIDEO_MEMORY(screen, graphics)`). Take that memory
