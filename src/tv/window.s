@@ -31,11 +31,22 @@
 
         .segment "RODATA"
 
-        ; drop, follow and outline_on_self go through the rectangles and the
-        ; view's place and size by axis.
+        ; drop, follow and outline_far_edges go through the rectangles and
+        ; the view's place and size by axis.
         .assert RECT_AY = RECT_AX + 1 && RECT_BY = RECT_BX + 1, error
         .assert V_Y = V_X + 1 && V_H = V_W + 1, error
         .assert EVENT_ROW = EVENT_COLUMN + 1, error
+        ; rect_to_new goes through the place and size together.
+        .assert V_W = V_Y + 1, error
+        ; window_handle_event takes SHIFT and C= in one compare.
+        .assert MOD_SHIFT < MOD_CBM, error
+        ; buf_line makes a single line character double by setting its
+        ; bit 3, which adds 8 to the characters below CH_TEELEFT.
+        .assert CH_DHLINE = CH_HLINE + 8 && CH_DVLINE = CH_VLINE + 8, error
+        .assert CH_DTOPLEFT = CH_TOPLEFT + 8 && CH_DTOPRIGHT = CH_TOPRIGHT + 8, error
+        .assert CH_DBOTTOMLEFT = CH_BOTTOMLEFT + 8, error
+        .assert CH_DBOTTOMRIGHT = CH_BOTTOMRIGHT + 8, error
+        .assert CH_BOTTOMRIGHT < CH_TEELEFT && CH_TEELEFT <= 8, error
 
 ; The smallest window, by axis as follow takes it.
 min_size:       .byte WINDOW_MIN_W, WINDOW_MIN_H
@@ -53,8 +64,7 @@ start_y:     .res 1             ; start_y must follow start_x (drop)
 min_y:       .res 1             ; the highest row the title may go to
 new_rect:    .res RECT_SIZE     ; a rectangle to give the window
 rows:        .res 1             ; the row the frame is drawing
-line_right:  .res 1             ; buf_line's right end and middle
-line_middle: .res 1
+line_chars:  .res 3             ; buf_line's left end, middle and right end
 title_len:   .res 1
 ink:         .res 1             ; the title's colour and reversal
 reverse:     .res 1
@@ -76,6 +86,64 @@ window_init:
         jmp     insert
 
 ; ------------------------------------------------------------------------
+; A window's state (TWindow::setState): being selected makes it active
+; and loads its command set; being deselected saves the set in force
+; into it. The menu bar shows the active window's menus.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+window_set_state:
+        pha
+        jsr     group_set_state
+        pla
+        cmp     #SF_SELECTED
+        bne     no_commands
+        txa
+        pha
+        jsr     switch_commands
+        pla
+        tax
+        lda     #SF_ACTIVE
+        jsr     group_set_state
+        jmp     redraw_menu_bar
+
+; ------------------------------------------------------------------------
+; Loads self's command set, or saves into it, if it has one.
+;
+; @param X  0 to save, else load
+; ------------------------------------------------------------------------
+switch_commands:
+        ldy     #W_COMMANDS
+        jsr     field_to_r1
+        ora     r1
+        beq     no_commands
+        cpx     #0
+        beq     @save
+        jmp     load_commands
+@save:
+        jmp     save_commands
+no_commands:                            ; also window_set_state's way out
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the command in event is for self: its info is self or 0.
+;
+; @return Z  set when it is
+; ------------------------------------------------------------------------
+for_self:
+        lda     event + EVENT_INFO
+        ora     event + EVENT_INFO + 1
+        beq     for_self_done
+        lda     event + EVENT_INFO
+        cmp     self
+        bne     for_self_done
+        lda     event + EVENT_INFO + 1
+        cmp     self+1
+for_self_done:                          ; also window_handle_event's way out
+        rts
+
+; ------------------------------------------------------------------------
 ; A window's events (TWindow::handleEvent): its views' first; then ← and
 ; SHIFT+← go to the next and previous control (Turbo Vision's Tab),
 ; cmClose and cmZoom for it are done, and the broadcast naming its number
@@ -94,104 +162,43 @@ window_handle_event:
         cmp     #EV_KEY_DOWN
         beq     @key
         cmp     #EV_BROADCAST
-        bne     @done
+        bne     for_self_done
         lda     event + EVENT_COMMAND
         cmp     #CM_SELECT_WINDOW_NUM
-        bne     @done
+        bne     for_self_done
         ldy     #W_NUMBER
         lda     (self),y
-        beq     @done
+        beq     for_self_done
         cmp     event + EVENT_INFO
-        bne     @done
+        bne     for_self_done
         jsr     select
+        jmp     clear_event
+
+@key:
+        ; ← without C=; SHIFT (MOD_SHIFT, below MOD_CBM) for backwards.
+        lda     event + EVENT_CODE
+        cmp     #KEY_ARROW
+        bne     for_self_done
+        lda     event + EVENT_MODS
+        and     #MOD_CBM | MOD_SHIFT
+        cmp     #MOD_CBM
+        bcs     for_self_done
+        jsr     select_next
         jmp     clear_event
 
 @command:
         jsr     for_self
-        bne     @done
-        lda     event + EVENT_COMMAND
-        cmp     #CM_CLOSE
-        beq     @close
-        cmp     #CM_ZOOM
-        bne     @done
+        bne     for_self_done
+        ldx     event + EVENT_COMMAND   ; X, as clear_event changes only A
+        cpx     #CM_CLOSE
+        beq     @act
+        cpx     #CM_ZOOM
+        bne     for_self_done
+@act:
         jsr     clear_event
-        jmp     zoom
-@key:
-        lda     event + EVENT_CODE
-        cmp     #KEY_ARROW
-        bne     @done
-        lda     event + EVENT_MODS
-        and     #MOD_CBM
-        bne     @done
-        lda     event + EVENT_MODS
-        and     #MOD_SHIFT
-        jsr     select_next
-        jmp     clear_event
-@close:
-        jsr     clear_event
-        jmp     close
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether the command in event is for self: its info is self or 0.
-;
-; @return Z  set when it is
-; ------------------------------------------------------------------------
-for_self:
-        lda     event + EVENT_INFO
-        ora     event + EVENT_INFO + 1
-        beq     @done
-        lda     event + EVENT_INFO
-        cmp     self
-        bne     @done
-        lda     event + EVENT_INFO + 1
-        cmp     self+1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; A window's state (TWindow::setState): being selected makes it active
-; and loads its command set; being deselected saves the set in force
-; into it. The menu bar shows the active window's menus.
-;
-; @param A  the SF_ bit
-; @param X  0 to clear it, else set it
-; ------------------------------------------------------------------------
-window_set_state:
-        pha
-        jsr     group_set_state
-        pla
-        cmp     #SF_SELECTED
-        bne     @done
-        txa
-        pha
-        jsr     switch_commands
-        pla
-        tax
-        lda     #SF_ACTIVE
-        jsr     group_set_state
-        jmp     redraw_menu_bar
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Loads self's command set, or saves into it, if it has one.
-;
-; @param X  0 to save, else load
-; ------------------------------------------------------------------------
-switch_commands:
-        ldy     #W_COMMANDS
-        jsr     field_to_r1
-        ora     r1
-        beq     @done
-        cpx     #0
-        beq     @save
-        jmp     load_commands
-@save:
-        jmp     save_commands
-@done:
-        rts
+        cpx     #CM_ZOOM
+        beq     zoom
+        ; Falls through to close.
 
 ; ------------------------------------------------------------------------
 ; Closes self (TWindow::close), if it may be closed and its views agree.
@@ -200,10 +207,10 @@ close:
         ldy     #W_FLAGS
         lda     (self),y
         and     #WF_CLOSE
-        beq     @done
+        beq     close_done
         lda     #CM_CLOSE
         METHOD  CLASS_VALID
-        bcs     @done
+        bcs     close_done
 
         lda     self                    ; target and the stack: self
         sta     target
@@ -219,49 +226,119 @@ close:
         ; An application with no window left ends (app.s).
         ldy     #W_OWNER
         lda     (self),y
-        beq     @done
+        beq     close_done
         jmp     app_window_closed
-@done:
+close_done:                             ; also zoom's way out
         rts
 
 ; ------------------------------------------------------------------------
 ; Zooms self (TWindow::zoom): to fill its owner, or back to where it was.
+; The rectangle kept in the window and self's own are swapped, so either
+; way new_rect is the one to go back to.
 ; ------------------------------------------------------------------------
 zoom:
         ldy     #W_FLAGS
         lda     (self),y
         and     #WF_ZOOM
-        beq     zoom_done
-        jsr     is_zoomed
-        beq     @back
-
-        ; Keep the rectangle, then fill the owner.
+        beq     close_done
         jsr     rect_to_new
         ldx     #RECT_SIZE - 1
         ldy     #W_ZOOM + RECT_SIZE - 1
-@keep:
+@swap:
+        lda     (self),y
+        pha
         lda     new_rect,x
         sta     (self),y
+        pla
+        sta     new_rect,x
         dey
         dex
-        bpl     @keep
+        bpl     @swap
+        jsr     is_zoomed
+        beq     @bounds                 ; back to the kept rectangle
+
+        ; Fill the owner.
         jsr     owner_size
         lda     #0
         sta     new_rect + RECT_AX
         sta     new_rect + RECT_AY
         stx     new_rect + RECT_BX
         sty     new_rect + RECT_BY
-        jmp     bounds_to_new
+@bounds:
+        beq     bounds_to_new           ; always
 
-@back:
-        ldx     #RECT_SIZE - 1
-        ldy     #W_ZOOM + RECT_SIZE - 1
-@restore:
-        lda     (self),y
-        sta     new_rect,x
-        dey
+; ------------------------------------------------------------------------
+; Drags self's outline until the button is let go, then gives the window
+; the outline's place and size.
+;
+; @param A  0 to move, else size
+; ------------------------------------------------------------------------
+drag:
+        sta     growing
+
+        ; Pending drawing first, so it cannot overwrite the inverted outline.
+        jsr     redraw
+
+        ; min_y: the owner's top row on the screen; start_x and start_y,
+        ; and the outline's top left: self's place there.
+        PUSH_SELF
+        jsr     owner_to_self
+        jsr     view_origin
+        lda     origin_y
+        sta     min_y
+        POP_SELF
+        jsr     view_origin
+        lda     origin_x
+        sta     start_x
+        sta     outline + RECT_AX
+        lda     origin_y
+        sta     start_y
+        sta     outline + RECT_AY
+        lda     press_x
+        sec
+        sbc     start_x
+        sta     grab
+        jsr     outline_far_edges
+
+@event:
+        jsr     queue_get
+        bcs     @event
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_UP
+        beq     @drop
+        cmp     #EV_MOUSE_MOVE
+        bne     @event
+        jsr     follow
+        jmp     @event
+
+@drop:
+        jsr     invert_outline
+        ; Falls through to drop.
+
+; ------------------------------------------------------------------------
+; Gives self the outline's place and size, in its owner.
+; ------------------------------------------------------------------------
+drop:
+        jsr     rect_to_new
+
+        ; For the columns (X 0) and the rows (X 1): moved as far as the
+        ; outline was, and the far edge from the outline's size.
+        ldx     #1
+@axis:
+        lda     outline + RECT_AX,x
+        sec
+        sbc     start_x,x
+        clc
+        adc     new_rect + RECT_AX,x
+        sta     new_rect + RECT_AX,x
+        lda     outline + RECT_BX,x
+        sec
+        sbc     outline + RECT_AX,x
+        clc
+        adc     new_rect + RECT_AX,x
+        sta     new_rect + RECT_BX,x
         dex
-        bpl     @restore
+        bpl     @axis
         ; Falls through to bounds_to_new.
 
 ; ------------------------------------------------------------------------
@@ -273,7 +350,6 @@ bounds_to_new:
         lda     #>new_rect
         sta     r0+1
         METHOD  CLASS_CHANGE_BOUNDS
-zoom_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -316,23 +392,24 @@ owner_size:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets new_rect to self's rectangle in its owner.
+; Sets new_rect to self's rectangle in its owner: for the rows (X 1),
+; then the columns.
 ; ------------------------------------------------------------------------
 rect_to_new:
-        ldy     #V_X
-        lda     (self),y
-        sta     new_rect + RECT_AX
-        ldy     #V_W
-        clc
-        adc     (self),y
-        sta     new_rect + RECT_BX
-        ldy     #V_Y
-        lda     (self),y
-        sta     new_rect + RECT_AY
+        ldx     #1
         ldy     #V_H
+@axis:
+        lda     (self),y                ; the size
+        dey
+        dey
         clc
-        adc     (self),y
-        sta     new_rect + RECT_BY
+        adc     (self),y                ; and the place
+        sta     new_rect + RECT_BX,x
+        lda     (self),y
+        sta     new_rect + RECT_AX,x
+        iny                             ; V_Y to V_W
+        dex
+        bpl     @axis
         rts
 
 ; ------------------------------------------------------------------------
@@ -346,10 +423,8 @@ frame_set_state:
         jsr     view_set_state
         pla
         cmp     #SF_ACTIVE
-        bne     @done
+        bne     frame_done
         jmp     draw_view
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; A frame's events (TFrame::handleEvent): clicks on the boxes, the title
@@ -358,7 +433,7 @@ frame_set_state:
 frame_handle_event:
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_DOWN
-        bne     @done
+        bne     frame_done
         jsr     mouse_rel
 
         ; Kept, as clearing the event overwrites the row.
@@ -372,7 +447,7 @@ frame_handle_event:
         jsr     owner_to_self
         jsr     frame_click
         POP_SELF
-@done:
+frame_done:                             ; also frame_set_state's way out
         rts
 
 ; ------------------------------------------------------------------------
@@ -392,7 +467,34 @@ frame_click:
         jsr     has_flag
         beq     @title
         lda     #CM_CLOSE
-        bne     @track                  ; always
+        bne     track_box               ; always
+
+@corner:
+        ; The last row and column: one less than each size.
+        ldy     #V_H
+        lda     (self),y
+        clc
+        sbc     rel_y
+        bne     @done
+        ldy     #V_W
+        lda     (self),y
+        clc
+        sbc     rel_x
+        bne     @done
+        lda     #WF_GROW
+        jsr     has_flag
+        bne     @drag                   ; A WF_GROW: sizes
+@done:
+        rts
+
+@title:
+        lda     #WF_MOVE
+        jsr     has_flag
+        beq     @done
+        lda     #0                      ; moves
+@drag:
+        jmp     drag
+
 @zoom_box:
         jsr     zoom_column
         cmp     rel_x
@@ -401,58 +503,7 @@ frame_click:
         jsr     has_flag
         beq     @title
         lda     #CM_ZOOM
-@track:
-        jmp     track_box
-@title:
-        lda     #WF_MOVE
-        jsr     has_flag
-        beq     @done
-        lda     #0
-        beq     @drag                   ; always
-
-@corner:
-        ; The last row and column: one more than each is the size.
-        ldx     rel_y
-        inx
-        txa
-        ldy     #V_H
-        cmp     (self),y
-        bne     @done
-        ldx     rel_x
-        inx
-        txa
-        ldy     #V_W
-        cmp     (self),y
-        bne     @done
-        lda     #WF_GROW
-        jsr     has_flag
-        beq     @done
-        lda     #1
-@drag:
-        jmp     drag
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether self has a WF_ flag.
-;
-; @param A  the flag
-; @return Z  clear when it has
-; ------------------------------------------------------------------------
-has_flag:
-        ldy     #W_FLAGS
-        and     (self),y
-        rts
-
-; ------------------------------------------------------------------------
-; @return A  the column of the zoom box in self's frame
-; ------------------------------------------------------------------------
-zoom_column:
-        ldy     #V_W
-        lda     (self),y
-        sec
-        sbc     #2
-        rts
+        ; Falls through to track_box.
 
 ; ------------------------------------------------------------------------
 ; Waits for the button to be let go; if over the pressed box (press_x,
@@ -481,101 +532,24 @@ track_box:
         rts
 
 ; ------------------------------------------------------------------------
-; Drags self's outline until the button is let go, then gives the window
-; the outline's place and size.
+; Tells whether self has a WF_ flag.
 ;
-; @param A  0 to move, 1 to size
+; @param A  the flag
+; @return Z  clear when it has
 ; ------------------------------------------------------------------------
-drag:
-        sta     growing
-
-        ; Pending drawing first, so it cannot overwrite the inverted outline.
-        lda     dirty_count
-        beq     @drawn
-        jsr     redraw
-@drawn:
-        jsr     drag_limits
-        lda     press_x
-        sec
-        sbc     start_x
-        sta     grab
-        jsr     outline_on_self
-        jsr     invert_outline
-
-@event:
-        jsr     queue_get
-        bcs     @event
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_UP
-        beq     @drop
-        cmp     #EV_MOUSE_MOVE
-        bne     @event
-        jsr     follow
-        jmp     @event
-
-@drop:
-        jsr     invert_outline
-        ; Falls through to drop.
-
-; ------------------------------------------------------------------------
-; Gives self the outline's place and size, in its owner.
-; ------------------------------------------------------------------------
-drop:
-        jsr     rect_to_new
-
-        ; For the columns (X 0) and the rows (X 1): moved as far as the
-        ; outline was, and the far edge from the outline's size.
-        ldx     #1
-@axis:
-        lda     outline + RECT_AX,x
-        sec
-        sbc     start_x,x
-        clc
-        adc     new_rect + RECT_AX,x
-        sta     new_rect + RECT_AX,x
-        lda     outline + RECT_BX,x
-        sec
-        sbc     outline + RECT_AX,x
-        clc
-        adc     new_rect + RECT_AX,x
-        sta     new_rect + RECT_BX,x
-        dex
-        bpl     @axis
-        jmp     bounds_to_new
-
-; ------------------------------------------------------------------------
-; Sets start_x and start_y to self's place on the screen, and min_y to
-; its owner's top row there.
-; ------------------------------------------------------------------------
-drag_limits:
-        PUSH_SELF
-        jsr     owner_to_self
-        jsr     view_origin
-        lda     origin_y
-        sta     min_y
-        POP_SELF
-        jsr     view_origin
-        lda     origin_x
-        sta     start_x
-        lda     origin_y
-        sta     start_y
+has_flag:
+        ldy     #W_FLAGS
+        and     (self),y
         rts
 
 ; ------------------------------------------------------------------------
-; Sets outline to self's rectangle on the screen.
+; @return A  the column of the zoom box in self's frame
 ; ------------------------------------------------------------------------
-outline_on_self:
-        ldx     #1                      ; the rows, then the columns
-        ldy     #V_H
-@axis:
-        lda     start_x,x
-        sta     outline + RECT_AX,x
-        clc
-        adc     (self),y
-        sta     outline + RECT_BX,x
-        dey
-        dex
-        bpl     @axis
+zoom_column:
+        ldy     #V_W
+        lda     (self),y
+        sec
+        sbc     #2
         rts
 
 ; ------------------------------------------------------------------------
@@ -585,29 +559,8 @@ outline_on_self:
 follow:
         jsr     invert_outline
         lda     growing
-        bne     @size
+        beq     @move
 
-        lda     event + EVENT_ROW
-        cmp     min_y
-        bcs     @row
-        lda     min_y
-@row:
-        sta     outline + RECT_AY
-        ldy     #V_H
-        clc
-        adc     (self),y
-        sta     outline + RECT_BY
-        lda     event + EVENT_COLUMN
-        sec
-        sbc     grab
-        sta     outline + RECT_AX
-        ldy     #V_W
-        clc
-        adc     (self),y
-        sta     outline + RECT_BX
-        jmp     invert_outline
-
-@size:
         ; The corner just past the pointer, for the rows (X 1) and the
         ; columns (X 0).
         ldx     #1
@@ -626,24 +579,38 @@ follow:
         sta     outline + RECT_BX,x
         dex
         bpl     @axis
-        jmp     invert_outline
+        bmi     invert                  ; always
+
+@move:
+        lda     event + EVENT_ROW
+        cmp     min_y
+        bcs     @row
+        lda     min_y
+@row:
+        sta     outline + RECT_AY
+        lda     event + EVENT_COLUMN
+        sec
+        sbc     grab
+        sta     outline + RECT_AX
+        ; Falls through to outline_far_edges.
 
 ; ------------------------------------------------------------------------
-; Puts the single-line sizing corner (TFrame's drag icon) in the draw
-; buffer, if the window can be sized.
+; Sets the outline's bottom right from its top left and self's size, and
+; inverts it on the screen.
 ; ------------------------------------------------------------------------
-put_grip:
-        jsr     window_to_r0
-        ldy     #W_FLAGS
-        lda     (r0),y
-        and     #WF_GROW
-        beq     @done
-        jsr     width
+outline_far_edges:
+        ldx     #1                      ; the rows, then the columns
+        ldy     #V_H
+@axis:
+        lda     outline + RECT_AX,x
+        clc
+        adc     (self),y
+        sta     outline + RECT_BX,x
         dey
-        lda     #CH_BOTTOMRIGHT
-        sta     buf_code,y
-@done:
-        rts
+        dex
+        bpl     @axis
+invert:
+        jmp     invert_outline
 
 ; ------------------------------------------------------------------------
 ; Points r0 at the frame's window, its owner.
@@ -661,6 +628,7 @@ window_to_r0:
 ; Tells whether self is active.
 ;
 ; @return Z  clear when it is
+; @return A  0 when it is not
 ; ------------------------------------------------------------------------
 is_active:
         ldy     #V_STATE
@@ -672,22 +640,16 @@ is_active:
 ; Draws a frame's top row: line, title, number and, when active, boxes.
 ; ------------------------------------------------------------------------
 frame_top:
-        jsr     is_active
-        beq     @inactive
-        lda     #CH_DTOPLEFT
-        ldx     #CH_DHLINE
-        ldy     #CH_DTOPRIGHT
-        jsr     buf_line
-        jsr     recolor_white
-        lda     #REVERSED
-        ldx     #COLOR_WHITE
-        bne     @title                  ; always
-@inactive:
         lda     #CH_TOPLEFT
         ldx     #CH_HLINE
         ldy     #CH_TOPRIGHT
         jsr     buf_line
-        lda     #0
+        beq     @inactive               ; A 0: not reversed
+        jsr     recolor_white
+        tax                             ; A white
+        lda     #REVERSED
+        bne     @title                  ; always
+@inactive:
         ldx     #COLOR_LIGHTBLUE
 @title:
         sta     reverse
@@ -700,8 +662,7 @@ frame_top:
         beq     @write
         jsr     put_boxes
 @write:
-        lda     #0
-        sta     rows
+        ldx     #0
         jmp     write_whole_row
 
 ; ------------------------------------------------------------------------
@@ -746,17 +707,15 @@ put_title:
 ; Puts the number of the window r0, if it has one, 4 before the end.
 ; ------------------------------------------------------------------------
 put_number:
+        jsr     width
+        sec
+        sbc     #4
+        tax
         ldy     #W_NUMBER
         lda     (r0),y
         beq     @done
         clc
         adc     #'0'
-        pha
-        jsr     width
-        sec
-        sbc     #4
-        tax
-        pla
         sta     buf_code,x
         lda     ink
         sta     buf_color,x
@@ -803,17 +762,10 @@ put_boxes:
 ; the ends when active.
 ; ------------------------------------------------------------------------
 frame_sides:
-        jsr     is_active
-        beq     @single
-        lda     #CH_DVLINE
-        bne     @line                   ; always
-@single:
         lda     #CH_VLINE
-@line:
-        tay
         ldx     #' '
+        ldy     #CH_VLINE
         jsr     buf_line
-        jsr     is_active
         beq     @rows
         jsr     width
         lda     #COLOR_WHITE
@@ -830,6 +782,7 @@ frame_sides:
         ldy     #V_H
         cmp     (self),y
         bcs     @done
+        dex
         jsr     write_whole_row
         inc     rows
         bne     @row                    ; always: rows stops below the height
@@ -845,69 +798,88 @@ draw_frame:
         ; Falls through to frame_bottom.
 
 ; ------------------------------------------------------------------------
-; Draws a frame's bottom row.
+; Draws a frame's bottom row; when active, white and with the
+; single-line sizing corner (TFrame's drag icon) if the window can be
+; sized.
 ; ------------------------------------------------------------------------
 frame_bottom:
-        jsr     is_active
-        beq     @inactive
-        lda     #CH_DBOTTOMLEFT
-        ldx     #CH_DHLINE
-        ldy     #CH_DBOTTOMRIGHT
-        jsr     buf_line
-        jsr     put_grip
-        jsr     recolor_white
-        bne     @write                  ; always: Y is negative
-@inactive:
         lda     #CH_BOTTOMLEFT
         ldx     #CH_HLINE
         ldy     #CH_BOTTOMRIGHT
         jsr     buf_line
+        beq     @write
+        jsr     recolor_white
+        jsr     window_to_r0
+        ldy     #W_FLAGS
+        lda     (r0),y
+        and     #WF_GROW
+        beq     @write
+        jsr     width
+        lda     #CH_BOTTOMRIGHT
+        sta     buf_code - 1,y
 @write:
         ldy     #V_H
         lda     (self),y
-        sec
-        sbc     #1
-        sta     rows
-        ; fall through
+        tax
+        dex
+        ; Falls through to write_whole_row.
 
 ; ------------------------------------------------------------------------
-; Writes the draw buffer across row rows of self.
+; Writes the draw buffer across a row of self.
+;
+; @param X  the row
 ; ------------------------------------------------------------------------
 write_whole_row:
         jsr     width
         lda     #0
-        ldx     rows
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; Puts a light blue line across self's width at the start of the draw
-; buffer.
+; Puts a line across self's width at the start of the draw buffer, light
+; blue: single, or double when self is active (each double character is
+; its single one + 8; a middle that is not a line is left as it is).
 ;
-; @param A  the left end
+; @param A  the left end, single
 ; @param X  the middle
 ; @param Y  the right end
+; @return Z  clear when self is active
+; @return A  0 when it is not
 ; ------------------------------------------------------------------------
 buf_line:
-        sty     line_right
-        stx     line_middle
-        ldx     #0
-        stx     buf_at
-        ldx     #COLOR_LIGHTBLUE
-        ldy     #1
-        jsr     buf_fill
+        sta     line_chars
+        stx     line_chars + 1
+        sty     line_chars + 2
+        jsr     is_active
+        beq     @put
+        ldx     #2
+@double:
+        lda     line_chars,x
+        cmp     #CH_TEELEFT             ; the single lines are below it
+        bcs     @next
+        ora     #CH_DHLINE - CH_HLINE
+        sta     line_chars,x
+@next:
+        dex
+        bpl     @double
+
+@put:
+        lda     #0
+        sta     buf_at
         jsr     width
-        dey
-        dey
-        lda     line_middle
+        lda     line_chars + 1
         ldx     #COLOR_LIGHTBLUE
         jsr     buf_fill
-        lda     line_right
-        ldx     #COLOR_LIGHTBLUE
-        ldy     #1
-        jmp     buf_fill
+        lda     line_chars
+        sta     buf_code
+        jsr     width
+        lda     line_chars + 2
+        sta     buf_code - 1,y
+        jmp     is_active
 
 ; ------------------------------------------------------------------------
 ; Makes every cell of the draw buffer across self's width white.
+;
+; @return A  COLOR_WHITE
 ; ------------------------------------------------------------------------
 recolor_white:
         jsr     width

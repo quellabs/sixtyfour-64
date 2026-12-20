@@ -26,7 +26,7 @@
         .importzp r0, r1, r2, r3, self, event
         .import view_set_state, view_change_bounds, view_valid, view_shutdown
         .import clear_event, draw_view, put_event, queue_get, redraw
-        .import dirty_count, command_enabled
+        .import command_enabled
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import row_low, row_high
 
@@ -84,7 +84,6 @@ ink:           .res 1           ; an item's colour
 item_x:        .res 1           ; item_enabled's
 direction:     .res 1           ; step_selection's
 item_row:      .res 1           ; draw_item's
-shadow_row:    .res 1           ; draw_shadow's
 restoring:     .res 1           ; copy_box's: not 0 to put the cells back
 saved_code:    .res SAVE_SIZE   ; the cells under the box and its shadow
 saved_color:   .res SAVE_SIZE
@@ -157,21 +156,8 @@ collect_menus:
         sta     menus_high,x
         tya
         pha
-        jsr     lay_out_title
-        pla
-        tay
-        inc     menu_count
-        dec     count
-        bne     @menu
-@done:
-        rts
 
-; ------------------------------------------------------------------------
-; Puts title X at column on the bar, and moves column past it.
-;
-; @param X  the menu
-; ------------------------------------------------------------------------
-lay_out_title:
+        ; Its title at column, and column past it.
         lda     column
         sta     title_x,x
         jsr     menu_to_r3
@@ -182,6 +168,13 @@ lay_out_title:
         adc     column
         adc     #2
         sta     column
+
+        pla
+        tay
+        inc     menu_count
+        dec     count
+        bne     @menu
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -281,26 +274,12 @@ draw_menu_bar:
         ldy     #40
         jsr     buf_fill
 
-        ldx     #0
+        ; Each title, last first, with a cell either side white if it is
+        ; the open one.
+        ldx     menu_count
 @title:
-        cpx     menu_count
-        beq     @write
-        jsr     put_title
-        inx
-        bne     @title
-@write:
-        lda     #0
-        tax
-        ldy     #40
-        jmp     write_row
-
-; ------------------------------------------------------------------------
-; Puts title X in the draw buffer, with a cell either side white if it is
-; the open one. Keeps X.
-;
-; @param X  the menu
-; ------------------------------------------------------------------------
-put_title:
+        dex
+        bmi     @write
         stx     count
         jsr     menu_to_r3
         jsr     title_to_r1
@@ -319,7 +298,7 @@ put_title:
 @open:
         ldx     count
         cpx     bar_open
-        bne     @done
+        bne     @next
         ldy     title_x,x
         dey
         lda     title_len,x
@@ -332,9 +311,15 @@ put_title:
         iny
         dex
         bne     @white
+@next:
         ldx     count
-@done:
-        rts
+        bpl     @title                  ; always
+
+@write:
+        lda     #0
+        tax
+        ldy     #40
+        jmp     write_row
 
 ; ------------------------------------------------------------------------
 ; The bar's events: a click on a title opens its menu; F1 opens the system
@@ -359,7 +344,7 @@ menu_bar_handle_event:
 @keys:
         lda     #0
         ldx     #1
-        bne     @run                    ; always
+        bne     run_menu                ; always
 
 @click:
         jsr     collect_menus
@@ -367,11 +352,41 @@ menu_bar_handle_event:
         jsr     title_at
         bmi     @done
         ldx     #0
-@run:
-        jmp     run_menu
+        ; Falls through to run_menu.
 
 ; ------------------------------------------------------------------------
-; The title at a column of the bar.
+; Runs a menu until an item is chosen or the menu is closed, as
+; TMenuView::execute. The event that opened it is taken first; a chosen
+; item's command becomes the next event (put_event). Keeps self.
+;
+; @param A  the menu to open
+; @param X  0 when the mouse opened it (the button is held), 1 the keys
+; ------------------------------------------------------------------------
+run_menu:
+        stx     keyboard
+        pha
+        txa
+        eor     #1
+        sta     fresh
+        jsr     clear_event             ; the bar's: no view gets it
+        jsr     redraw                  ; pending drawing first
+        pla
+        jsr     open_menu
+
+@event:
+        jsr     queue_get
+        bcc     @got
+        jsr     idle
+        jmp     @event
+@got:
+        jsr     menu_event
+        bcc     @event
+
+        jmp     clear_event             ; the menu's: no view gets it
+
+; ------------------------------------------------------------------------
+; The title at a column of the bar. Titles do not overlap, so they are
+; tried last first.
 ;
 ; @param A  the column
 ; @return A  the menu, or NONE
@@ -379,28 +394,22 @@ menu_bar_handle_event:
 ; ------------------------------------------------------------------------
 title_at:
         sta     column
-        ldx     #0
+        ldx     menu_count
 @title:
-        cpx     menu_count
-        beq     @none
+        dex
+        bmi     @found                  ; X NONE: none
         ldy     title_x,x
         dey
         cpy     column
         beq     @check
-        bcs     @next
+        bcs     @title
 @check:
         ; Up to the cell after it.
         lda     title_x,x
         clc
         adc     title_len,x
         cmp     column
-        bcs     @found
-@next:
-        inx
-        bne     @title
-@none:
-        lda     #NONE
-        rts
+        bcc     @title
 @found:
         txa
         rts
@@ -466,39 +475,6 @@ command_event:
         sta     event + EVENT_INFO
         sta     event + EVENT_INFO + 1
         rts
-
-; ------------------------------------------------------------------------
-; Runs a menu until an item is chosen or the menu is closed, as
-; TMenuView::execute. The event that opened it is taken first; a chosen
-; item's command becomes the next event (put_event). Keeps self.
-;
-; @param A  the menu to open
-; @param X  0 when the mouse opened it (the button is held), 1 the keys
-; ------------------------------------------------------------------------
-run_menu:
-        stx     keyboard
-        pha
-        txa
-        eor     #1
-        sta     fresh
-        jsr     clear_event             ; the bar's: no view gets it
-        lda     dirty_count
-        beq     @drawn
-        jsr     redraw
-@drawn:
-        pla
-        jsr     open_menu
-
-@event:
-        jsr     queue_get
-        bcc     @got
-        jsr     idle
-        jmp     @event
-@got:
-        jsr     menu_event
-        bcc     @event
-
-        jmp     clear_event             ; the menu's: no view gets it
 
 ; ------------------------------------------------------------------------
 ; Does nothing: menu_idle's first value.
@@ -577,18 +553,36 @@ close_menu:
 mouse_up:
         jsr     track
         cmp     #2
-        bne     @not_item
-        lda     selected
-        bmi     close_menu              ; NONE
-        jmp     choose
-
-@not_item:
+        beq     @item
         cmp     #1
         bne     close_menu
         lda     fresh
         beq     close_menu
         dec     fresh                   ; 1 to 0
         clc
+        rts
+
+@item:
+        lda     selected
+        bmi     close_menu              ; NONE
+        ; Falls through to choose.
+
+; ------------------------------------------------------------------------
+; Closes the menu and makes the chosen item's command the next event.
+;
+; @return C  set: the menu has closed
+; ------------------------------------------------------------------------
+choose:
+        ldx     selected
+        jsr     item_enabled            ; points r2 at it
+        ldy     #ITEM_COMMAND
+        lda     (r2),y
+        pha
+        jsr     close_menu
+        pla
+        jsr     command_event
+        jsr     put_event
+        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -612,14 +606,20 @@ menu_key:
         cmp     #KEY_UP
         beq     @up
         cmp     #KEY_DOWN
-        beq     @down
+        bne     @stay
+        lda     #1
+        .byte   $2C                     ; BIT abs: skips the LDA #$FF
+@up:
+        lda     #$FF
+        jsr     step_selection
+@stay:
         clc
         rts
 
 @return:
         lda     selected
         bmi     @stay                   ; NONE
-        jmp     choose
+        bpl     choose                  ; always
 
 @left:
         ldx     open
@@ -642,17 +642,6 @@ menu_key:
         clc
         rts
 
-@up:
-        lda     #$FF
-        bne     @step                   ; always
-@down:
-        lda     #1
-@step:
-        jsr     step_selection
-@stay:
-        clc
-        rts
-
 ; ------------------------------------------------------------------------
 ; Follows the pointer while a menu is open: another title on the bar
 ; opens its menu; on the box, the enabled item under it is highlighted.
@@ -669,9 +658,17 @@ track:
         beq     @bar
         jsr     switch_menu
 @bar:
-        lda     #NONE
-        jsr     select_item
         lda     #1
+        .byte   $2C                     ; BIT abs: skips the LDA #0
+@outside:
+        lda     #0
+        ldx     #NONE
+@result:
+        ; Highlights item X, and returns A.
+        pha
+        txa
+        jsr     select_item
+        pla
         rts
 
 @box:
@@ -694,33 +691,8 @@ track:
         bcs     @enabled
         ldx     #NONE
 @enabled:
-        txa
-        jsr     select_item
         lda     #2
-        rts
-@outside:
-        lda     #NONE
-        jsr     select_item
-        lda     #0
-        rts
-
-; ------------------------------------------------------------------------
-; Closes the menu and makes the chosen item's command the next event.
-;
-; @return C  set: the menu has closed
-; ------------------------------------------------------------------------
-choose:
-        ldx     selected
-        jsr     item_enabled            ; points r2 at it
-        ldy     #ITEM_COMMAND
-        lda     (r2),y
-        pha
-        jsr     close_menu
-        pla
-        jsr     command_event
-        jsr     put_event
-        sec
-        rts
+        bne     @result                 ; always
 
 ; ------------------------------------------------------------------------
 ; Points r2 at item X of the open menu.
@@ -766,6 +738,36 @@ item_enabled:
         rts
 
 ; ------------------------------------------------------------------------
+; Opens another menu in place of the open one.
+;
+; @param A  the menu
+; ------------------------------------------------------------------------
+switch_menu:
+        pha
+        jsr     restore_box
+        pla
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Opens a menu: its title shown open, the cells under its box saved and
+; the box drawn; with the keys, its first enabled item highlighted.
+;
+; @param A  the menu
+; ------------------------------------------------------------------------
+open_menu:
+        sta     open
+        sta     bar_open
+        jsr     draw_bar_now
+        jsr     place_box
+        jsr     save_box
+        lda     #NONE
+        sta     selected
+        jsr     draw_box
+        lda     keyboard
+        beq     step_done
+        ; 1: falls through to step_selection, down to the first.
+
+; ------------------------------------------------------------------------
 ; Moves the highlight to the next enabled item up or down, wrapping.
 ;
 ; @param A  1 down, $FF up
@@ -794,43 +796,72 @@ step_selection:
         ldx     #0
 @in:
         jsr     item_enabled
-        bcs     @found
+        bcs     step_found
         dec     count
         bne     @step
+step_done:
         rts
-@found:
+step_found:
         txa
-        jmp     select_item
+        ; Falls through to select_item.
 
 ; ------------------------------------------------------------------------
-; Opens another menu in place of the open one.
+; Moves the highlight, redrawing the old and new items.
 ;
-; @param A  the menu
+; @param A  the item, or NONE
 ; ------------------------------------------------------------------------
-switch_menu:
-        pha
-        jsr     restore_box
-        pla
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Opens a menu: its title shown open, the cells under its box saved and
-; the box drawn; with the keys, its first enabled item highlighted.
-;
-; @param A  the menu
-; ------------------------------------------------------------------------
-open_menu:
-        sta     open
-        sta     bar_open
-        jsr     draw_bar_now
-        jsr     place_box
-        jsr     save_box
-        lda     #NONE
+select_item:
+        cmp     selected
+        beq     @done
+        ldx     selected
         sta     selected
-        jsr     draw_box
-        lda     keyboard
-        bne     step_selection          ; 1: down to the first
+        bmi     @new                    ; was NONE
+        jsr     draw_item
+@new:
+        ldx     selected
+        bpl     draw_item
+@done:
         rts
+
+; ------------------------------------------------------------------------
+; Draws an item of the open box, grey when disabled and reversed white
+; when highlighted; or a separator.
+;
+; @param X  the item
+; ------------------------------------------------------------------------
+draw_item:
+        stx     item_row
+        jsr     item_enabled            ; points r2 at it
+        lda     #COLOR_LIGHTBLUE
+        bcs     @ink
+        lda     #COLOR_GREY
+@ink:
+        sta     ink
+        ldy     #ITEM_COMMAND
+        lda     (r2),y
+        bne     @item
+
+        lda     #CH_TEELEFT
+        ldx     #CH_HLINE
+        ldy     #CH_TEERIGHT
+        jsr     line_to_buffer
+        bmi     @put                    ; always: it leaves X $FF
+
+@item:
+        lda     #CH_VLINE
+        ldx     #' '
+        ldy     #CH_VLINE
+        jsr     line_to_buffer
+        jsr     item_text_to_buffer
+        lda     item_row
+        cmp     selected
+        bne     @put
+        jsr     reverse_inside
+@put:
+        ldx     item_row
+        inx
+        txa
+        jmp     put_box_row
 
 ; ------------------------------------------------------------------------
 ; Draws the bar at once. No box may be open: drawing the bar may draw the
@@ -900,12 +931,7 @@ place_box:
 ; @return A  its width in cells
 ; ------------------------------------------------------------------------
 item_width:
-        ldy     #ITEM_TEXT
-        lda     (r2),y
-        sta     r1
-        iny
-        lda     (r2),y
-        sta     r1+1
+        jsr     item_text_to_r1
         ora     r1
         beq     @done                   ; no text: 0
         ldy     #ITEM_KEY
@@ -918,22 +944,16 @@ item_width:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r0 and r1 at row A, column box_x, in screen and colour RAM.
+; Points r1 at the text of item r2.
 ;
-; @param A  the row
+; @return A  the text's high byte
 ; ------------------------------------------------------------------------
-point_at_row:
-        tax
-        lda     row_low,x
-        clc
-        adc     box_x
-        sta     r0
+item_text_to_r1:
+        ldy     #ITEM_TEXT
+        lda     (r2),y
         sta     r1
-        lda     row_high,x
-        adc     #0
-        sta     r0+1
-        clc
-        adc     #>(COLOR_RAM - SCREEN)
+        iny
+        lda     (r2),y
         sta     r1+1
         rts
 
@@ -973,15 +993,42 @@ point_at_saved:
 
 ; ------------------------------------------------------------------------
 ; Points r0 and r1 at row A of the box on the screen, r2 and r3 at the
-; same saved row.
+; same saved row; or (point_at_box_screen) only r0 and r1. Leaves X the
+; row on the screen, which with BOX_Y 1 is the next row in the box.
 ;
 ; @param A  the row in the box
 ; ------------------------------------------------------------------------
+        .if BOX_Y <> 1
+        .error "copy_box and draw_shadow take X as the next row in the box"
+        .endif
+
 point_at_box_row:
         jsr     point_at_saved
+point_at_box_screen:
         clc
         adc     #BOX_Y
-        jmp     point_at_row
+        ; Falls through to point_at_row.
+
+; ------------------------------------------------------------------------
+; Points r0 and r1 at row A, column box_x, in screen and colour RAM.
+; Leaves X the row.
+;
+; @param A  the row
+; ------------------------------------------------------------------------
+point_at_row:
+        tax
+        lda     row_low,x
+        clc
+        adc     box_x
+        sta     r0
+        sta     r1
+        lda     row_high,x
+        adc     #0
+        sta     r0+1
+        clc
+        adc     #>(COLOR_RAM - SCREEN)
+        sta     r1+1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Puts back the cells saved under the box.
@@ -1007,8 +1054,7 @@ copy_box:
         stx     restoring
         lda     #0
 @row:
-        sta     count
-        jsr     point_at_box_row
+        jsr     point_at_box_row        ; X the next row
         ldy     box_w
         lda     restoring
         bne     @back
@@ -1028,9 +1074,7 @@ copy_box:
         dey
         bpl     @back
 @next:
-        lda     count
-        clc
-        adc     #1
+        txa
         cmp     box_h
         bcc     @row
         beq     @row                    ; the shadow's row too
@@ -1055,14 +1099,13 @@ draw_box:
         txa
         jsr     put_box_row
 
-        ldx     #0
+        ldx     item_count              ; the items, last first
 @item:
-        cpx     item_count
-        beq     draw_shadow
+        dex
+        bmi     draw_shadow
         jsr     draw_item
         ldx     item_row
-        inx
-        bne     @item                   ; always
+        bpl     @item                   ; always
 
 ; ------------------------------------------------------------------------
 ; Draws the box's shadow from the saved cells, reversed in black: a
@@ -1072,13 +1115,10 @@ draw_box:
 draw_shadow:
         lda     #1
 @column:
-        sta     shadow_row
-        jsr     point_at_box_row
+        jsr     point_at_box_row        ; X the next row
         ldy     box_w
         jsr     shadow_cell
-        lda     shadow_row
-        clc
-        adc     #1
+        txa
         cmp     box_h
         bcc     @column
         beq     @column
@@ -1108,73 +1148,10 @@ shadow_cell:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the highlight, redrawing the old and new items.
-;
-; @param A  the item, or NONE
-; ------------------------------------------------------------------------
-select_item:
-        cmp     selected
-        beq     @done
-        ldx     selected
-        sta     selected
-        bmi     @new                    ; was NONE
-        jsr     draw_item
-@new:
-        ldx     selected
-        bpl     draw_item
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Draws an item of the open box, grey when disabled and reversed white
-; when highlighted; or a separator.
-;
-; @param X  the item
-; ------------------------------------------------------------------------
-draw_item:
-        stx     item_row
-        jsr     item_enabled            ; points r2 at it
-        lda     #COLOR_LIGHTBLUE
-        bcs     @ink
-        lda     #COLOR_GREY
-@ink:
-        sta     ink
-        ldy     #ITEM_COMMAND
-        lda     (r2),y
-        bne     @item
-
-        lda     #CH_TEELEFT
-        ldx     #CH_HLINE
-        ldy     #CH_TEERIGHT
-        jsr     line_to_buffer
-        bmi     @put                    ; always: it leaves X $FF
-
-@item:
-        lda     #CH_VLINE
-        ldx     #' '
-        ldy     #CH_VLINE
-        jsr     line_to_buffer
-        jsr     item_text_to_buffer
-        lda     item_row
-        cmp     selected
-        bne     @put
-        jsr     reverse_inside
-@put:
-        ldx     item_row
-        inx
-        txa
-        jmp     put_box_row
-
-; ------------------------------------------------------------------------
 ; Puts item r2's text and shortcut in the draw buffer, in colour ink.
 ; ------------------------------------------------------------------------
 item_text_to_buffer:
-        ldy     #ITEM_TEXT
-        lda     (r2),y
-        sta     r1
-        iny
-        lda     (r2),y
-        sta     r1+1
+        jsr     item_text_to_r1
         ldx     #2
         ldy     #0
 @char:
@@ -1259,9 +1236,7 @@ line_to_buffer:
 ; @param A  the row in the box
 ; ------------------------------------------------------------------------
 put_box_row:
-        clc
-        adc     #BOX_Y
-        jsr     point_at_row
+        jsr     point_at_box_screen
         ldy     #0
 @cell:
         lda     buf_code,y
