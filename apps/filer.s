@@ -93,10 +93,10 @@ close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
 
 ; The windows' titles; without their first space, the drives' names in
 ; the Drives menu and the copy dialog.
-title0:     .byte " Drive 8 ", 0
-title1:     .byte " Drive 9 ", 0
-title2:     .byte " Drive 10 ", 0
-title3:     .byte " Drive 11 ", 0
+title0:     .byte " #8 ", 0
+title1:     .byte " #9 ", 0
+title2:     .byte " #10 ", 0
+title3:     .byte " #11 ", 0
 title4:     .byte " REU ", 0
 
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found at init

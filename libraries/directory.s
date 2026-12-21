@@ -1,8 +1,14 @@
 ; The directory library, DIRECTORY: reads a drive's directory ("$", as
-; LOAD gives it: a BASIC line per file) into a block of the caller's, ends
-; each name where its closing quote was (its type's first letter after
-; that), and makes a table of the names of the type asked for, except the
-; system's own. Usage is in sdk/directory.inc.
+; LOAD gives it: a BASIC line per file) a piece at a time, keeps the
+; name and the type's first letter of each file of the type asked for,
+; except the system's own, and gives them in a block of the caller's
+; just as large: the names, then a table of them. Usage is in
+; sdk/directory.inc.
+;
+; The listing is never all in memory: a 1541's full directory is some
+; 4.6 KB of it, against 18 bytes a name kept. The names gather in a
+; handle grown as they come, copied into the caller's block at the end;
+; so a directory needs only a few hundred bytes in one piece.
 ;
 ; Like every library, it keeps no caller state between calls.
 
@@ -10,11 +16,10 @@
         .include "request.inc"
         .include "directory.inc"
 
-LISTING_SIZE    = 2048          ; the most of the directory read
+PIECE           = 128           ; the listing's bytes read at a time
 FILES_MAX       = 128           ; the most files listed
-BLOCK_SIZE      = LISTING_SIZE + 2 * FILES_MAX
-at              = r3            ; parse's: where in the listing
-ends            = r2            ; and its end
+GROW            = 256           ; the names' handle grows by this
+ENTRY_MAX       = DIR_NAME_MAX + 2 ; a name kept: its 0 and its type after
 
         .segment "TAG"
 
@@ -36,15 +41,27 @@ hidden:         .byte "EXTENSIONS", 0
 
 ; Drives are filled in each time.
 open_rq:    REQUEST 8, 0, IO_OPEN, dollar, 1, 0
-read_rq:    REQUEST 8, 0, IO_READ, 0, LISTING_SIZE, 0
+read_rq:    REQUEST 8, 0, IO_READ, piece, PIECE, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
 
         .segment "BSS"
 
 filter:     .res 1              ; DIR_, the files listed
-block:      .res 2              ; the directory, then the table of names
-table:      .res 2              ; where the table starts in it
+owner:      .res 1              ; the caller's, the block's owner
 count:      .res 1              ; how many names
+piece:      .res PIECE          ; a piece of the listing
+avail:      .res 1              ; its bytes read
+pos:        .res 1              ; the next one's place in it
+ended:      .res 1              ; not 0 once the drive said IO_END
+handle:     .res 2              ; the names while they gather
+names:      .res 2              ; its address (locked)
+size:       .res 2              ; its size
+used:       .res 2              ; the names' bytes in it
+dest:       .res 2              ; where the name being taken goes (not
+                                ; r0: do_io may change it)
+len:        .res 1              ; the name being taken's characters
+block:      .res 2              ; the caller's block
+table:      .res 2              ; where the table starts in it
 
         .segment "CODE"
 
@@ -53,12 +70,47 @@ count:      .res 1              ; how many names
 ; ------------------------------------------------------------------------
 read:
         sty     filter
-        ldy     #0
-        sty     count
-        sty     block + 1
-        jsr     read_directory
-        lda     block + 1
-        beq     @none
+        stx     owner
+        sta     open_rq + RQ_DEVICE
+        sta     read_rq + RQ_DEVICE
+        sta     close_rq + RQ_DEVICE
+        lda     #0
+        sta     count
+        sta     used
+        sta     used + 1
+        sta     avail
+        sta     pos
+        sta     ended
+        lda     #<GROW                  ; the names' handle
+        sta     size
+        ldx     #>GROW
+        stx     size + 1
+        ldy     owner
+        jsr     mem_new_handle
+        bcs     @no_room
+        sta     handle
+        stx     handle + 1
+        jsr     mem_lock
+        sta     names
+        stx     names + 1
+
+        lda     #<open_rq               ; nothing listed when the drive
+        ldx     #>open_rq               ; does not answer
+        jsr     do_io
+        cmp     #IO_OK
+        bne     @read
+        jsr     parse
+        lda     #<close_rq
+        ldx     #>close_rq
+        jsr     do_io
+@read:
+        jsr     make_block
+        php
+        lda     handle
+        ldx     handle + 1
+        jsr     mem_dispose_handle
+        plp
+        bcs     @no_room
         lda     table
         sta     r1
         lda     table + 1
@@ -68,189 +120,324 @@ read:
         ldx     block + 1
         clc
         rts
-@none:
+@no_room:
         sec
         rts
 
 ; ------------------------------------------------------------------------
-; Reads a drive's directory into a block, the table after the listing's
-; room. Block stays 0 when there is no room; nothing is listed when the
-; drive does not answer. do_io keeps read_rq's length.
+; Gives the caller a block as large as the names and their table, the
+; names copied in and the table made.
 ;
-; @param A  the drive
-; @param X  the block's owner
+; @return C  set when there is no room
 ; ------------------------------------------------------------------------
-read_directory:
-        sta     open_rq + RQ_DEVICE
-        sta     read_rq + RQ_DEVICE
-        sta     close_rq + RQ_DEVICE
-        txa
-        tay
-        lda     #<BLOCK_SIZE
-        ldx     #>BLOCK_SIZE
+make_block:
+        lda     count                   ; the table's bytes, then the
+        asl     a                       ; names' (1 at least)
+        sta     r0
+        lda     #0
+        rol     a
+        sta     r0 + 1
+        lda     r0
+        sec                             ; + 1
+        adc     used
+        pha
+        lda     r0 + 1
+        adc     used + 1
+        tax
+        pla
+        ldy     owner
         jsr     mem_new_block
-        bcs     done
+        bcc     @made_it
+        rts                             ; no room: C set
+@made_it:
         sta     block
         stx     block + 1
-        sta     read_rq + RQ_DATA
-        stx     read_rq + RQ_DATA + 1
         clc
-        adc     #<LISTING_SIZE
+        adc     used
         sta     table
         txa
-        adc     #>LISTING_SIZE
+        adc     used + 1
         sta     table + 1
 
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     do_io
-        cmp     #IO_OK
-        bne     done
-        lda     #<read_rq
-        ldx     #>read_rq
-        jsr     do_io
-        pha
-        lda     #<close_rq
-        ldx     #>close_rq
-        jsr     do_io
-        pla
-        cmp     #IO_END + 1
-        bcc     parse
-done:
+        lda     handle                  ; it may have moved: names again
+        ldx     handle + 1
+        jsr     mem_lock
+        sta     r0
+        stx     r0 + 1
+        lda     block                   ; the names
+        sta     r1
+        lda     block + 1
+        sta     r1 + 1
+        lda     used
+        sta     r2
+        lda     used + 1
+        sta     r2 + 1
+@copy:
+        lda     r2
+        ora     r2 + 1
+        beq     @table
+        ldy     #0
+        lda     (r0),y
+        sta     (r1),y
+        inc     r0
+        bne     :+
+        inc     r0 + 1
+:       inc     r1
+        bne     :+
+        inc     r1 + 1
+:       lda     r2
+        bne     :+
+        dec     r2 + 1
+:       dec     r2
+        jmp     @copy
+
+@table:                                 ; each name's address, in order
+        lda     block
+        sta     r1
+        lda     block + 1
+        sta     r1 + 1
+        lda     table
+        sta     r0
+        lda     table + 1
+        sta     r0 + 1
+        ldx     count
+        beq     @made
+@entry:
+        ldy     #0
+        lda     r1
+        sta     (r0),y
+        iny
+        lda     r1 + 1
+        sta     (r0),y
+        lda     r0
+        clc
+        adc     #2
+        sta     r0
+        bcc     :+
+        inc     r0 + 1
+:       ldy     #0                      ; past the name, its 0, its type
+@past:
+        lda     (r1),y
+        iny
+        cmp     #0
+        bne     @past
+        iny
+        tya
+        clc
+        adc     r1
+        sta     r1
+        bcc     :+
+        inc     r1 + 1
+:       dex
+        bne     @entry
+@made:
+        clc
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Parses the listing: past its load address and the disk name line, one
-; file per line, its name in quotes and its type after. Each name of the
-; type asked for is ended at its closing quote and put in the table.
+; Parses the listing as it comes: its load address, the disk name line,
+; then one file a line, its name in quotes and its type after; to the
+; line whose link is 0. Each name of the type asked for is kept.
 ; ------------------------------------------------------------------------
 parse:
-        lda     block
-        clc
-        adc     read_rq + RQ_ACTUAL
-        sta     ends
-        lda     block + 1
-        adc     read_rq + RQ_ACTUAL + 1
-        sta     ends + 1
-        lda     block
-        clc
-        adc     #2
-        sta     at
-        lda     block + 1
-        adc     #0
-        sta     at + 1
-        jsr     next_line               ; the disk's name, all of it
-        bcc     done
-@header:
-        jsr     find_char
-        bcs     @header
+        jsr     next_byte               ; the load address
+        bcs     @done
+        jsr     next_byte
+        bcs     @done
+        jsr     line_start              ; the disk's name, all of it
+        bcs     @done
+        jsr     skip_line
+        bcs     @done
 @line:
-        jsr     next_line
-        bcc     done
-        jsr     file_name
-        jmp     @line
+        jsr     line_start
+        bcs     @done
+        jsr     file_line
+        bcc     @line
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
-; Moves at past the link and number of the line it starts, to its text.
+; Reads a line's link and number.
 ;
-; @return C  clear at the listing's end
+; @return C  set at the listing's end (a link of 0, or no more bytes)
 ; ------------------------------------------------------------------------
-next_line:
-        jsr     at_end
-        bcc     @done
-        ldy     #1
-        lda     (at),y                  ; the link's high byte: 0 at the end
-        cmp     #1
-        bcc     @done
-        lda     at                      ; C set: 4 on
-        adc     #4 - 1
-        sta     at
-        bcc     @moved
-        inc     at + 1
-@moved:
+line_start:
+        jsr     next_byte               ; the link
+        bcs     @done
+        jsr     next_byte
+        bcs     @done
+        cmp     #1                      ; its high byte: 0 at the end
+        bcc     @end
+        jsr     next_byte               ; the number
+        bcs     @done
+        jmp     next_byte
+@end:
         sec
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the name of the line at at, up to its 0, which at is left past.
+; Reads to the line's 0.
+;
+; @return C  set when the bytes ran out first
 ; ------------------------------------------------------------------------
-file_name:
-        ; The opening quote; the last line, BLOCKS FREE, has none.
-        jsr     find_char
-        bcc     @done
-        cmp     #'"'
-        bne     file_name
-        lda     at
-        sta     r1
-        lda     at + 1
-        sta     r1 + 1
+skip_line:
+        jsr     next_byte
+        bcs     @done
+        bne     skip_line
+@done:
+        rts
 
-        ; The closing quote becomes the name's end.
-@name:
-        jsr     find_char
-        bcc     @done
+; ------------------------------------------------------------------------
+; Takes a file's line, from after its number to its 0: the name in
+; quotes, kept with its type when listed. The last line, BLOCKS FREE,
+; has no quote.
+;
+; @return C  set when the bytes ran out
+; ------------------------------------------------------------------------
+file_line:
+        jsr     next_byte               ; the opening quote
+        bcs     @done
+        beq     @done                   ; none: the line ended (C clear)
         cmp     #'"'
-        bne     @name
-        lda     at                      ; the name's length: under 256
-        sec
-        sbc     r1
-        tay
-        dey
-        sty     r0
+        bne     file_line
+        jsr     room                    ; a name fits after the others
+        bcs     skip_line               ; no room: not kept
         lda     #0
-        sta     (r1),y
+        sta     len
+@name:
+        jsr     next_byte
+        bcs     @done
+        beq     @done                   ; no closing quote: dropped
+        cmp     #'"'
+        beq     @closed
+        ldy     len
+        cpy     #DIR_NAME_MAX
+        bcs     @name                   ; too long: the rest left out
+        jsr     put
+        inc     len
+        bne     @name                   ; always
+@closed:
+        ldy     len
+        lda     #0
+        jsr     put
 
-        ; The type's first letter, past spaces and a splat's *, kept after
-        ; the name's end; then the name listed if of the type asked for.
+        ; The type's first letter, past spaces and a splat's *.
 @type:
-        jsr     find_char
-        bcc     @done
+        jsr     next_byte
+        bcs     @done
+        beq     @done                   ; no type: dropped
         cmp     #' ' + 1
         bcc     @type
         cmp     #'*'
         beq     @type
-        ldy     r0
+        ldy     len
         iny
-        sta     (r1),y
+        jsr     put
         ldx     filter
-        beq     @add
+        beq     @kept
         cmp     filter
         bne     @skip
-@add:
-        jsr     add_name
+@kept:
+        jsr     keep
 @skip:
-        jsr     find_char
-        bcs     @skip
+        jmp     skip_line
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the character at at and moves past it.
+; Puts A at dest + Y. Keeps A.
+; ------------------------------------------------------------------------
+put:
+        pha
+        lda     dest
+        sta     r0
+        lda     dest + 1
+        sta     r0 + 1
+        pla
+        sta     (r0),y
+        rts
+
+; ------------------------------------------------------------------------
+; Makes room for a name after the others, growing the handle, and
+; points dest there.
 ;
-; @return A  it; C clear at the line's 0 (or the listing's end). Keeps X.
+; @return C  set when there is none, or FILES_MAX are kept
 ; ------------------------------------------------------------------------
-find_char:
-        jsr     at_end
-        bcc     @done
-        ldy     #0
-        lda     (at),y
-        inc     at
-        bne     @moved
-        inc     at + 1
-@moved:
-        cmp     #1                      ; C clear at the 0
+room:
+        lda     count
+        cmp     #FILES_MAX
+        bcs     @done
+        lda     used                    ; used + ENTRY_MAX > size: grow
+        clc
+        adc     #ENTRY_MAX
+        tax
+        lda     used + 1
+        adc     #0
+        cmp     size + 1
+        bne     :+
+        cpx     size
+:       bcc     @there
+        beq     @there
+        lda     handle
+        ldx     handle + 1
+        jsr     mem_unlock
+        lda     size
+        clc
+        adc     #<GROW
+        sta     size
+        lda     size + 1
+        adc     #>GROW
+        sta     size + 1
+        lda     handle
+        sta     r1
+        lda     handle + 1
+        sta     r1 + 1
+        lda     size
+        ldx     size + 1
+        jsr     mem_set_size
+        php
+        lda     handle
+        ldx     handle + 1
+        jsr     mem_lock
+        sta     names
+        stx     names + 1
+        plp
+        bcc     @there
+        lda     size                    ; as it was
+        sec
+        sbc     #<GROW
+        sta     size
+        lda     size + 1
+        sbc     #>GROW
+        sta     size + 1
+        sec
+        rts
+@there:
+        lda     names
+        clc
+        adc     used
+        sta     dest
+        lda     names + 1
+        adc     used + 1
+        sta     dest + 1
+        clc
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the name at r1 in the table, if there is room and it is not one of
-; the system's own.
+; Keeps the name at dest (len characters, its 0, its type), unless it
+; is one of the system's own.
 ; ------------------------------------------------------------------------
-add_name:
+keep:
+        lda     dest
+        sta     r0
+        lda     dest + 1
+        sta     r0 + 1
         ldy     #0
 @char:
-        lda     (r1),y
+        lda     (r0),y
         cmp     hidden,y
         bne     @shown
         iny
@@ -258,33 +445,54 @@ add_name:
         bne     @char
         rts
 @shown:
-        lda     count
-        cmp     #FILES_MAX
-        bcs     @full
-        asl     a
-        tay
-        lda     table
-        sta     r0
-        lda     table + 1
-        sta     r0 + 1
-        lda     r1
-        sta     (r0),y
-        iny
-        lda     r1 + 1
-        sta     (r0),y
-        inc     count
-@full:
+        lda     used
+        sec                             ; its 0 and type: + 2
+        adc     len
+        bcc     :+
+        inc     used + 1
+:       clc
+        adc     #1
+        sta     used
+        bcc     :+
+        inc     used + 1
+:       inc     count
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether at is at the listing's end: ends - at - 1, borrowing.
+; Gives the listing's next byte, reading a piece when the last is used.
 ;
-; @return C  clear when it is
+; @return A  it, Z set when it is 0; C set when there are no more
 ; ------------------------------------------------------------------------
-at_end:
-        lda     ends
+next_byte:
+        ldx     pos
+        cpx     avail
+        bcc     @have
+        lda     ended
+        bne     @none
+        lda     #<read_rq
+        ldx     #>read_rq
+        jsr     do_io
+        cmp     #IO_END
+        beq     @end
+        cmp     #IO_OK
+        bne     @none                   ; failed: as the end
+        beq     @got
+@end:
+        sta     ended
+@got:
+        lda     read_rq + RQ_ACTUAL     ; at most PIECE
+        sta     avail
+        lda     #0
+        sta     pos
+        tax
+        cpx     avail
+        bcs     @none
+@have:
+        inc     pos
+        ldy     piece,x
         clc
-        sbc     at
-        lda     ends + 1
-        sbc     at + 1
+        tya
+        rts
+@none:
+        sec
         rts

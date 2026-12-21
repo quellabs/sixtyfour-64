@@ -1,13 +1,13 @@
 ; For unit tests that include a program in whole (test_calc64): the
 ; kernel's jump table at $0400, as the system has it, with the
-; allocator's handle entries going to the real allocator
+; allocator's block and handle entries going to the real allocator
 ; (src/kernel/memory.s, linked with the test); the other entries are 0,
 ; never called.
 
         .export mem_table
 
 .macro J name
-    .if .xmatch(name, mem_new_handle) || .xmatch(name, mem_dispose_handle) || .xmatch(name, mem_lock) || .xmatch(name, mem_unlock) || .xmatch(name, mem_set_size) || .xmatch(name, mem_swappable)
+    .if .xmatch(name, mem_new_block) || .xmatch(name, mem_dispose_block) || .xmatch(name, mem_new_handle) || .xmatch(name, mem_dispose_handle) || .xmatch(name, mem_lock) || .xmatch(name, mem_unlock) || .xmatch(name, mem_set_size) || .xmatch(name, mem_swappable)
         .import name
         .word   name
     .else

@@ -49,7 +49,7 @@ directory_class:
         .word   draw_static_text, directory_handle_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-title:      .byte " Drive 8 ", 0
+title:      .byte " #8 ", 0
 reading:    .byte "Reading the directory...", 0
 failed:     .byte "The drive did not answer.", 0
 no_room:    .byte "No room for the directory.", 0
