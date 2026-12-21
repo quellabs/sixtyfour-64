@@ -80,7 +80,7 @@ NOT_READY       = $FF           ; receive_byte and send_next: not yet
 
         .segment "TAG"
 
-        EXTENSION KIND_STORAGE, 1, 0, start, 0, 0, 0, take_request, work, 0, 0, "IEC"
+        EXTENSION KIND_STORAGE, 1, 0, start, 0, 0, take_request, work, 0, 0, "IEC"
 
         .segment "BSS"
 
@@ -90,6 +90,7 @@ current:    .res 2              ; the request being worked on, or 0
 state:      .res 1              ; 0 before its device was called
 device:     .res 1
 secondary:  .res 1
+taking:     .res 1              ; start's: the drive it looks at
 byte:       .res 1              ; the byte being sent or received
 eoi:        .res 1              ; 1: the last byte
 left:       .res 1              ; bytes left in this piece
@@ -125,7 +126,26 @@ cmd_at:     .res 1
 ; @param A  the device
 ; @return C  clear
 ; ------------------------------------------------------------------------
+; ------------------------------------------------------------------------
+; Takes every drive on the bus that answered at start and is not taken
+; (its priority is low: one that knows a drive better takes it first).
+;
+; @return C  clear
+; ------------------------------------------------------------------------
 start:
+        lda     #8
+        sta     taking
+@drive:
+        lda     taking
+        jsr     device_message
+        bcs     @next                   ; it did not answer
+        lda     taking
+        jsr     device_take
+@next:
+        inc     taking
+        lda     taking
+        cmp     #16
+        bcc     @drive
         clc
         rts
 

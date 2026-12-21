@@ -20,7 +20,7 @@ XM_UNIT         = 4096
 XM_PAGE         = 256
 
 XM_ENDED        = DRIVER_ENDED  ; the kernel's (tag.inc)
-XM_SIZE         = 1             ; A/X the free units
+XM_SIZE         = 1             ; A/X the free units, r0 all of them
 XM_ALLOC        = 2             ; A/X units, Y owner: A/X a handle; C no room
 XM_FREE         = 3             ; A/X a handle
 XM_STASH        = 4             ; r0 a C64 address, r1 a handle, r2 and r3's

@@ -4,22 +4,26 @@
 ; ext_add probes an extension as it comes (a storage one later, for each
 ; drive) and gives it back when its hardware is not there, so it is not
 ; shown; it keeps the higher version of two with the same name.
-; ext_start_all gives each drive a storage extension, then starts the
-; others by priority. One whose start fails is given back, as is a
-; storage extension no drive took; the rest join the interrupt chain
-; (called by the IRQ) and the idle chain (called by the event loop).
+; ext_start_all starts them all by priority, highest first, so an
+; extension that needs another's driver has a lower priority than it. One
+; whose start fails is given back; the rest join the interrupt chain
+; (called by the IRQ) and the idle chain (called by the event loop), and
+; a driver's entry table is registered for its kind.
 ;
-; Matching a drive (docs/plan.md, "Matching"): an extension whose match
-; text is in the drive's start-up message beats one for any drive (no
-; texts), then higher priority, then higher version wins. If its probe
-; declines the device, the next best gets it.
+; Devices (docs/plan.md, "The RAM disk"): a storage extension takes the
+; devices it serves in its start, with device_take, which puts it in
+; device_ext; requests for a device go to its extension (io.s). It may
+; read a drive's start-up message first (device_message) to take only
+; drives it knows; IEC takes every drive that answered and is not taken,
+; the RAM disk device 16, which is on no bus. A storage extension that
+; took no device is given back.
 
         .include "memory.inc"
         .include "tag.inc"
         .include "o65.inc"
 
         .export ext_add, ext_start_all, ext_interrupt, ext_count, ext_tag
-        .export ext_idle, device_ext, drive_message
+        .export ext_idle, device_ext, drive_message, device_take, device_message
         .export chain                   ; for the tests
 
         .import o65_handle, o65_text, o65_data, o65_give_back
@@ -27,8 +31,8 @@
         .importzp r0, r1, r2
 
 EXT_MAX         = 8             ; extensions loaded at once
-DRIVE_FIRST     = 8             ; drives are devices 8 to 15
-DRIVES          = 8
+DRIVE_FIRST     = 8             ; drives are devices 8 to 15 on the bus,
+DRIVES          = 9             ; and 16, on none (the RAM disk)
 
         .segment "BSS"
 
@@ -43,6 +47,7 @@ idle_count: .res 1
 idle_link:  .res 1              ; ext_idle's
 device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 drive_message: .res 2 * DRIVES  ; each drive's start-up message, or 0
+taking:     .res 1              ; the slot being started, or $FF
 
         .segment "BOOT"                 ; used only at start: not cleared
 
@@ -52,13 +57,7 @@ started:    .res EXT_MAX        ; 1 once probed and started
 slot:       .res 1              ; the slot being worked on (times 2)
 best:       .res 1              ; the next to start or try, or $FF
 best_priority: .res 1
-served:     .res EXT_MAX        ; 1 when a storage extension took a drive
-tried:      .res EXT_MAX        ; for the drive being matched
-drive:      .res 1              ; it, less DRIVE_FIRST
 arg:        .res 1              ; what A holds when a routine is called
-score:      .res 1              ; best_storage's
-best_score: .res 1
-best_version: .res 1
 
         .segment "DATA"
 
@@ -91,12 +90,7 @@ ext_add:
         cmp     #EXT_OLDEST
         bcc     @too_old
 
-        ; Its hardware there? No probe is yes. A storage extension's is
-        ; for a drive, asked once the drives have said who they are.
-        ldy     #TAG_KIND
-        lda     (r0),y
-        cmp     #KIND_STORAGE
-        beq     @probed
+        ; Its hardware there? No probe is yes.
         lda     #0
         sta     arg
         ldy     #TAG_PROBE
@@ -106,7 +100,6 @@ ext_add:
         sta     r0
         lda     o65_text + 1
         sta     r0+1
-@probed:
         jsr     find_same
         bcs     keep_higher
         lda     ext_count
@@ -224,16 +217,23 @@ find_same:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts the extensions: drives first, then the rest by priority.
+; Starts the extensions by priority; the devices are free until then.
 ; ------------------------------------------------------------------------
 ext_start_all:
-        jsr     start_drives
+        ldx     #DRIVES - 1
+        lda     #$FF
+@clear:
+        sta     device_ext,x
+        dex
+        bpl     @clear
 @next:
         jsr     next_to_start
         bcc     @done
         jsr     start_one
         jmp     @next
 @done:
+        lda     #$FF                    ; device_take refuses from now on
+        sta     taking
         rts
 
 ; ------------------------------------------------------------------------
@@ -294,9 +294,23 @@ next_to_start:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives back the extension in slot; the slot stays, empty.
+; Gives back the extension in slot, and any devices it took; the slot
+; stays, empty.
 ; ------------------------------------------------------------------------
 give_back_slot:
+        lda     slot
+        lsr
+        sta     best
+        ldx     #DRIVES - 1
+@device:
+        lda     device_ext,x
+        cmp     best
+        bne     @other
+        lda     #$FF
+        sta     device_ext,x
+@other:
+        dex
+        bpl     @device
         ldx     slot
         lda     handle,x
         pha
@@ -319,15 +333,32 @@ give_back_slot:
 
 ; ------------------------------------------------------------------------
 ; Starts the extension in slot (probed as it came, ext_add) and joins its
-; chains, or gives it back when it declines.
+; chains, or gives it back when it declines, or is a storage one that
+; took no device.
 ; ------------------------------------------------------------------------
 start_one:
+        lda     slot
+        lsr
+        sta     taking
         lda     #0
         sta     arg
         ldy     #TAG_START
         jsr     call_field
         bcs     give_back_slot
-        ; fall through
+        jsr     slot_tag
+        ldy     #TAG_KIND
+        lda     (r0),y
+        cmp     #KIND_STORAGE
+        bne     join_chains
+        lda     taking
+        ldx     #DRIVES - 1
+@device:
+        cmp     device_ext,x
+        beq     join_chains
+        dex
+        bpl     @device
+        bmi     give_back_slot          ; always
+
 
 ; ------------------------------------------------------------------------
 ; Adds the slot's interrupt and idle routines, if any, to their chains,
@@ -409,283 +440,66 @@ call_field:
         clc
         rts
 
+        .segment "HICODE"
+
 ; ------------------------------------------------------------------------
-; Gives each drive that answered at start a storage extension.
+; Takes a device for the extension being started (jump table, in its
+; start): requests for it go to that extension from now on.
+;
+; @param A  the device: 8 to 15 (a drive on the bus) or 16
+; @return C  set when it cannot: not such a number, taken already, or no
+;            extension is being started
 ; ------------------------------------------------------------------------
-start_drives:
-        ldx     #DRIVES - 1
-        lda     #$FF
-@clear:
-        sta     device_ext,x
-        dex
-        bpl     @clear
-        ldx     #EXT_MAX - 1
-        lda     #0
-@served:
-        sta     served,x
-        dex
-        bpl     @served
-        sta     drive                   ; A = 0
-@drive:
-        jsr     match_drive
-        inc     drive
-        lda     drive
+device_take:
+        sec
+        sbc     #DRIVE_FIRST
         cmp     #DRIVES
-        bcc     @drive
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Marks every storage extension started; gives back those no drive took
-; and adds the others' routines to the chains.
-; ------------------------------------------------------------------------
-settle_storage:
-        ldx     #0
-@slot:
-        cpx     ext_count
-        bcs     @done
-        txa
-        asl
-        sta     slot
-        jsr     storage_at              ; leaves X = slot
-        bcc     @next
-        txa
-        lsr
+        bcs     @no
         tax
-        lda     #1
-        sta     started,x
-        lda     served,x
-        beq     @unused
-        jsr     join_chains
-        jmp     @next
-@unused:
-        jsr     give_back_slot
-@next:
-        lda     slot
-        lsr
-        tax
-        inx
-        bne     @slot
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Gives drive a storage extension if it answered: the best match first,
-; the next when one's probe or start declines.
-; ------------------------------------------------------------------------
-match_drive:
-        lda     drive
-        asl
-        tax
-        lda     drive_message + 1,x
-        beq     @done
-        ldx     #EXT_MAX - 1
-        lda     #0
-@clear:
-        sta     tried,x
-        dex
-        bpl     @clear
-
-@choose:
-        jsr     best_storage
-        bcc     @done
-        ldx     best
-        lda     #1
-        sta     tried,x
-        txa
-        asl
-        sta     slot
-
-        ; Probed and started with the device in A.
-        .assert DRIVE_FIRST = 8 && DRIVES = 8, error, "drives are 8 to 15"
-        lda     drive
-        ora     #DRIVE_FIRST
-        sta     arg
-        jsr     slot_tag
-        ldy     #TAG_PROBE
-        jsr     call_field
-        bcs     @choose
-        jsr     slot_tag
-        ldy     #TAG_START
-        jsr     call_field
-        bcs     @choose
-
-        ldx     drive
-        lda     best
-        sta     device_ext,x
-        tax
-        lda     #1
-        sta     served,x
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Finds the best storage extension for drive not tried yet.
-;
-; @return C  set when there is one, best then its slot
-; ------------------------------------------------------------------------
-best_storage:
-        lda     #$FF
-        sta     best
-        ldx     #0
-@slot:
-        cpx     ext_count
-        bcs     @chosen
-        txa
-        asl
-        sta     slot
-        lda     tried,x
-        bne     @next
-        jsr     storage_at
-        bcc     @next
-        jsr     match_score
-        beq     @next
-
-        ; Better: a higher score, then priority, then version.
-        ldx     best
-        bmi     @better                 ; none yet
-        cmp     best_score
-        bcc     @next
-        bne     @better
-        ldy     #TAG_PRIORITY
-        lda     (r0),y
-        cmp     best_priority
-        bcc     @next
-        bne     @better
-        ldy     #TAG_VERSION
-        lda     (r0),y
-        cmp     best_version
-        bcc     @next
-        beq     @next
-@better:
-        lda     score
-        sta     best_score
-        ldy     #TAG_PRIORITY
-        lda     (r0),y
-        sta     best_priority
-        ldy     #TAG_VERSION
-        lda     (r0),y
-        sta     best_version
-        lda     slot
-        lsr
-        sta     best
-@next:
-        lda     slot
-        lsr
-        tax
-        inx
-        bne     @slot
-
-@chosen:
-        lda     #$7F
-        cmp     best                    ; C clear when $FF
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether slot holds a storage extension; points r0 at its tag.
-;
-; @return C  set when it does; X slot
-; ------------------------------------------------------------------------
-storage_at:
-        jsr     slot_tag
-        beq     @no                     ; given back
-        ldy     #TAG_KIND
-        lda     (r0),y
-        cmp     #KIND_STORAGE
+        lda     device_ext,x
+        cmp     #$FF
         bne     @no
-        rts                             ; C set by the cmp
-@no:
+        lda     taking
+        bmi     @no
+        sta     device_ext,x
         clc
         rts
-
-; ------------------------------------------------------------------------
-; How well the storage extension at r0 matches drive: 2 when one of its
-; texts is in the drive's message, 1 when it is for any drive, else 0.
-;
-; @return A  the score, also in score (Z set when 0)
-; Changes r1 to r3.
-; ------------------------------------------------------------------------
-match_score:
-        ldy     #TAG_MATCHES
-        lda     (r0),y
-        sta     r2
-        iny
-        lda     (r0),y
-        sta     r2+1
-        ora     r2
-        bne     @texts
-        lda     #1
-        bne     @score
-
-@texts:
-        ; Each text, ending in 0; the list ends with an empty one.
-        ldy     #0
-        lda     (r2),y
-        beq     @none
-        jsr     in_message
-        bcs     @found
-@skip:
-        ldy     #0
-        lda     (r2),y
-        inc     r2
-        bne     @carry
-        inc     r2+1
-@carry:
-        cmp     #0
-        bne     @skip
-        beq     @texts
-@found:
-        lda     #2
-        bne     @score
-@none:
-        lda     #0
-@score:
-        sta     score
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether the text at r2 is in drive's message.
-;
-; @return C  set when it is
-; Changes r1 and r3.
-; ------------------------------------------------------------------------
-in_message:
-        lda     drive
-        asl
-        tax
-        lda     drive_message,x
-        sta     r1
-        lda     drive_message + 1,x
-        sta     r1+1
-@start:
-        ldy     #0
-@char:
-        lda     (r2),y
-        beq     @found
-        cmp     (r1),y
-        bne     @on
-        iny
-        bne     @char
-@on:
-        ldy     #0
-        lda     (r1),y
-        beq     @not_found
-        inc     r1
-        bne     @start
-        inc     r1+1
-        bne     @start
-@found:
+@no:
         sec
         rts
-@not_found:
+
+; ------------------------------------------------------------------------
+; Gives the start-up message of a drive on the bus (jump table): what it
+; said when asked at start, as "73,CBM DOS V2.6 1541,00,00".
+;
+; @param A  the device
+; @return C  set when there is none (it did not answer); else A/X the
+;            text, ending in 0
+; ------------------------------------------------------------------------
+device_message:
+        sec
+        sbc     #DRIVE_FIRST
+        cmp     #DRIVES
+        bcs     @none
+        asl
+        tax
+        ldy     drive_message + 1,x
+        beq     @none
+        lda     drive_message,x
+        pha
+        tya
+        tax
+        pla
         clc
+        rts
+@none:
+        sec
         rts
 
 ; ------------------------------------------------------------------------
 ; The idle chain, from the event loop when idle and from do_io: calls
 ; each started extension's idle routine. Changes r0 to r3.
 ; ------------------------------------------------------------------------
-        .segment "HICODE"
-
 ext_idle:
         ldx     #0
 @link:

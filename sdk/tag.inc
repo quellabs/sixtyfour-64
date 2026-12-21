@@ -9,9 +9,10 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 11            ; the jump tables' version this system has
+API_VERSION     = 12            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
-                                ; gives the address, mem_swappable)
+                                ; gives the address, mem_swappable; 12:
+                                ; device_take, device_message)
 API_OLDEST      = 6             ; the oldest it runs: 6 took queue_get out of
                                 ; the kernel's table (the EVENTS library's)
 
@@ -53,17 +54,18 @@ TAG_VERSION     = 4             ; 1: the higher of two copies is kept
 TAG_COMMON      = 5
 
 ; An extension's.
-TAG_PRIORITY    = 5             ; 1: breaks ties between equal matches
-TAG_START       = 6             ; 2: take the device
-TAG_STOP        = 8             ; 2: let it go
-TAG_MATCHES     = 10            ; 2: the drives it is for (storage), or 0
-TAG_PROBE       = 12            ; 2: is its hardware there? or 0
-TAG_BEGIN_IO    = 14            ; 2: a request, or 0
-TAG_IDLE        = 16            ; 2: a piece of a request's work, or 0
-TAG_INTERRUPT   = 18            ; 2: called each frame, or 0
-TAG_DRIVER      = 20            ; 2: its entry table, for programs (a driver), or 0
-TAG_EXTENSION   = 22            ; its name
-EXT_OLDEST      = 10            ; TAG_DRIVER came then: older ones are refused
+TAG_PRIORITY    = 5             ; 1: the higher starts first
+TAG_START       = 6             ; 2: start (storage: take its devices), or 0
+TAG_STOP        = 8             ; 2: stop, or 0
+TAG_PROBE       = 10            ; 2: is its hardware there? or 0
+TAG_BEGIN_IO    = 12            ; 2: a request, or 0
+TAG_IDLE        = 14            ; 2: a piece of a request's work, or 0
+TAG_INTERRUPT   = 16            ; 2: called each frame, or 0
+TAG_DRIVER      = 18            ; 2: its entry table, for programs (a driver), or 0
+TAG_EXTENSION   = 20            ; its name
+EXT_OLDEST      = 12            ; storage ones took devices then (device_take),
+                                ; and the drives' match texts went: older
+                                ; ones are refused
 
 ; The main program's.
 TAG_BOOT        = 5             ; 2: called while the boot loader still reads fast
@@ -131,10 +133,10 @@ KIND_NO_ICON    = $40
 .endmacro
 
 ; An extension's tag; the routines it has not are 0.
-.macro EXTENSION kind, version, priority, start, stop, matches, probe, begin_io, idle, interrupt, driver, name
+.macro EXTENSION kind, version, priority, start, stop, probe, begin_io, idle, interrupt, driver, name
         TAG     kind, version
         .byte   priority
-        .word   start, stop, matches, probe, begin_io, idle, interrupt, driver
+        .word   start, stop, probe, begin_io, idle, interrupt, driver
         .byte   name, 0
 .endmacro
 

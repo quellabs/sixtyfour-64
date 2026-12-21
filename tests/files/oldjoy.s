@@ -5,7 +5,7 @@
 
         .segment "TAG"
 
-        EXTENSION KIND_POINTER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "JOY"
+        EXTENSION KIND_POINTER, 0, 0, 0, 0, 0, 0, 0, 0, 0, "JOY"
 
         .segment "CODE"
 
