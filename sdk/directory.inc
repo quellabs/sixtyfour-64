@@ -4,10 +4,12 @@
 ;
 ; A program that uses it names "DIRECTORY" in its tag and points a JMP at
 ; DIR_READ (LIB_ENTRY), from lib_find. The directory read is a block of
-; its owner's: the listing as the drive gives it ("$"), each file's name
-; in it ending in 0, the byte after that 0 its type's first letter
-; (DIR_SEQ, ...); then a table of the names' addresses, two bytes each.
-; The system's own files (EXTENSIONS) are left out.
+; its owner's, just as large as what it holds: each file's name ending
+; in 0, the byte after that 0 its type's first letter (DIR_SEQ, ...);
+; then a table of the names' addresses, two bytes each. The listing
+; ("$") is read a piece at a time and never kept whole, so a directory
+; takes some 20 bytes a file. At most 128 files are listed; the system's
+; own (EXTENSIONS) are left out.
 
 ; Its entries.
 DIR_READ        = 0             ; A the drive, Y the files listed: DIR_,

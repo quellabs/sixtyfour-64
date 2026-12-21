@@ -3,10 +3,14 @@
 ; SCROLLBAR).
 ;
 ; The dialog is put together on its first run and kept while the widget
-; is in memory. Each run reads drive 8's directory with DIRECTORY and
-; lists the names of the type asked for; the block is given back when the
-; dialog closes. FD_READ just passes on to DIRECTORY's DIR_READ, for older
-; programs.
+; is in memory. Each run reads the chosen drive's directory with
+; DIRECTORY and lists the names of the type asked for; the block is given
+; back when another drive is chosen and when the dialog closes. The
+; drives are radio buttons (#8 to #11, and the REU's RAM disk, as the
+; filer's Copy dialog); one that did not answer at start (drive_known) lists
+; nothing, its label saying so. A change of drive is seen after each
+; event the dialog handles, as the radio buttons tell no one. FD_READ
+; just passes on to DIRECTORY's DIR_READ, for older programs.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -20,11 +24,14 @@
         .include "directory.inc"
         .include "filedlg.inc"
 
-DEVICE          = 8
+FIRST_DRIVE     = 8             ; the first radio button's drive
+RAM_DRIVE       = 16            ; the last one's (the RAM disk)
+RAM_ITEM        = 4
+DRIVE_ITEMS     = 5
 
         .segment "TAG"
 
-        WIDGET  2, 0, entries, "FILEDLG", "DIRECTORY", "LISTBOX"
+        WIDGET  3, 0, entries, "FILEDLG", "DIRECTORY", "LISTBOX"
 
         .segment "CODE"
 
@@ -43,23 +50,34 @@ list_name       = need_2
 bar_name:       .byte "SCROLLBAR", 0
 name_text:      .byte "~N~ame", 0
 files_text:     .byte "~F~iles", 0
+absent_text:    .byte "~F~iles: not there", 0
+no_room_text:   .byte "~F~iles: no room", 0
+drive_text:     .byte "~D~rive", 0
+item8:          .byte "#8", 0
+item9:          .byte "#9", 0
+item10:         .byte "#10", 0
+item11:         .byte "#11", 0
+item_ram:       .byte "REU", 0
+drive_items:    .word item8, item9, item10, item11, item_ram
 ok_text:        .byte "O~K~", 0
 cancel_text:    .byte "Cancel", 0
 
         .segment "DATA"
 
-dialog:     WINDOW_OF fd_class, 6, 2, 28, 20, 0, 0, WF_MOVE | WF_CLOSE
+dialog:     WINDOW_OF fd_class, 2, 2, 36, 20, 0, 0, WF_MOVE | WF_CLOSE
 name_label: LABEL  2, 2, 5, name_text, name_input
 name_input: INPUT_LINE 8, 2, 18, FD_NAME_MAX
-files_label: LABEL 2, 4, 6, files_text, files
+files_label: LABEL 2, 4, 18, files_text, files
 files:      LIST_BOX 2, 5, 22, 11, bar
 bar:        SCROLL_BAR 24, 5, 1, 11
-ok_button:  BUTTON 3, 17, 10, ok_text, CM_OK, BF_DEFAULT
-cancel_button: BUTTON 15, 17, 10, cancel_text, CM_CANCEL, 0
+drive_label: LABEL 26, 4, 6, drive_text, drives
+drives:     RADIO_BUTTONS 26, 5, 8, DRIVE_ITEMS, drive_items
+ok_button:  BUTTON 7, 17, 10, ok_text, CM_OK, BF_DEFAULT
+cancel_button: BUTTON 19, 17, 10, cancel_text, CM_CANCEL, 0
 
 ; The views in insertion order, which is the tab order.
 views:      .word name_label, name_input, files_label, files, bar
-            .word ok_button, cancel_button
+            .word drive_label, drives, ok_button, cancel_button
 VIEWS = (* - views) / 2
 
 new_list:   jmp     $0000               ; LISTBOX's LB_NEW_LIST, found each run
@@ -74,6 +92,7 @@ block:      .res 2              ; the directory, then the table of names
 table:      .res 2              ; where the table starts in it
 count:      .res 1              ; how many names
 result:     .res 1
+drive:      .res 1              ; the drive listed
 
         .segment "CODE"
 
@@ -88,6 +107,12 @@ run:
         sta     name
         lda     r1 + 1
         sta     name + 1
+        lda     r2                      ; the drive to show first
+        jsr     drive_to_item
+        sta     drives + CL_VALUE
+        sta     drives + CL_SEL
+        jsr     item_to_drive
+        sta     drive
         lda     #0
         sta     count
         sta     block + 1
@@ -109,11 +134,50 @@ run:
         jsr     line_to_name
         bcs     @cancel
         POP_SELF
+        lda     drive
+        sta     r2
         lda     #CM_OK
         rts
 @cancel:
         POP_SELF
         lda     #CM_CANCEL
+        rts
+
+; ------------------------------------------------------------------------
+; A drive's radio button: 8 to 11 the first four, 16 the RAM disk's;
+; any other drive (0 among them) drive 8's.
+;
+; @param A  the drive
+; @return A  the item
+; ------------------------------------------------------------------------
+drive_to_item:
+        cmp     #RAM_DRIVE
+        beq     @ram
+        sec
+        sbc     #FIRST_DRIVE
+        cmp     #RAM_ITEM
+        bcc     @done
+        lda     #0
+@done:
+        rts
+@ram:
+        lda     #RAM_ITEM
+        rts
+
+; ------------------------------------------------------------------------
+; A radio button's drive.
+;
+; @param A  the item
+; @return A  the drive
+; ------------------------------------------------------------------------
+item_to_drive:
+        cmp     #RAM_ITEM
+        beq     @ram
+        clc
+        adc     #FIRST_DRIVE
+        rts
+@ram:
+        lda     #RAM_DRIVE
         rts
 
 ; ------------------------------------------------------------------------
@@ -251,18 +315,34 @@ find_directory:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads drive 8's directory into a system block, with the busy pointer;
-; no names when there is no room.
+; Reads the drive's directory into a system block, with the busy
+; pointer; no names when there is no room, or when the drive did not
+; answer at start (its label then says which).
 ; ------------------------------------------------------------------------
 read_files:
+        lda     #<files_text
+        ldx     #>files_text
+        jsr     set_label
+        lda     drive
+        jsr     drive_known
+        bcc     @there
+        lda     #<absent_text
+        ldx     #>absent_text
+        jmp     set_label
+@there:
         jsr     find_directory
         lda     #POINTER_BUSY
         jsr     pointer_set
-        lda     #DEVICE
+        lda     drive
         ldx     #OWNER_SYSTEM
         ldy     filter
         jsr     dir_read
-        bcs     @none
+        bcc     @read
+        lda     #<no_room_text
+        ldx     #>no_room_text
+        jsr     set_label
+        jmp     @none
+@read:
         sta     block
         stx     block + 1
         sty     count
@@ -273,6 +353,16 @@ read_files:
 @none:
         lda     #POINTER_ARROW
         jmp     pointer_set
+
+; ------------------------------------------------------------------------
+; Gives the list's label a text.
+;
+; @param A  the text, low byte (X high byte)
+; ------------------------------------------------------------------------
+set_label:
+        sta     files_label + LB_TEXT
+        stx     files_label + LB_TEXT + 1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Gives the list box the names found.
@@ -297,11 +387,14 @@ give_back:
         lda     #0
         sta     files + LB_COUNT
         sta     files + LB_COUNT + 1
+        sta     count
         lda     block + 1
         beq     @done
         tax
         lda     block
         jsr     mem_dispose_block
+        lda     #0
+        sta     block + 1
 @done:
         rts
 
@@ -331,7 +424,32 @@ fd_handle_event:
         jsr     clear_event
         jmp     focused_to_line
 @dialog:
-        jmp     (dialog_class + CLASS_HANDLE_EVENT)     ; the system's
+        jsr     dialog_handle           ; the system's
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Lists the drive chosen, when another than the one listed: its
+; directory read, the list and its label drawn again. Keeps self.
+; ------------------------------------------------------------------------
+drive_changed:
+        lda     drives + CL_VALUE
+        jsr     item_to_drive
+        cmp     drive
+        beq     @same
+        sta     drive
+        PUSH_SELF
+        jsr     give_back
+        jsr     read_files
+        jsr     show_files              ; drawn
+        lda     #<files_label
+        ldx     #>files_label
+        jsr     draw_view_of
+        POP_SELF
+@same:
+        rts
+
+dialog_handle:
+        jmp     (dialog_class + CLASS_HANDLE_EVENT)
 
 ; ------------------------------------------------------------------------
 ; Puts the focused file's name in the name's line and draws it.

@@ -237,6 +237,8 @@ _main:
         EXPECT_AX IO_END
         jsr     find_line
         EXPECT_AX 3
+        jsr     line_type               ; written ",S": SEQ
+        EXPECT_AX 'S' + 'E' * 256
         SEND    IO_CLOSE, 0, 0, 0
 
         ; Copied, then the copy read.
@@ -332,6 +334,26 @@ same_bytes:
         rts
 @wrong:
         jmp     fail
+
+; ------------------------------------------------------------------------
+; The type of the line find_line found (ptr): the first two of the three
+; letters before its 0.
+;
+; @return A  the first, X the second
+; ------------------------------------------------------------------------
+line_type:
+        ldy     #4
+@end:
+        iny
+        lda     (ptr),y
+        bne     @end
+        dey
+        dey
+        lda     (ptr),y
+        tax
+        dey
+        lda     (ptr),y
+        rts
 
 ; ------------------------------------------------------------------------
 ; Finds the listing's line with "TEST" in quotes.

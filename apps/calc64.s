@@ -56,7 +56,8 @@ BAND_DEPTH      = 4             ; bands entered at once, at most
 NO_BAND         = $FF           ; cur_band when none is entered
 QUEUE           = 32            ; cells changed waiting to be followed
 NAME_MAX        = 16            ; a file name's characters
-DEVICE          = 8
+DEVICE          = 8             ; the drive at first; then the file's
+                                ; (open_rq's, set_drive)
 UNIT            = 2             ; the channel files go through
 IO_SIZE         = 256           ; the bytes read or written at once
 
@@ -3711,7 +3712,7 @@ write_file:
         jsr     close_file
         lda     io_failed
         bne     @failed
-        lda     #DEVICE
+        lda     open_rq + RQ_DEVICE
         jsr     dos_status
         bcs     @failed
         lda     #0
@@ -3892,7 +3893,7 @@ open_name:
         jsr     do_io
         cmp     #IO_OK
         bne     @failed
-        lda     #DEVICE
+        lda     open_rq + RQ_DEVICE
         jsr     dos_status
         bcc     @done
 
@@ -3929,6 +3930,18 @@ arrow:
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
+; Makes a drive the file's: the requests' device.
+;
+; @param A  the drive
+; ------------------------------------------------------------------------
+set_drive:
+        sta     open_rq + RQ_DEVICE
+        sta     read_rq + RQ_DEVICE
+        sta     write_rq + RQ_DEVICE
+        sta     close_rq + RQ_DEVICE
+        rts
+
+; ------------------------------------------------------------------------
 ; Asks for a file name in the file dialog, the current one put in first,
 ; with the SEQ files listed.
 ;
@@ -3948,11 +3961,15 @@ ask_name:
         sta     r1
         lda     #>chosen
         sta     r1 + 1
+        lda     open_rq + RQ_DEVICE     ; the file's drive first
+        sta     r2
         pla
         ldy     #FD_SEQ
         jsr     fd_run
         cmp     #CM_OK
         bne     @no
+        lda     r2                      ; the drive chosen
+        jsr     set_drive
         ldx     #0
 @name:
         lda     chosen,x

@@ -1719,13 +1719,43 @@ Later, on the list (2026-12-21):
   change kept aside, one record, so a cell cleared or changed by
   mistake can be taken back. CALC64 has no separate edit mode, as Excel
   has; with undo a slip costs nothing.
-- **The Open dialog's drive**: FILEDLG reads only drive 8
-  (`DEVICE = 8`), so files on the RAM disk (device 16) cannot be
-  opened from CALC64 or NOTEPAD.
+- **The Open dialog's drive** (built 2026-12-21, designed with the
+  user): FILEDLG read only drive 8 (`DEVICE = 8`), so files on the RAM
+  disk (device 16) could not be opened from CALC64 or NOTEPAD. Now the
+  dialog (36 columns) has the drives as radio buttons beside the list,
+  8 to 11 and the RAM disk, as the filer's Copy dialog; a drive that did
+  not answer at start (`drive_known`) lists nothing, its label reading
+  "Files: not there", without a box, as the radio buttons choose while
+  the cursor moves over them. The radio buttons tell no one of a
+  change, so the dialog compares them with the drive listed after each
+  event it handles. `FD_RUN` takes the drive to show first in r2 and
+  gives the one chosen back there (FILEDLG version 3). NOTEPAD and
+  CALC64 keep the file's drive in their requests (`open_rq`'s
+  `RQ_DEVICE`, `set_drive`), Save writing where Open read. Tests:
+  `test_filedlg` (FILEDLG whole, the jump tables stand-ins). In VICE:
+  the dialog drawn, drives 9 to 11 not there, the RAM disk read.
+  Drives are named `#8` to `#11` and `REU` (the user's terms), in the
+  dialog and in the filer's titles, Drives menu and Copy dialog.
+  - **DIRECTORY in pieces:** with the filer open, BIG copied to the REU
+    did not show in the dialog: DIRECTORY took 2304 bytes in one piece
+    (a 2 KB listing and a table for 128 names), and the largest free
+    piece was 2079, the filer holding such a block a window. Now it
+    reads the listing 128 bytes at a time, keeps only the names and
+    types in a handle grown as they come, and gives a block just as
+    large (some 20 bytes a file); the dialog's label says "no room"
+    when even that fails. Tests: `test_directory` (a stand-in drive
+    giving the listing 7 bytes a read).
+  - **The RAM disk's types:** a file opened ",S,W" (as the filer
+    copies) was kept as type W, listed USR, so the dialog (SEQ only)
+    left it out: after ",W" a branch meant always taken was not (the
+    flags were the compare's). `test_ramdisk` now checks the listed
+    type.
 - **Scrollbars for CALC64** (the user's request): a vertical one for
   the 255 rows and a horizontal one for the 26 columns, as NOTEPAD and
   the filer have (`scrollbar.inc`); today the sheet scrolls only as the
   cursor moves.
+- **An idle routine for applications** (the user's note): not built;
+  long work goes in pieces through requests.
 
 ## Step 8: real hardware
 

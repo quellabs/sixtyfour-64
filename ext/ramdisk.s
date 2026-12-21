@@ -1171,7 +1171,7 @@ parse_open:
         rts
 @mode:
         sta     mode
-        bne     @rest                   ; always
+        jmp     @rest
 @typed:
         sta     type
 @rest:

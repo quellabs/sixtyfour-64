@@ -19,7 +19,8 @@
 
 TEXT_SIZE       = 3072          ; the most the memo holds
 NAME_MAX        = 16            ; a file name's characters
-DEVICE          = 8
+DEVICE          = 8             ; the drive at first; then the file's
+                                ; (open_rq's, set_drive)
 UNIT            = 2             ; the channel files go through
 
 ; Its own commands.
@@ -310,7 +311,7 @@ write_file:
         jsr     close_file
         pla
         bne     @failed
-        lda     #DEVICE
+        lda     open_rq + RQ_DEVICE
         jsr     dos_status
         bcs     @failed
         lda     #0
@@ -365,7 +366,7 @@ open_name:
         jsr     do_io
         cmp     #IO_OK
         bne     @failed
-        lda     #DEVICE
+        lda     open_rq + RQ_DEVICE
         jsr     dos_status
         bcc     @done
 
@@ -401,6 +402,18 @@ close_file:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
+; Makes a drive the file's: the requests' device.
+;
+; @param A  the drive
+; ------------------------------------------------------------------------
+set_drive:
+        sta     open_rq + RQ_DEVICE
+        sta     read_rq + RQ_DEVICE
+        sta     write_rq + RQ_DEVICE
+        sta     close_rq + RQ_DEVICE
+        rts
+
+; ------------------------------------------------------------------------
 ; Asks for a file name in the file dialog, starting from the current one
 ; and listing SEQ files.
 ;
@@ -425,11 +438,15 @@ ask_name:
         sta     r1
         lda     #>chosen
         sta     r1 + 1
+        lda     open_rq + RQ_DEVICE     ; the file's drive first
+        sta     r2
         pla
         ldy     #FD_SEQ
         jsr     fd_run
         cmp     #CM_OK
         bne     @no
+        lda     r2                      ; the drive chosen
+        jsr     set_drive
         ldx     #0
 @name:
         lda     chosen,x
