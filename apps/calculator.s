@@ -3,6 +3,11 @@
 ; takes the last digit back, C clears. Division cuts toward 0; overflow or
 ; division by 0 shows Error until C.
 ;
+; It works left to right as keys come: 1 + 2 * 3 is 9. The line above the
+; number shows the calculation so far, as Windows' calculator does: "1 +"
+; while the second number is typed, "1 + 1 =" with the result, "3 *"
+; after 1 + 2 *. The rightmost part shows when it is too long.
+;
 ; The buttons cannot be selected, so every key comes to the window and
 ; RETURN is always =.
 
@@ -28,6 +33,7 @@ OP_NONE         = 0             ; no operation waiting
 
 DISPLAY_W       = 15            ; the display's cells
 DIGITS_MAX      = 11            ; "-2147483648"
+LINE_MAX        = 2 * DIGITS_MAX + 5 ; "-2147483648 * -2147483648 ="
 
         .segment "TAG"
 
@@ -41,6 +47,7 @@ DIGITS_MAX      = 11            ; "-2147483648"
         .segment "DATA"
 
 window:     WINDOW_OF calc_class, 9, 4, 20, 13, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+history:    STATIC_TEXT 2, 1, DISPLAY_W, 1, said
 display:    STATIC_TEXT 2, 2, DISPLAY_W, 1, shown
 pad:        PAD 0, 0, 7
             PAD 1, 0, 8
@@ -89,8 +96,14 @@ op:         .res 1              ; the operation waiting: PAD_ADD ..., or OP_NONE
 entering:   .res 1              ; 1 while a number is being typed
 failed:     .res 1              ; 1 while Error shows
 sign:       .res 1              ; bit 7: the result is negative
+prev:       .res 4              ; equals's: acc before it was worked out
 shown:      .res DISPLAY_W + 1  ; the display's text
+said:       .res DISPLAY_W + 1  ; the line above's (copy_right's order)
+SAID        = said - shown
 at:         .res 1
+line:       .res LINE_MAX       ; a text put together, len long
+len:        .res 1
+base:       .res 1              ; copy_right's
 
         .segment "CODE"
 
@@ -123,6 +136,11 @@ put_together:
         lda     #>window
         sta     self + 1
         jsr     window_init
+        lda     #<history
+        sta     target
+        lda     #>history
+        sta     target + 1
+        jsr     insert
         lda     #<display
         sta     target
         lda     #>display
@@ -203,7 +221,9 @@ calc_handle_event:
 ; ------------------------------------------------------------------------
 press:
         cmp     #PAD_CLEAR
-        beq     clear
+        bne     @key
+        jmp     clear
+@key:
         ldx     failed
         bne     @done
         cmp     #10
@@ -224,6 +244,11 @@ press:
 ; ------------------------------------------------------------------------
 digit:
         pha
+        lda     entering                ; a new calculation (after =, or
+        ora     op                      ; at the start): the line above
+        bne     @go                     ; empty
+        jsr     clear_said
+@go:
         jsr     entry_to_r0             ; entry * 10 + the digit, kept
         lda     #10                     ; below 2^31; a new number is
         ldx     entering                ; entry * 0 + the digit
@@ -253,7 +278,8 @@ digit:
 
 ; ------------------------------------------------------------------------
 ; An operation: the one waiting worked out first, if a number was typed
-; since; then this one waits for the next number.
+; since; then this one waits for the next number. The line above: the
+; result so far and this operation.
 ;
 ; @param A  PAD_ADD, PAD_SUBTRACT, PAD_MULTIPLY or PAD_DIVIDE
 ; ------------------------------------------------------------------------
@@ -263,6 +289,16 @@ operation:
         beq     @wait
         jsr     work_out
 @wait:
+        jsr     line_clear
+        lda     failed
+        bne     @said                   ; Error: the line above empty
+        jsr     acc_to_r0
+        jsr     line_num
+        pla
+        pha
+        jsr     line_op
+@said:
+        jsr     show_said
         pla
         ; fall through
 
@@ -278,10 +314,45 @@ set_op:
 
 ; ------------------------------------------------------------------------
 ; =: the operation waiting worked out, with the number typed (or the last
-; one again).
+; one again); with none waiting, the number typed is the result, and with
+; none typed either the result stays. The line above: what was worked
+; out, and =.
 ; ------------------------------------------------------------------------
 equals:
+        jsr     line_clear
+        lda     op
+        bne     @work                   ; OP_NONE is 0
+        lda     entering
+        bne     @work
+        jsr     acc_to_r0               ; nothing to do: "result ="
+        jsr     line_num
+        jmp     @equals
+@work:
+        ldx     #3
+@keep:
+        lda     acc,x
+        sta     prev,x
+        dex
+        bpl     @keep
         jsr     work_out
+        lda     op
+        beq     @alone
+        ldx     #3
+@prev:
+        lda     prev,x
+        sta     r0,x
+        dex
+        bpl     @prev
+        jsr     line_num
+        lda     op
+        jsr     line_op
+@alone:
+        jsr     entry_to_r0
+        jsr     line_num
+@equals:
+        lda     #'='
+        jsr     line_sign
+        jsr     show_said
         lda     #OP_NONE
         beq     set_op
 
@@ -297,8 +368,10 @@ clear:
         dex
         bpl     @zero
         sta     failed
-        beq     set_op                  ; OP_NONE
-        .assert OP_NONE = 0, error, "clear and equals set op 0"
+        jsr     clear_said
+        lda     #OP_NONE
+        beq     set_op
+        .assert OP_NONE = 0, error, "equals tests op for 0"
 
 ; ------------------------------------------------------------------------
 ; DEL: the last digit typed taken back.
@@ -520,78 +593,167 @@ show_entry:
         jmp     show_r0
 
 show_acc:
+        jsr     acc_to_r0
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Shows the number in r0, or Error.
+; ------------------------------------------------------------------------
+show_r0:
+        jsr     line_clear
+        lda     failed
+        bne     show_error
+        jsr     line_num
+        jmp     show_line
+
+; ------------------------------------------------------------------------
+; Shows Error, at the display's right.
+; ------------------------------------------------------------------------
+show_error:
+        ldx     #0
+@char:
+        lda     error_text,x
+        jsr     line_char               ; keeps X
+        inx
+        cpx     #5
+        bne     @char
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Shows the line in the display, and draws it again.
+; ------------------------------------------------------------------------
+show_line:
+        ldy     #0
+        jsr     copy_right
+        lda     #<display
+        ldx     #>display
+        jmp     draw_view_of
+
+; ------------------------------------------------------------------------
+; Empties the line above the display (clear_said), or shows the line
+; there (show_said), and draws it again.
+; ------------------------------------------------------------------------
+clear_said:
+        jsr     line_clear
+show_said:
+        ldy     #SAID
+        jsr     copy_right
+        lda     #<history
+        ldx     #>history
+        jmp     draw_view_of
+
+; ------------------------------------------------------------------------
+; Copies acc into r0.
+; ------------------------------------------------------------------------
+acc_to_r0:
         ldx     #3
 @copy:
         lda     acc,x
         sta     r0,x
         dex
         bpl     @copy
-        ; fall through
+        rts
 
 ; ------------------------------------------------------------------------
-; Shows the number in r0: its digits from the right, each the remainder
-; of a division by 10, then the sign.
+; Empties the line.
 ; ------------------------------------------------------------------------
-show_r0:
-        jsr     blank_display
-        lda     failed
-        bne     show_error
+line_clear:
+        lda     #0
+        sta     len
+        rts
+
+; ------------------------------------------------------------------------
+; Adds the number in r0 to the line, in decimal, after a space unless it
+; is the first thing there: its digits found from the right, each the
+; remainder of a division by 10, kept on the stack. Changes r0 to r3.
+; ------------------------------------------------------------------------
+line_num:
+        lda     len
+        beq     @first
+        lda     #' '
+        jsr     line_char
+@first:
         lda     r0 + 3
-        sta     sign
-        bpl     @digits
-        jsr     negate_r0
-
-@digits:
-        lda     #DISPLAY_W - 1
+        bpl     @size
+        lda     #'-'
+        jsr     line_char
+        jsr     negate_r0               ; -2^31 stays $80000000: its size
+@size:
+        lda     #0
         sta     at
 @digit:
-        dec     at
         jsr     ten_to_r2
         jsr     div32
         lda     r2
         ora     #'0'
-        ldx     at
-        sta     shown,x
+        pha
+        inc     at
         lda     r0
         ora     r0 + 1
         ora     r0 + 2
         ora     r0 + 3
         bne     @digit
-
-        bit     sign
-        bpl     draw_display
-        lda     #'-'                    ; X is at
-        sta     shown - 1,x
-        bne     draw_display
+@put:
+        pla
+        jsr     line_char
+        dec     at
+        bne     @put
+        rts
 
 ; ------------------------------------------------------------------------
-; Shows Error, at the display's right.
+; Adds an operation's character to the line (line_op), or another sign
+; (line_sign), after a space.
+;
+; @param A  the operation, PAD_ADD ...; for line_sign, the character
 ; ------------------------------------------------------------------------
-show_error:
-        ldx     #4
-@char:
-        lda     error_text,x
-        sta     shown + DISPLAY_W - 6,x
-        dex
-        bpl     @char
+line_op:
+        asl     a
+        tax
+        lda     texts,x
+line_sign:
+        pha
+        lda     #' '
+        jsr     line_char
+        pla
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Draws the display again.
+; Adds a character to the line. Keeps X.
+;
+; @param A  the character
 ; ------------------------------------------------------------------------
-draw_display:
-        lda     #<display
-        ldx     #>display
-        jmp     draw_view_of
+line_char:
+        ldy     len
+        sta     line,y
+        inc     len
+        rts
 
 ; ------------------------------------------------------------------------
-; Fills the display's text with spaces.
+; Puts the line's last DISPLAY_W characters, right-aligned, into the
+; display's text (Y = 0) or the line above's (Y = SAID), the rest spaces.
+; Their 0 after them stays from the start (BSS).
+;
+; @param Y  where
 ; ------------------------------------------------------------------------
-blank_display:
+copy_right:
+        sty     base
         lda     #' '
-        ldx     #DISPLAY_W - 1
-@char:
-        sta     shown,x
+        ldx     #DISPLAY_W
+@blank:
+        sta     shown,y
+        iny
         dex
-        bpl     @char
-        rts                             ; its 0 stays from the start (BSS)
+        bne     @blank
+        ldx     len
+@char:
+        txa
+        beq     @done
+        cpy     base
+        beq     @done
+        dey
+        dex
+        lda     line,x
+        sta     shown,y
+        jmp     @char
+@done:
+        rts
