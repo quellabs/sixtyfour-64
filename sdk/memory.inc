@@ -28,14 +28,16 @@ BF_PURGEABLE    = %10000000     ; may be thrown away when room is needed
 
 ; A master pointer. A handle marked swappable (mem_swappable, with
 ; expansion memory there) may have its block wait in expansion memory
-; while room is short, its address then MP_OUT: the program locks it
-; before reading the address, and mem_lock brings it back and gives it.
-; Unmarked handles never go out.
-MP_ADDRESS      = 0             ; 2: the data of its block, 0, or MP_OUT
+; while room is short, its address's high byte then MP_OUT: the program
+; locks it before reading the address, and mem_lock brings it back and
+; gives it. Unmarked handles never go out.
+MP_ADDRESS      = 0             ; 2: the data of its block, 0, or out
 MP_OWNER        = 2             ; 1: whose it is; OWNER_NONE when unused
 MP_USED         = 3             ; 1: when it was last locked
 MP_SIZE         = 4
-MP_OUT          = 1             ; MP_ADDRESS of a block out (no block is there)
+MP_OUT          = 1             ; MP_ADDRESS + 1 of a block out (no block is
+                                ; there): its place in expansion memory in
+                                ; MP_ADDRESS, high byte in MP_USED
 MP_PER_GROUP    = 16            ; master pointers in a group (a fixed block)
 GROUP_NEXT      = 0             ; 2: the next group, or 0
 GROUP_ENTRIES   = 2

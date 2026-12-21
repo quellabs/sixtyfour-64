@@ -2057,6 +2057,59 @@ in the REU, below.)
     records split in handles, is the next use.
   - **Not the way:** a document store library with calls of its own,
     dropped: memory is the kernel allocator's.
+  - **Revised: the place in the master pointer** (2026-12-21, the
+    user's choice, over numbered "REU handles" with tables and a cache
+    of their own, and over programs copying to the REU themselves). The
+    table of places and the pool's fixed size limited step B to 128
+    marked handles and 256 KiB of small blocks; both go:
+    - A block out keeps its place in its own master pointer: the
+      address's high byte `MP_OUT` ($01, the stack's page, never a
+      block's), the place (its first page's number, 16 bits: 256-byte
+      pages cover 16 MiB) in the address's low byte and `MP_USED`,
+      which a block out does not need (locking stamps it again).
+    - The place is taken when the block goes out, not when it is
+      marked: `mem_swappable` only sets `BF_SWAP`, and `mem_set_size`
+      reserves nothing. With no driver, or the REU full, the block
+      stays and loses the mark, as a refused mark did before.
+    - The driver's entries, version 3: `XM_OUT` (r0 the block: a place
+      taken, the block copied there, header and all; A/X the place),
+      `XM_LOOK` (A/X a place: the block's size and flags), `XM_IN` (A/X
+      a place, r0 a block as large: the data back, the place given
+      back), `XM_DROP` (A/X a place given back). `XM_PLACE` and
+      `XM_UNPLACE` go, and so does the table of places.
+    - The pool grows as needed: its map, a word a unit (a bit a page,
+      $FFFF for a unit not the pool's or full), lies in the REU after
+      the table of owners, the two taking the first units. Taking
+      pages reads the map a piece at a time; giving them back reads
+      one word. Only the REU's size limits it.
+    - An owner's places go with its master pointers: freeing them, the
+      kernel gives back the place of each that is out (`XM_DROP`).
+      `XM_ENDED` is only for units again.
+    - What is left: master pointers stay in the C64, 4 bytes a handle:
+      a few MiB of marked handles in practice, not the whole 16 MiB.
+    - **Built** the same day. The kernel 10 bytes larger (122 left in
+      its high area); the driver's code 20 bytes larger, its tables
+      (1 KiB) gone. Tests: `test_swap` (no place taken by marking, a
+      place taken going out and given back coming in, the marks going
+      with no driver), `test_reu` (its page checks unchanged, and a
+      16 MiB REU's start: 3 units the system's, the map all $FF). In
+      VICE, the RAM disk opening with an REU of 512 KiB and of 16 MiB.
+    - **Cleanup checked** (the user's request before merging): every
+      way a block out is given up gives its place back, and no failure
+      leaves pages taken or a master pointer half changed. Going out,
+      only taking the pages can fail, and then nothing is taken; the
+      master pointer changes only after the copy. Coming back, only
+      finding room can fail, before anything changes: the block stays
+      out with its place. `test_swap` checks a handle out given back
+      (`mem_dispose_handle`), filled anew (`mem_reallocate`), failing
+      to come back (`mem_set_size` with the rest locked) and then its
+      owner's memory going, and a full REU (nothing taken, the marks
+      gone, the data where they were); `test_reu` a block of more than
+      a unit's pages out, back whole and dropped, and a small one
+      dropped, every unit free after each. Each cleanup path taken out
+      on purpose made `test_swap` fail. One slip found and fixed: a
+      block brought back other than by `mem_lock` kept its place's byte
+      as its "last used" stamp.
 
 ### The RAM disk
 
