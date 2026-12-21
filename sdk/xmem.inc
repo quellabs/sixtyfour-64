@@ -15,7 +15,7 @@
 ; handle of 0 copies from the REU's own addresses: r2 and r3's low byte
 ; the address itself, a page's number times XM_PAGE.
 
-XM_VERSION      = 2             ; the order of the entries below
+XM_VERSION      = 3             ; the order of the entries below
 XM_UNIT         = 4096
 XM_PAGE         = 256
 
@@ -30,15 +30,14 @@ XM_FETCH        = 5             ; the same, from the block to the C64
 XM_TAKE         = 6             ; A pages (1 to 255): A/X a place; C no room
 XM_GIVE         = 7             ; A/X a place, Y its pages
 
-; The kernel allocator's (memory.inc): r1 a swappable handle's master
-; pointer, r0 its block (its header). The driver keeps each handle's
-; place, with its owner's; when that owner's memory goes (XM_ENDED) its
-; places go too. Each keeps r0 and r1.
-XM_PLACE        = 8             ; r0, r1: the old place given back, one as
-                                ; large as the block taken; C no room
-XM_UNPLACE      = 9             ; r1: its place given back, if any
-XM_OUT          = 10            ; r0, r1: the block copied to its place, as
-                                ; much as that holds; C it has none
-XM_LOOK         = 11            ; r1, the block out: A/X the size to take
-                                ; for it, Y its flags (H_FLAGS)
-XM_IN           = 12            ; r0, r1: the data copied back into r0's
+; The kernel allocator's (memory.inc), for a swappable handle's block
+; (r0, its header) going out to a place and back; the kernel keeps the
+; place in the handle's master pointer, and gives it back when the
+; handle goes. Each keeps r0 to r3.
+XM_OUT          = 8             ; r0: a place taken, the block copied there,
+                                ; header and all: A/X the place; C no room
+XM_LOOK         = 9             ; A/X a place: A/X the block's size, Y its
+                                ; flags (H_FLAGS)
+XM_IN           = 10            ; A/X a place, r0 a block as large: the data
+                                ; copied into it, the place given back
+XM_DROP         = 11            ; A/X a place given back

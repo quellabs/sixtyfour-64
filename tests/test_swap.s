@@ -5,11 +5,17 @@
 ; 8 units of plain memory at FAKE.
 ;
 ; A heap of 2 KiB holds three handles of 512 bytes. First with no driver:
-; marking does nothing and a fourth has no room. Then with one: a fourth
-; sends the one locked longest ago out, locking brings it back whole,
-; an unmarked handle never goes out, giving an owner's memory back gives
-; its places back. Last, locking one with every other block locked or
-; unmarked stops the program, as a BRK where it called (MAIN_BRK).
+; a fourth has no room, and the marks go. Then with one: marking takes
+; no place, a fourth sends the one locked longest ago out (its place in
+; its master pointer), locking brings it back whole and gives the place
+; back, an unmarked handle never goes out, giving an owner's memory back
+; gives its places back. Last, locking one with every other block locked
+; or unmarked stops the program, as a BRK where it called (MAIN_BRK).
+;
+; Between, the ways a block out is given up: a handle out given back,
+; filled anew, or failing to come back and then its owner's memory gone,
+; each giving its place back; and with the REU full, nothing taken and
+; the master pointers as they were.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -25,10 +31,13 @@
         .import units, init_table, dma, entries
         .import mem_init, mem_new_handle, mem_lock, mem_unlock
         .import mem_swappable, mem_dispose_owner, mem_set_size
+        .import mem_dispose_handle, mem_reallocate
         .import driver_take
         .importzp r0, r1, r2, r3
 
 x_size          = entries + 3 * XM_SIZE
+x_alloc         = entries + 3 * XM_ALLOC
+x_free          = entries + 3 * XM_FREE
 
 FAKE            = $4000         ; the stand-in's memory
 FAKE_UNITS      = 8
@@ -60,6 +69,7 @@ h_a:    .res 2                  ; the handles
 h_b:    .res 2
 h_c:    .res 2
 h_d:    .res 2
+taken:  .res 2                  ; units taken to fill the REU
 left:   .res 2                  ; the stand-in's bytes to go
 stash:  .res 1                  ; not 0: the C64 to the REU
 fill:   .res 1                  ; the byte a block is filled with
@@ -114,6 +124,8 @@ fill:   .res 1                  ; the byte a block is filled with
         lda     var
         ldx     var + 1
         jsr     address_of
+        txa
+        ldx     #0
         EXPECT_AX MP_OUT
 .endmacro
 .macro EXPECT_IN var
@@ -154,22 +166,22 @@ _main:
         jsr     new_heap
 
         ; 1-3: no driver: marked, it stays as any handle; a fourth has no
-        ; room.
+        ; room, and the mark is gone.
         NEW     h_a, 'A'
         EXPECT_CC
         lda     h_a
         ldx     h_a + 1
         jsr     mem_swappable
+        NEW     h_b, 'B'
+        NEW     h_c, 'C'
+        NEW     h_d, 'D'
+        EXPECT_CS
         lda     h_a
         ldx     h_a + 1
         jsr     flags_of
         and     #BF_SWAP
         ldx     #0
         EXPECT_AX 0
-        NEW     h_b, 'B'
-        NEW     h_c, 'C'
-        NEW     h_d, 'D'
-        EXPECT_CS
         ldy     #OWNER
         jsr     mem_dispose_owner
 
@@ -180,8 +192,7 @@ _main:
         ldy     #KIND_MEMORY
         jsr     driver_take
 
-        ; 4-7: three marked: each with BF_SWAP, and a place: a pool unit
-        ; taken.
+        ; 4-7: three marked: each with BF_SWAP, no place taken yet.
         NEW     h_a, 'A'
         NEW     h_b, 'B'
         NEW     h_c, 'C'
@@ -193,27 +204,30 @@ _main:
         ldx     #0
         EXPECT_AX BF_SWAP
         jsr     x_size
-        EXPECT_AX FAKE_UNITS - 2
+        EXPECT_AX FAKE_UNITS - 1
         EXPECT_IN h_a
         EXPECT_IN h_c
 
-        ; 8-10: a fourth, unmarked: A (locked longest ago, never) goes out.
+        ; 8-11: a fourth, unmarked: A (locked longest ago, never) goes out,
+        ; to a place in a pool unit.
         NEW     h_d, 'D'
         EXPECT_CC
         EXPECT_OUT h_a
         EXPECT_IN h_b
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 2
 
-        ; 11-13: A locked: back whole; B out for it; D stays.
+        ; 12-14: A locked: back whole; B out for it; D stays.
         EXPECT_DATA h_a, 'A'
         EXPECT_OUT h_b
         EXPECT_IN h_d
 
-        ; 14-16: B locked, A held: C out, B back whole.
+        ; 15-17: B locked, A held: C out, B back whole.
         EXPECT_DATA h_b, 'B'
         EXPECT_OUT h_c
         EXPECT_IN h_a
 
-        ; 17-18: A let go, C given its size again while out: back first,
+        ; 18-19: A let go, C given its size again while out: back first,
         ; whole (A out for it).
         lda     h_a
         ldx     h_a + 1
@@ -228,7 +242,7 @@ _main:
         EXPECT_CC
         EXPECT_DATA h_c, 'C'
 
-        ; 19-20: the owner's memory gone: its places too, the pool unit
+        ; 20-21: the owner's memory gone: its places too, the pool unit
         ; back; D's data were never moved out (unmarked).
         lda     h_d
         ldx     h_d + 1
@@ -240,7 +254,9 @@ _main:
         jsr     x_size
         EXPECT_AX FAKE_UNITS - 1
 
-        ; 21: no room for a lock: everything else locked or unmarked. A
+        jsr     cleanup_checks
+
+        ; 39: no room for a lock: everything else locked or unmarked. A
         ; out for D, B and C locked: locking A stops the program where it
         ; called.
         jsr     new_heap
@@ -273,6 +289,125 @@ stopped:
         jmp     _exit
 @wrong:
         jmp     fail
+
+; ------------------------------------------------------------------------
+; The ways a block out is given up, and a full REU.
+; ------------------------------------------------------------------------
+cleanup_checks:
+        ; 22-24: A out given back (mem_dispose_handle): its place back
+        ; (the pool unit with it), its master pointer no longer out.
+        jsr     four_a_out
+        lda     h_a
+        ldx     h_a + 1
+        jsr     mem_dispose_handle
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 1
+        lda     h_a
+        ldx     h_a + 1
+        jsr     address_of
+        txa
+        ldx     #0
+        EXPECT_AX 0
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+
+        ; 25-28: A out filled anew (mem_reallocate), with room for it (D
+        ; given back): its place back, a block of its own.
+        jsr     four_a_out
+        lda     h_d
+        ldx     h_d + 1
+        jsr     mem_dispose_handle
+        lda     h_a
+        sta     r1
+        lda     h_a + 1
+        sta     r1 + 1
+        lda     #<SIZE
+        ldx     #>SIZE
+        jsr     mem_reallocate
+        EXPECT_CC
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 1
+        EXPECT_IN h_a
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+
+        ; 29-33: A out, no room to bring it back (B, C and D locked):
+        ; mem_set_size fails, A stays out with its place; its owner's
+        ; memory gone, the place goes too.
+        jsr     four_a_out
+        jsr     lock_bcd
+        lda     h_a
+        sta     r1
+        lda     h_a + 1
+        sta     r1 + 1
+        lda     #<SIZE
+        ldx     #>SIZE
+        jsr     mem_set_size
+        EXPECT_CS
+        EXPECT_OUT h_a
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 2
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+        jsr     x_size
+        EXPECT_AX FAKE_UNITS - 1
+
+        ; 34-38: the REU full (all its units another owner's): a fourth
+        ; has no room, nothing went out, the marks went, nothing taken.
+        jsr     x_size
+        ldy     #OWNER + 1
+        jsr     x_alloc
+        sta     taken
+        stx     taken + 1
+        EXPECT_CC
+        jsr     new_heap
+        NEW     h_a, 'A'
+        NEW     h_b, 'B'
+        NEW     h_c, 'C'
+        jsr     mark_all
+        NEW     h_d, 'D'
+        EXPECT_CS
+        lda     h_a
+        ldx     h_a + 1
+        jsr     flags_of
+        and     #BF_SWAP
+        ldx     #0
+        EXPECT_AX 0
+        EXPECT_DATA h_a, 'A'
+        jsr     x_size
+        EXPECT_AX 0
+        lda     taken
+        ldx     taken + 1
+        jsr     x_free
+        ldy     #OWNER
+        jmp     mem_dispose_owner
+
+; ------------------------------------------------------------------------
+; A new heap with A, B and C marked, then D: A goes out.
+; ------------------------------------------------------------------------
+four_a_out:
+        jsr     new_heap
+        NEW     h_a, 'A'
+        NEW     h_b, 'B'
+        NEW     h_c, 'C'
+        jsr     mark_all
+        NEW     h_d, 'D'
+        EXPECT_OUT h_a
+        rts
+
+; ------------------------------------------------------------------------
+; Locks B, C and D.
+; ------------------------------------------------------------------------
+lock_bcd:
+        lda     h_b
+        ldx     h_b + 1
+        jsr     mem_lock
+        lda     h_c
+        ldx     h_c + 1
+        jsr     mem_lock
+        lda     h_d
+        ldx     h_d + 1
+        jmp     mem_lock
 
 ; ------------------------------------------------------------------------
 ; Makes the heap anew, empty.

@@ -8,14 +8,15 @@
 ; the heap's top, away from the handles and code that compacting moves
 ; down. Master pointer groups, which never move either, stay low.
 ;
-; Step B (docs/plan.md): a handle marked swappable (mem_swappable) gets a
-; place in expansion memory from the memory driver (KIND_MEMORY, its
-; XM_VERSION 2 or later), which keeps it; its block then has BF_SWAP,
-; which no block without a place has. When room runs out, after
-; compacting, the unlocked handle's block locked longest ago that is
-; swappable or purgeable goes: a swappable one out to its place (its
-; address then MP_OUT), a purgeable one thrown away. mem_lock brings a
-; block back, wherever there is room. Unmarked handles never go out.
+; Step B (docs/plan.md): a handle marked swappable (mem_swappable) has
+; BF_SWAP. When room runs out, after compacting, the unlocked handle's
+; block locked longest ago that is swappable or purgeable goes: a
+; swappable one out to a place the memory driver (KIND_MEMORY, its
+; XM_VERSION 3 or later) gives it in expansion memory, a purgeable one
+; thrown away. A block out keeps its place in its master pointer: its
+; address's high byte MP_OUT, the place in the low byte and MP_USED.
+; mem_lock brings a block back, wherever there is room, its place given
+; back. Unmarked handles never go out.
 ;
 ; Every routine changes r0 to r3.
 
@@ -36,7 +37,7 @@
         .importzp r0, r1, r2, r3
         .import drivers_ended, driver_find
 
-XM_PAGES        = 2             ; the memory driver's version with places
+XM_PAGES        = 3             ; the memory driver's version with places
 
 AT_TARGET       = $80           ; align: the data at target (mem_reserve)
 
@@ -403,9 +404,7 @@ mem_set_size:
         tax
         pla
         bcs     @done
-        jsr     set_size
-        bcs     @done
-        jmp     reserve                 ; swappable: a place for its size
+        jmp     set_size
 @done:
         rts
 
@@ -653,8 +652,8 @@ mem_lock:
 
 ; ------------------------------------------------------------------------
 ; Marks a handle swappable: its block may wait in expansion memory while
-; room is short, when there is expansion memory and a place in it; else
-; it stays as it is. Not code (BF_STAYS).
+; room is short. Without expansion memory, or with it full, the block
+; stays when room runs out, and the mark goes. Not code (BF_STAYS).
 ;
 ; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -664,31 +663,18 @@ mem_swappable:
         bcs     done_swap               ; purged, or out (marked)
         ldy     #H_FLAGS
         lda     (r0),y
+        tax
         and     #BF_STAYS
         bne     done_swap
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Gives the handle r1's block r0 a place as large as it is, and BF_SWAP;
-; without one, BF_SWAP off.
-;
-; @return C  clear
-; ------------------------------------------------------------------------
-place_block:
-        ldy     #XM_PLACE
-        jsr     xm_call
-        lda     #BF_SWAP
-        bcs     @off
-        jmp     set_flag
-@off:
-        jmp     clear_flag
+        txa
+        ora     #BF_SWAP
+        sta     (r0),y
 done_swap:
-        clc
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the mark back (mem_swappable): the block back first if out, its
-; place given back. It stays out when there is no room for it.
+; Takes the mark back (mem_swappable): the block back first if out. It
+; stays out when there is no room for it.
 ;
 ; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -699,26 +685,8 @@ mem_unswappable:
         jsr     bring_in
         bcs     done_swap
         jsr     r1_is_handle
-        ldy     #XM_UNPLACE
-        jsr     xm_call
         lda     #BF_SWAP
         jmp     clear_flag
-
-; ------------------------------------------------------------------------
-; Gives the swappable handle in handle a new place for its block's size
-; (after mem_set_size).
-;
-; @return C  clear
-; ------------------------------------------------------------------------
-reserve:
-        jsr     r1_is_handle
-        jsr     r0_of_handle
-        bcs     done_swap
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BF_SWAP
-        beq     done_swap
-        bne     place_block             ; always
 
 ; ------------------------------------------------------------------------
 ; Brings the block of the handle r1 (also in handle and master) back
@@ -732,6 +700,7 @@ bring_in:
         clc                             ; there, or purged
         rts
 @out:
+        jsr     place_of
         ldy     #XM_LOOK                ; how large, its flags
         jsr     xm_call
         bcs     @done
@@ -746,8 +715,12 @@ bring_in:
         jsr     allocate
         bcs     @done
         jsr     r1_is_handle
-        ldy     #XM_IN                  ; its data into the block r0
-        jsr     xm_call
+        jsr     place_of
+        ldy     #XM_IN                  ; its data into the block r0, the
+        jsr     xm_call                 ; place given back
+        ldy     #MP_USED                ; used now, not the place's byte
+        lda     clock
+        sta     (r1),y
         jmp     point_master_r0         ; C clear
 @done:
         rts
@@ -760,11 +733,20 @@ bring_in:
 is_out:
         ldy     #MP_ADDRESS + 1
         lda     (r1),y
-        bne     @done
-        dey
-        lda     (r1),y
         cmp     #MP_OUT
-@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the place of the handle r1's block, which is out.
+;
+; @return A  the place, low byte (X high byte)
+; ------------------------------------------------------------------------
+place_of:
+        ldy     #MP_USED
+        lda     (r1),y
+        tax
+        ldy     #MP_ADDRESS
+        lda     (r1),y
         rts
 
 ; ------------------------------------------------------------------------
@@ -916,7 +898,8 @@ owner_wanted:
         rts
 
 ; ------------------------------------------------------------------------
-; Frees the master pointers of req_owner to req_last in the group r2.
+; Frees the master pointers of req_owner to req_last in the group r2,
+; giving back the places of those out.
 ; ------------------------------------------------------------------------
 dispose_owner_in_group:
         ldy     #GROUP_ENTRIES + MP_OWNER
@@ -927,6 +910,32 @@ dispose_owner_in_group:
         bcs     @next
         lda     #OWNER_NONE
         sta     (r2),y
+        dey                             ; MP_ADDRESS + 1
+        lda     (r2),y
+        cmp     #MP_OUT
+        bne     @in
+        lda     #0                      ; out: no longer
+        sta     (r2),y
+        txa
+        pha
+        tya
+        pha
+        iny                             ; MP_USED
+        iny
+        lda     (r2),y
+        tax
+        dey                             ; MP_ADDRESS
+        dey
+        dey
+        lda     (r2),y
+        ldy     #XM_DROP
+        jsr     xm_call
+        pla
+        tay
+        pla
+        tax
+@in:
+        iny                             ; MP_OWNER again
 @next:
         tya
         clc
@@ -1520,17 +1529,19 @@ purge_one:
         sec
         rts
 
-        ; Swappable: out to its place, its address MP_OUT.
+        ; Swappable: out to a place, kept in its master pointer.
 @out:
         jsr     master_of_r0
         ldy     #XM_OUT
         jsr     xm_call
         bcs     @no_place
         ldy     #MP_ADDRESS
-        lda     #MP_OUT
         sta     (r1),y
         iny
-        lda     #0
+        lda     #MP_OUT
+        sta     (r1),y
+        ldy     #MP_USED
+        txa
         sta     (r1),y
         jsr     free_block
         clc
@@ -1774,7 +1785,8 @@ clear_flag:
 r0_of_handle:
         ldy     #MP_ADDRESS + 1
         lda     (r1),y
-        beq     @none
+        cmp     #MP_OUT + 1
+        bcc     @none                   ; purged, or out
         tax
         dey
         lda     (r1),y
@@ -1839,25 +1851,18 @@ free_handle_block:
         jsr     r0_of_handle
         bcc     forget
         lda     #0                      ; out: no longer
-        ldy     #MP_ADDRESS
+        ldy     #MP_ADDRESS + 1
         sta     (r1),y
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the place of the handle r1 back, if its block is out or
-; swappable. Keeps r1.
+; Gives the place of the handle r1 back, if its block is out. Keeps r1.
 ; ------------------------------------------------------------------------
 give_place:
         jsr     is_out
-        beq     @give
-        jsr     r0_of_handle
-        bcs     @done
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BF_SWAP
-        beq     @done
-@give:
-        ldy     #XM_UNPLACE
+        bne     @done
+        jsr     place_of
+        ldy     #XM_DROP
         jmp     xm_call
 @done:
         rts
