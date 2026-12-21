@@ -1714,6 +1714,19 @@ sheet of 26 by 255, `SUM`, `AVG`, `MIN` and `MAX`, one column width.
 text, loading and saving, is built and checked in VICE (2026-12-20).
 Next: formulas.
 
+Later, on the list (2026-12-21):
+- **Undo** of the last change (C= Z): the cell as it was before each
+  change kept aside, one record, so a cell cleared or changed by
+  mistake can be taken back. CALC64 has no separate edit mode, as Excel
+  has; with undo a slip costs nothing.
+- **The Open dialog's drive**: FILEDLG reads only drive 8
+  (`DEVICE = 8`), so files on the RAM disk (device 16) cannot be
+  opened from CALC64 or NOTEPAD.
+- **Scrollbars for CALC64** (the user's request): a vertical one for
+  the 255 rows and a horizontal one for the 26 columns, as NOTEPAD and
+  the filer have (`scrollbar.inc`); today the sheet scrolls only as the
+  cursor moves.
+
 ## Step 8: real hardware
 
 - The 1351 in proportional mode and the joystick; NTSC timing; the 1541,
@@ -2128,6 +2141,72 @@ in the REU, below.)
       widest end (`mem_dispose_from`, a new main program) starts at
       `OWNER_LIBRARY`. A program's swapped blocks lie in system units
       and go through its master pointers instead.
+    - **CALC64 the first program to use it** (2026-12-21, the user's
+      choice): its records in bands of 4 rows, each a handle of its own
+      marked swappable, growing 128 bytes at a time. A band is entered
+      before its records are read or changed and left after; CALC64
+      counts the enterings, as the kernel's lock is a flag, so a band
+      entered twice (a range in the formula's own band) stays locked
+      until left twice; at most two are entered at once (the band being
+      worked out and the band a range is read from), none between
+      events, and a formula that fails leaves those its ranges entered.
+      Bands of 16 rows came first: in VICE, with the desktop, CALC64 and
+      the libraries in memory, the heap is nearly all code that never
+      moves, 3 KiB free in pieces under 1 KiB, and the largest room a
+      band could have was about 4.3 KiB: a band of 16 rows of 26 numbers
+      (4.8 KiB) could not grow, and the sheet was full. Bands of 4 rows
+      are about 1.2 KiB. In VICE with an REU of 512 KiB a sheet of 26
+      by 255 (some 76 KiB of records) loads and works out; a snapshot
+      showed 61 of its 64 bands in the REU and every cell as in the
+      file. Loading now stops at the first cell with no room, saying so
+      once (before, a box came for every line left). `test_calc64` runs
+      on the real allocator and checks after every case that no band is
+      left entered or locked; `test_calc64_swap` loads a sheet three
+      times its heap through `read_sheet`, with the REU driver on a
+      stand-in, and checks a SUM and a COUNT of every cell, a band out,
+      and editing a cell whose band is out. Two cells went missing in
+      VICE after the user clicked about the sheet; the snapshot showed
+      they were put in after loading, by a commit. So a commit now puts
+      the text in only when it was changed: clicking the input line and
+      then a cell no longer writes the cell, even should the line come
+      up empty.
+    - **Drawing only what changed** (2026-12-21, the user's request): a
+      click near the sheet's end took about a second, as every click
+      drew the whole view again, entering every band on screen (six
+      near row 250, where three fit). Now a cursor move draws the row
+      the cursor left, its new row and the input line; all of it only
+      when cells changed or the view scrolled. For that the desktop has
+      two entries more (API_VERSION 13): `draw_part` (a part of a view
+      drawn again) and `clip_of` (in a draw, the part being drawn, as
+      Turbo Vision's getClipRect); CALC64's draw leaves out the rows
+      outside it, so their bands are not entered. `rect.inc` moved to
+      the SDK for them.
+    - **Recalculating only what changed** (2026-12-21, the user's
+      request): editing A19 of BIG took 30 seconds to a minute, as every
+      change worked out every formula, each cell of a range costing two
+      DECIMAL compares and two adds. Now each function does only its own
+      part (the count a 16-bit number), and a change marks out of date
+      only the formulas depending on it, found through a box a band of
+      the cells its formulas reach (see spreadsheet.md, Recalculation).
+      Measured under sim65 on `test_calc64_swap` (a 26 by 30 sheet, its
+      bands swapped through a stand-in REU, two edits): reading and
+      working out 66.2M cycles before, 38.7M with the functions, 25.9M
+      with both; the two edits 85.9M, 41.6M, 15.6M (half of that the
+      stand-in REU copying byte by byte, and most of the rest the sum of
+      all 780 cells, which each edit does change).
+      With the code and data that took, loading BIG said "The sheet is
+      full" again: growing a band that has a block after it moves it,
+      and the move needs the old block and the new one at once, more
+      than the room between the desktop's fixed block and CALC64's data
+      (2320 bytes for a band of 1.2 KB). So the allocator now grows a
+      swappable block it cannot move through its place: out to the REU,
+      its room given back, then in at the new size (`out_and_in`, in
+      memory.s; test_swap checks 41-42).
+      Then working the formulas out stopped CALC64 (a lock with no room):
+      a formula's band stayed entered while its ranges' bands came in,
+      and two bands of 1.2 KB did not fit. Now the formula's band is
+      left while it is worked out (its place kept as an offset, as it
+      may come back elsewhere), so only one band need be in at a time.
 
 ### The RAM disk
 

@@ -1,0 +1,510 @@
+; Unit test of CALC64's bands going out to expansion memory and back
+; (apps/calc64.s, assembled in whole), under sim65: the real allocator
+; on a heap of HEAP bytes, the REU driver (ext/reu.s, as reu_named) on a
+; stand-in for the REU as test_swap's, plain memory at FAKE.
+;
+; A sheet several times the heap, as BIG (the sheet tried in VICE) in
+; small, is read from a file (read_sheet, the file a block at a time
+; from a stand-in for do_io): ROWS_IN rows, each A to Y its row's number
+; and Z their SUM; under them a SUM and a COUNT of all of them. Worked
+; out by recalc, they must be right (every cell kept, through its band
+; going out and coming back), some band must be out, and no band left
+; entered or locked. Editing a cell whose band is out, and putting it
+; back, keeps it; so does putting it back with nothing typed, even with
+; the line empty; with its text deleted it is cleared. A cell changed
+; changes its row's SUM and the SUM of all.
+;
+; Built with STOP defined (1 after reading, 2 after working out, 3 after
+; a change), it ends there: sim65 -c then gives the cycles so far.
+;
+; Exits with 0 when every check passes, or with the number of the first
+; check that failed.
+;
+; links: ../libraries/decimal ../tests/memtable ../tests/reu_named memory driver zp
+
+        .include "../apps/calc64.s"
+        .include "xmem.inc"
+
+        .export _main
+        .import _exit
+        .import entries
+        .import mem_table, mem_init, driver_take
+        .import reu_entries, reu_units, reu_init_table, reu_dma_jmp
+
+.ifndef STOP
+STOP            = 0             ; not stopping: the whole test
+.endif
+HEAP            = 4096          ; the heap the bands are in
+T_OWNER         = 20            ; CALC64's owner
+ROWS_IN         = 30            ; the rows in the file
+FAKE            = $7000         ; the stand-in's memory, FAKE_UNITS units
+FAKE_UNITS      = 4
+REU_C64         = $DF02         ; the REU's registers, as reu.s has them
+REU_REU         = $DF04
+REU_LENGTH      = $DF07
+REU_CONTROL     = $DF0A
+
+        .segment "ROOM"                 ; the desktop's error_box, upper and
+                                        ; pointer_set, at their entries
+        .res    error_box - MAIN_ROOM
+        jmp     t_error                 ; an error shown: the check fails
+        .res    upper - error_box - 3
+        jmp     t_upper
+        .res    pointer_set - upper - 3
+        rts                             ; no pointer here
+
+        .segment "ZEROPAGE"
+
+from:   .res 2                          ; the stand-in's pointers
+to:     .res 2
+wanted: .res 2                          ; t_shows's text
+
+        .segment "RODATA"
+
+; The file: its first line, ROWS_IN rows of cells, the SUM and COUNT.
+file:
+        .byte   "CALC64 1", KEY_RETURN
+        .repeat ROWS_IN, row
+        .repeat COLUMNS - 1, col
+        .byte   .sprintf("%c%d %d", 'A' + col, row + 1, row + 1), KEY_RETURN
+        .endrepeat
+        .byte   .sprintf("Z%d =SUM(A%d:Y%d)", row + 1, row + 1, row + 1), KEY_RETURN
+        .endrepeat
+        .byte   .sprintf("A%d =SUM(A1:Z%d)", ROWS_IN + 1, ROWS_IN), KEY_RETURN
+        .byte   .sprintf("B%d =COUNT(A1:Z%d)", ROWS_IN + 1, ROWS_IN), KEY_RETURN
+file_end:
+BLOCK           = 254           ; a sector's bytes, as a drive gives them
+sum_wanted:     .byte "23250", 0        ; 50 times 1 + ... + 30
+sum_less:       .byte "23248", 0        ; A1 cleared: and Z1 1 less
+sum_changed:    .byte "23448", 0        ; A19 119: and Z19 100 more
+row_changed:    .byte "575", 0          ; Z19: 24 times 19, and 119
+count_wanted:   .byte "780", 0          ; 26 times 30
+
+        .segment "BSS"
+
+t_check:    .res 1                      ; the number of the check running
+left:       .res 2                      ; the stand-in's bytes to go
+file_at:    .res 2                      ; t_do_io's: the next byte of file
+stash:      .res 1                      ; not 0: the C64 to the REU
+t_heap:     .res HEAP
+
+        .assert * <= FAKE, error, "the test runs into the stand-in"
+
+        .segment "CODE"
+
+_main:
+        lda     #<entries               ; DECIMAL's entries, as init does
+        sta     dec_base
+        lda     #>entries
+        sta     dec_base + 1
+        lda     #<(entries + 3 * DEC_TO_TEXT)
+        sta     dec_to_text + 1
+        lda     #>(entries + 3 * DEC_TO_TEXT)
+        sta     dec_to_text + 2
+
+        jsr     mem_table               ; the allocator, its heap t_heap
+        lda     #<t_heap
+        sta     r0
+        lda     #>t_heap
+        sta     r0 + 1
+        lda     #<(t_heap + HEAP)
+        sta     r1
+        lda     #>(t_heap + HEAP)
+        sta     r1 + 1
+        jsr     mem_init
+
+        lda     #<fake_dma              ; the driver, on the stand-in
+        sta     reu_dma_jmp + 1
+        lda     #>fake_dma
+        sta     reu_dma_jmp + 2
+        lda     #FAKE_UNITS
+        sta     reu_units
+        lda     #0
+        sta     reu_units + 1
+        jsr     reu_init_table
+        lda     #<reu_entries
+        ldx     #>reu_entries
+        ldy     #KIND_MEMORY
+        jsr     driver_take
+
+        lda     #T_OWNER                ; an empty sheet, as init has it
+        sta     owner
+        jsr     forget_bands
+        lda     #0
+        sta     t_check
+
+        ; 1: the file read: no failure.
+        lda     #<t_do_io               ; do_io the stand-in
+        sta     do_io + 1
+        lda     #>t_do_io
+        sta     do_io + 2
+        lda     #<file
+        sta     file_at
+        lda     #>file
+        sta     file_at + 1
+        inc     t_check
+        jsr     read_sheet
+        lda     io_failed
+        beq     :+
+        jmp     t_fail
+:
+.if STOP = 1
+        jmp     t_pass
+.endif
+        jsr     recalc
+.if STOP = 2
+        jmp     t_pass
+.endif
+
+        ; 2-3: the SUM and the COUNT of them all, in the row after.
+        inc     t_check
+        lda     #0
+        sta     want_col
+        lda     #<sum_wanted
+        ldx     #>sum_wanted
+        jsr     t_shows
+        bcc     :+
+        jmp     t_fail
+:
+        inc     t_check
+        inc     want_col
+        lda     #<count_wanted
+        ldx     #>count_wanted
+        jsr     t_shows
+        bcc     :+
+        jmp     t_fail
+:
+
+        ; 4: some band out: its master pointer's high byte MP_OUT.
+        inc     t_check
+        ldx     #BANDS - 1
+@band:
+        lda     band_hi,x
+        beq     @next
+        sta     r3 + 1
+        lda     band_lo,x
+        sta     r3
+        ldy     #MP_ADDRESS + 1
+        lda     (r3),y
+        cmp     #MP_OUT
+        beq     @out
+@next:
+        dex
+        bpl     @band
+        bpl     :+
+        jmp     t_fail
+:
+@out:
+
+        ; 5: none entered, none locked.
+        inc     t_check
+        lda     nest
+        beq     :+
+        jmp     t_fail
+:
+        ldx     #BANDS - 1
+@unlocked:
+        lda     locks,x
+        beq     :+
+        jmp     t_fail
+:
+        dex
+        bpl     @unlocked
+
+        ; 6-7: A1 (its band out) edited as a click on the input line
+        ; starts it, then put back as a click on a cell does: it holds what
+        ; it held, the sum the same.
+        inc     t_check
+        lda     #0
+        sta     cur_row
+        sta     cur_col
+        jsr     key_edit
+        lda     edit_len
+        cmp     #1
+        beq     :+
+        jmp     t_fail
+:       lda     edit
+        cmp     #'1'
+        beq     :+
+        jmp     t_fail
+:       inc     t_check
+        jsr     commit
+        jsr     sum_same
+
+        ; 8: nothing typed, nothing put in: the line empty all the same,
+        ; A1 stays.
+        inc     t_check
+        jsr     key_edit
+        lda     #0
+        sta     edit_len
+        jsr     commit
+        lda     editing
+        beq     :+
+        jmp     t_fail
+:       jsr     sum_same
+
+        ; 9: its 1 deleted (DEL), then put in: A1 cleared, the sum 1 less.
+        inc     t_check
+        jsr     key_edit
+        lda     #KEY_DELETE
+        jsr     edit_key
+        jsr     commit
+        lda     #0
+        sta     want_col
+        lda     #<sum_less
+        ldx     #>sum_less
+        jsr     t_shows
+        bcc     :+
+        jmp     t_fail
+:
+        ; 10-11: A19 made 119 (typed, then put in as RETURN does): Z19 and
+        ; the SUM of all change with it.
+        inc     t_check
+        lda     #18
+        sta     cur_row
+        lda     #0
+        sta     cur_col
+        jsr     type_char_1
+        lda     #'1'
+        jsr     edit_key
+        lda     #'9'
+        jsr     edit_key
+        jsr     commit
+.if STOP = 3
+        jmp     t_pass
+.endif
+        lda     #18
+        sta     want_row
+        lda     #COLUMNS - 1
+        sta     want_col
+        lda     #<row_changed
+        ldx     #>row_changed
+        jsr     t_shows_row
+        bcc     :+
+        jmp     t_fail
+:       inc     t_check
+        lda     #0
+        sta     want_col
+        lda     #<sum_changed
+        ldx     #>sum_changed
+        jsr     t_shows
+        bcc     t_pass
+        jmp     t_fail
+
+t_pass:
+        lda     #0
+        tax
+        jmp     _exit
+t_fail:
+        lda     t_check
+        ldx     #0
+        jmp     _exit
+
+; ------------------------------------------------------------------------
+; The stand-in for do_io, for read_sheet's request: the file's next
+; BLOCK bytes (or what is left) into its data, IO_END with the last.
+;
+; @param A  the request, low byte (X high byte)
+; @return A  IO_OK, or IO_END
+; ------------------------------------------------------------------------
+t_do_io:
+        sta     r0
+        stx     r0 + 1
+        ldy     #RQ_DATA
+        lda     (r0),y
+        sta     to
+        iny
+        lda     (r0),y
+        sta     to + 1
+        lda     file_at
+        sta     from
+        lda     file_at + 1
+        sta     from + 1
+        lda     #<file_end              ; what is left, at most BLOCK
+        sec
+        sbc     file_at
+        tax
+        lda     #>file_end
+        sbc     file_at + 1
+        bne     @block
+        cpx     #BLOCK
+        bcc     @rest
+@block:
+        ldx     #BLOCK
+@rest:
+        txa
+        ldy     #RQ_ACTUAL
+        sta     (r0),y
+        iny
+        lda     #0
+        sta     (r0),y
+        txa
+        clc
+        adc     file_at
+        sta     file_at
+        bcc     :+
+        inc     file_at + 1
+:       ldy     #0
+@copy:
+        cpy     #0                      ; X bytes
+        beq     :+
+:       txa
+        beq     @copied
+        lda     (from),y
+        sta     (to),y
+        iny
+        dex
+        jmp     :-
+@copied:
+        lda     file_at
+        cmp     #<file_end
+        bne     @ok
+        lda     file_at + 1
+        cmp     #>file_end
+        bne     @ok
+        lda     #IO_END
+        rts
+@ok:
+        lda     #IO_OK
+        rts
+
+; ------------------------------------------------------------------------
+; Starts typing anew with a 1, as a key typed on the sheet does.
+; ------------------------------------------------------------------------
+type_char_1:
+        lda     #'1'
+        jmp     type_char
+
+; ------------------------------------------------------------------------
+; Fails the check unless the SUM still shows sum_wanted.
+; ------------------------------------------------------------------------
+sum_same:
+        lda     #0
+        sta     want_col
+        lda     #<sum_wanted
+        ldx     #>sum_wanted
+        jsr     t_shows
+        bcc     :+
+        jmp     t_fail
+:       rts
+
+; ------------------------------------------------------------------------
+; Tells whether the cell want_row (ROWS_IN; t_shows_row: as it is),
+; want_col shows a text.
+;
+; @param A  the text, low byte (X high byte), ending in 0
+; @return C  set when it does not
+; ------------------------------------------------------------------------
+t_shows:
+        ldy     #ROWS_IN
+        sty     want_row
+t_shows_row:
+        sta     wanted
+        stx     wanted + 1
+        lda     want_row
+        jsr     enter_band
+        lda     #0
+        sta     text_at
+        jsr     find
+        bne     @none
+        jsr     cell_text
+        jsr     end_text
+        jsr     leave_band
+        ldy     #$FF
+@char:
+        iny
+        lda     text,y
+        cmp     (wanted),y
+        bne     @differ
+        cmp     #0
+        bne     @char
+        clc
+        rts
+@none:
+        jsr     leave_band
+@differ:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; The desktop's error_box (the sheet full): the check fails.
+; ------------------------------------------------------------------------
+t_error:
+        lda     t_check
+        ldx     #0
+        jmp     _exit
+
+; ------------------------------------------------------------------------
+; The desktop's upper: A in capitals if a letter. Keeps X and Y.
+; ------------------------------------------------------------------------
+t_upper:
+        cmp     #'a'
+        bcc     @done
+        cmp     #'z' + 1
+        bcs     @done
+        and     #$DF
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; The stand-in for the REU's DMA, as test_swap's: REU_LENGTH bytes
+; between REU_C64 and FAKE + REU_REU.
+;
+; @param A  the command: bit 0 clear the C64 to the REU
+; ------------------------------------------------------------------------
+fake_dma:
+        and     #1
+        eor     #1
+        sta     stash
+        lda     REU_REU + 2
+        beq     :+
+        lda     #99                     ; past the stand-in
+        ldx     #0
+        jmp     _exit
+:       lda     REU_LENGTH
+        sta     left
+        lda     REU_LENGTH + 1
+        sta     left + 1
+        ldy     #0
+@byte:
+        lda     REU_C64
+        sta     from
+        lda     REU_C64 + 1
+        sta     from + 1
+        lda     REU_REU
+        sta     to
+        lda     REU_REU + 1
+        clc
+        adc     #>FAKE
+        sta     to + 1
+        lda     stash
+        beq     @fetch
+        lda     (from),y
+        sta     (to),y
+        jmp     @moved
+@fetch:
+        lda     (to),y
+        sta     (from),y
+@moved:
+        bit     REU_CONTROL
+        bmi     @reu                    ; the C64 address stays
+        inc     REU_C64
+        bne     @reu
+        inc     REU_C64 + 1
+@reu:
+        inc     REU_REU
+        bne     @count
+        inc     REU_REU + 1
+@count:
+        lda     left
+        bne     :+
+        dec     left + 1
+:       dec     left
+        lda     left
+        ora     left + 1
+        bne     @byte
+        lda     #1
+        sta     REU_LENGTH
+        lda     #0
+        sta     REU_LENGTH + 1
+        rts

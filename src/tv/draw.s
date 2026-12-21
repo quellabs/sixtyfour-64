@@ -20,7 +20,7 @@
 
         .export buf_fill, buf_text
         .import buf_code, buf_color, buf_at     ; shared.s
-        .export write_row, view_origin, origin_x, origin_y
+        .export write_row, view_origin, origin_x, origin_y, clip_of
         .export self_rect, vrect, paint, paint_area, full_paint_area
         .export full_screen
         .export outline, invert_outline, row_low, row_high
@@ -117,6 +117,36 @@ full_paint_area:
         sta     paint_area,x
         dex
         bpl     @copy
+        rts
+
+; ------------------------------------------------------------------------
+; Gives, in a view's draw, the part of it being drawn (where write_row
+; may write), in its own coordinates (TView::getClipRect): a draw may
+; leave out what lies outside. Keeps X.
+;
+; @param r0  where to put the rectangle
+; ------------------------------------------------------------------------
+clip_of:
+        ldy     #RECT_AX
+        lda     clip + RECT_AX
+        sec
+        sbc     origin_x
+        sta     (r0),y
+        ldy     #RECT_AY
+        lda     clip + RECT_AY
+        sec
+        sbc     origin_y
+        sta     (r0),y
+        ldy     #RECT_BX
+        lda     clip + RECT_BX
+        sec
+        sbc     origin_x
+        sta     (r0),y
+        ldy     #RECT_BY
+        lda     clip + RECT_BY
+        sec
+        sbc     origin_y
+        sta     (r0),y
         rts
 
 ; ------------------------------------------------------------------------
