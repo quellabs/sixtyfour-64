@@ -16,7 +16,9 @@
 ; thrown away. A block out keeps its place in its master pointer: its
 ; address's high byte MP_OUT, the place in the low byte and MP_USED.
 ; mem_lock brings a block back, wherever there is room, its place given
-; back. Unmarked handles never go out.
+; back. Unmarked handles never go out. With no driver, or the REU full,
+; nothing more goes out while that allocation lasts; the marks stay, and
+; the next allocation short of room tries again.
 ;
 ; Every routine changes r0 to r3.
 
@@ -68,6 +70,8 @@ block_size: .res 2              ; mem_compact's
 have_gap:   .res 1
 best:       .res 2              ; purge_one's (high byte 0: none yet)
 best_age:   .res 1
+may_go:     .res 1              ; purge_one's: what may go (BF_SWAP off
+                                ; once one could not go out)
 largest:    .res 2              ; mem_largest's
 target:     .res 2              ; mem_reserve's: the block's address
 old:        .res 2              ; mem_set_size's: the block it had
@@ -653,7 +657,7 @@ mem_lock:
 ; ------------------------------------------------------------------------
 ; Marks a handle swappable: its block may wait in expansion memory while
 ; room is short. Without expansion memory, or with it full, the block
-; stays when room runs out, and the mark goes. Not code (BF_STAYS).
+; stays when room runs out, still marked. Not code (BF_STAYS).
 ;
 ; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -1224,6 +1228,8 @@ allocate_aligned:
 ; @return C  set when there is no room; else r0 is the block
 ; ------------------------------------------------------------------------
 allocate:
+        lda     #BF_SWAP | BF_PURGEABLE ; out or thrown away, as they may
+        sta     may_go
         jsr     find_fit
         bcc     take
 @squeeze:
@@ -1471,7 +1477,9 @@ split:
         jmp     free_block
 
 ; ------------------------------------------------------------------------
-; Throws away the unlocked purgeable handle's block locked longest ago.
+; Makes room: of the unlocked handles' blocks that may go (may_go), the
+; one locked longest ago goes, out to expansion memory when swappable,
+; else thrown away.
 ;
 ; @return C  set when there is none
 ; ------------------------------------------------------------------------
@@ -1488,7 +1496,7 @@ purge_one:
         cmp     #BK_HANDLE
         bne     @next
         txa
-        and     #BF_SWAP | BF_PURGEABLE
+        and     may_go
         beq     @next
 
         ; Its age: the locks since its last one.
@@ -1520,6 +1528,7 @@ purge_one:
         sta     r0
         ldy     #H_FLAGS
         lda     (r0),y
+        and     may_go
         and     #BF_SWAP
         bne     @out
         jsr     purge_block
@@ -1547,8 +1556,8 @@ purge_one:
         clc
         rts
 @no_place:
-        lda     #BF_SWAP                ; none after all: it stays
-        jsr     clear_flag
+        lda     #BF_PURGEABLE           ; no room out there: it stays, and
+        sta     may_go                  ; only purgeable ones go now
         clc
         rts
 

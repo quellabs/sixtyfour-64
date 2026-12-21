@@ -5,7 +5,7 @@
 ; 8 units of plain memory at FAKE.
 ;
 ; A heap of 2 KiB holds three handles of 512 bytes. First with no driver:
-; a fourth has no room, and the marks go. Then with one: marking takes
+; a fourth has no room, and the marks stay. Then with one: marking takes
 ; no place, a fourth sends the one locked longest ago out (its place in
 ; its master pointer), locking brings it back whole and gives the place
 ; back, an unmarked handle never goes out, giving an owner's memory back
@@ -14,8 +14,9 @@
 ;
 ; Between, the ways a block out is given up: a handle out given back,
 ; filled anew, or failing to come back and then its owner's memory gone,
-; each giving its place back; and with the REU full, nothing taken and
-; the master pointers as they were.
+; each giving its place back; and with the REU full, nothing taken, the
+; master pointers as they were and the marks kept, a block going out
+; once there is room there again.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -166,7 +167,7 @@ _main:
         jsr     new_heap
 
         ; 1-3: no driver: marked, it stays as any handle; a fourth has no
-        ; room, and the mark is gone.
+        ; room, and the mark stays.
         NEW     h_a, 'A'
         EXPECT_CC
         lda     h_a
@@ -181,7 +182,7 @@ _main:
         jsr     flags_of
         and     #BF_SWAP
         ldx     #0
-        EXPECT_AX 0
+        EXPECT_AX BF_SWAP
         ldy     #OWNER
         jsr     mem_dispose_owner
 
@@ -256,7 +257,7 @@ _main:
 
         jsr     cleanup_checks
 
-        ; 39: no room for a lock: everything else locked or unmarked. A
+        ; 41: no room for a lock: everything else locked or unmarked. A
         ; out for D, B and C locked: locking A stops the program where it
         ; called.
         jsr     new_heap
@@ -352,8 +353,9 @@ cleanup_checks:
         jsr     x_size
         EXPECT_AX FAKE_UNITS - 1
 
-        ; 34-38: the REU full (all its units another owner's): a fourth
-        ; has no room, nothing went out, the marks went, nothing taken.
+        ; 34-40: the REU full (all its units another owner's): a fourth
+        ; has no room, nothing went out, the marks stay, nothing taken.
+        ; The units given back, a fourth again: B (A is locked) goes out.
         jsr     x_size
         ldy     #OWNER + 1
         jsr     x_alloc
@@ -372,13 +374,16 @@ cleanup_checks:
         jsr     flags_of
         and     #BF_SWAP
         ldx     #0
-        EXPECT_AX 0
+        EXPECT_AX BF_SWAP
         EXPECT_DATA h_a, 'A'
         jsr     x_size
         EXPECT_AX 0
         lda     taken
         ldx     taken + 1
         jsr     x_free
+        NEW     h_d, 'D'
+        EXPECT_CC
+        EXPECT_OUT h_b
         ldy     #OWNER
         jmp     mem_dispose_owner
 

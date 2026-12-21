@@ -2110,6 +2110,24 @@ in the REU, below.)
       on purpose made `test_swap` fail. One slip found and fixed: a
       block brought back other than by `mem_lock` kept its place's byte
       as its "last used" stamp.
+    - **The mark kept when the REU is full** (2026-12-21, the user's
+      choice): a block that cannot go out stays, still marked; for the
+      rest of that allocation only purgeable blocks go, and the next one
+      short of room tries again. Before, the mark went for good. 10
+      bytes (112 left in the kernel's high area). `test_swap` checks the
+      marks staying, with no driver and with the REU full, and a block
+      going out once the REU has room again.
+    - **Programs using the driver too** (the user's question): they
+      share the REU with the allocator and the RAM disk through the one
+      table of units, so nothing overlaps; nothing keeps room for any of
+      them. The rules for programs are in `sdk/xmem.inc`. Checked:
+      owners cannot be mixed up when a program ends. Programs' owners
+      are 2, 3 and 16 to 31, the table's "more" byte $FF, and every
+      unit the system holds (table, map, pool, large places, the RAM
+      disk's) is `OWNER_SYSTEM` (1), which the kernel never ends: the
+      widest end (`mem_dispose_from`, a new main program) starts at
+      `OWNER_LIBRARY`. A program's swapped blocks lie in system units
+      and go through its master pointers instead.
 
 ### The RAM disk
 

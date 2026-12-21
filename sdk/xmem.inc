@@ -14,6 +14,21 @@
 ; packed into units: a place is its first page's number, 0 never one. A
 ; handle of 0 copies from the REU's own addresses: r2 and r3's low byte
 ; the address itself, a page's number times XM_PAGE.
+;
+; A program using it directly shares it with the system: the kernel's
+; allocator (its swappable handles' blocks), the RAM disk. One table of
+; units serves them all, so they never overlap, but none has room kept
+; for it. A program:
+; - takes units with XM_ALLOC under its own owner and gives them back
+;   with XM_FREE; when its memory goes (it quits, or is stopped) the
+;   kernel gives back all it still has (XM_ENDED). The system's own
+;   units (OWNER_SYSTEM) never go that way.
+; - never copies with handle 0: those addresses are the system's (the
+;   table, the pages, the RAM disk).
+; - checks C after XM_ALLOC: the REU may be full, of swapped blocks too.
+; - does not count on XM_SIZE's free units being together: a block is
+;   units together, and the system's pages lie among them.
+; - keeps what it needs from r0 over XM_SIZE, which returns there.
 
 XM_VERSION      = 3             ; the order of the entries below
 XM_UNIT         = 4096
