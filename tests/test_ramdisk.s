@@ -1,6 +1,6 @@
-; Unit test of the RAM disk (ext/ramdisk.s) over the memory driver
+; Unit test of the RAM disk (ext/ramdisk.s) over the memory KEXT
 ; (ext/reu.s), run under sim65 with a stand-in for the REU as test_reu's:
-; 7 units of plain memory at FAKE. The kernel's driver_find, io_reply and
+; 7 units of plain memory at FAKE. The kernel's kext_find, io_reply and
 ; device_take are stand-ins at their jump table entries: the first gives
 ; REU's entries, the second counts replies, the third takes the device
 ; asked for if it is 16.
@@ -28,7 +28,7 @@ x_size          = entries + 3 * XM_SIZE
 
 FAKE            = $4000         ; the stand-in's memory
 FAKE_UNITS      = 7
-FREE_AT_START   = FAKE_UNITS - 2 ; less the driver's table and the map
+FREE_AT_START   = FAKE_UNITS - 2 ; less the memory KEXT's table and the map
 SIZE            = 600           ; the test file's bytes
 
 REU_C64         = $DF02
@@ -159,7 +159,7 @@ _main:
         sta     units + 1
         jsr     init_table
         lda     #$4C                    ; the kernel's entries
-        sta     driver_find
+        sta     kext_find
         sta     io_reply
         sta     device_take
         lda     #<fake_take
@@ -167,9 +167,9 @@ _main:
         lda     #>fake_take
         sta     device_take + 2
         lda     #<fake_find
-        sta     driver_find + 1
+        sta     kext_find + 1
         lda     #>fake_find
-        sta     driver_find + 2
+        sta     kext_find + 2
         lda     #<fake_reply
         sta     io_reply + 1
         lda     #>fake_reply
@@ -410,7 +410,7 @@ send:
         jmp     ramdisk_request
 
 ; ------------------------------------------------------------------------
-; The kernel's driver_find and io_reply, as stand-ins.
+; The kernel's kext_find and io_reply, as stand-ins.
 ; ------------------------------------------------------------------------
 fake_find:
         lda     #<entries

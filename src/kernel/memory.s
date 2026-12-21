@@ -11,12 +11,12 @@
 ; Step B (docs/plan.md): a handle marked swappable (mem_swappable) has
 ; BF_SWAP. When room runs out, after compacting, the unlocked handle's
 ; block locked longest ago that is swappable or purgeable goes: a
-; swappable one out to a place the memory driver (KIND_MEMORY, its
+; swappable one out to a place the memory KEXT (KIND_MEMORY, its
 ; XM_VERSION 3 or later) gives it in expansion memory, a purgeable one
 ; thrown away. A block out keeps its place in its master pointer: its
 ; address's high byte MP_OUT, the place in the low byte and MP_USED.
 ; mem_lock brings a block back, wherever there is room, its place given
-; back. Unmarked handles never go out. With no driver, or the REU full,
+; back. Unmarked handles never go out. With no memory KEXT, or the REU full,
 ; nothing more goes out while that allocation lasts; the marks stay, and
 ; the next allocation short of room tries again.
 ;
@@ -37,9 +37,9 @@
         .export mem_fixed_high          ; the start's end's, not in the jump table
 
         .importzp r0, r1, r2, r3
-        .import drivers_ended, driver_find
+        .import kexts_ended, kext_find
 
-XM_PAGES        = 3             ; the memory driver's version with places
+XM_PAGES        = 3             ; the memory KEXT's version with places
 
 AT_TARGET       = $80           ; align: the data at target (mem_reserve)
 
@@ -83,7 +83,7 @@ lock_sp:    .res 1              ; mem_lock's caller's stack pointer
 
         .segment "DATA"
 
-; Calls the memory driver's entry xm_call found.
+; Calls the memory KEXT's entry xm_call found.
 xm_jmp: jmp     $0000
 
         .segment "HICODE"
@@ -543,7 +543,7 @@ out_and_in:
         jsr     master_of_r0
         ldy     #XM_OUT
         jsr     xm_call
-        bcs     @none                   ; no driver, or no place
+        bcs     @none                   ; no memory KEXT, or no place
         ldy     #MP_ADDRESS             ; out, as purge_one sends it
         sta     (r1),y
         iny
@@ -787,7 +787,7 @@ bring_done:
 ; Reads the size and flags of the block of the handle r1, which is out.
 ;
 ; @return A  its size, low byte (X high byte); kind its flags; C set
-;            when there is no driver
+;            when there is no memory KEXT
 ; ------------------------------------------------------------------------
 look_out:
         jsr     place_of
@@ -821,22 +821,22 @@ place_of:
         rts
 
 ; ------------------------------------------------------------------------
-; Calls an entry of the memory driver, if there is one with places
+; Calls an entry of the memory KEXT, if there is one with places
 ; (XM_PAGES); the entry gets A, X, r0 to r3 as given.
 ;
 ; @param Y  the entry (XM_)
-; @return C  set when there is no driver; else as the entry returns
+; @return C  set when there is no memory KEXT; else as the entry returns
 ; ------------------------------------------------------------------------
 xm_call:
         sta     xm_a
         stx     xm_x
         sty     entry
-        lda     r0                      ; driver_find changes it
+        lda     r0                      ; kext_find changes it
         pha
         lda     r0+1
         pha
         lda     #KIND_MEMORY
-        jsr     driver_find
+        jsr     kext_find
         bcs     @back
         cpy     #XM_PAGES
         bcc     @back                   ; C set: too old
@@ -924,7 +924,7 @@ mem_dispose_owner:
 dispose:
         sta     req_last
         sty     req_owner
-        jsr     drivers_ended           ; what drivers hold for them too
+        jsr     kexts_ended             ; what KEXTs hold for them too
         jsr     first_block
         bcs     @masters
 @block:

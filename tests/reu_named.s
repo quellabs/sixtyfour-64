@@ -1,5 +1,5 @@
-; For unit tests that link both the REU driver (ext/reu.s) and DECIMAL,
-; which export the same name: the driver under names of its own.
+; For unit tests that link both the REU KEXT (ext/reu.s) and DECIMAL,
+; which export the same name: the KEXT under names of its own.
 
 .define entries reu_entries
 .define units reu_units

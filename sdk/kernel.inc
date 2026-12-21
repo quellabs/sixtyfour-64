@@ -83,8 +83,8 @@
         ; Memory (src/kernel/memory.s), from API_VERSION 9.
         J       mem_set_size            ; A/X size, r1 handle: contents kept; C no room
 
-        ; Drivers (src/kernel/driver.s), from API_VERSION 10.
-        J       driver_find             ; A a kind: A/X its driver's entry table, Y their version; C none
+        ; KEXTs' entry tables (src/kernel/kext.s), from API_VERSION 10.
+        J       kext_find               ; A a kind: A/X its KEXT's entry table, Y their version; C none
 
         ; Memory again (step B), from API_VERSION 11.
         J       mem_swappable           ; A/X handle: may wait in expansion memory (if there, room)

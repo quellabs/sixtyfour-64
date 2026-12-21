@@ -9,7 +9,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 decrunch memory driver devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
+; links: ext o65 decrunch memory kext devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -74,8 +74,8 @@ anydisk: .incbin "anydisk.o65"
 anydisk_end:
 disk1581: .incbin "disk1581.o65"
 disk1581_end:
-predriver: .incbin "predriver.o65"
-predriver_end:
+pretable: .incbin "pretable.o65"
+pretable_end:
 absent: .incbin "absent.o65"
 absent_end:
 
@@ -249,8 +249,8 @@ version_checks:
         EXPECT_CS
         EXPECT_A LOAD_NOT_EXTENSION
 
-        ; 15-17: nor one built before TAG_DRIVER.
-        ADD     predriver, predriver_end
+        ; 15-17: nor one built before TAG_TABLE.
+        ADD     pretable, pretable_end
         EXPECT_CS
         EXPECT_A O65_TOO_OLD
         lda     ext_count

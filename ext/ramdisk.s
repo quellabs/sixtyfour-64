@@ -1,12 +1,12 @@
 ; The RAM disk (docs/plan.md, "The RAM disk"): device 16, a drive kept in
-; expansion memory, through the memory driver (sdk/xmem.inc). A storage
+; expansion memory, through the memory KEXT (sdk/xmem.inc). A storage
 ; extension that takes device 16 in its start (device_take); with no
-; memory driver its start declines, so it is given back and there is no
-; device 16. Its priority is below the memory driver's, so that one has
+; memory KEXT its start declines, so it is given back and there is no
+; device 16. Its priority is below the memory KEXT's, so that one has
 ; started first.
 ;
 ; Files are chains of pages of 256 bytes, in units it takes from the
-; driver as files grow (its owner the system's) and gives back as files
+; memory KEXT as files grow (its owner the system's) and gives back as files
 ; go. A map in the REU, made at start, holds a page's next (2 bytes a
 ; page of the whole REU: 0 a page free, END a file's last, else the
 ; next) and a unit's state (a byte a unit: 0 not the RAM disk's, else 1
@@ -46,7 +46,7 @@ MODE_READ       = 1
 MODE_WRITE      = 2
 MODE_LIST       = 3             ; read, the listing: its pages freed at close
 
-; The driver's entries used, in xm's order.
+; The memory KEXT's entries used, in xm's order.
 x_size          = xm
 x_alloc         = xm + 3
 x_free          = xm + 6
@@ -85,7 +85,7 @@ types:          .byte "PSU"
 
         .segment "BSS"
 
-xm:         .res 3 * XM_USED    ; a JMP to each driver entry used
+xm:         .res 3 * XM_USED    ; a JMP to each entry used
 total:      .res 2              ; the REU's units
 ours_at:    .res 3              ; where in the map the units' states start
 map:        .res 2              ; the map's handle
@@ -162,14 +162,14 @@ buf:        .res 256            ; a page
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Finds the memory driver, of a version that lends pages, and makes a
+; Finds the memory KEXT, of a version that lends pages, and makes a
 ; JMP to each of its entries used.
 ;
 ; @return C  set when there is none
 ; ------------------------------------------------------------------------
-find_driver:
+find_kext:
         lda     #KIND_MEMORY
-        jsr     driver_find
+        jsr     kext_find
         bcs     @no
         cpy     #XM_VERSION
         bcc     @no
@@ -200,22 +200,22 @@ find_driver:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts it: finds the memory driver, takes device 16, makes the map, all
+; Starts it: finds the memory KEXT, takes device 16, makes the map, all
 ; 0, its size the REU's units times 33 (2 bytes a page, 1 a unit). An
 ; empty disk.
 ;
-; @return C  set when there is no memory driver, device 16 is taken, or
+; @return C  set when there is no memory KEXT, device 16 is taken, or
 ;            there is no room for the map
 ; ------------------------------------------------------------------------
 start:
-        jsr     find_driver
+        jsr     find_kext
         bcs     @declined
         lda     #16                     ; its device (given back with it
         jsr     device_take             ; when the start fails)
-        bcc     @driver
+        bcc     @kext
 @declined:
         rts
-@driver:
+@kext:
         ldx     #CHANNELS - 1
         lda     #$FF
 @channel:
@@ -875,7 +875,7 @@ n_room:
         rts
 
 ; ------------------------------------------------------------------------
-; The driver's arguments for n bytes between data and channel X's place.
+; The memory KEXT's arguments for n bytes between data and channel X's place.
 ;
 ; @return A  n's low byte
 ; ------------------------------------------------------------------------
@@ -1505,7 +1505,7 @@ copy:
         jsr     free_chain
         jmp     full
 
-; The driver's arguments for page pg, all of it, and buf.
+; The memory KEXT's arguments for page pg, all of it, and buf.
 page_whole:
         lda     #0
         sta     po
@@ -1863,7 +1863,7 @@ find_unit:
 
 ; ------------------------------------------------------------------------
 ; Frees the pages of the chain from p on; a unit with none in use goes
-; back to the driver.
+; back to the memory KEXT.
 ; ------------------------------------------------------------------------
 free_chain:
         lda     p + 1
@@ -2010,7 +2010,7 @@ map_fetch:
         jsr     map_args
         jmp     x_fetch
 
-; The driver's map arguments (moff in the map). Keeps A and X.
+; The memory KEXT's map arguments (moff in the map). Keeps A and X.
 map_args:
         pha
         lda     map
@@ -2026,7 +2026,7 @@ map_args:
         pla
         rts
 
-; The driver's arguments for the REU's own address: page pg, offset po.
+; The memory KEXT's arguments for the REU's own address: page pg, offset po.
 page_args:
         lda     #0
         sta     r1

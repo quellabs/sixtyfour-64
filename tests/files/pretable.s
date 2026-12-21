@@ -1,5 +1,5 @@
-; An extension for test_ext built before TAG_DRIVER (EXT_OLDEST), its
-; name where TAG_DRIVER is now: refused.
+; An extension for test_ext built before TAG_TABLE (EXT_OLDEST), its
+; name where TAG_TABLE is now: refused.
 
         .include "sixtyfour.inc"
 

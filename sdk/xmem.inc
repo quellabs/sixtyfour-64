@@ -1,6 +1,6 @@
 ; Expansion memory (docs/plan.md, "The REU itself"): the entries of a
-; KIND_MEMORY driver (tag.inc, "Drivers"), such as REU's (ext/reu.s).
-; A program asks for it with driver_find (A = KIND_MEMORY), refuses one
+; KIND_MEMORY KEXT (tag.inc, "Entry tables"), such as REU's (ext/reu.s).
+; A program asks for it with kext_find (A = KIND_MEMORY), refuses one
 ; whose version (Y) is below XM_VERSION, and calls its entries through
 ; JMPs of its own (LIB_ENTRY). Without one there is no expansion memory.
 ;
@@ -34,7 +34,7 @@ XM_VERSION      = 3             ; the order of the entries below
 XM_UNIT         = 4096
 XM_PAGE         = 256
 
-XM_ENDED        = DRIVER_ENDED  ; the kernel's (tag.inc)
+XM_ENDED        = KEXT_ENDED    ; the kernel's (tag.inc)
 XM_SIZE         = 1             ; A/X the free units, r0 all of them
 XM_ALLOC        = 2             ; A/X units, Y owner: A/X a handle; C no room
 XM_FREE         = 3             ; A/X a handle
