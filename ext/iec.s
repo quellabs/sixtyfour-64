@@ -45,7 +45,7 @@ TIMER_B_LOW     = $DC06
 TIMER_B_HIGH    = $DC07
 TIMER_B_CONTROL = $DC0F
 ONE_SHOT        = %00011001     ; start, one shot, load the latch
-TIMER_B_DONE    = %00000010     ; in CIA1_ICR
+TIMER_RUNNING   = %00000001     ; in TIMER_B_CONTROL, until a one-shot runs out
 EOI_WAIT        = 1             ; 256 cycles: the 200 microseconds of EOI
 ONE_MS          = 4             ; 1024 cycles
 
@@ -883,17 +883,20 @@ start_timer:
         sta     TIMER_B_LOW
         lda     #ONE_SHOT
         sta     TIMER_B_CONTROL
-        lda     CIA1_ICR                ; clears what was pending
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the timer ran out.
+; Tells whether the timer ran out: a one-shot timer stops then, clearing
+; its start bit. Not by its flag in CIA1_ICR: a read in the very cycle it
+; runs out gives 0 and clears the flag, so a loop polling it could wait
+; for ever (as it did once, loading a program).
 ;
 ; @return Z  clear when it has
 ; ------------------------------------------------------------------------
 expired:
-        lda     CIA1_ICR
-        and     #TIMER_B_DONE
+        lda     TIMER_B_CONTROL
+        and     #TIMER_RUNNING
+        eor     #TIMER_RUNNING
         rts
 
 ; ------------------------------------------------------------------------
