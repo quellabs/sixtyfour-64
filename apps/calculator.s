@@ -41,14 +41,14 @@ LINE_MAX        = 2 * DIGITS_MAX + 5 ; "-2147483648 * -2147483648 ="
 
 ; A key of the keypad: column and row in the grid, its number.
 .macro PAD col, row, key
-        BUTTON  2 + 4 * (col), 4 + 2 * (row), 3, texts + 2 * (key), CM_KEY + (key), 0
+        BUTTON  2 + 4 * (col), 5 + 2 * (row), 3, texts + 2 * (key), CM_KEY + (key), 0
 .endmacro
 
         .segment "DATA"
 
-window:     WINDOW_OF calc_class, 9, 4, 20, 13, title, 0, WF_MOVE | WF_CLOSE, 0, 0
-history:    STATIC_TEXT 2, 1, DISPLAY_W, 1, said
-display:    STATIC_TEXT 2, 2, DISPLAY_W, 1, shown
+window:     WINDOW_OF calc_class, 9, 4, 20, 14, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+history:    STATIC_TEXT 2, 2, DISPLAY_W, 1, said
+display:    STATIC_TEXT 2, 3, DISPLAY_W, 1, shown
 pad:        PAD 0, 0, 7
             PAD 1, 0, 8
             PAD 2, 0, 9
