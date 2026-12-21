@@ -142,17 +142,21 @@ Only cells with something in them take memory (a sparse sheet).
   with the `=`). 11 bytes for a number, 4 plus the text for text, 14
   to 43 for a formula: always under 256, as the record mover needs.
 - **The records** are kept in order of address (row, then column) in
-  one handle from the system's allocator, a column's cells being found
-  by a search; moving through the sheet row by row, as recalculation
-  and the drawing do, reads them in order. The handle starts at 512
-  bytes and grows by 512 at a time with the kernel's `mem_set_size`,
-  which keeps what it holds; a new sheet gives it back its first size.
-  As a handle it may move between events, so its address is read again
-  at the start of each.
-- **How many**: the application's code is about 8 KB, the libraries are
-  shared; what remains of the heap holds roughly 1000 to 1500 filled
-  cells. With the REU (step 9) the records can live there and the sheet
-  can grow.
+  bands of 4 rows, each band a handle from the system's allocator,
+  marked swappable; a column's cells are found by a search in their
+  band, and moving through the sheet row by row, as recalculation and
+  the drawing do, reads them in order. A band's handle is taken with
+  its first cell and grows by 128 bytes at a time with the kernel's
+  `mem_set_size`, which keeps what it holds; a new sheet gives them all
+  back. A band is entered (locked, its address read) before its records
+  are read or changed and left (unlocked) after; CALC64 counts the
+  enterings, so a band entered twice stays locked until left twice.
+  None stays entered between events.
+- **How many**: without an REU, what the code leaves of the heap holds
+  a few hundred filled cells. With the REU (step 9) the bands not in
+  use wait there while memory is short, so the whole sheet, 26 by 255,
+  fits: a band of 4 rows of 26 numbers is about 1.2 KiB, small enough
+  for the gaps the code leaves.
 
 ## Formulas
 
@@ -183,8 +187,22 @@ formula is a cycle too). Nothing recurses across cells, so a long chain
 cannot overflow the 6510's stack; a chain written backwards takes a
 pass a cell.
 
-Later, if it is slow on big sheets: only the cells that depend on the
-changed one are marked out of date.
+After loading, and when a change is followed too far, every formula is
+marked out of date. After a change to one cell only the formulas that
+depend on it are (built 2026-12-21): each band keeps a box, the cells
+the ranges of its formulas reach, all in one, made anew by a whole
+recalculation and grown as formulas are typed in. The changed cell goes
+into a queue; each band whose box holds it is looked through, and its
+formulas whose ranges hold the cell (read again for their ranges only,
+no cell read) are marked out of date and their cells queued in turn.
+Past 32 cells queued, everything is worked out again. The passes then
+pass by the bands with no formula out of date.
+
+A range's function does only what it needs per cell: `SUM` and `AVG`
+add, `MIN` and `MAX` compare, and the numbers are counted as a 16-bit
+whole number, made a decimal once at the end (`COUNT`, `AVG`). Each
+DECIMAL call costs some thousands of cycles; before, every cell had two
+compares and two adds.
 
 ## Screen
 

@@ -4,21 +4,25 @@
 ; expected, or hold it as typed; formulas that do not read are refused.
 ; Keys go through edit_key as typed into the input line, and the text
 ; must come out as expected.
-; The records live in a buffer behind a master pointer of the test's
-; own; DECIMAL is linked in, and the desktop's upper and pointer_set are stubs.
+; The records live in bands of handles from the real allocator, in a
+; heap of the test's own (the jump table's allocator entries going to it:
+; memtable); DECIMAL is linked in, and the desktop's upper and
+; pointer_set are stubs.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/decimal zp
+; links: ../libraries/decimal ../tests/memtable memory driver zp
 
         .include "../apps/calc64.s"
 
         .export _main
         .import _exit
         .import entries
+        .import mem_table, mem_init
 
-T_ROOM          = 8192          ; the records' buffer
+T_ROOM          = 16384         ; the heap the bands are in
+T_OWNER         = 20            ; CALC64's owner
 
 ; A case: what to do, the cell (a column letter and a row from 1), a
 ; text. 'p' puts the text in the cell, 's' checks what the cell shows,
@@ -48,9 +52,11 @@ T_ROOM          = 8192          ; the records' buffer
         .byte   'k', 0, 0, text, 0
 .endmacro
 
-        .segment "ROOM"                 ; the desktop's upper and pointer_set,
+        .segment "ROOM"                 ; the desktop's error_box, upper and pointer_set,
                                         ; at their entries
-        .res    upper - MAIN_ROOM
+        .res    error_box - MAIN_ROOM
+        jmp     t_error                 ; an error shown: the check fails
+        .res    upper - error_box - 3
         jmp     t_upper
         .res    pointer_set - upper - 3
         rts                             ; no pointer here
@@ -243,7 +249,6 @@ t_keys:     .res EDIT_MAX + 2           ; the keys a TYPE case types
 t_line:     .res EDIT_MAX + 2           ; the input line between them
 t_len:      .res 1                      ; its length
 t_pos:      .res 1                      ; and its text cursor
-t_master:   .res MP_ADDRESS + 2         ; the handle: where the records are
 t_room:     .res T_ROOM
 
         .segment "CODE"
@@ -263,27 +268,23 @@ _main:
         lda     #>(entries + 3 * DEC_TO_TEXT)
         sta     dec_to_text + 2
 
-        lda     #<t_room                ; an empty sheet in t_room
-        sta     t_master + MP_ADDRESS
+        jsr     mem_table               ; the allocator, its heap t_room
+        lda     #<t_room
+        sta     r0
         lda     #>t_room
-        sta     t_master + MP_ADDRESS + 1
-        lda     #<t_master
-        sta     handle
-        lda     #>t_master
-        sta     handle + 1
-        lda     #<T_ROOM
-        sta     capacity
-        lda     #>T_ROOM
-        sta     capacity + 1
+        sta     r0 + 1
+        lda     #<(t_room + T_ROOM)
+        sta     r1
+        lda     #>(t_room + T_ROOM)
+        sta     r1 + 1
+        jsr     mem_init
+        lda     #T_OWNER                ; an empty sheet, as init has it
+        sta     owner
+        jsr     forget_bands
         lda     #0
-        sta     cells
-        sta     cells + 1
-        sta     cells_end
-        sta     cells_end + 1
         sta     t_check
         sta     t_len
         sta     t_pos
-        jsr     get_base
 
         lda     #<t_cases
         sta     t_at
@@ -297,6 +298,33 @@ _main:
         jsr     t_read
         jsr     t_run
         bcs     @failed
+        lda     nest                    ; every band left again, unlocked
+        bne     @failed
+        ldx     #BANDS - 1
+@unlocked:
+        lda     locks,x
+        bne     @failed
+        lda     band_hi,x               ; and its handle so
+        beq     @no_handle
+        sta     r3 + 1
+        lda     band_lo,x
+        sta     r3
+        ldy     #MP_ADDRESS             ; its block's header
+        lda     (r3),y
+        sec
+        sbc     #HEADER
+        sta     r2
+        iny
+        lda     (r3),y
+        sbc     #0
+        sta     r2 + 1
+        ldy     #H_FLAGS
+        lda     (r2),y
+        and     #BF_LOCKED
+        bne     @failed
+@no_handle:
+        dex
+        bpl     @unlocked
         jmp     @case
 @passed:
         lda     #0
@@ -439,7 +467,8 @@ t_run:
         rts
 @look:
         pha
-        jsr     get_base
+        lda     want_row                ; its band entered, as CALC64 does
+        jsr     enter_band
         lda     #0
         sta     text_at
         jsr     find
@@ -448,11 +477,14 @@ t_run:
         cmp     #'s'
         bne     @holds
         jsr     cell_text
-        jmp     t_same
+        jmp     @made_text
 @holds:
         jsr     put_contents
+@made_text:
+        jsr     leave_band
         jmp     t_same
 @empty:
+        jsr     leave_band
         pla
         ; fall through
 
@@ -476,6 +508,15 @@ t_same:
 @differ:
         sec
         rts
+
+; ------------------------------------------------------------------------
+; The desktop's error_box: no case should show one (the sheet full), so
+; the check fails.
+; ------------------------------------------------------------------------
+t_error:
+        lda     t_check
+        ldx     #0
+        jmp     _exit
 
 ; ------------------------------------------------------------------------
 ; The desktop's upper: A in capitals if a letter. Keeps X and Y.

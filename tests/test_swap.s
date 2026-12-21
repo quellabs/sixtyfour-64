@@ -16,7 +16,8 @@
 ; filled anew, or failing to come back and then its owner's memory gone,
 ; each giving its place back; and with the REU full, nothing taken, the
 ; master pointers as they were and the marks kept, a block going out
-; once there is room there again.
+; once there is room there again. And a swappable block grown where
+; moving it finds no room: out, and back at its new size.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -257,7 +258,35 @@ _main:
 
         jsr     cleanup_checks
 
-        ; 41: no room for a lock: everything else locked or unmarked. A
+        ; 41-42: A grown to twice its size, B swappable, C locked: moving
+        ; it finds only B's room (and the end's), as its own block is in
+        ; the way; so it goes out and comes back at its new size, whole.
+        jsr     new_heap
+        NEW     h_a, 'A'
+        NEW     h_b, 'B'
+        NEW     h_c, 'C'
+        lda     h_a
+        ldx     h_a + 1
+        jsr     mem_swappable
+        lda     h_b
+        ldx     h_b + 1
+        jsr     mem_swappable
+        lda     h_c
+        ldx     h_c + 1
+        jsr     mem_lock
+        lda     h_a
+        sta     r1
+        lda     h_a + 1
+        sta     r1 + 1
+        lda     #<(2 * SIZE)
+        ldx     #>(2 * SIZE)
+        jsr     mem_set_size
+        EXPECT_CC
+        EXPECT_DATA h_a, 'A'
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+
+        ; 43: no room for a lock: everything else locked or unmarked. A
         ; out for D, B and C locked: locking A stops the program where it
         ; called.
         jsr     new_heap

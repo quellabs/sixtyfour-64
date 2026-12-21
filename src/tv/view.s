@@ -10,7 +10,7 @@
         .export call_method
         .export view_draw, fill_view, view_handle_event, view_set_state
         .export view_change_bounds, view_valid, view_shutdown
-        .export draw_view, contains_mouse, clear_event, select, make_first
+        .export draw_view, draw_part, contains_mouse, clear_event, select, make_first
         .export move_to, owner_to_self
         .export blank_row, fill_row, write_first_row, write_row_x, mark_end
         .export with_view, with_field, with_owner
@@ -462,3 +462,40 @@ with_view:
 @none:
         clc
         rts
+
+; ------------------------------------------------------------------------
+; Marks a part of self for redrawing (as draw_view, for less than all of
+; it): only what lies there is drawn again, and a view's draw may ask
+; for that part (clip_of) and leave the rest out. Changes r0 to r2.
+;
+; @param r0  the part: a rectangle in self's coordinates
+; ------------------------------------------------------------------------
+draw_part:
+        ldy     #RECT_SIZE - 1
+@copy:
+        lda     (r0),y
+        sta     part,y
+        dey
+        bpl     @copy
+        jsr     view_origin             ; to the screen
+        ldx     #RECT_AY
+@axis:
+        lda     part + RECT_AX,x
+        clc
+        adc     origin_x,x
+        sta     part + RECT_AX,x
+        lda     part + RECT_BX,x
+        clc
+        adc     origin_x,x
+        sta     part + RECT_BX,x
+        dex
+        bpl     @axis
+        lda     #<part
+        sta     r0
+        lda     #>part
+        sta     r0+1
+        jmp     mark_dirty
+
+        .segment "BSS"
+part:   .res RECT_SIZE                  ; draw_part's, on the screen
+        .segment "CODE"

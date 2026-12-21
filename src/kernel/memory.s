@@ -460,9 +460,12 @@ kind_of_r0:
 ; ------------------------------------------------------------------------
 ; Moves the handle's block r0 to a new one of want bytes, with what it
 ; holds. It is locked meanwhile, so the allocation neither moves nor
-; purges it.
+; purges it. When that finds no room and the block is swappable, it
+; goes out and comes back in at its new size (out_and_in): the room it
+; held counts then.
 ;
-; @return C  set when there is no room; the block then stays
+; @return C  set when there is no room; the block then stays (out, when
+;            it went out and there was no room to bring it back)
 ; ------------------------------------------------------------------------
 move_block:
         lda     kind
@@ -520,6 +523,51 @@ move_block:
         jmp     free_block
 @kept:
         sta     (r0),y
+        and     #BF_SWAP                ; keeps C (set)
+        bne     out_and_in
+        rts
+
+; ------------------------------------------------------------------------
+; Grows the swappable block r0 (of the handle in handle) to want bytes
+; through its place: out, its room given back, then back in a block of
+; want bytes. When even that finds no room it comes back as it was, if
+; it can; it stays out when it cannot.
+;
+; @return C  set when there is no room
+; ------------------------------------------------------------------------
+out_and_in:
+        lda     want                    ; the new size, kept
+        pha
+        lda     want + 1
+        pha
+        jsr     master_of_r0
+        ldy     #XM_OUT
+        jsr     xm_call
+        bcs     @none                   ; no driver, or no place
+        ldy     #MP_ADDRESS             ; out, as purge_one sends it
+        sta     (r1),y
+        iny
+        lda     #MP_OUT
+        sta     (r1),y
+        ldy     #MP_USED
+        txa
+        sta     (r1),y
+        jsr     free_block
+        jsr     look_out                ; its flags, into kind
+        pla
+        sta     want + 1
+        pla
+        sta     want
+        jsr     bring_sized
+        bcc     @done
+        jsr     r1_is_handle
+        jsr     bring_in                ; as large as it was, if it can
+        sec
+@done:
+        rts
+@none:
+        pla
+        pla
         rts
 
 ; ------------------------------------------------------------------------
@@ -704,20 +752,26 @@ bring_in:
         clc                             ; there, or purged
         rts
 @out:
-        jsr     place_of
-        ldy     #XM_LOOK                ; how large, its flags
-        jsr     xm_call
-        bcs     @done
+        jsr     look_out
+        bcs     bring_done
         sta     want
         stx     want + 1
-        sty     kind
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Brings the block of the handle r1 (also in handle and master), which
+; is out, back into a new block of want bytes and kind.
+;
+; @return C  set when there is no room; it stays out
+; ------------------------------------------------------------------------
+bring_sized:
         ldy     #MP_OWNER
         lda     (r1),y
         sta     owner
         lda     #0
         sta     align
         jsr     allocate
-        bcs     @done
+        bcs     bring_done
         jsr     r1_is_handle
         jsr     place_of
         ldy     #XM_IN                  ; its data into the block r0, the
@@ -726,7 +780,20 @@ bring_in:
         lda     clock
         sta     (r1),y
         jmp     point_master_r0         ; C clear
-@done:
+bring_done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the size and flags of the block of the handle r1, which is out.
+;
+; @return A  its size, low byte (X high byte); kind its flags; C set
+;            when there is no driver
+; ------------------------------------------------------------------------
+look_out:
+        jsr     place_of
+        ldy     #XM_LOOK
+        jsr     xm_call
+        sty     kind
         rts
 
 ; ------------------------------------------------------------------------

@@ -78,3 +78,7 @@
 
         ; The pointer (pointer.s), from API_VERSION 8.
         J       pointer_set             ; A a POINTER_ shape (POINTER_OWN: r1 its data)
+
+        ; Drawing a part (view.s, draw.s), from API_VERSION 13.
+        J       draw_part               ; r0 a part of self, in its coordinates: drawn again
+        J       clip_of                 ; r0 where to: in a draw, the part of self drawn
