@@ -1,5 +1,5 @@
 ; The pointing devices' input (docs/plan.md, "Input, not a pointer"):
-; what the drivers (1351, JOY) report from the interrupt chain, kept as
+; what the KEXTs (1351, JOY) report from the interrupt chain, kept as
 ; state for the main program. The kernel draws no pointer and sends no
 ; mouse events; the desktop does, from this state.
 ;

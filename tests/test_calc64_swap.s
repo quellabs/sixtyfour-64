@@ -1,6 +1,6 @@
 ; Unit test of CALC64's bands going out to expansion memory and back
 ; (apps/calc64.s, assembled in whole), under sim65: the real allocator
-; on a heap of HEAP bytes, the REU driver (ext/reu.s, as reu_named) on a
+; on a heap of HEAP bytes, the REU KEXT (ext/reu.s, as reu_named) on a
 ; stand-in for the REU as test_swap's, plain memory at FAKE.
 ;
 ; A sheet several times the heap, as BIG (the sheet tried in VICE) in
@@ -20,7 +20,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/decimal ../tests/memtable ../tests/reu_named memory driver zp
+; links: ../libraries/decimal ../tests/memtable ../tests/reu_named memory kext zp
 
         .include "../apps/calc64.s"
         .include "xmem.inc"
@@ -28,7 +28,7 @@
         .export _main
         .import _exit
         .import entries
-        .import mem_table, mem_init, driver_take
+        .import mem_table, mem_init, kext_take
         .import reu_entries, reu_units, reu_init_table, reu_dma_jmp
 
 .ifndef STOP
@@ -113,7 +113,7 @@ _main:
         sta     r1 + 1
         jsr     mem_init
 
-        lda     #<fake_dma              ; the driver, on the stand-in
+        lda     #<fake_dma              ; the KEXT, on the stand-in
         sta     reu_dma_jmp + 1
         lda     #>fake_dma
         sta     reu_dma_jmp + 2
@@ -125,7 +125,7 @@ _main:
         lda     #<reu_entries
         ldx     #>reu_entries
         ldy     #KIND_MEMORY
-        jsr     driver_take
+        jsr     kext_take
 
         lda     #T_OWNER                ; an empty sheet, as init has it
         sta     owner

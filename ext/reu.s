@@ -1,6 +1,6 @@
 ; A RAM Expansion Unit as expansion memory (docs/plan.md, "The REU
 ; itself"): the 1700, 1764 and 1750 and the larger ones up to 16 MiB. A
-; driver of KIND_MEMORY (tag.inc, "Drivers"), its entry table
+; KEXT of KIND_MEMORY (tag.inc, "Entry tables"), its entry table
 ; (sdk/xmem.inc) in its tag; with no REU its probe declines and it is
 ; given back.
 ;
@@ -102,7 +102,7 @@ MODE_OWNERS     = 1             ; every block of owner to last
         .segment "CODE"
 
 ; The entry table (sdk/xmem.inc).
-        DRIVER_TABLE XM_VERSION
+        KEXT_TABLE XM_VERSION
 entries:
         jmp     x_ended                 ; XM_ENDED
         jmp     x_size                  ; XM_SIZE
@@ -176,7 +176,7 @@ probe:
 
 ; ------------------------------------------------------------------------
 ; Takes the REU: its size, the table cleared. The kernel then takes its
-; entry table (TAG_DRIVER).
+; entry table (TAG_TABLE).
 ;
 ; @return C  clear
 ; ------------------------------------------------------------------------

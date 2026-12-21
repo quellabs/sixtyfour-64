@@ -1,10 +1,10 @@
 ; Unit test of step B (docs/plan.md): swappable handles in the kernel's
 ; allocator (src/kernel/memory.s) going out to expansion memory and back,
-; through the memory driver (ext/reu.s, found by its kind as the kernel
+; through the memory KEXT (ext/reu.s, found by its kind as the kernel
 ; finds it), run under sim65 with a stand-in for the REU as test_reu's:
 ; 8 units of plain memory at FAKE.
 ;
-; A heap of 2 KiB holds three handles of 512 bytes. First with no driver:
+; A heap of 2 KiB holds three handles of 512 bytes. First with no KEXT:
 ; a fourth has no room, and the marks stay. Then with one: marking takes
 ; no place, a fourth sends the one locked longest ago out (its place in
 ; its master pointer), locking brings it back whole and gives the place
@@ -22,7 +22,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: memory driver ../ext/reu zp
+; links: memory kext ../ext/reu zp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -34,7 +34,7 @@
         .import mem_init, mem_new_handle, mem_lock, mem_unlock
         .import mem_swappable, mem_dispose_owner, mem_set_size
         .import mem_dispose_handle, mem_reallocate
-        .import driver_take
+        .import kext_take
         .importzp r0, r1, r2, r3
 
 x_size          = entries + 3 * XM_SIZE
@@ -167,7 +167,7 @@ _main:
         jsr     init_table
         jsr     new_heap
 
-        ; 1-3: no driver: marked, it stays as any handle; a fourth has no
+        ; 1-3: no KEXT: marked, it stays as any handle; a fourth has no
         ; room, and the mark stays.
         NEW     h_a, 'A'
         EXPECT_CC
@@ -187,12 +187,12 @@ _main:
         ldy     #OWNER
         jsr     mem_dispose_owner
 
-        ; With the driver, as the extension manager gives it.
+        ; With the KEXT, as the extension manager gives it.
         jsr     new_heap
         lda     #<entries
         ldx     #>entries
         ldy     #KIND_MEMORY
-        jsr     driver_take
+        jsr     kext_take
 
         ; 4-7: three marked: each with BF_SWAP, no place taken yet.
         NEW     h_a, 'A'

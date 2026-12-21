@@ -5,10 +5,10 @@
 ; drive) and gives it back when its hardware is not there, so it is not
 ; shown; it keeps the higher version of two with the same name.
 ; ext_start_all starts them all by priority, highest first, so an
-; extension that needs another's driver has a lower priority than it. One
+; extension that needs another's entry table has a lower priority than it. One
 ; whose start fails is given back; the rest join the interrupt chain
 ; (called by the IRQ) and the idle chain (called by the event loop), and
-; a driver's entry table is registered for its kind.
+; a KEXT's entry table is registered for its kind.
 ;
 ; Devices (docs/plan.md, "The RAM disk"): a storage extension takes the
 ; devices it serves in its start, with device_take, which puts it in
@@ -27,7 +27,7 @@
         .export chain                   ; for the tests
 
         .import o65_handle, o65_text, o65_data, o65_give_back
-        .import mem_dispose_handle, mem_dispose_block, driver_take
+        .import mem_dispose_handle, mem_dispose_block, kext_take
         .importzp r0, r1, r2
 
 EXT_MAX         = 8             ; extensions loaded at once
@@ -85,7 +85,7 @@ ext_add:
         beq     @not_extension
         cmp     #KIND_APPLICATION
         bcs     @not_extension
-        ldy     #TAG_API                ; a tag without TAG_DRIVER
+        ldy     #TAG_API                ; a tag without TAG_TABLE
         lda     (r0),y
         cmp     #EXT_OLDEST
         bcc     @too_old
@@ -362,7 +362,7 @@ start_one:
 
 ; ------------------------------------------------------------------------
 ; Adds the slot's interrupt and idle routines, if any, to their chains,
-; and its entry table, if a driver, to the drivers.
+; and its entry table, if it has one, to the kernel's (kext_take).
 ; ------------------------------------------------------------------------
 join_chains:
         jsr     slot_tag
@@ -391,9 +391,9 @@ join_chains:
         stx     idle_count
 @done:
         jsr     slot_tag
-        ldy     #TAG_DRIVER + 1
+        ldy     #TAG_TABLE + 1
         lda     (r0),y
-        beq     @no_driver
+        beq     @no_table
         tax
         dey
         lda     (r0),y
@@ -402,8 +402,8 @@ join_chains:
         lda     (r0),y
         tay
         pla
-        jmp     driver_take             ; the first of its kind
-@no_driver:
+        jmp     kext_take               ; the first of its kind
+@no_table:
         rts
 
 ; ------------------------------------------------------------------------

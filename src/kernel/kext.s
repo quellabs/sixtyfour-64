@@ -1,29 +1,29 @@
-; Drivers (docs/plan.md, "The REU itself"): extensions that programs call
-; directly. Once one has started, the extension manager gives its entry
-; table (TAG_DRIVER) to driver_take for its kind; a program asks for the
-; kind (driver_find), keeps the table's address and calls through it, as
-; a library's (LIB_ENTRY). So a
-; program asks for expansion memory, not for an REU, and another driver
-; of the kind takes its place.
+; KEXTs' entry tables (docs/plan.md, "The REU itself"): KEXTs (kernel
+; extensions) that programs call directly. Once one has started, the
+; extension manager gives its entry table (TAG_TABLE) to kext_take for
+; its kind; a program asks for the kind (kext_find), keeps the table's
+; address and calls through it, as a library's (LIB_ENTRY). So a program
+; asks for expansion memory, not for an REU, and another KEXT of the
+; kind takes its place.
 ;
-; An entry table (tag.inc, "Drivers"): a JMP an entry, the kind's own in
-; their order (sdk/xmem.inc for KIND_MEMORY), the byte before it the
-; version of that order. Entry 0 of every kind is the kernel's: when
-; owners' memory goes (mem_dispose_owner, mem_dispose_from) each driver
-; is told, and gives back what it holds for them.
+; An entry table (tag.inc, "Entry tables"): a JMP an entry, the kind's
+; own in their order (sdk/xmem.inc for KIND_MEMORY), the byte before it
+; the version of that order. Entry 0 of every kind is the kernel's: when
+; owners' memory goes (mem_dispose_owner, mem_dispose_from) each KEXT is
+; told, and gives back what it holds for them.
 
         .include "tag.inc"
 
-        .export driver_take, driver_find, drivers_ended
+        .export kext_take, kext_find, kexts_ended
         .importzp r0
 
-DRIVER_KINDS    = 16            ; the extensions' kinds are below it
+KEXT_KINDS      = 16            ; the extensions' kinds are below it
 
         .segment "BSS"
 
-entries_lo: .res DRIVER_KINDS   ; each kind's driver's entry table, or a
-entries_hi: .res DRIVER_KINDS   ; high byte of 0
-first:      .res 1              ; drivers_ended's owners
+entries_lo: .res KEXT_KINDS     ; each kind's KEXT's entry table, or a
+entries_hi: .res KEXT_KINDS     ; high byte of 0
+first:      .res 1              ; kexts_ended's owners
 last:       .res 1
 kind:       .res 1
 
@@ -35,14 +35,14 @@ call:   jmp     $0000
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Takes a driver's entry table for its kind, once it has started (ext.s).
+; Takes a KEXT's entry table for its kind, once it has started (ext.s).
 ;
 ; @param A  the table, low byte (X high byte)
 ; @param Y  the kind
-; @return C  set when the kind has a driver already, or is none
+; @return C  set when the kind has an entry table already, or is none
 ; ------------------------------------------------------------------------
-driver_take:
-        cpy     #DRIVER_KINDS
+kext_take:
+        cpy     #KEXT_KINDS
         bcs     @done
         pha
         lda     entries_hi,y
@@ -60,14 +60,14 @@ driver_take:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the driver of a kind (jump table). Changes r0.
+; Gives the entry table of a kind's KEXT. Changes r0.
 ;
 ; @param A  the kind
 ; @return C  set when there is none (A/X 0); else A the entry table, low
 ;            byte (X high byte), Y the version of its entries
 ; ------------------------------------------------------------------------
-driver_find:
-        cmp     #DRIVER_KINDS
+kext_find:
+        cmp     #KEXT_KINDS
         bcs     @none
         tax
         lda     entries_hi,x
@@ -96,16 +96,16 @@ driver_find:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells every driver that owners' memory went (entry 0), from
+; Tells every KEXT that owners' memory went (entry 0), from
 ; mem_dispose_owner and mem_dispose_from. Changes r0 to r3.
 ;
 ; @param Y  the first owner
 ; @param A  the last ($FF: every one from the first on)
 ; ------------------------------------------------------------------------
-drivers_ended:
+kexts_ended:
         sta     last
         sty     first
-        ldx     #DRIVER_KINDS - 1
+        ldx     #KEXT_KINDS - 1
 @kind:
         lda     entries_hi,x
         beq     @next

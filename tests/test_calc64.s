@@ -12,7 +12,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/decimal ../tests/memtable memory driver zp
+; links: ../libraries/decimal ../tests/memtable memory kext zp
 
         .include "../apps/calc64.s"
 

@@ -1,20 +1,20 @@
-; Unit test of the drivers' register (src/kernel/driver.s), run under
-; sim65: a driver's entry table taken for its kind (as the extension
+; Unit test of the KEXTs' entry tables (src/kernel/kext.s), run under
+; sim65: a KEXT's entry table taken for its kind (as the extension
 ; manager does from its tag) and found by it, with
 ; its version; a second for the kind refused; owners' memory going told
-; to each driver (entry 0), and through mem_dispose_owner.
+; to each KEXT (entry 0), and through mem_dispose_owner.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: driver memory zp
+; links: kext memory zp
 
         .include "memory.inc"
         .include "tag.inc"
 
         .export _main
         .import _exit
-        .import driver_take, driver_find, drivers_ended
+        .import kext_take, kext_find, kexts_ended
         .import mem_init, mem_dispose_owner
         .importzp r0, r1
 
@@ -54,8 +54,8 @@ calls:  .res 1                  ; how often
 :
 .endmacro
 
-; A driver's entry table: entry 0 the kernel's, one of its own.
-        DRIVER_TABLE 7
+; A KEXT's entry table: entry 0 the kernel's, one of its own.
+        KEXT_TABLE 7
 table:  jmp     ended
         jmp     ended
 
@@ -64,9 +64,9 @@ _main:
         sta     check
         sta     calls
 
-        ; 1-2: nothing is found before a driver is added.
+        ; 1-2: nothing is found before an entry table is added.
         lda     #KIND_MEMORY
-        jsr     driver_find
+        jsr     kext_find
         EXPECT_CS
         EXPECT_AX 0
 
@@ -74,10 +74,10 @@ _main:
         lda     #<table
         ldx     #>table
         ldy     #KIND_MEMORY
-        jsr     driver_take
+        jsr     kext_take
         EXPECT_CC
         lda     #KIND_MEMORY
-        jsr     driver_find
+        jsr     kext_find
         EXPECT_CC
         EXPECT_AX table
         tya
@@ -89,19 +89,19 @@ _main:
         lda     #<ended
         ldx     #>ended
         ldy     #KIND_MEMORY
-        jsr     driver_take
+        jsr     kext_take
         EXPECT_CS
         ldy     #16
-        jsr     driver_take
+        jsr     kext_take
         EXPECT_CS
         lda     #KIND_PRINTER
-        jsr     driver_find
+        jsr     kext_find
         EXPECT_CS
 
         ; 10-11: owners' memory going is told to it.
         ldy     #20
         lda     #$FF
-        jsr     drivers_ended
+        jsr     kexts_ended
         lda     got_y
         ldx     got_a
         EXPECT_AX 20 + 256 * $FF
@@ -132,7 +132,7 @@ _main:
         tax
         jmp     _exit
 
-; The driver's entry 0: keeps what it was given.
+; The KEXT's entry 0: keeps what it was given.
 ended:
         sty     got_y
         sta     got_a

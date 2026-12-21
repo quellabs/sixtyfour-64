@@ -828,8 +828,8 @@ are, so matching works where the hardware can answer:
   bus's (IEC), which takes every drive that answered and is still free.
   A device not on the bus is taken the same way: the RAM disk takes 16.
   A storage extension that took none is given back. What one extension
-  needs of another (the RAM disk the memory driver) is a matter of
-  priority: the driver's is higher, so it has started.
+  needs of another (the RAM disk the memory KEXT) is a matter of
+  priority: the KEXT's is higher, so it has started.
 - **Everything else is probed.** A pointer, memory expansion, clock or
   serial extension's `probe` looks for its own hardware: the REU's
   registers at `$DF00`, a SwiftLink at `$DE00`. The first that finds it,
@@ -993,10 +993,10 @@ program that is not a desktop application, an adventure game say, has
 no use for windows and menus, but every use for the rest: loading
 packed and relocated files, libraries on demand, purgeable memory as a
 cache, requests that read a drive while the program goes on,
-extensions as drivers, the error page. An isometric adventure on the
-sea (the user's idea) would read the next area while the player sails
-towards it, keep the areas behind purgeable, and load its renderer and
-sound as libraries.
+extensions with entry tables, the error page. An isometric adventure on
+the sea (the user's idea) would read the next area while the player
+sails towards it, keep the areas behind purgeable, and load its renderer
+and sound as libraries.
 
 So the kernel is made to stand alone, and the desktop becomes the first
 of the programs that run on it.
@@ -1095,7 +1095,7 @@ of the programs that run on it.
 - **Input, not a pointer** (the user's decision, 2026-12-19). The
   pointer (its sprite, its place, double clicks, and the mouse events in
   text cells the desktop gets: `src/kernel/pointer.s`, 527 bytes) is
-  the desktop's and goes into `DESKTOP`. The drivers (`1351`, `JOY`)
+  the desktop's and goes into `DESKTOP`. The KEXTs (`1351`, `JOY`)
   only report what their device does: how far it moved and which
   buttons are held, as they do now. The kernel keeps that as state (the
   movement since it was last read, the buttons held), and the main
@@ -1940,12 +1940,12 @@ until returns to the same address turn out to clash often.
 
 (Talked over on 2026-12-20, the user's order: first A, the REU's own
 allocator; then B, the REU inside the heap's allocator. A built on
-2026-12-20, as a driver. B redrawn the same day: handles that may live
+2026-12-20, as a KEXT. B redrawn the same day: handles that may live
 in the REU, below.)
 
 - **A: the base.** A memory expansion extension, `REU.KXT`, loaded only
   when its probe finds an REU. (Planned as calls in the kernel's jump
-  table; built as a driver, below, with these as its entries.)
+  table; built as a KEXT, below, with these as its entries.)
 
   | Entry | Arguments | Result |
   |---|---|---|
@@ -1970,27 +1970,28 @@ in the REU, below.)
   - Tests: the allocator in `sim65` with a stand-in that copies in plain
     RAM; finding it and its size in VICE (`-reu -reusize` 128, 512,
     16384), its contents unchanged afterwards.
-  - **Built** 2026-12-20, as a driver, not as calls of the kernel's:
-    - **Drivers** (the user's idea): an extension of a kind that programs
-      call directly. Its tag has its entry table (`TAG_DRIVER`, before
-      its name); once it has started, the kernel takes the table for its
-      kind, the first of a kind only. A program asks for the kind
-      (`driver_find`, jump table, API 10: the table and the version of
-      its entries, C set when there is none), keeps the address and
-      calls through JMPs of its own, as a library's (`LIB_ENTRY`). So it
-      asks for expansion memory, not for an REU, and a GeoRAM driver
-      could take REU's place. Drivers keep their kind and their probe at
-      the start, are the system's and never go, so the address holds.
+  - **Built** 2026-12-20, as a KEXT, not as calls of the kernel's:
+    - **KEXTs with entry tables** (the user's idea): a kernel extension
+      (KEXT) of a kind that programs call directly. Its tag has its
+      entry table (`TAG_TABLE`, before its name); once it has started,
+      the kernel takes the table for its kind, the first of a kind only.
+      A program asks for the kind (`kext_find`, jump table, API 10: the
+      table and the version of its entries, C set when there is none),
+      keeps the address and calls through JMPs of its own, as a
+      library's (`LIB_ENTRY`). So it asks for expansion memory, not for
+      an REU, and a GeoRAM KEXT could take REU's place. KEXTs keep
+      their kind and their probe at the start, are the system's and
+      never go, so the address holds.
       Entry 0 of every kind is the kernel's: when owners' memory goes
-      (`mem_dispose_owner`, `mem_dispose_from`) each driver is told and
+      (`mem_dispose_owner`, `mem_dispose_from`) each KEXT is told and
       gives back what it holds for them, so no one else needs to know
       about expansion memory. A kind's entries are only added to at the
-      end; the byte before the table is their version (`DRIVER_TABLE`).
+      end; the byte before the table is their version (`KEXT_TABLE`).
       The new tag field moved the name: extensions built before API 10
-      are refused (`EXT_OLDEST`). `src/kernel/driver.s`; some 150 bytes
+      are refused (`EXT_OLDEST`). `src/kernel/kext.s`; some 150 bytes
       of kernel for step A in all. First built as seven `xm_` calls in
       the kernel's jump table, then with a `driver_add` call from the
-      driver's start; turned into this at the user's word before it was
+      KEXT's start; turned into this at the user's word before it was
       committed.
     - The memory kind's entries (`sdk/xmem.inc`): `XM_SIZE`, `XM_ALLOC`,
       `XM_FREE`, `XM_STASH`, `XM_FETCH`, after `XM_ENDED`.
@@ -2001,7 +2002,7 @@ in the REU, below.)
       so a block of more than 64 KiB can be reached; it is not checked
       against the block's size.
     - Checked in VICE with an REU of 128 KiB, 512 KiB, 2 MiB and 16 MiB,
-      and none (no memory driver then): the units found right, and an REU image filled at random
+      and none (no memory KEXT then): the units found right, and an REU image filled at random
       unchanged afterwards but for the table. Copying is tested in
       `sim65` only, as nothing uses it yet.
 - **B: handles that may live in the REU** (2026-12-20, the user's design;
@@ -2039,15 +2040,15 @@ in the REU, below.)
     no place free, the mark is refused and the handle stays as any.
     A block out has `MP_OUT` ($0001, never a block's address) for its
     address. So without an REU nothing changes and nothing is spent.
-  - **The driver keeps the places** (the user's choice, 2026-12-21):
-    the memory driver's entries version 2 (`sdk/xmem.inc`): `XM_TAKE`
+  - **The KEXT keeps the places** (the user's choice, 2026-12-21):
+    the memory KEXT's entries version 2 (`sdk/xmem.inc`): `XM_TAKE`
     and `XM_GIVE` lend pages of 256 bytes, packed in pool units (a bit
     per page), a place of more than a unit's pages getting units of
     its own; `XM_PLACE`, `XM_UNPLACE`, `XM_OUT`, `XM_LOOK` and `XM_IN`
     keep a table of places (up to 128 marked handles: master pointer,
     place, pages, owner) and copy blocks out and back. When an owner's
     memory goes, `XM_ENDED` gives its places back. All this is in the
-    driver, in the heap only when there is an REU.
+    KEXT, in the heap only when there is an REU.
   - **The kernel's part:** choosing what goes out (with purgeable
     handles: the one locked longest ago, a marked one out, a purgeable
     one thrown away), bringing blocks back, `mem_set_size` on a block
@@ -2057,14 +2058,14 @@ in the REU, below.)
   - **Where it changed from the plan:** master pointers were to grow to
     6 bytes, then 7, and every handle was to have a place reserved, a
     full REU answering no room; with the mark, places are only for
-    marked handles, kept by the driver, and a full REU only refuses the
+    marked handles, kept by the KEXT, and a full REU only refuses the
     mark.
-  - **Tests:** `test_swap` (the allocator, the driver register and the
-    REU driver against a stand-in REU: a mark doing nothing without a
-    driver, a block going out for a new one, coming back whole on a
+  - **Tests:** `test_swap` (the allocator, the KEXTs' entry tables and the
+    REU KEXT against a stand-in REU: a mark doing nothing without a
+    KEXT, a block going out for a new one, coming back whole on a
     lock, an unmarked one staying, an owner's places going with its
     memory, a lock with no room stopping the program where it called);
-    `test_reu`'s page checks. In VICE: the driver found as version 2,
+    `test_reu`'s page checks. In VICE: the KEXT found as version 2,
     the desktop starting with and without an REU. No program marks a
     handle yet, so nothing goes out in VICE: CALC64 opting in, with its
     records split in handles, is the next use.
@@ -2082,9 +2083,9 @@ in the REU, below.)
       which a block out does not need (locking stamps it again).
     - The place is taken when the block goes out, not when it is
       marked: `mem_swappable` only sets `BF_SWAP`, and `mem_set_size`
-      reserves nothing. With no driver, or the REU full, the block
+      reserves nothing. With no KEXT, or the REU full, the block
       stays and loses the mark, as a refused mark did before.
-    - The driver's entries, version 3: `XM_OUT` (r0 the block: a place
+    - The KEXT's entries, version 3: `XM_OUT` (r0 the block: a place
       taken, the block copied there, header and all; A/X the place),
       `XM_LOOK` (A/X a place: the block's size and flags), `XM_IN` (A/X
       a place, r0 a block as large: the data back, the place given
@@ -2101,10 +2102,10 @@ in the REU, below.)
     - What is left: master pointers stay in the C64, 4 bytes a handle:
       a few MiB of marked handles in practice, not the whole 16 MiB.
     - **Built** the same day. The kernel 10 bytes larger (122 left in
-      its high area); the driver's code 20 bytes larger, its tables
+      its high area); the KEXT's code 20 bytes larger, its tables
       (1 KiB) gone. Tests: `test_swap` (no place taken by marking, a
       place taken going out and given back coming in, the marks going
-      with no driver), `test_reu` (its page checks unchanged, and a
+      with no KEXT), `test_reu` (its page checks unchanged, and a
       16 MiB REU's start: 3 units the system's, the map all $FF). In
       VICE, the RAM disk opening with an REU of 512 KiB and of 16 MiB.
     - **Cleanup checked** (the user's request before merging): every
@@ -2128,9 +2129,9 @@ in the REU, below.)
       rest of that allocation only purgeable blocks go, and the next one
       short of room tries again. Before, the mark went for good. 10
       bytes (112 left in the kernel's high area). `test_swap` checks the
-      marks staying, with no driver and with the REU full, and a block
+      marks staying, with no KEXT and with the REU full, and a block
       going out once the REU has room again.
-    - **Programs using the driver too** (the user's question): they
+    - **Programs using the KEXT too** (the user's question): they
       share the REU with the allocator and the RAM disk through the one
       table of units, so nothing overlaps; nothing keeps room for any of
       them. The rules for programs are in `sdk/xmem.inc`. Checked:
@@ -2162,7 +2163,7 @@ in the REU, below.)
       once (before, a box came for every line left). `test_calc64` runs
       on the real allocator and checks after every case that no band is
       left entered or locked; `test_calc64_swap` loads a sheet three
-      times its heap through `read_sheet`, with the REU driver on a
+      times its heap through `read_sheet`, with the REU KEXT on a
       stand-in, and checks a SUM and a COUNT of every cell, a band out,
       and editing a cell whose band is out. Two cells went missing in
       VICE after the user clicked about the sheet; the snapshot showed
@@ -2245,12 +2246,12 @@ built the same day: see "As built".)
     the filer's windows grow by one. A storage extension says in its
     tag that it needs no drive on the bus and takes its number itself,
     once the drives are matched.
-  - **It grows as needed:** it takes units from the memory driver as
+  - **It grows as needed:** it takes units from the memory KEXT as
     files are written and gives them back as files are deleted,
     sharing the REU with swappable handles (step B). Its free blocks
     are what the REU has left.
   - **Not kept through a reset, for now:** a reset starts it empty.
-    Keeping it (the driver finding its old table at start) is a later
+    Keeping it (the KEXT finding its old table at start) is a later
     step.
 - **Design** (approved by the user, 2026-12-21):
   - **Files in pages:** the RAM disk's units are pages of 256 bytes; a
@@ -2274,15 +2275,15 @@ built the same day: see "As built".)
     its widgets first on its own drive, then the system drive, so
     they are found either way; copied too, they load faster.
   - **Its cost:** the extension in the heap, with an REU only (without
-    one its probe declines, as the REU's driver's does).
+    one its probe declines, as the REU KEXT's does).
 - **As built** (2026-12-21): `ext/ramdisk.s`, the file `RAMDISK`.
   - **Device 16 in the kernel** (`src/io/ext.s`, `io.s`): the device
     table has a ninth place, device 16's, and the RAM disk takes it in
     its start (`device_take`), as every storage extension now takes its
     devices (see "Matching"): no tag field and no made-up message for
     it, as the design and a first version had. Its priority is below
-    the memory driver's (REU's, 20), so the driver has started and is
-    found (`driver_find`); without one the RAM disk declines and is
+    the memory KEXT's (REU's, 20), so the KEXT has started and is
+    found (`kext_find`); without one the RAM disk declines and is
     given back. API 12; extensions from before it (EXT_OLDEST 12) are
     refused, the tag having lost its match texts. The kernel's matching
     code went: 326 bytes less.
@@ -2290,10 +2291,10 @@ built the same day: see "As built".)
     page of the REU (0 free, 1 a file's last, else the next) and a byte
     for every unit (0 not the RAM disk's, else 1 and its pages in use),
     so 33 bytes a unit of the REU: 2 units of a 512 KiB REU, 33 of a
-    16 MiB one. The memory driver's `XM_SIZE` now also gives all the
+    16 MiB one. The memory KEXT's `XM_SIZE` now also gives all the
     REU's units (in r0), to size it. Pages are taken from the RAM
     disk's units, a new unit (owner the system's) when none has one
-    free; a unit whose pages are all free goes back to the driver.
+    free; a unit whose pages are all free goes back to the KEXT.
   - **No buffer in the C64:** reads and writes go straight between the
     REU and the request's memory, a page's piece at a time; a page is
     buffered only to copy a file (`C:`) and to read the units' states.
@@ -2305,7 +2306,7 @@ built the same day: see "As built".)
   - **The desktop:** the shell's icon for it, a box and "REU", shown
     only when there is a RAM disk; the filer's fifth window, "REU", in
     its Drives menu and among the copy dialog's drives.
-  - **Tests:** `test_ramdisk` (the extension over the REU's driver and a
+  - **Tests:** `test_ramdisk` (the extension over the REU KEXT and a
     stand-in REU: a file written and read back, in pieces and whole,
     the listing, copy, rename, replace with `@0:`, scratch and its
     status, a full disk, units given back). In VICE with a 512 KiB REU:
@@ -2343,7 +2344,7 @@ kept here as the other way to do it.
     instance checking the disk's ID (its directory header) before
     trusting the cache, at the cost of a short read.
   - When the REU is full, the copy used least recently goes.
-- **Without an REU** (no memory driver), everything is read from the
+- **Without an REU** (no memory KEXT), everything is read from the
   disk, as now.
 - **To settle when designing:**
   - where it sits: under the file reading (the storage extensions'
@@ -2569,7 +2570,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     matrix and the modifiers; `key_down`, `key_char` (the tables stay
     in the kernel, so a game can type too) and `key_matrix` (the 8
     rows, then the `MOD_` bits, for one who reads it all each frame).
-    `devices.s` (the pointer's half that stayed): the drivers report
+    `devices.s` (the pointer's half that stayed): the KEXTs report
     through `pointer_move` and `pointer_buttons` as before, the
     movement adds up (kept to -128..127) until `input_read`, the
     buttons are taken each frame (`input_frame`). The error page waits

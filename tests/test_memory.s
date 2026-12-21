@@ -4,7 +4,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: memory driver zp
+; links: memory kext zp
 
         .include "memory.inc"
 
