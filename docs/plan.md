@@ -788,10 +788,9 @@ An extension's own fields, 15 bytes:
 
 | Field | Size | What |
 |---|---|---|
-| priority | 1 | breaks ties between equal matches |
-| `start` | 2 | take the device |
+| priority | 1 | the higher starts first |
+| `start` | 2 | start; a storage extension takes its devices (`device_take`) |
 | `stop` | 2 | let it go (not called until unloading comes) |
-| matches | 2 | address of what it is for, for storage (below); 0 for the others |
 | `probe` | 2 | is its hardware there? may be 0 |
 | `begin_io` | 2 | a request (below); 0 for one no one sends requests to |
 | `idle` | 2 | a piece of a request's work, when the system is idle; may be 0 |
@@ -817,13 +816,20 @@ are, so matching works where the hardware can answer:
   own; on a 1541 `UI` only sets the bus's speed). It first finds which
   devices answer, then resets them all and waits three seconds before it
   reads the messages: a drive that is starting holds DATA while ATN is
-  down and misses the ATN, so any bus traffic then hangs the bus. A storage extension's matches are texts to find in it
-  (`1541`, `SD2IEC`, `CMD HD`), or none for "any drive". The most
-  specific match takes the device, then the higher priority, then the
-  higher version: an SD2IEC extension with a fast protocol takes device
-  10 from the standard serial bus extension, which matches any drive
-  and so serves the rest. `probe` may still decline (a fast protocol that
-  finds a firmware it does not know), and the next match gets it.
+  down and misses the ATN, so any bus traffic then hangs the bus.
+- **Storage extensions take their devices** (2026-12-21, the user's
+  design, in place of the kernel matching texts to the messages): the
+  extensions start in one sweep by priority, and a storage extension
+  takes the devices it serves in its start with `device_take`, which
+  puts it in the kernel's table of devices; requests for a device go to
+  the extension there. One that knows a drive (an SD2IEC with a fast
+  protocol) reads the drive's message (`device_message`) and takes only
+  what it knows, and has a higher priority than the standard serial
+  bus's (IEC), which takes every drive that answered and is still free.
+  A device not on the bus is taken the same way: the RAM disk takes 16.
+  A storage extension that took none is given back. What one extension
+  needs of another (the RAM disk the memory driver) is a matter of
+  priority: the driver's is higher, so it has started.
 - **Everything else is probed.** A pointer, memory expansion, clock or
   serial extension's `probe` looks for its own hardware: the REU's
   registers at `$DF00`, a SwiftLink at `$DE00`. The first that finds it,
@@ -2056,8 +2062,8 @@ in the REU, below.)
 
 (Talked over on 2026-12-20. First planned as a file cache, filling
 itself, below; the user would rather it worked like a RAM disk: a drive
-the user fills. To be designed in detail, and approved by the user,
-before it is built.)
+the user fills. Designed with the user and approved on 2026-12-21, and
+built the same day: see "As built".)
 
 - **What:** the REU as a drive of its own, served by a storage
   extension (`KIND_STORAGE`, as `IEC.KXT` serves the 1541s), with its
@@ -2119,6 +2125,43 @@ before it is built.)
     they are found either way; copied too, they load faster.
   - **Its cost:** the extension in the heap, with an REU only (without
     one its probe declines, as the REU's driver's does).
+- **As built** (2026-12-21): `ext/ramdisk.s`, the file `RAMDISK`.
+  - **Device 16 in the kernel** (`src/io/ext.s`, `io.s`): the device
+    table has a ninth place, device 16's, and the RAM disk takes it in
+    its start (`device_take`), as every storage extension now takes its
+    devices (see "Matching"): no tag field and no made-up message for
+    it, as the design and a first version had. Its priority is below
+    the memory driver's (REU's, 20), so the driver has started and is
+    found (`driver_find`); without one the RAM disk declines and is
+    given back. API 12; extensions from before it (EXT_OLDEST 12) are
+    refused, the tag having lost its match texts. The kernel's matching
+    code went: 326 bytes less.
+  - **The map:** made at start, in the REU, all 0: 2 bytes for every
+    page of the REU (0 free, 1 a file's last, else the next) and a byte
+    for every unit (0 not the RAM disk's, else 1 and its pages in use),
+    so 33 bytes a unit of the REU: 2 units of a 512 KiB REU, 33 of a
+    16 MiB one. The memory driver's `XM_SIZE` now also gives all the
+    REU's units (in r0), to size it. Pages are taken from the RAM
+    disk's units, a new unit (owner the system's) when none has one
+    free; a unit whose pages are all free goes back to the driver.
+  - **No buffer in the C64:** reads and writes go straight between the
+    REU and the request's memory, a page's piece at a time; a page is
+    buffered only to copy a file (`C:`) and to read the units' states.
+  - **The DOS:** four files open at once; names up to 16 characters,
+    `*` and `?` in them matching as a drive's; `S:` scratches every
+    file a name matches (the status counting them). Not done: appending
+    (`,A`), formatting (`N:`), relative files. A file is listed with a
+    `*` while it is being written.
+  - **The desktop:** the shell's icon for it, a box and "REU", shown
+    only when there is a RAM disk; the filer's fifth window, "REU", in
+    its Drives menu and among the copy dialog's drives.
+  - **Tests:** `test_ramdisk` (the extension over the REU's driver and a
+    stand-in REU: a file written and read back, in pieces and whole,
+    the listing, copy, rename, replace with `@0:`, scratch and its
+    status, a full disk, units given back). In VICE with a 512 KiB REU:
+    its icon on the splash and the desktop (none without an REU); the
+    filer opening it, empty; CALC64 copied onto it from drive 8 with
+    the filer's Copy, listed there, and started from it.
 - The plan had it as a later idea, after a clipboard and a trash can
   (*Other uses*); the user put it first.
 

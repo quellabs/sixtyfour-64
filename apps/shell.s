@@ -1,5 +1,6 @@
 ; The shell: the application started at boot, which never ends. It shows
-; an icon for each drive that answered, down the desktop's right edge, and
+; an icon for each drive that answered, and the RAM disk's (REU, device
+; 16) when there is one, down the desktop's right edge, and
 ; the desk's menus. A click picks an icon; a double click opens the drive
 ; in the filer (a running filer opens another window).
 ;
@@ -14,8 +15,8 @@
         .include "charset.inc"
         .include "hw.inc"
 
-DRIVES          = 4             ; drives 8 to 11
-FIRST_DRIVE     = 8
+DRIVES          = 5             ; drives 8 to 11, and the RAM disk
+RAM_DRIVE       = 16
 ICON_W          = 4
 ICON_H          = 3             ; the picture's two rows, then its name
 PICTURE_AT      = 1             ; the picture's first column
@@ -43,6 +44,7 @@ icons:      DRIVE_ICON 8, " #8 "    ; names as wide as the icon
             DRIVE_ICON 9, " #9 "
             DRIVE_ICON 10, "#10 "
             DRIVE_ICON 11, "#11 "
+            DRIVE_ICON RAM_DRIVE, "REU "
 icons_end:
 .if icons_end - icons <> DRIVES * ICON_SIZE
         .error "an icon for each drive"
@@ -59,8 +61,10 @@ icon_class:
 
 filer_name:     .byte "FILER", 0
 
-; The picture: a floppy, in the character set's drive shapes.
+; The pictures: a floppy, in the character set's drive shapes; the RAM
+; disk's a box, a chip.
 picture:    .byte CH_DRIVE_TL, CH_DRIVE_TR, CH_DRIVE_BL, CH_DRIVE_BR
+            .byte CH_DTOPLEFT, CH_DTOPRIGHT, CH_DBOTTOMLEFT, CH_DBOTTOMRIGHT
 
         .segment "BSS"
 
@@ -184,7 +188,14 @@ picture_row:
         ldx     #COLOR_LIGHTBLUE
         ldy     #ICON_W
         jsr     buf_fill
-        ldx     line
+        ldy     #ICON_DRIVE             ; the RAM disk's: the second
+        lda     (self),y
+        cmp     #RAM_DRIVE
+        lda     line
+        bcc     @floppy
+        adc     #4 - 1                  ; C set
+@floppy:
+        tax
         lda     picture,x
         ora     bits
         sta     buf_code + PICTURE_AT

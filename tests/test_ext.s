@@ -2,8 +2,9 @@
 ; under sim65, where the chips' registers are plain memory the test sets:
 ; loading them, the higher version kept, starting by priority, the
 ; interrupt chain, and the pointer they move. Then storage extensions
-; from tests/files matched to drives by their messages, and requests
-; routed to them (src/io/io.s).
+; from tests/files taking drives in their starts (device_take), by their
+; messages (device_message) and priority, and requests routed to them
+; (src/io/io.s).
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -89,11 +90,12 @@ messages:       .word message_1541, message_1541, message_1571, 0
 fake_class:     .word 0, fake_handle_event, 0, 0, 0, 0
 
 ; The jump table's routines, in its order, for make_jump_table: those up
-; to io_reply, which the test's programs call; 0 for the rest (views,
-; windows, dialogs), which would need the whole system linked.
+; to io_reply and the devices', which the test's programs call; 0 for the
+; rest (views, windows, dialogs), which would need the whole system
+; linked.
 _jt_rest .set 0
 .macro J name
-    .if _jt_rest
+    .if _jt_rest && !(.xmatch(name, device_take) || .xmatch(name, device_message))
         .word   0
     .else
         .import name
@@ -390,12 +392,13 @@ add_storage:
         rts
 
 ; ------------------------------------------------------------------------
-; Matching: each drive got the best storage extension that took it; one
-; that took none was given back, and only those taken do idle work.
+; Devices: each drive taken by the first storage extension, by priority,
+; that wanted it; one that took none was given back, and only those that
+; took one do idle work.
 ; ------------------------------------------------------------------------
 drive_checks:
-        ; 28-31: 8 a 1541's; 9 declined by it, so any drive's; 10 any
-        ; drive's; 11 none.
+        ; 28-31: 8 a 1541's; 9 refused by it, so any drive's; 10 any
+        ; drive's; 11 none (it did not answer).
         lda     device_ext
         EXPECT_A DISK1541_SLOT
         lda     device_ext + 1

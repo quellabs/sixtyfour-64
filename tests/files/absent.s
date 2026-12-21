@@ -5,7 +5,7 @@
 
         .segment "TAG"
 
-        EXTENSION KIND_CLOCK, 1, 0, 0, 0, 0, probe, 0, 0, 0, 0, "ABSENT"
+        EXTENSION KIND_CLOCK, 1, 0, 0, 0, probe, 0, 0, 0, 0, "ABSENT"
 
         .segment "CODE"
 

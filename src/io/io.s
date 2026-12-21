@@ -13,7 +13,7 @@
         .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
-DRIVES          = 8
+DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 
         .segment "BSS"
 

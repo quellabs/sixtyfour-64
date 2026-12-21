@@ -23,17 +23,20 @@
         .include "directory.inc"
         .include "request.inc"
 
-WINDOWS         = 4             ; drives 8 to 11
+WINDOWS         = 5             ; drives 8 to 11, and the RAM disk
 FIRST_DRIVE     = 8
+RAM_WINDOW      = 4             ; the RAM disk's (REU)
+RAM_DRIVE       = 16
 
 ; Its own commands, in the order of routines.
 CM_OPEN         = CM_USER       ; start the focused application
 CM_REFRESH      = CM_USER + 1   ; read the directory again
-CM_DRIVE        = CM_USER + 2   ; to CM_DRIVE + 3: open drive 8 to 11's window
-CM_RENAME       = CM_USER + 6
-CM_DELETE       = CM_USER + 7
-CM_COPY         = CM_USER + 8
-COMMANDS        = 9
+CM_DRIVE        = CM_USER + 2   ; to CM_DRIVE + 4: open drive 8 to 11's window,
+                                ; or the RAM disk's
+CM_RENAME       = CM_USER + 7
+CM_DELETE       = CM_USER + 8
+CM_COPY         = CM_USER + 9
+COMMANDS        = 10
 
 UNIT_FROM       = 2             ; channels for reading and writing files
 UNIT_TO         = 3
@@ -45,9 +48,9 @@ COPY_BLOCK      = 254           ; bytes copied at a time
         APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
 ; A drive's window: its list box and scroll bar. Its number is the
-; window's (W_NUMBER) less 1.
+; window's (W_NUMBER) less 1. Every drive's opens at the same place.
 .macro DRIVE_WINDOW number
-        WINDOW_OF filer_class, 1 + 3 * number, 1 + number, 20, 16, .ident(.sprintf("title%d", number)), number + 1, WF_ALL, menu_list, 0
+        WINDOW_OF filer_class, 1, 1, 20, 16, .ident(.sprintf("title%d", number)), number + 1, WF_ALL, menu_list, 0
         LIST_BOX 1, 1, 17, 14, .ident(.sprintf("bar%d", number)), GF_GROW_SIZE
 .ident(.sprintf("bar%d", number)):
         SCROLL_BAR 18, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
@@ -59,6 +62,7 @@ window0:    DRIVE_WINDOW 0
 window1:    DRIVE_WINDOW 1
 window2:    DRIVE_WINDOW 2
 window3:    DRIVE_WINDOW 3
+window4:    DRIVE_WINDOW 4
 DRIVE_SIZE  = window1 - window0
 LIST        = DRIVE_SIZE - LISTBOX_SIZE - SCROLLBAR_SIZE        ; its list box
 BAR         = DRIVE_SIZE - SCROLLBAR_SIZE                       ; its bar
@@ -74,7 +78,7 @@ copy_dialog: DIALOG 6, 5, 28, 13, copy_title
 copy_label: LABEL  2, 2, 5, name_text, copy_input
 copy_input: INPUT_LINE 8, 2, 18, DIR_NAME_MAX
 to_label:   LABEL  2, 4, 9, to_text, to_drive
-to_drive:   RADIO_BUTTONS 2, 5, 14, 4, drive_items
+to_drive:   RADIO_BUTTONS 2, 5, 14, WINDOWS, drive_items
 copy_ok:    BUTTON 3, 10, 10, ok_text, CM_OK, BF_DEFAULT
 copy_cancel: BUTTON 15, 10, 10, cancel_text, CM_CANCEL, 0
 .if copy_input - name_input + IL_DATA + DIR_NAME_MAX > 255
@@ -93,6 +97,7 @@ title0:     .byte " Drive 8 ", 0
 title1:     .byte " Drive 9 ", 0
 title2:     .byte " Drive 10 ", 0
 title3:     .byte " Drive 11 ", 0
+title4:     .byte " REU ", 0
 
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found at init
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST
@@ -103,10 +108,10 @@ filer_class:
         .word   view_draw, filer_handle_event, window_set_state
         .word   group_change_bounds, group_valid, filer_shutdown
 
-windows:    .word window0, window1, window2, window3
+windows:    .word window0, window1, window2, window3, window4
 
 ; The commands' routines, less 1 (filer_handle_event).
-.define ROUTINES start_focused-1, read_list-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, rename_file-1, delete_file-1, copy_file-1
+.define ROUTINES start_focused-1, read_list-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, rename_file-1, delete_file-1, copy_file-1
 routines_lo: .lobytes ROUTINES
 routines_hi: .hibytes ROUTINES
         .assert CM_COPY - CM_USER + 1 = COMMANDS, error, "routines follow the commands"
@@ -124,11 +129,12 @@ file_menu:  .word file_title
             SEPARATOR
             ITEM  CM_CLOSE, 'w', close_text
 drives_menu: .word drives_title
-            .byte 4
+            .byte 5
             ITEM  CM_DRIVE, 0, title0 + 1
             ITEM  CM_DRIVE + 1, 0, title1 + 1
             ITEM  CM_DRIVE + 2, 0, title2 + 1
             ITEM  CM_DRIVE + 3, 0, title3 + 1
+            ITEM  CM_DRIVE + 4, 0, title4 + 1
 
 file_title:     .byte "File", 0
 open_text:      .byte "Open", 0
@@ -143,7 +149,7 @@ name_text:      .byte "~N~ame", 0
 to_text:        .byte "~T~o drive", 0
 ok_text:        .byte "O~K~", 0
 cancel_text:    .byte "Cancel", 0
-drive_items:    .word title0 + 1, title1 + 1, title2 + 1, title3 + 1
+drive_items:    .word title0 + 1, title1 + 1, title2 + 1, title3 + 1, title4 + 1
 delete_ask:     .byte "Delete this file?", 0
 dialog_views:   .word name_dialog, name_label, name_input, name_ok, name_cancel, 0
                 .word copy_dialog, copy_label, copy_input, to_label, to_drive
@@ -187,8 +193,7 @@ init:
         sta     owner
         txa
         beq     @first
-        sec
-        sbc     #FIRST_DRIVE
+        jsr     drive_to_window
 @first:
         pha                             ; the window to open
         jsr     find_widgets
@@ -280,7 +285,42 @@ put_part:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; Points self at window A (the drive less 8), and tells whether it is
+; A window's drive, and a drive's window: drive 8 to 11's the drive less
+; 8, the RAM disk's RAM_WINDOW; another drive's WINDOWS, whose drive is
+; 0 (none).
+;
+; @param A  the window, or the drive
+; @return A  the drive, or the window
+; ------------------------------------------------------------------------
+window_to_drive:
+        cmp     #RAM_WINDOW
+        beq     @ram
+        bcs     @none
+        adc     #FIRST_DRIVE            ; C clear
+        rts
+@ram:
+        lda     #RAM_DRIVE
+        rts
+@none:
+        lda     #0                      ; no drive: drive_known says so
+        rts
+
+drive_to_window:
+        cmp     #RAM_DRIVE
+        beq     @ram
+        sec
+        sbc     #FIRST_DRIVE
+        cmp     #RAM_WINDOW
+        bcc     @done
+        lda     #WINDOWS
+@done:
+        rts
+@ram:
+        lda     #RAM_WINDOW
+        rts
+
+; ------------------------------------------------------------------------
+; Points self at window A, and tells whether it is
 ; open; window_to_self does so for window index.
 ;
 ; @return Z  clear when it is open
@@ -394,10 +434,10 @@ app_opened:
         lda     event + EVENT_INFO
         cmp     owner
         bne     done
-        ldx     event + EVENT_INFO + 1  ; clear_event keeps X and C
+        ldx     event + EVENT_INFO + 1  ; clear_event keeps X
         jsr     clear_event
         txa
-        sbc     #FIRST_DRIVE            ; C set by the cmp
+        jsr     drive_to_window
         jmp     open_drive
 
 ; ------------------------------------------------------------------------
@@ -413,13 +453,12 @@ drive_command:
 ; Opens a drive's window and reads its directory, or brings it forward if
 ; open. Keeps self.
 ;
-; @param A  the window: the drive less 8
+; @param A  the window (drive_to_window)
 ; @return C  set when the drive did not answer at start (said so)
 ; ------------------------------------------------------------------------
 open_drive:
         sta     index
-        clc
-        adc     #FIRST_DRIVE
+        jsr     window_to_drive
         jsr     drive_known
         bcs     not_answered
         PUSH_SELF
@@ -456,8 +495,7 @@ read_list:
         jsr     busy
         jsr     give_back
         lda     index
-        clc
-        adc     #FIRST_DRIVE
+        jsr     window_to_drive
         ldx     owner
         ldy     #DIR_ALL
         jsr     dir_read
@@ -528,8 +566,7 @@ focused_file:
         lda     block_hi,x
         beq     @none
         txa
-        clc
-        adc     #FIRST_DRIVE
+        jsr     window_to_drive
         sta     drive
         jsr     list_to_target
         ldy     #LB_COUNT
@@ -701,8 +738,7 @@ copy_file:
 ; @param A  the window of the drive copied to
 ; ------------------------------------------------------------------------
 copy_across:
-        clc
-        adc     #FIRST_DRIVE
+        jsr     window_to_drive
         sta     to
         sta     write_rq + RQ_DEVICE
         jsr     drive_known
@@ -960,7 +996,7 @@ send_command:
 ; ------------------------------------------------------------------------
 ; Rereads a drive's directory, if its window is open. Keeps self.
 ;
-; @param A  the window: the drive less 8
+; @param A  the window
 ; ------------------------------------------------------------------------
 refresh_window:
         tax

@@ -48,7 +48,7 @@ PROBE_LEN       = 8             ; bytes the probe copies there and back
 
         .segment "TAG"
 
-        EXTENSION KIND_MEMORY, 1, 0, start, 0, 0, probe, 0, 0, 0, entries, "REU"
+        EXTENSION KIND_MEMORY, 1, 20, start, 0, probe, 0, 0, 0, entries, "REU"
 
         .segment "DATA"
 
@@ -316,6 +316,10 @@ init_table:
 ; @return A  their count, low byte (X high byte); C clear
 ; ------------------------------------------------------------------------
 x_size:
+        lda     units
+        sta     r0
+        lda     units + 1
+        sta     r0+1
         lda     free
         ldx     free + 1
         clc
