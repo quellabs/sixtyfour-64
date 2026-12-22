@@ -6,12 +6,20 @@
 ; d_name. How it finds and sends a file, and the protocol, are told in
 ; boot/fast.s.
 ;
-; Instead of a name, d_name can hold a place: 0, a track and a sector; the
-; file is then sent from that block on, the directory left alone. Either
-; way d_skip blocks are passed over first, their links followed in the
-; drive. Afterwards d_first is the place of the first block sent, and d_at
-; that of the first one not sent (0 when all were): what the serial bus
-; extension tells a program (UNIT_PLACE); the boot loader uses none of it.
+; Instead of a name, d_name can hold a place: 0, a track and a sector, and
+; the d_count and d_upload it was told with, which must still be those;
+; the file is then sent from that block on, the directory left alone.
+; Either way d_skip blocks are passed over first, their links followed in
+; the drive. Afterwards d_first is the place of the first block sent, and
+; d_at that of the first one not sent (0 when all were): what the serial
+; bus extension tells a program (UNIT_PLACE); the boot loader uses none of
+; it.
+;
+; d_count is how often the disk may have been changed: it goes up at every
+; start that does not find D_MARK in D_CHANGED, where the last one left it.
+; The DOS puts 1 there when a disk goes in or out, whatever its ID, and 0
+; once it opened a file or obeyed a command. d_upload is another number
+; each time the extension writes the program into a drive.
 
 ; ------------------------------------------------------------------------
 ; The drive program, run at D_CODE.
@@ -29,9 +37,13 @@ d_start:
         ; The DOS may keep the disk's BAM in a buffer used here: told that
         ; the disk was changed, it reads the BAM again before it next opens
         ; a file or obeys a command. (Without this a save after a load
-        ; failed with 71, DIRECTORY ERROR.)
-        lda     #1
+        ; failed with 71, DIRECTORY ERROR.) The mark does so too.
+        lda     #D_MARK
+        cmp     D_CHANGED
+        beq     @same
+        inc     d_count
         sta     D_CHANGED
+@same:
 
         ; The disk's ID, from a header on the directory's track: the jobs
         ; fail on a disk whose ID the DOS does not know (after a reset).
@@ -39,6 +51,12 @@ d_start:
         ldx     #DIR_TRACK
         lda     d_name
         bne     @track
+        lda     d_name + 3
+        cmp     d_count
+        bne     @lost                   ; perhaps another disk
+        lda     d_name + 4
+        cmp     d_upload
+        bne     @lost
         ldx     d_name + 1
 @track:
         stx     D_TRACK
@@ -57,15 +75,16 @@ d_start:
         lda     D_HEADER_ID + 1
         sta     D_DISK_ID + 1
 
+        ldy     d_name
+        bne     @named
         lda     d_name + 1
         ldx     d_name + 2
-        ldy     d_name
-        beq     @file
+        jmp     d_file
+@named:
         lda     #DIR_TRACK
         ldx     #DIR_SECTOR
         cpy     #'$'
         bne     @block
-@file:
         jmp     d_file
 
         ; The directory's blocks, each with 8 entries: the type (bit 7
@@ -296,7 +315,9 @@ d_high:     .byte   0
 d_entry:    .byte   0
 d_end:      .byte   0
 d_track:    .byte   0
-d_first:    .res    2               ; these two together (read by M-R)
+d_first:    .res    2               ; these four together (read by M-R)
+d_count:    .byte   0
+d_upload:   .byte   0
 d_at:       .res    2
 d_name:     .res    NAME_SIZE       ; these two too (written by M-W)
 d_skip:     .byte   0

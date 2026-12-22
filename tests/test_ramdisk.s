@@ -234,11 +234,11 @@ _main:
         OPEN    3 | UNIT_FAST, name_r, copy_cmd
         lda     #$FF
         sta     rq + RQ_PLACE
-        sta     rq + RQ_AFTER + 1
+        sta     rq + RQ_PLACE + 3
         SEND    IO_CLOSE, 3 | UNIT_PLACE, 0, 0
         EXPECT_DONE 0, IO_OK
         lda     rq + RQ_PLACE
-        ldx     rq + RQ_AFTER + 1
+        ldx     rq + RQ_PLACE + 3
         EXPECT_AX 0
 
         ; Written again without "@": it exists.

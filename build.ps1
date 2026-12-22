@@ -4,8 +4,9 @@
 # when it has them), links each extension in ext as an o65
 # file (cfg/program.cfg) with its icon (ext/<name>.icn) in its header, and
 # writes build/sixtyfour64.d64: the boot loader's first stage first, so
-# LOAD"*",8 finds it, then its second as LOADER, the system (packed) as
-# SYSTEM, the list of extensions to load as EXTENSIONS (SEQ), then the
+# LOAD"*",8 finds it, then the libraries and widgets (near the
+# directory, as they are read most), its second as LOADER, the system
+# (packed) as SYSTEM, the list of extensions to load as EXTENSIONS (SEQ), then the
 # extensions as USR files named <name>, with no suffix. -Test also builds
 # the programs in tests\files as o65 files (cfg/program.cfg) and runs the
 # unit tests in tests under sim65. -Main names the main program the
@@ -468,14 +469,20 @@ foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -Error
 # listed. All are packed, their relocation tables too (they load once
 # the boot loader is gone); the extensions are not (yet): the extension
 # manager reads their kind from the header, where packing sets bit 7.
-$programs = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s') +
-    @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
+$apps = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s')
+$libraries = @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
     @(Get-ChildItem (Join-Path $root 'widgets') -Filter '*.s')
-foreach ($src in $programs) {
+$shared = @()                   # the libraries and widgets, for the disk
+foreach ($src in $apps + $libraries) {
     $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
     $app = Join-Path $build ($src.BaseName.ToLower() + '.app')
     Build-Program $src.FullName $obj $app -Pack
-    $extensions += '-write', $app, ($src.BaseName.ToLower() + ',u')
+    $write = '-write', $app, ($src.BaseName.ToLower() + ',u')
+    if ($src -in $libraries) {
+        $shared += $write
+    } else {
+        $extensions += $write
+    }
 }
 
 # The list of extensions loaded at start (src/kxt.s), as a SEQ file named
@@ -486,20 +493,24 @@ $listBytes = [Text.Encoding]::ASCII.GetBytes((($listed | ForEach-Object { $_ + "
 [IO.File]::WriteAllBytes($list, $listBytes)
 
 # The disk: the boot loader's first stage first, so LOAD"*",8 finds it,
-# then its second, the system and the extensions.
+# then the libraries and widgets, its second, the system and the
+# extensions. c1541 fills a disk from the directory outwards, and the
+# libraries are read again and again: near it, and early in it, one loads
+# in some 1.7 s instead of 2.4 (a 1541).
 $d64 = Join-Path $build 'sixtyfour64.d64'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
-    '-write', $boot, 'sixtyfour/64',
+    '-write', $boot, 'sixtyfour/64') + $shared + @(
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
     '-write', $list, 'extensions,s') + $extensions) | Out-Null
-# The same files on a 1581's disk, as sixtyfour64.d81.
+# The same files on a 1581's disk, as sixtyfour64.d81; there the libraries
+# gain nothing by coming first.
 $d81 = Join-Path $build 'sixtyfour64.d81'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd81', $d81,
     '-write', $boot, 'sixtyfour/64',
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
-    '-write', $list, 'extensions,s') + $extensions) | Out-Null
+    '-write', $list, 'extensions,s') + $extensions + $shared) | Out-Null
 Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
     "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
     "$((Get-Item $loader).Length))")

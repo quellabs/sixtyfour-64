@@ -77,8 +77,7 @@ DOS_1541        = 1             ; dos_kind: runs a 1541's DOS
 DOS_OTHER       = 2             ; does not (0: not asked yet)
 
 PIECE           = 8             ; bytes a piece
-READ_SIZE       = 4             ; read_memory's bytes
-        .assert DOS_TEXT_SIZE = READ_SIZE, error, "ask_version reads READ_SIZE"
+PLACES_SIZE     = 6             ; d_first, d_count, d_upload and d_at
 WAIT_MS         = 10000         ; a drive that is not ready this long has failed
 PATIENCE        = 250           ; ticks the other side may take to get ready
 NOT_READY       = $FF           ; receive_byte and send_next: not yet
@@ -1013,6 +1012,7 @@ data_high:
 ; ------------------------------------------------------------------------
 do_fast_open:
         jsr     asks_places
+        and     #UNIT_PLACE
         beq     @somewhere
         ldy     #RQ_PLACE
         lda     (r0),y
@@ -1114,6 +1114,7 @@ is_1541:
 ; @return C  clear when it is a 1541's
 ; ------------------------------------------------------------------------
 ask_version:
+        lda     #DOS_TEXT_SIZE
         ldx     #<DOS_TEXT
         ldy     #>DOS_TEXT
         jsr     read_memory
@@ -1133,17 +1134,17 @@ ask_version:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads READ_SIZE bytes of the drive's memory (M-R) into cmd_buf. The unit
-; must be 15.
+; Reads some of the drive's memory (M-R) into cmd_buf. The unit must be 15.
 ;
+; @param A  how many bytes
 ; @param X  the address, low byte (Y high byte)
 ; @return C  set when they did not come
 ; ------------------------------------------------------------------------
 read_memory:
+        sta     cmd_buf + 5
+        sta     left
         lda     #'R'
         jsr     memory_head
-        lda     #READ_SIZE
-        sta     cmd_buf + 5
         lda     #6
         jsr     send_command
         bcs     @done
@@ -1160,7 +1161,7 @@ read_memory:
         ldx     cmd_at
         sta     cmd_buf,x
         inx
-        cpx     #READ_SIZE
+        cpx     left
         bne     @byte
         jsr     untalk
         clc
@@ -1242,26 +1243,28 @@ copy_name:
         ldy     #RQ_UNIT
         lda     (r0),y
         and     #UNIT_PLACE | UNIT_AT
-        beq     @skip
+        beq     @named
+        cmp     #UNIT_AT
+        beq     @at
+
+        stx     cmd_buf + 6
+        ldy     #RQ_PLACE
+@place:
+        lda     (r0),y
+        sta     cmd_buf + 7 - RQ_PLACE,y
+        iny
+        cpy     #RQ_PLACE + PLACE_SIZE
+        bne     @place
         ldy     #RQ_SKIP
         lda     (r0),y
-        tax
-@skip:
-        stx     cmd_buf + 6 + NAME_SIZE
-        ldy     #RQ_UNIT
-        lda     (r0),y
-        and     #UNIT_PLACE
-        beq     @named
-        lda     #0
-        sta     cmd_buf + 6
-        ldy     #RQ_PLACE
-        lda     (r0),y
-        sta     cmd_buf + 7
-        iny
-        lda     (r0),y
-        sta     cmd_buf + 8
+        sta     cmd_buf + 6 + NAME_SIZE
         rts
+@at:
+        ldy     #RQ_BLOCK
+        lda     (r0),y
+        tax
 @named:
+        stx     cmd_buf + 6 + NAME_SIZE
         ldy     #RQ_DATA
         lda     (r0),y
         sta     r1
@@ -1293,11 +1296,13 @@ copy_name:
 
 ; ------------------------------------------------------------------------
 ; Writes the drive program into the drive at D_CODE, CHUNK bytes to an
-; M-W.
+; M-W, with a new d_upload: it starts counting disks again, so the places
+; told before no longer hold.
 ;
 ; @return C  set when the drive did not take it
 ; ------------------------------------------------------------------------
 upload:
+        inc     drive_image + (d_upload - d_start)
         lda     #<drive_image
         sta     r1
         lda     #>drive_image
@@ -1623,8 +1628,9 @@ fast_close:
         jmp     finish
 
 ; ------------------------------------------------------------------------
-; Gives an IO_CLOSE with UNIT_PLACE the file's places, as the drive
-; program left them; they stay 0 when it is no longer in the drive.
+; Gives an IO_CLOSE with UNIT_PLACE or UNIT_AT the place it asks for, as
+; the drive program left it; it stays 0 when that is no longer in the
+; drive.
 ; ------------------------------------------------------------------------
 tell_places:
         jsr     asks_places
@@ -1634,31 +1640,40 @@ tell_places:
         bne     @done
         lda     #15
         sta     secondary
+        lda     #PLACES_SIZE
         ldx     #<d_first
         ldy     #>d_first
         jsr     read_memory
         bcs     @done
-        jsr     current_r0
-        ldy     #RQ_PLACE + READ_SIZE - 1
-        ldx     #READ_SIZE - 1
+        .assert d_count = d_first + 2 && d_upload = d_count + 1 && d_at = d_upload + 1, error, "the places are read as one"
+        jsr     asks_places
+        cmp     #UNIT_AT
+        bne     @first
+        lda     cmd_buf + 4             ; d_at in d_first's place
+        ldx     cmd_buf + 5
+        sta     cmd_buf
+        stx     cmd_buf + 1
+@first:
+        lda     cmd_buf
+        beq     @done
+        ldy     #RQ_PLACE
 @byte:
-        lda     cmd_buf,x
+        lda     cmd_buf - RQ_PLACE,y
         sta     (r0),y
-        dey
-        dex
-        bpl     @byte
-        .assert d_at = d_first + 2 .and RQ_AFTER = RQ_PLACE + 2, error, "the places are read as one"
+        iny
+        cpy     #RQ_PLACE + PLACE_SIZE
+        bne     @byte
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the places an IO_CLOSE with UNIT_PLACE asks for 0: not known.
+; Makes the place an IO_CLOSE asks for 0: not known.
 ; ------------------------------------------------------------------------
 forget_places:
         jsr     asks_places
         beq     @done
         lda     #0
-        ldy     #RQ_PLACE + READ_SIZE - 1
+        ldy     #RQ_PLACE + PLACE_SIZE - 1
 @byte:
         sta     (r0),y
         dey
@@ -1668,15 +1683,15 @@ forget_places:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the request has UNIT_PLACE.
+; Tells whether the request has UNIT_PLACE or UNIT_AT.
 ;
-; @return Z  clear when it has; r0 the request
+; @return A  them, Z set when it has neither; r0 the request
 ; ------------------------------------------------------------------------
 asks_places:
         jsr     current_r0
         ldy     #RQ_UNIT
         lda     (r0),y
-        and     #UNIT_PLACE
+        and     #UNIT_PLACE | UNIT_AT
         rts
 
 ; ------------------------------------------------------------------------

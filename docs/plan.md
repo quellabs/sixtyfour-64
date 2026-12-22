@@ -767,9 +767,9 @@ the directory.
   segment's number. The loader checks both before taking any memory (as
   it checks `O65_TAG`), so a disk changed or a file rewritten while the
   application runs gives an error, never someone else's code.
-- **Opening at a block** (built for the 1541, with the places told at
-  the close instead: *Reading by place* in step 7): `IO_OPEN` gets two flags for its unit, beside
-  `UNIT_FAST`, and uses `RQ_POSITION`, which drives do not use yet:
+- **Opening at a block** (built for the 1541, with places of 4 bytes,
+  told at the close instead: *Reading by place* in step 7): `IO_OPEN`
+  gets two flags for its unit, beside `UNIT_FAST`, and uses `RQ_POSITION`, which drives do not use yet:
   - `UNIT_AT`: the file by its name, from its block `RQ_POSITION` on.
     The extension finds that block however its device allows and gives
     back its **place** (2 bytes) in `RQ_POSITION`.
@@ -862,11 +862,8 @@ the directory.
   segment.
 - **A missing disk is asked for** in a box from `seg_call`, Retry or
   Cancel, as above; Cancel stops the application.
-- **Libraries and widgets get places too, after segments:** the system
-  keeps the place of each library and widget file the first time it is
-  read, so that loading one again after it was purged skips the
-  directory search. Their files then carry the o65 stamp, so that a
-  disk changed is caught. A step of its own, once segments work.
+- **Libraries and widgets do not get places** (tried, not worth it:
+  *Reading by place* in step 7).
 
 ## KERNAL extensions
 
@@ -2143,39 +2140,57 @@ them on:
 ### Reading by place
 
 (Built 2026-12-22 for drives that run a 1541's DOS; the first part of
-*Segments*, "One file, reached by place". Nothing uses it yet.)
+*Segments*, "One file, reached by place". Nothing uses it until then.)
 
+- **A place** is 4 bytes: track, sector, a count of the times the disk
+  may have been changed, and the number of the upload of the drive
+  program. The drive program compares the last two with its own and
+  refuses a place that does not have them (`IO_NO_FILE`).
+- **A disk changed** is noticed whatever its ID: the DOS writes 1 in
+  `$1C` when its write protect sensor changes, as it does when a disk
+  goes in or out. The drive program leaves `$81` there; when it does
+  not find that at its next start, it counts one up. Bit 0 set makes the
+  DOS read the BAM again, as before; it then puts 0 there, so a file
+  opened the usual way ends the places too. The disk's ID, tried
+  first, let the wrong file be loaded from a copy with the same ID.
 - **The requests** (`sdk/request.inc`), beside `UNIT_FAST`: `UNIT_PLACE`
-  opens at a place (`RQ_PLACE`, 2 bytes) with no name, `UNIT_AT` a file
-  by its name from a block on; either passes over `RQ_SKIP` blocks
-  first. An `IO_CLOSE` with `UNIT_PLACE` gives back the places of the
-  first block read and of the block after the last one read (0: none, or
-  not known). So the places are asked for at the close, by those who
-  want them; it costs an `M-R`, some 35 ms.
+  opens at a place (`RQ_PLACE`) with no name, `RQ_SKIP` blocks passed
+  over; `UNIT_AT` opens a file by its name from block `RQ_BLOCK` on. An
+  `IO_CLOSE` with `UNIT_PLACE` gives the place of the first block read,
+  with `UNIT_AT` that of the block after the last one read (0: none, or
+  not known). So a place is asked for at the close, by those who want
+  it; it costs an `M-R`, some 35 ms.
 - **The drive program:** a name that starts with 0 is a place, and one
   byte more says how many blocks to pass over. The disk's ID is read
   from the place's own track, so the head does not go to the directory.
-  69 bytes; the program is now 431 of the 512 it can have.
-- **Measured in VICE** on a 1541, with the program in the drive: a file
-  open with its first block read in 0.43 s by place (the head near it),
-  in 1.8 s by name; a block passed over costs some 130 ms.
+  The program is now 482 of the 512 bytes it can have.
+- **Not for libraries** (tried, taken out; the user's decision): the
+  kernel kept the places of the last eight files `load_file` read. In
+  VICE on a 1541 a library read again took 1.1 to 1.4 s instead of 2.5
+  to 3.5, but it cost 321 of the 715 bytes free in the high area, helped
+  only until the drive was used otherwise, and nothing but the drive's
+  sensor told that a place was right. Segments keep their places in the
+  application's own table, and have the stamp as a second check.
+- **Libraries near the directory instead:** the build writes the
+  libraries and widgets first, after the boot loader's first stage, so
+  they are on the tracks beside the directory's and early in it. Always
+  read by name. In VICE on a 1541 one loads in 1.70 s instead of 2.41
+  (the mean of the seven; NTSC 1.76 for 2.51); the start is 0.25 s
+  longer, CALC64 0.35 s. A 1581 gains nothing, so its disk has them last.
+  Nor does a disk the files were copied to in another order.
 - **Other drives and the RAM disk** answer `IO_BAD_COMMAND` to an open
-  with a place or a block, and give no places: still to be built, `U1`
-  for the drives, the page for the RAM disk.
+  with a place or a block, and give no places, so their files are always
+  read by name: still to be built, `U1` for the drives, the page for the
+  RAM disk.
 - **For whoever reads parts:** the place after counts from the last block
   a byte was asked of. The kernel's reader asks for 64 bytes at a time
   (`CHUNK`, `src/io/file.s`), which crosses from one block into the
   next; for segments it has to be 127, two a block.
-- **To settle before libraries use it:** when a kept place no longer
-  holds. The name in a file's header tells another file, but not an old
-  copy of the same one, scratched and partly written over. Forgetting a
-  drive's places at every write or command to it covers what the system
-  does itself; a disk changed needs the drive to compare the disk's ID,
-  which it reads at every start anyway.
-- **Tests:** in VICE on a 1541 (PAL, NTSC) and a 1541-II, the places
-  told compared with the blocks on the disk image, the data with the
-  file's; past the file's end, no place, another request in between;
-  refused on a 1571 and a 1581. `test_ramdisk`: refused.
+- **Tests:** `test_ramdisk` (refused). In VICE on a 1541 (PAL, NTSC) and
+  a 1541-II, the places told compared with the blocks on the disk image,
+  the data with the file's; while the kernel kept places, the disk
+  changed for one with another ID and with the same one, another file
+  loaded first.
 
 ### Idea: writing in place
 

@@ -1011,7 +1011,7 @@ close:
         lda     placed
         beq     @unplaced
         lda     #0
-        ldy     #RQ_PLACE + 3
+        ldy     #RQ_PLACE + PLACE_SIZE - 1
 @place:
         jsr     put
         dey
