@@ -3528,8 +3528,29 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - `API_VERSION` and `API_OLDEST` 14: `event`, `ticks`, `self`,
     `target` and `vector` moved, so files built before are refused
     (`EXT_OLDEST` went, being older).
-  - Open: bytes an application keeps between events, by swapping them or
-    by a piece of its own for each.
+  - **Designed, not built: zero page an application keeps between
+    events,** handed out on request, like memory. To be built when an
+    application needs it; no address moves for it.
+    - An application's file says how many bytes it needs (the o65
+      header's zero page length, `O_ZLEN`; the loader now refuses a file
+      where it is not 0); most ask for none. At most 16 each, to be
+      settled then.
+    - The loader finds a free stretch from `$70` up, relocates the
+      application's zero page references to it (o65 has a segment for
+      them), and frees it when the application ends, or is ended after
+      a crash.
+    - The rest stays scratch for all, so how much of it is always left
+      has to be settled too: programs may use all of `$70` to `$FF` as
+      scratch now.
+    - With no stretch left, the application does not start, and the
+      system says so, as when memory runs out.
+    - To find out first: the bytes it takes in the loader.
+    - Weighed and not taken: an equal piece for each of the `APPS_MAX`
+      (6) that can run at once (it ties the zero page to that number,
+      and wastes a piece on each that needs none); the same 16 bytes for
+      all, swapped when another application's handler runs (no limit,
+      but each handler has to call for it, and one that does not fails
+      only beside another application).
 
   A kernel size pass (2026-12-22): 967 bytes, 715 free in the high area
   before it and 1,682 after.
