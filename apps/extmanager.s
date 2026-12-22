@@ -29,7 +29,9 @@ NAME_SIZE       = NAME_MAX + 1
 MARK_AT         = 1             ; the check mark's place in a line: "[x] "
 TEXT_AT         = 4             ; and the name's
 TEXT_SIZE       = TEXT_AT + NAME_SIZE
-LIST_W          = 22            ; the list's columns; the bar follows
+BOX_W           = 3             ; the box's columns, at the row's start
+LIST_X          = 2
+LIST_W          = 23            ; the list's columns; the bar follows
 LIST_H          = 8
 
 UNIT            = 2             ; the channel files go through
@@ -51,8 +53,8 @@ TAG_AT          = 28
 
 window:     WINDOW_OF ext_class, 5, 2, 30, 19, title, 0, WF_MOVE | WF_CLOSE, 0, 0
 head:       STATIC_TEXT 2, 2, 26, 1, head_text
-list:       LIST_BOX 3, 4, LIST_W, LIST_H, bar, 0
-bar:        SCROLL_BAR 3 + LIST_W, 4, 1, LIST_H, 0
+list:       LIST_BOX LIST_X, 4, LIST_W, LIST_H, bar, 0, draw_line
+bar:        SCROLL_BAR LIST_X + LIST_W, 4, 1, LIST_H, 0
 note:       STATIC_TEXT 2, 13, 26, 2, note_text
 save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
 cancel:     BUTTON 16, 16, 10, cancel_text, CM_CANCEL, 0
@@ -306,6 +308,29 @@ ext_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
+; Puts a line at the very start of its row, where the list box leaves a
+; blank (the list's LB_DETAIL).
+;
+; @param r0  the line's text
+; @param A   the bits to add to the codes
+; ------------------------------------------------------------------------
+draw_line:
+        sta     PROGRAM_ZP
+        ldy     #0
+@char:
+        lda     (r0),y
+        beq     @end
+        ora     PROGRAM_ZP
+        sta     buf_code,y
+        iny
+        bne     @char
+@end:
+        lda     #' '                    ; over the last one as it was
+        ora     PROGRAM_ZP
+        sta     buf_code,y
+        rts
+
+; ------------------------------------------------------------------------
 ; Sets box_click and click_row if the mouse was pressed on a box.
 ; ------------------------------------------------------------------------
 on_box:
@@ -317,7 +342,7 @@ on_box:
         cmp     #LIST_H
         bcs     @no
         lda     rel_x
-        cmp     #TEXT_AT                ; the box: " [x]", from column 0
+        cmp     #BOX_W
         bcs     @no
         lda     rel_y
         sta     click_row
