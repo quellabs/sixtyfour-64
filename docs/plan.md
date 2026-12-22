@@ -2591,14 +2591,21 @@ keeps it out for good. Four changes, made before any REU code:
      holds offsets, not addresses. Fixed blocks an application asks for
      are for what is short-lived (FILER's and DIRECTORY's directory
      buffers, given back again).
-   - **NOTEPAD first:** its text is a buffer of 3,072 bytes in its BSS
-     (`TEXT_SIZE`), taken in full even for an empty file, and no file
-     can be larger. In a handle that grows as the text does
-     (`mem_set_size`) it takes only what the text needs, a file may be
-     as large as memory allows, and the text can move. The memo
-     (`src/tv/memo.s`) then copes with its buffer moving: the handle
-     locked while it works, or its address taken again after each
-     allocation. The word processor needs the same.
+   - **NOTEPAD first** (built 2026-12-22): its text was a buffer of
+     3,072 bytes in its BSS, taken in full even when empty. Now it is a
+     handle that grows by 256 bytes as the text does (`mem_set_size`)
+     and may move between events. The memo (`src/tv/memo.s`) is as it
+     was: NOTEPAD gives it a class of its own, the system's with the
+     handle locked while it draws or takes an event. Without memory a
+     character is refused with a box, the text kept. The handle is not
+     marked swappable: with no room to come back, `mem_lock` ends the
+     program, and the text not saved would be lost. A text still ends
+     at 3,072 bytes (`TEXT_SIZE`): the memo counts all its lines at
+     every key, so a much longer one would type slowly. A file longer
+     than that, or than memory allows, is read in part and left
+     Untitled, so Save does not replace it with the part; and Open asks
+     about unsaved changes first. `tests/test_notepad.s`. The word
+     processor needs the same.
 
 **What can go to the REU and come back, once code moves:**
 

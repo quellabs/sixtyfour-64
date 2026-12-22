@@ -5,6 +5,12 @@
 ;
 ; quit has nothing to do: the system removes the window and frees its
 ; memory. The file's name is kept in the window's title.
+;
+; The text is in a handle that grows by GROW as it fills, so it takes
+; only the memory it needs, and may move between events. The memo's class
+; is Notepad's own: the system's, with the text locked while the memo
+; draws or takes an event. The handle is not marked swappable: a text
+; waiting in expansion memory with no room to come back would be lost.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -17,7 +23,8 @@
         .include "filedlg.inc"
         .include "scrollbar.inc"
 
-TEXT_SIZE       = 3072          ; the most the memo holds
+TEXT_SIZE       = 3072          ; the most the memo holds, a multiple of GROW
+GROW            = 256           ; the text's handle grows by this
 NAME_MAX        = 16            ; a file name's characters
 DEVICE          = 8             ; the drive at first; then the file's
                                 ; (open_rq's, set_drive)
@@ -36,8 +43,8 @@ CM_NOTEPAD_QUIT = CM_USER + 3
         .segment "DATA"
 
 window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 5, WF_ALL, file_list, commands
-memo:       VIEW   memo_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST, GF_GROW_SIZE
-            .word  text, TEXT_SIZE, 0, 0, 0
+memo:       VIEW   text_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST, GF_GROW_SIZE
+            .word  0, 0, 0, 0, 0    ; no text yet
             .byte  0, 0
             .word  bar
 bar:        SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
@@ -46,14 +53,17 @@ bar_name    = need_2           ; the tag's names
 fd_run:     jmp     $0000           ; FILEDLG's FD_RUN, found at init
 
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
-read_rq:    REQUEST DEVICE, UNIT, IO_READ, text, TEXT_SIZE, 0
-write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, text, 0, 0
+read_rq:    REQUEST DEVICE, UNIT, IO_READ, 0, 0, 0
+write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
 
 ; The window's title: the file's name (named its length), or Untitled.
 title:      .byte " Untitled", 0
             .res  NAME_MAX - 7
 name        = title + 1         ; the name, ending in 0
+
+text:       .word 0             ; the text's handle; high byte 0: none yet
+held:       .byte 0             ; how many times hold has locked it
 
         .segment "RODATA"
 
@@ -82,6 +92,12 @@ dialog_name     = need_1
 write_prefix:   .byte "@0:"
 suffix:         .byte ",S,"         ; then R or W
 save_question:  .byte "Save the changes?", 0
+untitled:       .byte "Untitled", 0
+no_memory:      .byte "There is not enough memory.", 0
+not_all:        .byte "There is not enough memory", KEY_RETURN
+                .byte "for the whole text.", 0
+too_long:       .byte "The text is too long: only", KEY_RETURN
+                .byte "its start was read.", 0
 not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
 not_written:    .byte "The file could not be written.", 0
@@ -94,7 +110,7 @@ named:      .res 1              ; the name's length; 0: none yet
 missing:    .res 1              ; 1 when open_name found no such file
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
 command:    .res NAME_MAX + 7   ; the open command: "@0:", name, ",S,W"
-text:       .res TEXT_SIZE
+text_class: .res CLASS_SIZE     ; the memo's class (make_class)
 
         .segment "CODE"
 
@@ -106,6 +122,7 @@ text:       .res TEXT_SIZE
 ; ------------------------------------------------------------------------
 init:
         sta     owner
+        jsr     make_class
 
         ; The window, with the memo current.
         lda     #<window
@@ -147,6 +164,267 @@ put_in_self:
         sta     target
         stx     target + 1
         jmp     insert
+
+; ------------------------------------------------------------------------
+; Makes the memo's class: the system's memo, but for its draw and its
+; events.
+; ------------------------------------------------------------------------
+make_class:
+        ldx     #CLASS_SIZE - 1
+@entry:
+        lda     memo_class,x
+        sta     text_class,x
+        dex
+        bpl     @entry
+        ldx     #1
+@own:
+        lda     text_class + CLASS_DRAW,x
+        sta     memo_draw + 1,x
+        lda     text_class + CLASS_HANDLE_EVENT,x
+        sta     memo_event + 1,x
+        lda     own_draw,x
+        sta     text_class + CLASS_DRAW,x
+        lda     own_event,x
+        sta     text_class + CLASS_HANDLE_EVENT,x
+        dex
+        bpl     @own
+        rts
+
+; ------------------------------------------------------------------------
+; The memo's draw, the text locked meanwhile.
+; ------------------------------------------------------------------------
+draw_text:
+        jsr     hold
+        jsr     memo_draw
+        jmp     let_go
+memo_draw:
+        jmp     $0000                   ; the system's
+
+; ------------------------------------------------------------------------
+; The memo's events, the text locked meanwhile. A character typed when
+; the handle is full makes it grow first; without memory for that the
+; character is refused, and a box says so. At TEXT_SIZE the memo refuses
+; it by itself.
+; ------------------------------------------------------------------------
+text_event:
+        lda     event + EVENT_TYPE
+        cmp     #EV_KEY_DOWN
+        bne     @pass
+        lda     event + EVENT_MODS
+        and     #MOD_CBM
+        bne     @pass
+        lda     event + EVENT_CODE
+        cmp     #KEY_RETURN
+        beq     @typed
+        cmp     #' '
+        bcc     @pass
+        cmp     #127
+        bcs     @pass
+@typed:
+        jsr     is_full
+        bne     @pass
+        jsr     grow
+        bcc     @pass
+        lda     memo + M_SIZE + 1
+        cmp     #>TEXT_SIZE
+        beq     @pass
+        lda     #<no_memory
+        ldx     #>no_memory
+        jsr     error_box
+        jmp     clear_event
+@pass:
+        jsr     hold
+        jsr     memo_event
+        jmp     let_go
+memo_event:
+        jmp     $0000                   ; the system's
+
+; ------------------------------------------------------------------------
+; Locks the text and gives the memo its address; let_go unlocks it once
+; it was called as often as hold (the memo draws while it takes an event).
+; They change r0 to r3.
+; ------------------------------------------------------------------------
+hold:
+        inc     held
+        ldx     text + 1
+        beq     @none
+        lda     text
+        jsr     mem_lock
+        sta     memo + M_TEXT
+        stx     memo + M_TEXT + 1
+@none:
+        rts
+
+let_go:
+        dec     held
+        bne     @held
+        ldx     text + 1
+        beq     @held
+        lda     text
+        jmp     mem_unlock
+@held:
+        rts
+
+; ------------------------------------------------------------------------
+; @return Z  set when the text fills its handle
+; ------------------------------------------------------------------------
+is_full:
+        lda     memo + M_LENGTH
+        cmp     memo + M_SIZE
+        bne     @done
+        lda     memo + M_LENGTH + 1
+        cmp     memo + M_SIZE + 1
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Makes the text's handle GROW larger, or takes one. The text must not be
+; held: it may move.
+;
+; @return C  set when there is no memory, or it is TEXT_SIZE already; the
+;            text is as it was
+; ------------------------------------------------------------------------
+grow:
+        .assert GROW = 256 && <TEXT_SIZE = 0, error, "grow counts in pages"
+        ldx     memo + M_SIZE + 1
+        cpx     #>TEXT_SIZE
+        bcs     @done
+        inx                             ; the size: X pages
+        lda     text + 1
+        beq     @new
+        sta     r1 + 1
+        lda     text
+        sta     r1
+        lda     #0
+        jsr     mem_set_size
+        bcs     @done
+        bcc     @grown                  ; always
+@new:
+        ldy     owner                   ; A 0
+        jsr     mem_new_handle
+        bcs     @done
+        sta     text
+        stx     text + 1
+@grown:
+        inc     memo + M_SIZE + 1
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the text's memory back: the memo is empty.
+; ------------------------------------------------------------------------
+drop_text:
+        ldx     text + 1
+        beq     @none
+        lda     text
+        jsr     mem_dispose_handle
+@none:
+        lda     #0
+        sta     text + 1
+        ldx     #M_LEFT - M_SIZE        ; its size, length, cursor and what
+@field:                                 ; it shows
+        sta     memo + M_SIZE,x
+        dex
+        bpl     @field
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the open file into the memo, emptied first, growing the text as
+; it comes.
+;
+; @return X  0 when all of it was read, else what to say, high byte (A low
+;            byte): the text is then only a part of the file
+; ------------------------------------------------------------------------
+read_text:
+        jsr     drop_text
+@more:
+        jsr     is_full
+        bne     @room
+        jsr     grow
+        bcs     @full
+@room:
+        lda     memo + M_SIZE           ; as much as there is room for
+        sec
+        sbc     memo + M_LENGTH
+        sta     read_rq + RQ_LENGTH
+        lda     memo + M_SIZE + 1
+        sbc     memo + M_LENGTH + 1
+        sta     read_rq + RQ_LENGTH + 1
+        jsr     hold
+        lda     memo + M_TEXT
+        clc
+        adc     memo + M_LENGTH
+        sta     read_rq + RQ_DATA
+        lda     memo + M_TEXT + 1
+        adc     memo + M_LENGTH + 1
+        sta     read_rq + RQ_DATA + 1
+        jsr     read_piece
+        pha
+        jsr     let_go
+        pla
+        cmp     #IO_END + 1
+        bcs     @failed
+        tax
+        lda     memo + M_LENGTH
+        adc     read_rq + RQ_ACTUAL     ; C clear
+        sta     memo + M_LENGTH
+        lda     memo + M_LENGTH + 1
+        adc     read_rq + RQ_ACTUAL + 1
+        sta     memo + M_LENGTH + 1
+        txa
+        beq     @more                   ; IO_OK
+@all:
+        ldx     #0
+        rts
+
+        ; No more room: a byte more tells whether the file ends here.
+@full:
+        lda     #1
+        sta     read_rq + RQ_LENGTH
+        lda     #0
+        sta     read_rq + RQ_LENGTH + 1
+        lda     #<chosen
+        sta     read_rq + RQ_DATA
+        lda     #>chosen
+        sta     read_rq + RQ_DATA + 1
+        jsr     read_piece
+        cmp     #IO_END + 1
+        bcs     @failed
+        lda     read_rq + RQ_ACTUAL
+        beq     @all
+        lda     memo + M_SIZE + 1
+        cmp     #>TEXT_SIZE
+        lda     #<not_all
+        ldx     #>not_all
+        bcc     @done
+        lda     #<too_long
+        ldx     #>too_long
+@done:
+        rts
+@failed:
+        lda     #<not_read
+        ldx     #>not_read
+        rts
+
+read_piece:
+        lda     #<read_rq
+        ldx     #>read_rq
+        jmp     do_io
+
+; ------------------------------------------------------------------------
+; Takes the text's name away: the title says Untitled, and Save asks for
+; a name.
+; ------------------------------------------------------------------------
+no_name:
+        ldx     #$FF
+@char:
+        inx
+        lda     untitled,x
+        sta     name,x
+        bne     @char
+        sta     named
+        rts
 
 ; ------------------------------------------------------------------------
 ; The window's events, then the File menu's commands: the routine's
@@ -219,32 +497,35 @@ notepad_valid:
         rts
 
 ; ------------------------------------------------------------------------
-; File, Open: asks for a name and reads that file into the memo.
+; File, Open: asks for a name and reads that file into the memo, once the
+; changes are saved or let go. A file not read, or only in part, does not
+; give the text its name: Save would write over it.
 ; ------------------------------------------------------------------------
 open_file:
+        lda     #CM_CLOSE
+        jsr     notepad_valid
+        bcs     @done
         lda     #<open_title
         ldx     #>open_title
         jsr     ask_name
-        bcs     quit                    ; an rts
+        bcs     @done
         ldx     #0
         lda     #'R'
         jsr     open_name
         bcs     @failed
 
-        ; As much as the memo holds (read_rq's length); the rest is dropped.
-        lda     #<read_rq
-        ldx     #>read_rq
-        jsr     do_io
+        jsr     read_text
+        pha
+        txa
         pha
         jsr     close_file
-        pla
-        cmp     #IO_END + 1
-        bcs     @failed
-        lda     read_rq + RQ_ACTUAL
-        sta     memo + M_LENGTH
-        lda     read_rq + RQ_ACTUAL + 1
-        sta     memo + M_LENGTH + 1
+        tsx
+        lda     $0101,x                 ; read_text's X
+        beq     @named
+        jsr     no_name
+@named:
         jsr     draw_window
+        jsr     hold
 
         ; The memo reset onto the text read.
         lda     #<memo
@@ -254,8 +535,19 @@ open_file:
         lda     #<memo_reset
         ldx     #>memo_reset
         jsr     target_call
-        jmp     arrow
+        jsr     let_go
+        jsr     arrow
+        pla
+        tax
+        pla
+        cpx     #0
+        bne     @box
+@done:
+        rts
 @failed:
+        jsr     arrow
+        jsr     no_name
+        jsr     draw_window
         lda     #<not_read
         ldx     #>not_read
         ldy     missing
@@ -304,10 +596,16 @@ write_file:
         sta     write_rq + RQ_LENGTH
         lda     memo + M_LENGTH + 1
         sta     write_rq + RQ_LENGTH + 1
+        jsr     hold
+        lda     memo + M_TEXT
+        sta     write_rq + RQ_DATA
+        lda     memo + M_TEXT + 1
+        sta     write_rq + RQ_DATA + 1
         lda     #<write_rq
         ldx     #>write_rq
         jsr     do_io
         pha
+        jsr     let_go
         jsr     close_file
         pla
         bne     @failed
@@ -474,6 +772,9 @@ draw_window:
         jmp     draw_view_of
 
         .segment "RODATA"
+
+own_draw:       .word draw_text
+own_event:      .word text_event
 
 ; The File menu's commands, from CM_OPEN on (less 1, for rts).
 routines:
