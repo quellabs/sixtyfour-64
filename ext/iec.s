@@ -1472,7 +1472,7 @@ bi_scroll:
         bcs     bi_later
 
         stx     CIA2_PRA                ; ready
-        DELAY   11
+        DELAY   FIRST_PAIR
         lda     CIA2_PRA                ; bits 0 and 1 in 6 and 7
         lsr
         lsr

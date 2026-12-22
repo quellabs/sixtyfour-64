@@ -28,6 +28,12 @@ NAME_SIZE       = 16
 NAME_PAD        = $A0
 CHUNK           = 32            ; the bytes an M-W command carries
 
+; From DATA let go to the first pair's read, in the C64's cycles: the
+; drive answers within 7 of its own, and sends a pair every 12. An NTSC
+; C64 is 4% faster than a PAL one, so it reads earlier by the drive's
+; clock. In VICE 10 to 14 work on PAL and 12 to 15 on NTSC.
+FIRST_PAIR      = 13
+
 ; The DOS's version, as its ROM has it at $E5C4 ("1541", the last
 ; character's bit 7 set).
 DOS_TEXT        = $E5C4
