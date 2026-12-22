@@ -445,7 +445,10 @@ function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack) 
 }
 
 # The extensions, each as build\<name>.kxt, on the disk as a USR file
-# named <name>, with no suffix: the system tells them by their tag.
+# named <name>, with no suffix: the system tells them by their tag. All
+# are on the disk; those in $optional are not loaded at the start unless
+# the user turns them on in EXTMANAGER. RAMDISK takes some 4.4 KB.
+$optional = @('RAMDISK')
 $extensions = @()
 $listed = @()
 foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
@@ -453,7 +456,9 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $kxt = Join-Path $build ($src.BaseName.ToLower() + '.kxt')
     Build-Program $src.FullName $obj $kxt
     $extensions += '-write', $kxt, ($src.BaseName.ToLower() + ',u')
-    $listed += $src.BaseName.ToUpper()
+    if ($src.BaseName -notin $optional) {
+        $listed += $src.BaseName.ToUpper()
+    }
 }
 
 # The main program DESKTOP (src/desk/main.s): the desktop's objects with
