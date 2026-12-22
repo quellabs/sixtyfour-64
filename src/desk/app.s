@@ -77,6 +77,7 @@ room_text:  .byte KEY_RETURN, "Not enough memory for ", 0
 no_room_text: .byte KEY_RETURN, "There is not enough memory.", 0
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
+out_text:   .byte KEY_RETURN, "has been ended.", 0
 hex_digits: .byte "0123456789ABCDEF"
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
@@ -981,6 +982,26 @@ break_app:
         txs
         cld
 end_owner:
+        jsr     take_out
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Goes on without the application that was ended: without a shell nothing
+; can be started, so it is read again, painting first (the loop would
+; paint only after).
+; ------------------------------------------------------------------------
+go_on:
+        lda     desk_owner
+        bne     @run
+        jsr     redraw
+        jmp     desk_shell
+@run:
+        jmp     desk_run
+
+; ------------------------------------------------------------------------
+; Removes modal dialogs and the application owner, and redraws.
+; ------------------------------------------------------------------------
+take_out:
         jsr     remove_modal
         jsr     remove_app
         lda     root_view
@@ -993,22 +1014,19 @@ end_owner:
         jsr     draw_view
         jsr     redraw_menu_bar
         cli
-
-        ; Without a shell nothing can be started, so read it again,
-        ; painting first (the loop would paint only after).
-        lda     desk_owner
-        bne     @run
-        jsr     redraw
-        jmp     desk_shell
-@run:
-        jmp     desk_run
+        rts
 
 ; ------------------------------------------------------------------------
 ; A BRK, called by the kernel on a new stack (irq.s). In an application's
 ; memory, the error page says which one stopped and it is ended as by
 ; RUN/STOP+RESTORE; anywhere else the system is broken (system_crash).
 ;
-; @param A  where the BRK was, low byte (X high byte)
+; mem_lock comes here too, when a block out in expansion memory has no
+; room to come back: the address is then its caller's JSR, not a BRK. The
+; application cannot go on without the block, but that is no crash: it is
+; ended, and a message box says why.
+;
+; @param A  where the BRK (or JSR) was, low byte (X high byte)
 ; ------------------------------------------------------------------------
 app_brk:
         sta     crash_at
@@ -1019,7 +1037,14 @@ app_brk:
         cmp     #OWNER_FIRST_APP
         bcc     @system
         sta     owner
+        lda     crash_at
+        sta     r0
+        lda     crash_at + 1
+        sta     r0 + 1
         jsr     tag_name_to_r1
+        ldy     #0
+        lda     (r0),y
+        bne     @no_room                ; not a BRK
         jsr     make_stopped
 
         ; The error page, interrupts on (the keys come through them).
@@ -1028,6 +1053,20 @@ app_brk:
         ldx     #>cannot
         jsr     error_page
         jmp     end_owner
+
+@no_room:
+        jsr     add_name                ; Y 0
+        lda     #<out_text
+        ldx     #>out_text
+        jsr     add_text
+        lda     #<no_room_text
+        ldx     #>no_room_text
+        jsr     append
+        jsr     take_out                ; first: the box needs room too
+        lda     #<cannot
+        ldx     #>cannot
+        jsr     say_error
+        jmp     go_on
 
 @system:
         lda     crash_at
