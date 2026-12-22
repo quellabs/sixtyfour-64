@@ -116,8 +116,8 @@ draw_input_line:
         jmp     write_row
 
 ; ------------------------------------------------------------------------
-; An input line's state, and a memo's (classes.inc): the cursor blinks
-; only while it has the focus.
+; An input line's state (classes.inc): the cursor blinks only while it
+; has the focus.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it

@@ -603,7 +603,8 @@ errors). The others are **widgets**: files with controls in them, loaded
 when an application needs one. To begin with: the scroll bar, the list
 viewer and list box, and the file dialog (with the list box it uses).
 Later ones, as they are wanted: a history list, an outline, a colour
-picker. (The multi-line input became the memo, in the system, in 7e.)
+picker. (The multi-line input became the memo, in the system, in 7e;
+since 2026-12-23 it is NOTEPAD's own, as no other program uses it.)
 
 Which controls are in the system can change: one that turns out to be in
 nearly every application can move in, one that is seldom used can move
@@ -1823,7 +1824,8 @@ Built:
   program gives, lines ended by RETURN: typing, DEL, RETURN, the cursor
   keys, HOME, CLR, a click places the cursor; it scrolls to keep the
   cursor in sight, grows with its window, and notes changes
-  (`M_CHANGED`). `memo_reset` (jump table) after new text.
+  (`M_CHANGED`). `memo_reset` after new text. (Since 2026-12-23 in
+  NOTEPAD, `apps/memo.inc`: see "NOTEPAD first" under the memory plan.)
 - `apps/notepad.s`: the example, in Test's Notepad. File: Open, Save,
   Save as (a name dialog with an input line), Quit Notepad; SEQ files on
   drive 8, replaced with `@0:`, the drive's status read after opening and
@@ -2611,6 +2613,14 @@ keeps it out for good. Four changes, made before any REU code:
      Untitled, so Save does not replace it with the part; and Open asks
      about unsaved changes first. `tests/test_notepad.s`. The word
      processor needs the same.
+   - **The memo out of the desktop** (built 2026-12-23): only NOTEPAD
+     uses it, so it is part of NOTEPAD now (`apps/memo.inc`), its class
+     too, and takes memory only while NOTEPAD runs: 1,188 bytes more
+     free without it, 50 more with it open. A widget would be one file
+     more to find for NOTEPAD, some 1.2 s; it can become one when a
+     second program needs an editor. The desktop's entries after
+     `memo_reset` and classes after `memo_class` moved, so
+     `API_OLDEST` is 15.
 
 **What can go to the REU and come back, once code moves:**
 

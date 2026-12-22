@@ -1,42 +1,36 @@
-; The memo, as Turbo Vision's TMemo: multi-line text to edit in a view.
-; The text is the program's: a block of M_SIZE bytes at M_TEXT, holding
-; M_LENGTH bytes, lines ended by RETURN (13).
+; Notepad's text editor, after Turbo Vision's TMemo: multi-line text to
+; edit in a view. The text is a block of M_SIZE bytes at M_TEXT, holding
+; M_LENGTH bytes, lines ended by RETURN (13); notepad.s holds it there
+; (hold) around every call into this file.
 ;
 ; It shows the text from the line at M_TOP and column M_LEFT, and keeps
 ; the cursor (M_CURSOR, an offset in the text) in sight. HOME goes to the
 ; start of the line, CLR to the start of the text. Each change sets
-; M_CHANGED, which the program clears once it has saved the text; after
-; putting new text in, the program calls memo_reset.
+; M_CHANGED, which notepad.s clears once it has saved the text; after
+; putting new text in, it calls memo_reset.
 ;
-; It may have a vertical scroll bar (M_BAR, a SCROLLBAR widget view, which
-; the program then needs): its value is the first line shown, its highest
-; the lines less the rows shown. Moving it moves the lines shown and
-; leaves the cursor where it was.
+; It has a vertical scroll bar (M_BAR, a SCROLLBAR widget view): its value
+; is the first line shown, its highest the lines less the rows shown.
+; Moving it moves the lines shown and leaves the cursor where it was.
 ;
 ; The record's fields are copied into the variables below while an event
 ; is worked on, and back after.
 
-        .include "hw.inc"
-        .include "charset.inc"
-        .include "event.inc"
-        .include "view.inc"
-        .include "controls.inc"
-
-        .export draw_memo, memo_handle_event, memo_reset
-
-        .importzp r0, r1, self, event, vector
-        .import view_handle_event, clear_event, draw_view
-        .import lib_find
-        .import cursor_start, cursor_on, mouse_rel, rel_x, rel_y
-        .import buf_code, buf_at, buf_fill, write_row
+; Its record.
+M_TEXT          = VIEW_SIZE     ; 2: the text (while it is held)
+M_SIZE          = VIEW_SIZE + 2 ; 2: its size: the most bytes it holds
+M_LENGTH        = VIEW_SIZE + 4 ; 2: how many it holds
+M_CURSOR        = VIEW_SIZE + 6 ; 2: the cursor, 0 to M_LENGTH
+M_TOP           = VIEW_SIZE + 8 ; 2: the first line shown, as an offset
+M_LEFT          = VIEW_SIZE + 10 ; 1: the first column shown
+M_CHANGED       = VIEW_SIZE + 11 ; 1: not 0 once the text was changed
+M_BAR           = VIEW_SIZE + 12 ; 2: its vertical scroll bar (SCROLLBAR)
 
 RETURN          = KEY_RETURN
-CM_SCROLLBAR_CHANGED = 53       ; commands.inc's
-SB_VALUE        = VIEW_SIZE     ; scrollbar.inc's
 
-        .segment "HIBSS"
+        .segment "BSS"
 
-; The record's fields, in its order (controls.inc's M_ fields).
+; The record's fields, in its order.
 text:       .res 2
 size:       .res 2
 length:     .res 2
@@ -55,11 +49,11 @@ row:        .res 1              ; draw_memo's
 lines:      .res 2              ; set_bar's: RETURNs counted
 span:       .res 2              ; bytes still to count
 
-        .segment "HICODE"
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Starts the memo on new text: cursor and view at its start, nothing
-; changed; and draws it (jump table).
+; changed; and draws it. Called with self the memo.
 ; ------------------------------------------------------------------------
 memo_reset:
         lda     #0
@@ -74,23 +68,10 @@ memo_reset:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; Sets the scroll bar, if the memo has one: value the first line shown,
-; highest the lines less the rows (or 0), a page the rows less one.
+; Sets the scroll bar: value the first line shown, highest the lines less
+; the rows (or 0), a page the rows less one.
 ; ------------------------------------------------------------------------
 set_bar:
-        lda     bar + 1
-        beq     @none
-        ; Found each time: once its last user goes, SCROLLBAR may be
-        ; loaded again at another address.
-        lda     #<bar_name
-        ldx     #>bar_name
-        jsr     lib_find
-        bcc     @known
-@none:
-        rts
-@known:
-        sta     vector                  ; SB_SET, called at the end
-        stx     vector + 1
         lda     text
         sta     r0
         lda     text + 1
@@ -140,11 +121,9 @@ set_bar:
         sta     self + 1
         lda     pos
         ldx     pos + 1
-        jsr     @set
+        jsr     bar_set
         POP_SELF
         rts
-@set:
-        jmp     (vector)                ; in zero page: no page crossing
 
 ; ------------------------------------------------------------------------
 ; Adds the RETURNs in span bytes from r0 to lines; r0 is left after them.
@@ -172,9 +151,6 @@ count_lines:
         bne     @byte                   ; always: the text ends below $FFFF
 @done:
         rts
-
-bar_name:
-        .byte   "SCROLLBAR", 0
 
 ; ------------------------------------------------------------------------
 ; Sets pos to the first line shown, or (field_to_pos) to the variable at
@@ -721,6 +697,27 @@ rows_to_cursor:
 @done:
         txa
         rts
+
+; ------------------------------------------------------------------------
+; The memo's state: drawn again with the focus, its cursor blinking then.
+;
+; @param A  the SF_ bit; X 0 to clear it
+; ------------------------------------------------------------------------
+memo_set_state:
+        cmp     #SF_FOCUSED
+        beq     @focus
+        jmp     view_set_state
+@focus:
+        txa
+        pha
+        lda     #SF_FOCUSED
+        jsr     view_set_state
+        jsr     draw_view
+        pla
+        beq     @stop
+        jmp     cursor_start
+@stop:
+        jmp     cursor_stop
 
 ; ------------------------------------------------------------------------
 ; Draws the memo; the cursor's cell is reversed while it has the focus
