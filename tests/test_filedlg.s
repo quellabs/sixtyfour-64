@@ -23,7 +23,7 @@
         .import _exit
 
 T_KERNEL        = 55            ; the jump tables' entries (kernel.inc,
-T_DESKTOP       = 56            ; desktop.inc)
+T_DESKTOP       = 57            ; desktop.inc)
 T_BLOCK         = $C000         ; a directory block, as DIR_READ gives it
 T_COUNT         = 3             ; and its names
 

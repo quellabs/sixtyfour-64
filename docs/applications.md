@@ -207,6 +207,28 @@ bytes, a bit for each command) says which are enabled while it is
 active: `enable_command`, `disable_command`, `command_enabled`. A
 disabled command's buttons and menu items are grey.
 
+**Timer events** let something happen without the user: a clock, a game.
+`timer_set` (A/X a view, Y the frames between two, 0 to stop) has the
+view get the broadcast `CM_TIMER` that often, whether it has the focus
+or not. The view must be in the application's own memory (C set when it
+is not); an application has one timer, which ends with it. Stop it before
+giving the view's memory back.
+
+```asm
+        lda     #<clock                 ; a view of its own
+        ldx     #>clock
+        ldy     #50                     ; a second, on PAL
+        jsr     timer_set
+```
+
+The events come when no other event waits, never in the interrupt. When
+the system was busy there is one event, not several; its info is the
+frames since the last, so add those up to keep time. None comes while a
+menu is open or a window is dragged, while the application has a dialog
+open, or while it still handles the one before. Asked for every frame,
+they come as fast as the application handles them: with one short line
+drawn again each time, some 22 a second.
+
 ## Menus
 
 The menu bar shows the active window's menus (`W_MENU`), or the desk's
@@ -322,6 +344,7 @@ is `jsr open_window` either way; entries are only added at the end.
 | `get_event` | | the next event, in `event` |
 | `send_message` | A type, X command, r1 info | sent to `self` at once |
 | `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
+| `timer_set` (from `API_VERSION` 16) | A/X a view, Y frames (0: stop) | `CM_TIMER` that often; C no application's view |
 | **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |

@@ -81,3 +81,6 @@
         ; Drawing a part (view.s, draw.s), from API_VERSION 13.
         J       draw_part               ; r0 a part of self, in its coordinates: drawn again
         J       clip_of                 ; r0 where to: in a draw, the part of self drawn
+
+        ; Timer events (timer.s), from API_VERSION 16.
+        J       timer_set               ; A/X a view, Y frames (0: stop): CM_TIMER so often; C no application's

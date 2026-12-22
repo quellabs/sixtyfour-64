@@ -13,6 +13,7 @@
         .include "commands.inc"
 
         .export _main, pointer_set
+        .export timer_deliver           ; none here
         .import _exit
         .importzp self, target, event
         .import call_method, view_draw, view_handle_event
@@ -408,4 +409,7 @@ log_event:
 ; @param A  a POINTER_ shape
 ; ------------------------------------------------------------------------
 pointer_set:
+        rts
+
+timer_deliver:
         rts
