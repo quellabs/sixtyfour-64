@@ -7,7 +7,7 @@
 ; The kernel's and the desktop's jump tables are stand-ins at their
 ; addresses, every entry doing nothing but those the dialog's drives go
 ; through: drive_known (drives 8, 9 and 16 answered), lib_find, DIRECTORY's
-; DIR_READ and LISTBOX's LB_NEW_LIST (each noting what it was given),
+; DIR_READ and DIR_SORT, and LISTBOX's LB_NEW_LIST (each noting what it was given),
 ; and dialog_run, which plays the case's part of the dialog: it may
 ; choose a radio button and pass an event to the dialog's handler, as
 ; the dialog would, then ends it with OK or Cancel.
@@ -44,7 +44,8 @@ t_reads:    .res 1              ; how many times it was called
 t_listed:   .res 1              ; the count LB_NEW_LIST was given last
 t_given:    .res 1              ; blocks given back
 t_entries:  .res 3 * 2          ; LISTBOX's and DIRECTORY's entry tables
-t_dir:      .res 3 * (DIR_READ + 1)
+t_dir:      .res 3 * (DIR_SORT + 1)
+t_sorted:   .res 2              ; the count and order DIR_SORT was given last
 t_chosen:   .res FD_NAME_MAX + 1
 
         .segment "CODE"
@@ -144,6 +145,12 @@ _main:
         ; 20: Cancel.
         RUN     9, t_cancel
         EXPECT  CM_CANCEL
+
+        ; 21-22: what was read was sorted by name.
+        lda     t_sorted
+        EXPECT  T_COUNT
+        lda     t_sorted + 1
+        EXPECT  DIR_BY_NAME
 
         lda     #0
         tax
@@ -287,6 +294,12 @@ t_lib_find:
         clc
         rts
 
+; DIR_SORT: notes the count and the order.
+t_dir_sort:
+        sta     t_sorted
+        sty     t_sorted + 1
+        rts
+
 ; DIR_READ: notes the drive; gives T_COUNT names.
 t_dir_read:
         sta     t_read
@@ -368,4 +381,10 @@ t_tables:
         sta     t_dir + 3 * DIR_READ + 1
         lda     #>t_dir_read
         sta     t_dir + 3 * DIR_READ + 2
+        lda     #$4C
+        sta     t_dir + 3 * DIR_SORT
+        lda     #<t_dir_sort
+        sta     t_dir + 3 * DIR_SORT + 1
+        lda     #>t_dir_sort
+        sta     t_dir + 3 * DIR_SORT + 2
         rts

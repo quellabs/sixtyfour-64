@@ -4,7 +4,7 @@
 ;
 ; The dialog is put together on its first run and kept while the widget
 ; is in memory. Each run reads the chosen drive's directory with
-; DIRECTORY and lists the names of the type asked for; the block is given
+; DIRECTORY and lists the names of the type asked for, by name; the block is given
 ; back when another drive is chosen and when the dialog closes. The
 ; drives are radio buttons (#8 to #11, and the REU's RAM disk, as the
 ; filer's Copy dialog); one that did not answer at start (drive_known) lists
@@ -31,7 +31,7 @@ DRIVE_ITEMS     = 5
 
         .segment "TAG"
 
-        WIDGET  3, 0, entries, "FILEDLG", "DIRECTORY", "LISTBOX"
+        WIDGET  4, 0, entries, "FILEDLG", "DIRECTORY", "LISTBOX"
 
         .segment "CODE"
 
@@ -82,6 +82,7 @@ VIEWS = (* - views) / 2
 
 new_list:   jmp     $0000               ; LISTBOX's LB_NEW_LIST, found each run
 dir_read:   jmp     $0000               ; DIRECTORY's DIR_READ, found each time
+dir_sort:   jmp     $0000               ; and its DIR_SORT
 
         .segment "BSS"
 
@@ -302,8 +303,8 @@ read:
         jmp     dir_read
 
 ; ------------------------------------------------------------------------
-; Points dir_read at DIRECTORY's DIR_READ, found each time as the library
-; may have been reloaded while this widget sat unused.
+; Points dir_read and dir_sort at DIRECTORY's entries, found each time as
+; the library may have been reloaded while this widget sat unused.
 ; ------------------------------------------------------------------------
 find_directory:
         lda     #<dir_name
@@ -312,6 +313,7 @@ find_directory:
         sta     r2
         stx     r2 + 1
         LIB_ENTRY dir_read, DIR_READ
+        LIB_ENTRY dir_sort, DIR_SORT
         rts
 
 ; ------------------------------------------------------------------------
@@ -350,6 +352,9 @@ read_files:
         sta     table
         lda     r1 + 1
         sta     table + 1
+        lda     count                   ; r1 the table still
+        ldy     #DIR_BY_NAME
+        jsr     dir_sort
 @none:
         lda     #POINTER_ARROW
         jmp     pointer_set

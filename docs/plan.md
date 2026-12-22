@@ -1940,7 +1940,9 @@ Built:
   and On disk choose the order, for every window, until FILER ends. The
   table of names is sorted (a Shell sort, capitals, small and shifted
   letters alike), not the names, which stay in the disk's order: another
-  order needs no reading (2026-12-22; `tests/test_filer.s`).
+  order needs no reading (2026-12-22). DIRECTORY does it (`DIR_SORT`, its
+  version 2; `tests/test_dirsort.s`), and FILEDLG lists by name with it
+  too.
 - The shell is the desk (`desk_menus`, so it is neither quit nor
   ended), with no menus or command routine of its own (both 0): with no
   window active the bar has only the system menu. Jump table: `app_start`, `desk_menus`, `drive_known`,

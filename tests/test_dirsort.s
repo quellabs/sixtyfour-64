@@ -1,24 +1,21 @@
-; Unit test of the filer's sorting (apps/filer.s, assembled in whole), run
-; under sim65: lists of names in blocks as DIRECTORY gives them, sorted by
-; name, by type and back to the disk's order, for 0 to 128 files.
+; Unit test of the directory library's DIR_SORT (libraries/directory.s,
+; assembled in whole), run under sim65: tables of names as DIR_READ gives
+; them, sorted by name, by type and back to the disk's order, for 0 to 128 files.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
 ; links: zp
 
-        .include "../apps/filer.s"
+        .include "../libraries/directory.s"
 
         .export _main
         .import _exit
 
-        .segment "ROOM"         ; MAIN_ROOM: the desktop's jump table, then
-        .res    CLASS_TABLE + 12 * 16 - MAIN_ROOM       ; the classes
-
         .segment "RODATA"
 
 ; A directory: names with their types, as on the disk; then the order each
-; SORT_ gives, as numbers in it.
+; DIR_BY_ gives, as numbers in it.
 .macro NAMED text, letter
         .byte   text, 0, letter
 .endmacro
@@ -42,6 +39,7 @@ t_by_disk:  .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 
 t_check:    .res 1
 t_n:        .res 1              ; many's files
+t_count:    .res 1              ; the files sorted
 t_seed:     .res 1
 t_table:    .res 256            ; the table sorted
             .res 1              ; and the bytes after it, left alone
@@ -53,9 +51,8 @@ t_block:    .res 128 * 4        ; many's names: two characters, 0, a type
 
 ; Sorts the names and fails unless they are in the order expected.
 .macro SORTED how, expected
-        lda     #how
-        sta     order
-        jsr     sort
+        ldy     #how
+        jsr     t_sort
         lda     #<expected
         sta     r0
         lda     #>expected
@@ -67,28 +64,17 @@ t_block:    .res 128 * 4        ; many's names: two characters, 0, a type
 ; Runs the checks.
 ; ------------------------------------------------------------------------
 _main:
-        lda     #$4C                    ; the desktop's upper
-        sta     upper
-        lda     #<t_upper
-        sta     upper + 1
-        lda     #>t_upper
-        sta     upper + 2
-        lda     #<t_table
-        sta     table_lo
-        lda     #>t_table
-        sta     table_hi
         lda     #0
-        sta     index
         sta     t_check
 
         ; 1-6: each order, from another each time.
         jsr     t_fill
-        SORTED  SORT_NAME, t_by_name
-        SORTED  SORT_DISK, t_by_disk
-        SORTED  SORT_TYPE, t_by_type
-        SORTED  SORT_NAME, t_by_name
-        SORTED  SORT_TYPE, t_by_type
-        SORTED  SORT_DISK, t_by_disk
+        SORTED  DIR_BY_NAME, t_by_name
+        SORTED  DIR_BY_DISK, t_by_disk
+        SORTED  DIR_BY_TYPE, t_by_type
+        SORTED  DIR_BY_NAME, t_by_name
+        SORTED  DIR_BY_TYPE, t_by_type
+        SORTED  DIR_BY_DISK, t_by_disk
 
         ; 7-135: 0 to 128 files, by name, then in the disk's order again;
         ; nothing written past the table.
@@ -97,13 +83,11 @@ _main:
 @many:
         inc     t_check
         jsr     t_make
-        lda     #SORT_NAME
-        sta     order
-        jsr     sort
+        ldy     #DIR_BY_NAME
+        jsr     t_sort
         jsr     t_rising
-        lda     #SORT_DISK
-        sta     order
-        jsr     sort
+        ldy     #DIR_BY_DISK
+        jsr     t_sort
         lda     t_n
         asl     a
         tay
@@ -172,8 +156,17 @@ t_fill:
 :       cpx     #T_NAMES * 2
         bcc     @name
         lda     #T_NAMES
-        sta     count
+        sta     t_count
         rts
+
+; DIR_SORT on the table, by the order Y.
+t_sort:
+        lda     #<t_table
+        sta     r1
+        lda     #>t_table
+        sta     r1 + 1
+        lda     t_count
+        jmp     entries + 3 * DIR_SORT
 
 ; Fails unless the table has the names in the order at r0.
 t_in_order:
@@ -213,7 +206,7 @@ t_make:
         lda     #>t_block
         sta     r0 + 1
         lda     t_n
-        sta     count
+        sta     t_count
         sta     t_seed
         lda     #$5A
         sta     t_table + 256
@@ -313,13 +306,3 @@ t_rising:
         rts
 @wrong:
         jmp     t_fail
-
-; The desktop's upper (src/tv/controls.s).
-t_upper:
-        cmp     #'a'
-        bcc     @done
-        cmp     #'z' + 1
-        bcs     @done
-        and     #$DF
-@done:
-        rts

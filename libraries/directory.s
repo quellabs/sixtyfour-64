@@ -2,7 +2,8 @@
 ; LOAD gives it: a BASIC line per file) a piece at a time, keeps the
 ; name and the type's first letter of each file of the type asked for,
 ; except the system's own, and gives them in a block of the caller's
-; just as large: the names, then a table of them. Usage is in
+; just as large: the names, then a table of them, which it also sorts.
+; Usage is in
 ; sdk/directory.inc.
 ;
 ; The listing is never all in memory: a 1541's full directory is some
@@ -23,12 +24,13 @@ ENTRY_MAX       = DIR_NAME_MAX + 2 ; a name kept: its 0 and its type after
 
         .segment "TAG"
 
-        LIBRARY 1, entries, "DIRECTORY"
+        LIBRARY 2, entries, "DIRECTORY"
 
         .segment "CODE"
 
 entries:
         jmp     read
+        jmp     sort
 
         .segment "RODATA"
 
@@ -496,3 +498,171 @@ next_byte:
 @none:
         sec
         rts
+
+; ------------------------------------------------------------------------
+; DIR_SORT: sorts a directory's table, as sdk/directory.inc says: a Shell
+; sort, its places the table's bytes (two a name). No two names compare as
+; equal, so the order never depends on how they were before. Uses the
+; programs' zero page and calls nothing.
+; ------------------------------------------------------------------------
+sorted      = PROGRAM_ZP        ; 2: the table
+held        = PROGRAM_ZP + 2    ; 2: the name whose place is looked for
+other       = PROGRAM_ZP + 4    ; 2: the one it is compared with
+last        = PROGRAM_ZP + 6    ; the last name's place
+step        = PROGRAM_ZP + 7    ; the names compared are this far apart
+step_at     = PROGRAM_ZP + 8    ; its place in steps
+next        = PROGRAM_ZP + 9    ; the next name to put in its place
+place       = PROGRAM_ZP + 10   ; where held may go
+before      = PROGRAM_ZP + 11   ; other's place
+letter      = PROGRAM_ZP + 12   ; compare's
+order       = PROGRAM_ZP + 13   ; DIR_BY_
+
+sort:
+        sty     order
+        cmp     #2
+        bcc     @done
+        asl     a
+        sbc     #1                      ; 2 off: C is clear, or 128 * 2 is 0
+        and     #$FE
+        sta     last
+        lda     r1
+        sta     sorted
+        lda     r1 + 1
+        sta     sorted + 1
+
+        ldx     #STEPS - 1
+@step:
+        stx     step_at
+        lda     steps,x
+        sta     step
+@name:
+        sta     next
+        cmp     last
+        beq     @hold
+        bcs     @next_step
+@hold:
+        tay
+        sta     place
+        lda     (sorted),y
+        sta     held
+        iny
+        lda     (sorted),y
+        sta     held + 1
+@down:                                  ; names after it move up a step
+        lda     place
+        sec
+        sbc     step
+        bcc     @put
+        sta     before
+        tay
+        lda     (sorted),y
+        sta     other
+        iny
+        lda     (sorted),y
+        sta     other + 1
+        jsr     compare
+        bcs     @put
+        ldy     place
+        lda     other
+        sta     (sorted),y
+        iny
+        lda     other + 1
+        sta     (sorted),y
+        lda     before
+        sta     place
+        bcc     @down                   ; always
+@put:
+        ldy     place
+        lda     held
+        sta     (sorted),y
+        iny
+        lda     held + 1
+        sta     (sorted),y
+        lda     next
+        clc
+        adc     #2
+        bcc     @name                   ; past 254: this step is done
+@next_step:
+        ldx     step_at
+        dex
+        bpl     @step
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Compares two names by order; those it finds equal by their places on
+; the disk (their addresses).
+;
+; @return C  clear when held comes before other
+; ------------------------------------------------------------------------
+compare:
+        lda     order
+        cmp     #DIR_BY_DISK
+        beq     @disk
+        cmp     #DIR_BY_TYPE
+        bne     @name
+        ldy     #$FF
+@other_end:
+        iny
+        lda     (other),y
+        bne     @other_end
+        iny
+        lda     (other),y               ; the type, after the name's 0
+        sta     letter
+        ldy     #$FF
+@held_end:
+        iny
+        lda     (held),y
+        bne     @held_end
+        iny
+        lda     (held),y
+        cmp     letter
+        bne     @done
+
+@name:
+        ldy     #$FF
+@char:
+        iny
+        lda     (held),y
+        cmp     (other),y
+        beq     @same
+        lda     (other),y
+        jsr     plain_letter
+        sta     letter
+        lda     (held),y
+        jsr     plain_letter
+        cmp     letter
+        bne     @done                   ; a name's end, 0, before any letter
+@same:
+        cmp     #0
+        bne     @char
+@disk:
+        lda     held
+        cmp     other
+        lda     held + 1
+        sbc     other + 1
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Makes letters that differ only in case the same: small ones, and the
+; shifted ones other programs' files have ($C1 to $DA), capitals. Keeps Y.
+; ------------------------------------------------------------------------
+plain_letter:
+        cmp     #$C1
+        bcc     @small
+        cmp     #$DA + 1
+        bcs     @small
+        and     #$7F
+@small:
+        cmp     #'a'
+        bcc     @done
+        cmp     #'z' + 1
+        bcs     @done
+        and     #$DF
+@done:
+        rts
+
+        .segment "RODATA"
+steps:      .byte 2, 2 * 4, 2 * 13, 2 * 40
+STEPS       = * - steps

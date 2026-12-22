@@ -12,9 +12,8 @@
 ; windows of other drives that answered at start.
 ;
 ; The files are listed by name; the View menu lists them by type or as on
-; the disk instead, in every window. Only the table of the names is
-; sorted: the names stay as DIRECTORY read them, in the disk's order, so
-; a list is sorted anew, or put back, without reading the disk.
+; the disk instead, in every window (DIRECTORY's DIR_SORT, which does not
+; read the disk again).
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -42,13 +41,10 @@ CM_DRIVE        = CM_USER + 2   ; to CM_DRIVE + 4: open drive 8 to 11's window,
 CM_RENAME       = CM_USER + 7
 CM_DELETE       = CM_USER + 8
 CM_COPY         = CM_USER + 9
-CM_SORT         = CM_USER + 10  ; to CM_SORT + 2: list the files by SORT_
+CM_SORT         = CM_USER + 10  ; to CM_SORT + 2: list the files by DIR_BY_
 COMMANDS        = 13
 
-; The orders the files are listed in, as in the View menu.
-SORT_NAME       = 0
-SORT_TYPE       = 1             ; by type, then by name
-SORT_DISK       = 2             ; as on the disk
+; The View menu's orders are DIRECTORY's, DIR_BY_.
 SORTS           = 3
 SORT_TEXT       = 10            ; the bytes of each one's text
 
@@ -122,9 +118,10 @@ sort_texts:
         SORT_ITEM CH_BULLET, " By name"
         SORT_ITEM ' ', " By type"
         SORT_ITEM ' ', " On disk"
-order:      .byte SORT_NAME         ; the order chosen
+order:      .byte DIR_BY_NAME       ; the order chosen
 
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found at init
+dir_sort:   jmp     $0000           ; and its DIR_SORT
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST
 
         .segment "RODATA"
@@ -155,9 +152,9 @@ file_menu:  .word file_title
             ITEM  CM_CLOSE, 'w', close_text
 view_menu:  .word view_title
             .byte SORTS
-            ITEM  CM_SORT + SORT_NAME, 0, sort_texts
-            ITEM  CM_SORT + SORT_TYPE, 0, sort_texts + SORT_TEXT
-            ITEM  CM_SORT + SORT_DISK, 0, sort_texts + 2 * SORT_TEXT
+            ITEM  CM_SORT + DIR_BY_NAME, 0, sort_texts
+            ITEM  CM_SORT + DIR_BY_TYPE, 0, sort_texts + DIR_BY_TYPE * SORT_TEXT
+            ITEM  CM_SORT + DIR_BY_DISK, 0, sort_texts + DIR_BY_DISK * SORT_TEXT
 drives_menu: .word drives_title
             .byte 5
             ITEM  CM_DRIVE, 0, title0 + 1
@@ -250,7 +247,7 @@ quit:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds what the tag loaded: DIRECTORY's DIR_READ, LISTBOX's class and
+; Finds what the tag loaded: DIRECTORY's entries, LISTBOX's class and
 ; LB_NEW_LIST, and SCROLLBAR's class (widget_find gives classes in r1).
 ; ------------------------------------------------------------------------
 find_widgets:
@@ -260,6 +257,7 @@ find_widgets:
         sta     r2
         stx     r2 + 1
         LIB_ENTRY dir_read, DIR_READ
+        LIB_ENTRY dir_sort, DIR_SORT
         lda     #<list_name
         ldx     #>list_name
         jsr     widget_find
@@ -568,7 +566,14 @@ busy:
 ; shows it in its list box, from its first file. Keeps self.
 ; ------------------------------------------------------------------------
 show_list:
-        jsr     sort
+        ldx     index
+        lda     table_lo,x
+        sta     r1
+        lda     table_hi,x
+        sta     r1 + 1
+        lda     count
+        ldy     order
+        jsr     dir_sort
         PUSH_SELF
         jsr     list_to_target
         lda     target
@@ -626,169 +631,7 @@ mark_order:
         sta     sort_texts,y
         rts
 
-; ------------------------------------------------------------------------
-; Sorts the table of window index's names by order: a Shell sort, its
-; places the table's bytes (two a name). No two names compare as equal,
-; so the order never depends on how they were before. Uses the programs'
-; zero page and calls only upper.
-;
-; @param count  how many names, at most 128
-; ------------------------------------------------------------------------
-table       = PROGRAM_ZP        ; 2: the table
-held        = PROGRAM_ZP + 2    ; 2: the name whose place is looked for
-other       = PROGRAM_ZP + 4    ; 2: the one it is compared with
-last        = PROGRAM_ZP + 6    ; the last name's place
-step        = PROGRAM_ZP + 7    ; the names compared are this far apart
-step_at     = PROGRAM_ZP + 8    ; its place in steps
-next        = PROGRAM_ZP + 9    ; the next name to put in its place
-place       = PROGRAM_ZP + 10   ; where held may go
-before      = PROGRAM_ZP + 11   ; other's place
-letter      = PROGRAM_ZP + 12   ; compare's
-
-sort:
-        lda     count
-        cmp     #2
-        bcc     @done
-        asl     a
-        sbc     #1                      ; 2 off: C is clear, or 128 * 2 is 0
-        and     #$FE
-        sta     last
-        ldx     index
-        lda     table_lo,x
-        sta     table
-        lda     table_hi,x
-        sta     table + 1
-
-        ldx     #STEPS - 1
-@step:
-        stx     step_at
-        lda     steps,x
-        sta     step
-@name:
-        sta     next
-        cmp     last
-        beq     @hold
-        bcs     @next_step
-@hold:
-        tay
-        sta     place
-        lda     (table),y
-        sta     held
-        iny
-        lda     (table),y
-        sta     held + 1
-@down:                                  ; names after it move up a step
-        lda     place
-        sec
-        sbc     step
-        bcc     @put
-        sta     before
-        tay
-        lda     (table),y
-        sta     other
-        iny
-        lda     (table),y
-        sta     other + 1
-        jsr     compare
-        bcs     @put
-        ldy     place
-        lda     other
-        sta     (table),y
-        iny
-        lda     other + 1
-        sta     (table),y
-        lda     before
-        sta     place
-        bcc     @down                   ; always
-@put:
-        ldy     place
-        lda     held
-        sta     (table),y
-        iny
-        lda     held + 1
-        sta     (table),y
-        lda     next
-        clc
-        adc     #2
-        bcc     @name                   ; past 254: this step is done
-@next_step:
-        ldx     step_at
-        dex
-        bpl     @step
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Compares two names by order; those it finds equal by their places on
-; the disk (their addresses).
-;
-; @return C  clear when held comes before other
-; ------------------------------------------------------------------------
-compare:
-        lda     order
-        cmp     #SORT_DISK
-        beq     @disk
-        cmp     #SORT_TYPE
-        bne     @name
-        ldy     #$FF
-@other_end:
-        iny
-        lda     (other),y
-        bne     @other_end
-        iny
-        lda     (other),y               ; the type, after the name's 0
-        sta     letter
-        ldy     #$FF
-@held_end:
-        iny
-        lda     (held),y
-        bne     @held_end
-        iny
-        lda     (held),y
-        cmp     letter
-        bne     @done
-
-@name:
-        ldy     #$FF
-@char:
-        iny
-        lda     (held),y
-        cmp     (other),y
-        beq     @same
-        lda     (other),y
-        jsr     plain_letter
-        sta     letter
-        lda     (held),y
-        jsr     plain_letter
-        cmp     letter
-        bne     @done                   ; a name's end, 0, before any letter
-@same:
-        cmp     #0
-        bne     @char
-@disk:
-        lda     held
-        cmp     other
-        lda     held + 1
-        sbc     other + 1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Makes letters that differ only in case the same: small ones, and the
-; shifted ones other programs' files have ($C1 to $DA), capitals. Keeps Y.
-; ------------------------------------------------------------------------
-plain_letter:
-        cmp     #$C1
-        bcc     @small
-        cmp     #$DA + 1
-        bcs     @small
-        and     #$7F
-@small:
-        jmp     upper
-
         .segment "RODATA"
-steps:      .byte 2, 2 * 4, 2 * 13, 2 * 40
-STEPS       = * - steps
 sort_marks: .byte 0, SORT_TEXT, 2 * SORT_TEXT
         .segment "CODE"
 
