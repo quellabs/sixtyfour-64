@@ -494,6 +494,30 @@ desktop.
   tools of 1 to 2 KiB. Purgeable blocks stretch that; with an REU,
   applications that are not in use make room (below).
 
+### Timer events (designed, not built)
+
+(Decided with the user, 2026-12-23.) An application gets an event only
+when the user does something, or a request of its own is done, so
+nothing in it moves by itself. A timer event changes that, for windowed
+applications (a clock) and full-screen ones (falling blocks) alike.
+
+- An application asks for one every so many frames, and may change that
+  or stop it: one timer an application, a new entry at the end of the
+  desktop's jump table (`API_VERSION` raised, `API_OLDEST` not).
+- The event goes to the view it named, whether it has the focus or not,
+  from the event loop: no code of the application runs in the interrupt.
+- It never waits in the queue. The loop compares `ticks` with when the
+  timer is next due, once no other event waits; frames missed (a disk
+  read, a slow redraw) make one event, not several. `get_event` sends it
+  to the view as it does a request's reply (`io_deliver`).
+- None is sent while a menu is open or a window is dragged, as those
+  have loops of their own (`queue_get`), so a game pauses by itself.
+- The timer ends with its application.
+
+To settle: whether it goes on while a dialog is open (proposed: yes for
+the other applications, no for the dialog's own), and how short a time
+is allowed.
+
 ### Full-screen applications (designed, not built)
 
 (Talked over on 2026-12-23.) A game, say, wants characters of its own,
@@ -502,39 +526,46 @@ So an application may take the whole screen but the menu bar.
 
 **Decided with the user:**
 
-- It is a regular application: started from the filer, in the
-  desktop, with menus of its own. The menu bar stays visible.
-- The desktop and the running applications stay in memory. No
-  expansion memory is used: few users have it, and a game needs memory
-  it can count on.
-- It may redefine the characters the menus do not need. When it closes,
+- It is a regular application, started from the filer. The desktop and
+  the running applications stay in memory. No expansion memory is used:
+  few users have it, and a game needs memory it can count on.
+- The menu bar stays visible, with one thing to choose: Quit.
+- It may redefine the characters the bar does not need. When it closes,
   the font is restored and the windows are drawn again.
+- No message boxes or dialogs: it draws its own messages, and asks
+  itself about what is not saved.
+- No other application can be brought forward while it runs.
+- It is run through events, the timer's among them; it hooks nothing
+  into the interrupt.
+- The mouse pointer stays, moved by the mouse or the joystick as on the
+  desktop. A game steered by joystick is therefore not possible. These
+  limits on the kinds of game are accepted; one that needs more is a
+  main program (*The kernel on its own*) with a disk of its own.
 
 **How:**
 
 - **The screen:** a window without a frame over rows 1 to 24, in front
   of all others. Those are then hidden, and drawing leaves hidden cells
-  alone, so other applications need not know. While it is open, no other
-  window may come in front of it.
-- **The characters:** the font's upper half, codes 128 to 255 (1 KiB at
-  `$CC00`), is the lower half reversed. The application gets those 128;
-  the lower half stays, for the menus and for text of its own. No raster
-  split is needed.
-- **Restoring the font** is reversing the lower half into the upper
-  again (`FONT`'s `reverse_upper_half`), a few bytes of code to keep in
-  the desktop, so that neither `FONT` nor a disk is needed.
-- **The menus** use reversed cells for the whole bar, the chosen item
-  and a box's shadow. While an application is full screen they are drawn
-  without: the bar as plain letters on the paper colour, the open title
-  and the chosen item white among light blue, no shadow. A box already
-  saves the cells under it and puts them back.
-- **While a menu is open** the application gets no events. One that runs
-  from a frame hook must be told to pause.
-- **Sprites:** the pointer keeps sprite 0; the application takes others
-  (`sprite_take`). Their shapes must be in the VIC-II's bank 3, where
-  only the application's own 1 KiB is free: 8 characters given up are
-  one shape. `$C440` to `$C7FF` would hold 15, but programs' data lies
-  there now.
+  alone, so other applications need not know.
+- **The keys** that bring windows forward (C=+1 to C=+9) are off, and so
+  are the system menu's applications and About. C=+Q quits the
+  full-screen application, not the system.
+- **The characters:** the bar and its menu need about 12: the system
+  menu's mark, the letters of Quit, the C= logo and the box's six lines.
+  The application has the rest, some 240; those it leaves alone it can
+  use for its text. The bar, the chosen item and a box's shadow are
+  reversed cells today: here they are drawn without, plain letters on
+  the paper colour, the chosen item white among light blue, no shadow.
+  (Or some more characters are kept, for the bar to look as it does.)
+  A box already saves the cells under it and puts them back.
+- **Restoring the font:** `FONT` builds it again. It is kept in memory,
+  not purgeable, while the application runs (704 bytes), so that ending
+  never needs a disk.
+- **Sprites:** the pointer keeps sprite 0 and its shape at `$C400`; the
+  application takes others (`sprite_take`). Their shapes must be in the
+  VIC-II's bank 3, where only the application's own characters are free:
+  8 of them given up are one shape. `$C440` to `$C7FF` would hold 15,
+  but programs' data lies there now.
 - **Memory:** a header option gives how much it needs, checked before
   any is taken; too little, and a box asks to close other applications.
   An amount that is always there with the others closed is promised to
@@ -543,20 +574,14 @@ So an application may take the whole screen but the menu bar.
   the largest piece 21,311.
 - **Ending:** closing, Quit, RUN/STOP+RESTORE and a crash all go through
   the system's own ending of an application, which restores the font
-  first, before any box or window is drawn.
+  first, before any box or window is drawn. A message of the system's
+  (no memory, say) comes after that, on the desktop.
+- **A call for a box or a dialog** (`message_box`, `error_box`,
+  `dialog_run`) made all the same must do no harm: it returns at once,
+  as if cancelled.
 
-**To settle:**
-
-- Message boxes, dialogs and the error page need the reversed half (their
-  titles, the cursor in an input line). Either the font is restored
-  while one is open, and the application then told to put its
-  characters back, or they too are drawn without reversed cells.
-- Choosing another application in the system menu: refused, or the
-  full-screen one is put aside with the font restored and told to set
-  its characters again when it is chosen. The second needs the same
-  message as the boxes.
-- Whether a frame hook of an application is allowed at all, or a game
-  runs from the event loop.
+To settle: whether other applications' timers go on while they are
+hidden (proposed: no, so that the game has all the time).
 
 **Weighed and not taken:** a game as a main program in place of the
 desktop (*The kernel on its own*; it stays for games with a disk of
