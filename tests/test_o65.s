@@ -17,7 +17,7 @@
         .import o65_load, o65_icons, o65_no_icons
         .importzp o65_handle, o65_text, o65_data
         .import o65_give_back
-        .import mem_init, mem_largest, mem_dispose_owner
+        .import mem_init, mem_largest, mem_dispose_owner, mem_fixed_high
         .import mem_new_handle, mem_dispose_handle
         .importzp r0, r1
 
@@ -56,6 +56,10 @@ packed: .incbin "packed.o65"    ; the sample, packed (KIND_PACKED), its
 packed_end:                     ; relocation tables plain
 packed_rest: .incbin "packed_rest.o65"  ; and with them packed (O65_PACKED)
 packed_rest_end:
+bigbss: .incbin "bigbss_p.o65"
+bigbss_end:
+BIG_DATA  = 3                   ; its data and bss
+BIG_BSS   = 200
 
 ; That spoilt (build.ps1): a part's length in the header shorter or
 ; longer than its stream unpacks, and the text's table garbled.
@@ -161,6 +165,7 @@ _main:
         jsr     icon_checks
         jsr     packed_checks
         jsr     spoilt_checks
+        jsr     big_bss_checks
 
         lda     #0
         tax
@@ -432,6 +437,58 @@ spoilt_checks:
         SPOILT  rest_long, rest_long_end
         SPOILT  rest_short, rest_short_end
         SPOILT  table_bad, table_bad_end
+        rts
+
+; ------------------------------------------------------------------------
+; A packed program whose bss is the room after its data, as the system
+; loads it once started: its data block ends at the heap's end, nothing
+; cut off after it; its data there, its bss cleared.
+; ------------------------------------------------------------------------
+big_bss_checks:
+        ; The heap's memory full of $FF first.
+        lda     #<TEST_HEAP
+        sta     p
+        lda     #>TEST_HEAP
+        sta     p + 1
+        ldx     #>(TEST_END - TEST_HEAP)
+        ldy     #0
+        lda     #$FF
+@fill:
+        sta     (p),y
+        iny
+        bne     @fill
+        inc     p + 1
+        dex
+        bne     @fill
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+        jsr     mem_fixed_high
+
+        ; 93-95: loaded, its data block the heap's last bytes.
+        LOAD    bigbss, bigbss_end, 0
+        EXPECT_CC
+        lda     #<(TEST_END - BIG_DATA - BIG_BSS)
+        sta     data
+        lda     #>(TEST_END - BIG_DATA - BIG_BSS)
+        sta     data + 1
+        lda     o65_data
+        ldx     o65_data + 1
+        EXPECT_AX_VAR data
+        jsr     heap_walk
+
+        ; 96-97: the data, and the bss all 0.
+        ldy     #BIG_DATA - 1
+        lda     (o65_data),y
+        EXPECT_A BIG_DATA
+        ldx     #BIG_BSS
+        lda     #0
+@bss:
+        iny
+        ora     (o65_data),y
+        dex
+        bne     @bss
+        EXPECT_A 0
         rts
 
 ; ------------------------------------------------------------------------
