@@ -749,7 +749,7 @@ the directory.
   needs a class of the application's own has that class in the core.
 - **When a segment cannot be read** (no room even after purging, or the
   disk gone): no room stops the application as a `mem_lock` with no room
-  does (`MAIN_BRK`, the "has stopped" page), so programs need not check.
+  does (`MAIN_BRK`, a message box), so programs need not check.
   A missing disk asks for it first, in a message box: "Insert the disk
   with CALC64 in drive 8", Retry or Cancel; Cancel stops it.
 
@@ -2722,8 +2722,13 @@ in the REU, below.)
     now also brings it back when out and returns its address in A/X.
     When there is no room for it (what is locked, fixed or unmarked
     fills the heap), the program is stopped as by a BRK where it called
-    (`MAIN_BRK`: the desktop's "has stopped" page, the application
-    ended), so programs need not check.
+    (`MAIN_BRK`), so programs need not check. The desktop ends the
+    application and says so in a message box ("CALC64 has been ended.
+    There is not enough memory."; since 2026-12-22, the "has stopped"
+    page before): `app_brk` tells it from a crash by the instruction at
+    the address, a JSR and not a BRK. What was not saved is lost; a lock
+    that reports it, for the program to go on, was weighed and not taken
+    (user).
   - **What it costs nothing for:** master pointers stay 4 bytes. The
     mark is a header flag, `BF_SWAP`, which only a block with a place
     has: marking gives the place at once, and without an REU, or with
@@ -2891,7 +2896,7 @@ in the REU, below.)
       than the room between the desktop's fixed block and CALC64's data
       (2320 bytes for a band of 1.2 KB). So the allocator now grows a
       swappable block it cannot move through its place: out to the REU,
-      its room given back, then in at the new size (`out_and_in`, in
+      its room given back, then in at the new size (`move_block`, in
       memory.s; test_swap checks 41-42).
       Then working the formulas out stopped CALC64 (a lock with no room):
       a formula's band stayed entered while its ranges' bands came in,
