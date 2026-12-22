@@ -1936,6 +1936,11 @@ Built:
   focused file with the drive's DOS commands (`R0:`, `S0:`, `C0:`), or,
   copying to another drive, a block of 254 bytes at a time; the drive's
   error is shown as it gives it, and the directory read again.
+  The files are listed by name; View's By name, By type (then by name)
+  and On disk choose the order, for every window, until FILER ends. The
+  table of names is sorted (a Shell sort, capitals, small and shifted
+  letters alike), not the names, which stay in the disk's order: another
+  order needs no reading (2026-12-22; `tests/test_filer.s`).
 - The shell is the desk (`desk_menus`, so it is neither quit nor
   ended), with no menus or command routine of its own (both 0): with no
   window active the bar has only the system menu. Jump table: `app_start`, `desk_menus`, `drive_known`,
