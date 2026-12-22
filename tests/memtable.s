@@ -7,7 +7,7 @@
         .export mem_table
 
 .macro J name
-    .if .xmatch(name, mem_new_block) || .xmatch(name, mem_dispose_block) || .xmatch(name, mem_new_handle) || .xmatch(name, mem_dispose_handle) || .xmatch(name, mem_lock) || .xmatch(name, mem_unlock) || .xmatch(name, mem_set_size) || .xmatch(name, mem_swappable)
+    .if .xmatch(name, mem_new_block) || .xmatch(name, mem_dispose_block) || .xmatch(name, mem_new_handle) || .xmatch(name, mem_dispose_handle) || .xmatch(name, mem_lock) || .xmatch(name, mem_unlock) || .xmatch(name, mem_set_size) || .xmatch(name, mem_swappable) || .xmatch(name, mem_largest)
         .import name
         .word   name
     .else
