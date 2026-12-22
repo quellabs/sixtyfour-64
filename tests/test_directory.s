@@ -4,7 +4,7 @@
 ; and names come across pieces; the names gather in a handle of the real
 ; allocator (memtable), on a heap of the test's own.
 ;
-; Checks the names and types kept, the filter, the system's own file
+; Checks the names, types and sizes kept, the filter, the system's own file
 ; left out, a splat file, a name too long cut at 16 characters, the
 ; block just as large as the names and their table, nothing left behind
 ; once it is given back, 130 files cut at 128 (the handle grown many
@@ -26,8 +26,14 @@ T_OWNER         = 20
 T_CHUNK         = 7             ; the bytes a read gives at most
 
 ; A file's line in a listing: its link (not 0), its pages, its text.
-.macro FILE_LINE text
-        .byte   1, 1, 1, 0, text, 0
+.macro FILE_LINE text, size
+        .byte   1, 1
+        .ifblank size
+        .word   1
+        .else
+        .word   size
+        .endif
+        .byte   text, 0
 .endmacro
 
         .segment "RODATA"
@@ -37,11 +43,11 @@ T_CHUNK         = 7             ; the bytes a read gives at most
 small:
         .byte   $01, $08
         .byte   1, 1, 0, 0, $12, $22, "TEST DISK       ", $22, " 64 2A", 0
-        FILE_LINE {"  ", $22, "BIG", $22, "              SEQ  "}
-        FILE_LINE {"  ", $22, "CALC64", $22, "           USR  "}
+        FILE_LINE {"  ", $22, "BIG", $22, "              SEQ  "}, 664
+        FILE_LINE {"  ", $22, "CALC64", $22, "           USR  "}, 0
         FILE_LINE {"  ", $22, "EXTENSIONS", $22, "       SEQ  "}
         FILE_LINE {"  ", $22, "OPEN", $22, "             *SEQ "}
-        FILE_LINE {"  ", $22, "ABCDEFGHIJKLMNOPQRS", $22, " PRG  "}
+        FILE_LINE {"  ", $22, "ABCDEFGHIJKLMNOPQRS", $22, " PRG  "}, $1234
         .byte   1, 1, $10, $02, "BLOCKS FREE.", 0
         .byte   0, 0
 small_end:
@@ -112,6 +118,18 @@ t_room:     .res T_ROOM
         jsr     t_name_is
 .endmacro
 
+; Fails unless name n's blocks are the size.
+.macro SIZE_IS n, size
+        lda     #n
+        jsr     t_type_of               ; r0 the name, Y its type's place
+        iny
+        lda     (r0),y
+        EXPECT  <(size)
+        iny
+        lda     (r0),y
+        EXPECT  >(size)
+.endmacro
+
 ; Fails unless name n's type is the letter.
 .macro TYPE_IS n, letter
         lda     #n
@@ -142,8 +160,8 @@ _main:
         lda     #1
         sta     t_answers
 
-        ; 1-9: all: BIG, CALC64, OPEN (a splat file), the long name cut;
-        ; not EXTENSIONS; each with its type.
+        ; 1-17: all: BIG, CALC64, OPEN (a splat file), the long name cut;
+        ; not EXTENSIONS; each with its type and blocks.
         READ_LIST small, small_end, DIR_ALL
         bcc     :+
         jmp     t_fail
@@ -157,16 +175,20 @@ _main:
         TYPE_IS 1, 'U'
         TYPE_IS 2, 'S'
         TYPE_IS 3, 'P'
+        SIZE_IS 0, 664
+        SIZE_IS 1, 0
+        SIZE_IS 2, 1
+        SIZE_IS 3, $1234
 
-        ; 10: the table right after the names, each with its 0 and type:
-        ; 5 + 8 + 6 + 18 bytes.
+        ; 18: the table right after the names, each with its 0, type and
+        ; blocks: 7 + 10 + 8 + 20 bytes.
         lda     t_table
         sec
         sbc     t_block
-        EXPECT  5 + 8 + 6 + 18
+        EXPECT  7 + 10 + 8 + 20
         jsr     t_give_back
 
-        ; 11-13: SEQ only: BIG and OPEN.
+        ; 19-21: SEQ only: BIG and OPEN.
         READ_LIST small, small_end, DIR_SEQ
         lda     t_count
         EXPECT  2
@@ -174,7 +196,7 @@ _main:
         NAME_IS 1, open_text
         jsr     t_give_back
 
-        ; 14: nothing left behind: the whole heap but its master pointers'
+        ; 22: nothing left behind: the whole heap but its master pointers'
         ; groups free again (a block of nearly all of it fits).
         lda     #<(T_ROOM - 512)
         ldx     #>(T_ROOM - 512)
@@ -187,14 +209,14 @@ _main:
         EXPECT  0
         jsr     t_give_back
 
-        ; 15-16: 130 files: 128 kept, the last F127.
+        ; 23-24: 130 files: 128 kept, the last F127.
         READ_LIST many, many_end, DIR_ALL
         lda     t_count
         EXPECT  128
         NAME_IS 127, f127_text
         jsr     t_give_back
 
-        ; 17-18: a drive that does not answer: a block, no names.
+        ; 25-26: a drive that does not answer: a block, no names.
         lda     #0
         sta     t_answers
         READ_LIST small, small_end, DIR_ALL

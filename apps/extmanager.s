@@ -23,13 +23,15 @@
         .include "directory.inc"
 
 EXTENSIONS_MAX  = 8             ; as many as the system loads (BOOT_KXT_MAX)
-FOUND_MAX       = 16            ; USR files looked at, extensions shown
+FOUND_MAX       = 16            ; extensions shown
 NAME_MAX        = 16            ; a file name's characters
 NAME_SIZE       = NAME_MAX + 1
 MARK_AT         = 1             ; the check mark's place in a line: "[x] "
 TEXT_AT         = 4             ; and the name's
 TEXT_SIZE       = TEXT_AT + NAME_SIZE
-LIST_W          = 22            ; the list's columns; the bar follows
+BOX_W           = 3             ; the box's columns, at the row's start
+LIST_X          = 2
+LIST_W          = 23            ; the list's columns; the bar follows
 LIST_H          = 8
 
 UNIT            = 2             ; the channel files go through
@@ -51,8 +53,8 @@ TAG_AT          = 28
 
 window:     WINDOW_OF ext_class, 5, 2, 30, 19, title, 0, WF_MOVE | WF_CLOSE, 0, 0
 head:       STATIC_TEXT 2, 2, 26, 1, head_text
-list:       LIST_BOX 3, 4, LIST_W, LIST_H, bar, 0
-bar:        SCROLL_BAR 3 + LIST_W, 4, 1, LIST_H, 0
+list:       LIST_BOX LIST_X, 4, LIST_W, LIST_H, bar, 0, draw_line
+bar:        SCROLL_BAR LIST_X + LIST_W, 4, 1, LIST_H, 0
 note:       STATIC_TEXT 2, 13, 26, 2, note_text
 save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
 cancel:     BUTTON 16, 16, 10, cancel_text, CM_CANCEL, 0
@@ -65,6 +67,7 @@ close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST, found at init
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found when read
+dir_sort:   jmp     $0000           ; and its DIR_SORT
 
         .segment "RODATA"
 
@@ -106,15 +109,15 @@ box:        .byte "[ ] "            ; a line's start (set_mark)
 
 owner:      .res 1
 count:      .res 1              ; the extensions found (the lines)
-files:      .res 1              ; the USR files found
 file:       .res 1              ; the one looked at
 kinds:      .res FOUND_MAX      ; each extension's KIND_
 checked:    .res FOUND_MAX      ; 1 when its box is checked
-texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and a name, the
-                                ; USR files', then the extensions'
+texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and a name
 items:      .res FOUND_MAX * 2  ; the list's table of them
 file_head:  .res HEAD_SIZE      ; a file's first bytes
-block:      .res 2              ; DIRECTORY's block, while names are copied
+block:      .res 2              ; DIRECTORY's block, while its files are
+                                ; looked at
+table:      .res 2              ; its table
 found:      .res 1              ; the USR files in it
 box_click:  .res 1              ; 1 while a press on a box is handled
 click_row:  .res 1              ; its row in the list
@@ -142,7 +145,6 @@ init:
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
         jsr     busy                    ; count starts at 0 (BSS)
-        jsr     read_directory
         jsr     find_extensions
         jsr     read_list
         jsr     make_texts
@@ -306,6 +308,29 @@ ext_handle_event:
         rts
 
 ; ------------------------------------------------------------------------
+; Puts a line at the very start of its row, where the list box leaves a
+; blank (the list's LB_DETAIL).
+;
+; @param r0  the line's text
+; @param A   the bits to add to the codes
+; ------------------------------------------------------------------------
+draw_line:
+        sta     PROGRAM_ZP
+        ldy     #0
+@char:
+        lda     (r0),y
+        beq     @end
+        ora     PROGRAM_ZP
+        sta     buf_code,y
+        iny
+        bne     @char
+@end:
+        lda     #' '                    ; over the last one as it was
+        ora     PROGRAM_ZP
+        sta     buf_code,y
+        rts
+
+; ------------------------------------------------------------------------
 ; Sets box_click and click_row if the mouse was pressed on a box.
 ; ------------------------------------------------------------------------
 on_box:
@@ -317,7 +342,7 @@ on_box:
         cmp     #LIST_H
         bcs     @no
         lda     rel_x
-        cmp     #TEXT_AT                ; the box: " [x]", from column 0
+        cmp     #BOX_W
         bcs     @no
         lda     rel_y
         sta     click_row
@@ -443,17 +468,17 @@ text_place:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the system drive's directory and copies up to FOUND_MAX USR file
-; names into the lines, then frees the directory's block. files starts at
-; 0 (BSS).
+; Looks at each USR file on the system drive, in the order of their
+; names, for the extensions: count and the lines' names.
 ; ------------------------------------------------------------------------
-read_directory:
+find_extensions:
         lda     #<dir_name
         ldx     #>dir_name
         jsr     lib_find
         sta     r2
         stx     r2 + 1
         LIB_ENTRY dir_read, DIR_READ
+        LIB_ENTRY dir_sort, DIR_SORT
         lda     SYSTEM_DRIVE
         ldx     owner
         ldy     #DIR_USR
@@ -462,15 +487,23 @@ read_directory:
         sta     block
         stx     block + 1
         sty     found
-@name:
-        lda     files
+        lda     r1
+        sta     table
+        lda     r1 + 1
+        sta     table + 1
+        tya
+        ldy     #DIR_BY_NAME
+        jsr     dir_sort
+@file:                                  ; file and count start at 0 (BSS)
+        lda     file
         cmp     found
         bcs     @given
+        lda     count
         cmp     #FOUND_MAX
         bcs     @given
-        jsr     copy_found
-        inc     files
-        bne     @name
+        jsr     look_at_file
+        inc     file
+        bne     @file                   ; always: at most 128
 @given:
         lda     block
         ldx     block + 1
@@ -479,21 +512,27 @@ read_directory:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies name files of DIRECTORY's table (r1) into line files, cut to
-; NAME_MAX.
+; Copies the name of file to line count, cut to NAME_MAX.
+;
+; @return r1  the name there
 ; ------------------------------------------------------------------------
-copy_found:
+copy_name:
+        lda     table
+        sta     r0
+        lda     table + 1
+        sta     r0 + 1
+        lda     file
         asl     a
         tay
-        lda     (r1),y
+        lda     (r0),y
         sta     r2
         iny
-        lda     (r1),y
+        lda     (r0),y
         sta     r2 + 1
-        lda     files
+        lda     count
         jsr     name_place
-        sta     r0
-        sty     r0 + 1
+        sta     r1
+        sty     r1 + 1
         ldy     #0
 @char:
         lda     (r2),y
@@ -501,35 +540,17 @@ copy_found:
         bcc     @keep
         lda     #0
 @keep:
-        sta     (r0),y
+        sta     (r1),y
         iny
         cmp     #0
         bne     @char
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the extensions among the USR files, moving each name to line
-; count and its kind into kinds. file starts at 0 (BSS).
-; ------------------------------------------------------------------------
-find_extensions:
-@file:
-        lda     file
-        cmp     files
-        bcs     @done
-        jsr     look_at_file
-        inc     file
-        bne     @file
-@done:
-        rts
-
-; ------------------------------------------------------------------------
 ; Looks at file: if an extension, it becomes a line of the list.
 ; ------------------------------------------------------------------------
 look_at_file:
-        lda     file
-        jsr     name_place
-        sta     r1
-        sty     r1 + 1
+        jsr     copy_name
         lda     #0                      ; the command emptied
         sta     command_len
         jsr     add_name
@@ -558,24 +579,6 @@ look_at_file:
         sta     kinds,x
         lda     #0
         sta     checked,x
-
-        ; Move the name down; count is never past file.
-        lda     file
-        jsr     name_place
-        sta     r1
-        sty     r1 + 1
-        lda     count
-        jsr     name_place
-        sta     r0
-        sty     r0 + 1
-        ldy     #0
-@char:
-        lda     (r1),y
-        sta     (r0),y
-        beq     @copied
-        iny
-        bne     @char
-@copied:
         inc     count
 @done:
         rts

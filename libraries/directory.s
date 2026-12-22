@@ -1,13 +1,13 @@
 ; The directory library, DIRECTORY: reads a drive's directory ("$", as
 ; LOAD gives it: a BASIC line per file) a piece at a time, keeps the
-; name and the type's first letter of each file of the type asked for,
+; name, the type's first letter and the blocks of each file asked for,
 ; except the system's own, and gives them in a block of the caller's
 ; just as large: the names, then a table of them, which it also sorts.
 ; Usage is in
 ; sdk/directory.inc.
 ;
 ; The listing is never all in memory: a 1541's full directory is some
-; 4.6 KB of it, against 18 bytes a name kept. The names gather in a
+; 4.6 KB of it, against 20 bytes a name kept. The names gather in a
 ; handle grown as they come, copied into the caller's block at the end;
 ; so a directory needs only a few hundred bytes in one piece.
 ;
@@ -20,11 +20,12 @@
 PIECE           = 128           ; the listing's bytes read at a time
 FILES_MAX       = 128           ; the most files listed
 GROW            = 256           ; the names' handle grows by this
-ENTRY_MAX       = DIR_NAME_MAX + 2 ; a name kept: its 0 and its type after
+AFTER_NAME      = 4             ; after a name: its 0, its type, its blocks
+ENTRY_MAX       = DIR_NAME_MAX + AFTER_NAME ; a name kept
 
         .segment "TAG"
 
-        LIBRARY 2, entries, "DIRECTORY"
+        LIBRARY 3, entries, "DIRECTORY"
 
         .segment "CODE"
 
@@ -62,6 +63,7 @@ used:       .res 2              ; the names' bytes in it
 dest:       .res 2              ; where the name being taken goes (not
                                 ; r0: do_io may change it)
 len:        .res 1              ; the name being taken's characters
+blocks:     .res 2              ; the line's number: a file's blocks
 block:      .res 2              ; the caller's block
 table:      .res 2              ; where the table starts in it
 
@@ -217,15 +219,15 @@ make_block:
         sta     r0
         bcc     :+
         inc     r0 + 1
-:       ldy     #0                      ; past the name, its 0, its type
+:       ldy     #0                      ; past the name and what follows
 @past:
         lda     (r1),y
         iny
         cmp     #0
         bne     @past
-        iny
-        tya
+        tya                             ; (its 0 counted)
         clc
+        adc     #AFTER_NAME - 1
         adc     r1
         sta     r1
         bcc     :+
@@ -260,7 +262,7 @@ parse:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads a line's link and number.
+; Reads a line's link, and its number into blocks.
 ;
 ; @return C  set at the listing's end (a link of 0, or no more bytes)
 ; ------------------------------------------------------------------------
@@ -273,7 +275,10 @@ line_start:
         bcc     @end
         jsr     next_byte               ; the number
         bcs     @done
-        jmp     next_byte
+        sta     blocks
+        jsr     next_byte
+        sta     blocks + 1              ; C set when there was none
+        rts
 @end:
         sec
 @done:
@@ -342,6 +347,12 @@ file_line:
         cmp     filter
         bne     @skip
 @kept:
+        iny                             ; after the type
+        lda     blocks
+        jsr     put
+        iny
+        lda     blocks + 1
+        jsr     put
         jsr     keep
 @skip:
         jmp     skip_line
@@ -429,7 +440,7 @@ room:
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps the name at dest (len characters, its 0, its type), unless it
+; Keeps the name at dest (len characters and AFTER_NAME), unless it
 ; is one of the system's own.
 ; ------------------------------------------------------------------------
 keep:
@@ -448,12 +459,12 @@ keep:
         rts
 @shown:
         lda     used
-        sec                             ; its 0 and type: + 2
+        clc
         adc     len
         bcc     :+
         inc     used + 1
 :       clc
-        adc     #1
+        adc     #AFTER_NAME
         sta     used
         bcc     :+
         inc     used + 1
@@ -514,8 +525,9 @@ step_at     = PROGRAM_ZP + 8    ; its place in steps
 next        = PROGRAM_ZP + 9    ; the next name to put in its place
 place       = PROGRAM_ZP + 10   ; where held may go
 before      = PROGRAM_ZP + 11   ; other's place
-letter      = PROGRAM_ZP + 12   ; compare's
-order       = PROGRAM_ZP + 13   ; DIR_BY_
+order       = PROGRAM_ZP + 12   ; DIR_BY_
+letter      = PROGRAM_ZP + 13   ; compare's
+size_high   = PROGRAM_ZP + 14
 
 sort:
         sty     order
@@ -599,24 +611,49 @@ compare:
         lda     order
         cmp     #DIR_BY_DISK
         beq     @disk
-        cmp     #DIR_BY_TYPE
-        bne     @name
+        .assert DIR_BY_NAME = 0, error, "compare takes 0 as DIR_BY_NAME"
+        tax
+        beq     @name
         ldy     #$FF
 @other_end:
         iny
         lda     (other),y
         bne     @other_end
         iny
+        cpx     #DIR_BY_SIZE
+        bne     @other_type
+        iny                             ; its blocks, after its type
+        lda     (other),y
+        sta     letter
+        iny
+        lda     (other),y
+        sta     size_high
+        jmp     @held
+@other_type:
         lda     (other),y               ; the type, after the name's 0
         sta     letter
+@held:
         ldy     #$FF
 @held_end:
         iny
         lda     (held),y
         bne     @held_end
         iny
+        cpx     #DIR_BY_SIZE
+        beq     @size
         lda     (held),y
         cmp     letter
+        bne     @done
+        beq     @name
+@size:                                  ; the larger comes first
+        iny
+        iny
+        lda     size_high
+        cmp     (held),y
+        bne     @done
+        dey
+        lda     letter
+        cmp     (held),y
         bne     @done
 
 @name:

@@ -13,7 +13,7 @@
 
         .segment "TAG"
 
-        WIDGET  1, classes, entries, "LISTBOX", "SCROLLBAR"
+        WIDGET  2, classes, entries, "LISTBOX", "SCROLLBAR"
 
         .segment "RODATA"
 
@@ -31,6 +31,8 @@ entries:
 
 bar_set:
         jmp     $0000                   ; the scroll bar's SB_SET, found each time
+detail:
+        jmp     $0000                   ; the list box's LB_DETAIL (draw_list)
 
         .segment "BSS"
 
@@ -136,6 +138,16 @@ draw_list:
         sta     buf_at
         lda     bits
         jsr     buf_text
+        ldy     #LB_DETAIL + 1
+        lda     (self),y
+        beq     @write
+        sta     detail + 2
+        dey
+        lda     (self),y
+        sta     detail + 1
+        jsr     item_text
+        lda     bits
+        jsr     detail
 @write:
         lda     #0
         ldx     row

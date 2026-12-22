@@ -5,10 +5,11 @@
 ; A program that uses it names "DIRECTORY" in its tag and points a JMP at
 ; each entry it calls (LIB_ENTRY), from lib_find. The directory read is a block of
 ; its owner's, just as large as what it holds: each file's name ending
-; in 0, the byte after that 0 its type's first letter (DIR_SEQ, ...);
-; then a table of the names' addresses, two bytes each. The listing
+; in 0, and after that 0 the first letter of its type (DIR_SEQ, ...) and
+; its size in the drive's blocks, two bytes (from version 3); then a
+; table of the names' addresses, two bytes each. The listing
 ; ("$") is read a piece at a time and never kept whole, so a directory
-; takes some 20 bytes a file. At most 128 files are listed; the system's
+; takes some 22 bytes a file. At most 128 files are listed; the system's
 ; own (EXTENSIONS) are left out.
 
 ; Its entries.
@@ -29,6 +30,8 @@ DIR_SORT        = 1             ; r1 a directory's table, A how many files,
 DIR_BY_NAME     = 0
 DIR_BY_TYPE     = 1             ; by type's letter, then by name
 DIR_BY_DISK     = 2             ; as on the disk
+DIR_BY_SIZE     = 3             ; the largest first, then by name (from
+                                ; version 3)
 
 DIR_NAME_MAX    = 16            ; a file name's characters
 
