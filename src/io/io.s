@@ -17,9 +17,12 @@ DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 
         .segment "BSS"
 
-waiting:    .res 2
 first:      .res 2              ; the replies' queue: the oldest
 last:       .res 2              ; and the newest
+
+        .segment "KERNELZP2": zeropage
+
+waiting:    .res 2              ; do_io's request
 
         .segment "HICODE"
 

@@ -33,6 +33,8 @@
         .export mem_swappable, mem_unswappable
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
         .export mem_grow_fixed, mem_grow_down
+        .export copy_down               ; mainprog.s's too
+        .exportzp block_size
         .export mem_cut_block           ; the o65 loader's, not in the jump table
         .export mem_fixed_high          ; the start's end's, not in the jump table
 
@@ -45,7 +47,7 @@ AT_TARGET       = $80           ; align: the data at target (mem_reserve)
 
         .assert GROUP_NEXT = 0, error, "first_group reads groups as a group"
 
-        .segment "BSS"
+        .segment "KERNELZP": zeropage
 
 heap_start: .res 2
 heap_end:   .res 2
@@ -309,7 +311,7 @@ new_handle:
         ldx     #<-ARGS
 @back:
         pla
-        sta     want + ARGS - 256,x
+        sta     want + ARGS,x           ; from want on: X wraps in page 0
         inx
         bne     @back
         bcs     @done
@@ -1000,14 +1002,8 @@ mem_owner_of:
         jsr     first_block
 @block:
         ; The block's end, in r2.
-        ldy     #H_SIZE
-        lda     (r0),y
-        clc
-        adc     r0
-        sta     r2
-        iny
-        lda     (r0),y
-        adc     r0 + 1
+        jsr     end_of_r0
+        stx     r2
         sta     r2 + 1
         bcs     @none
         lda     r0
@@ -1161,14 +1157,14 @@ move_to_gap:
         jsr     size_of_r0
 
         ; The copy may run over its old place.
-        lda     r0
-        sta     r2
-        lda     r0+1
-        sta     r2+1
-        lda     r3
-        sta     r1
-        lda     r3+1
-        sta     r1+1
+        ldx     #1
+@from:
+        lda     r0,x
+        sta     r2,x
+        lda     r3,x
+        sta     r1,x
+        dex
+        bpl     @from
         jsr     copy_down
 
         ; Its master pointer at its new place, r0 (the old one in r3).
@@ -1950,19 +1946,10 @@ coalesce:
         jsr     kind_r0
         bne     @done
 @join:
-        ldy     #H_SIZE
-        lda     (r0),y
-        clc
-        adc     r0
-        sta     r1
-        iny
-        lda     (r0),y
-        adc     r0+1
+        jsr     end_of_r0
+        stx     r1
         sta     r1+1
-
-        lda     r1
-        cmp     heap_end
-        lda     r1+1
+        cpx     heap_end
         sbc     heap_end + 1
         bcs     @free
         ldy     #H_FLAGS
@@ -1983,6 +1970,23 @@ coalesce:
 @free:
         lda     #0
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives where the block r0 ends, by its size.
+;
+; @return X  the address after it, low byte (A high byte); C set when it
+;            is past 64 KiB
+; ------------------------------------------------------------------------
+end_of_r0:
+        ldy     #H_SIZE
+        lda     (r0),y
+        clc
+        adc     r0
+        tax
+        iny
+        lda     (r0),y
+        adc     r0+1
         rts
 
 ; ------------------------------------------------------------------------
@@ -2010,14 +2014,7 @@ first_block:
         sta     r0+1
         bne     at_end                  ; always: the heap is not in page zero
 next_block:
-        ldy     #H_SIZE
-        lda     (r0),y
-        clc
-        adc     r0
-        tax
-        iny
-        lda     (r0),y
-        adc     r0+1
+        jsr     end_of_r0
         sta     r0+1
         stx     r0
         ; fall through

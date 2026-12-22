@@ -32,7 +32,8 @@
         .export use_list, release_list, skip_name, lib_forget
 
         .importzp r0, r1, r2
-        .import load_file, o65_handle, o65_data
+        .import load_file
+        .importzp o65_handle, o65_data
         .import mem_lock, mem_unlock, mem_purgeable, mem_unpurgeable
         .import mem_dispose_handle, mem_dispose_block
 
@@ -47,6 +48,9 @@ data_lo:    .res WIDGETS_MAX
 data_hi:    .res WIDGETS_MAX
 users:      .res WIDGETS_MAX
 taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
+
+        .segment "KERNELZP": zeropage
+
 slot:       .res 1
 look_first: .res 1              ; use_list's drive to look on first, or 0
 why:        .res 1              ; the last read's O65_ error, or 0

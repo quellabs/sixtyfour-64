@@ -20,10 +20,12 @@
 
         .import load_file, start_load, kxt_load, skip_name, use_list
         .import mem_dispose_from, lib_forget, io_forget, screen_reset
+        .import copy_down
+        .importzp block_size
         .import error_halt, nmi_ignore, system_crash, hooks_forget, sprites_forget
         .importzp r0, r1, r2, r3
 
-        .segment "BSS"
+        .segment "KERNELZP": zeropage
 
 main_tag:   .res 2              ; the main program's tag, or 0
 main_why:   .res 1              ; why it could not be read (load_file's A)
@@ -35,6 +37,10 @@ main_why:   .res 1              ; why it could not be read (load_file's A)
 no_room:    .byte "Not enough memory.", 13
 no_main:    .byte "Could not read the main program", 13
 main_name:  .byte MAIN_NAME, 0
+
+; What goes to MAIN_NMI and MAIN_BRK when a main program ends.
+handlers:   jmp     nmi_ignore
+            jmp     system_crash
 
         .segment "BOOT"
 
@@ -74,14 +80,13 @@ main_run:
 
         jsr     hooks_forget            ; first: they may be in its memory
         jsr     sprites_forget
-        lda     #<nmi_ignore
-        sta     MAIN_NMI + 1
-        lda     #>nmi_ignore
-        sta     MAIN_NMI + 2
-        lda     #<system_crash
-        sta     MAIN_BRK + 1
-        lda     #>system_crash
-        sta     MAIN_BRK + 2
+        ldx     #5
+@handler:
+        lda     handlers,x
+        sta     MAIN_NMI,x
+        dex
+        bpl     @handler
+        .assert MAIN_BRK = MAIN_NMI + 3, error, "the handlers are copied as one"
         jsr     lib_forget
         jsr     io_forget
         ldy     #OWNER_LIBRARY
@@ -152,28 +157,11 @@ copy_room:
         lda     #>MAIN_ROOM
         sta     r1 + 1
 
-        ldy     #0
-        ldx     r3 + 1                  ; its pages
-        beq     @tail
-@page:
-        lda     (r2),y
-        sta     (r1),y
-        iny
-        bne     @page
-        inc     r2 + 1
-        inc     r1 + 1
-        dex
-        bne     @page
-@tail:
-        ldx     r3                      ; then the rest
-        beq     @done
-@byte:
-        lda     (r2),y
-        sta     (r1),y
-        iny
-        dex
-        bne     @byte
-@done:
+        lda     r3
+        sta     block_size
+        lda     r3 + 1
+        sta     block_size + 1
+        jsr     copy_down
                                         ; on into tag_to_r1
 
 ; ------------------------------------------------------------------------

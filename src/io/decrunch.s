@@ -11,6 +11,8 @@
 
 DECRUNCH_FORWARDS = 1
 MAX_SEQUENCE_LENGTH_256 = 1
+LITERAL_SEQUENCES_NOT_USED = 1  ; exomizer's -c
+DONT_REUSE_OFFSET = 1           ; and -P 7
 
         .segment "HICODE"
         .include "exodecrunch.s"

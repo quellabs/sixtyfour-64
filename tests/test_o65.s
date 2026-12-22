@@ -5,7 +5,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: o65 decrunch memory kext zp
+; links: ../tests/clear_zp o65 decrunch memory kext zp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -13,8 +13,9 @@
         .include "boot.inc"
 
         .export _main
-        .import _exit
-        .import o65_load, o65_handle, o65_text, o65_data, o65_icon
+        .import _exit, clear_zp
+        .import o65_load, o65_icons, o65_no_icons
+        .importzp o65_handle, o65_text, o65_data
         .import o65_give_back
         .import mem_init, mem_largest, mem_dispose_owner
         .import mem_new_handle, mem_dispose_handle
@@ -147,6 +148,7 @@ call:   jmp     $0000
 ; @return A  0 (X = 0)
 ; ------------------------------------------------------------------------
 _main:
+        jsr     clear_zp
         lda     #0
         sta     check
         lda     #<TEST_END
@@ -166,7 +168,7 @@ _main:
 
 ; ------------------------------------------------------------------------
 ; The icon (tests/files/sample.icn, a frame in colour 5): copied where
-; o65_icon says, as much as an icon is.
+; o65_icons was told, as much as an icon is.
 ; ------------------------------------------------------------------------
 icon_checks:
         lda     #<TEST_END
@@ -179,9 +181,8 @@ icon_checks:
         dex
         bpl     @fill
         lda     #<icon
-        sta     o65_icon
-        lda     #>icon
-        sta     o65_icon + 1
+        ldx     #>icon
+        jsr     o65_icons
 
         ; It loads; then its colour, the top left corner's top row, the
         ; middle's first row (empty), the left edge in the
@@ -201,9 +202,7 @@ icon_checks:
         EXPECT_A $FF
         lda     icon + ICON_SIZE
         EXPECT_A $AA
-        lda     #0
-        sta     o65_icon + 1
-        rts
+        jmp     o65_no_icons
 
 ; ------------------------------------------------------------------------
 ; The sample: where its parts went, and its addresses fixed.

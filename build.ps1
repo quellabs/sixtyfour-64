@@ -352,13 +352,14 @@ function Get-TableReach([byte[]]$stream) {
 }
 
 # Packs bytes with exomizer ("level -f", sequences at most $MAX_SEQUENCE
-# long) as one stream, the address it starts with left off: the loader
+# long; no literal sequences, no offsets used again: src/io/decrunch.s
+# leaves both out) as one stream, the address it starts with left off: the loader
 # gives its own. Fails on a stream the loader would refuse.
 function Pack-Stream([byte[]]$bytes) {
     $plain = Join-Path $build 'pack.prg'
     $exo = Join-Path $build 'pack.exo'
     [IO.File]::WriteAllBytes($plain, [byte[]](@([byte]0, [byte]0x10) + $bytes))
-    Invoke-Tool $exomizer @('level', '-f', '-q', '-M', $MAX_SEQUENCE, $plain, '-o', $exo)
+    Invoke-Tool $exomizer @('level', '-f', '-q', '-c', '-P', '7', '-M', $MAX_SEQUENCE, $plain, '-o', $exo)
     $packed = [IO.File]::ReadAllBytes($exo)
     $stream = [byte[]]$packed[2..($packed.Length - 1)]
     if ((Get-TableReach $stream) -ge 2 * $MAX_SEQUENCE) {

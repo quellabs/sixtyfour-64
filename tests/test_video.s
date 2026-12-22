@@ -7,7 +7,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: video zp
+; links: video keyboard zp
 
         .include "hw.inc"
         .include "video.inc"
@@ -16,7 +16,7 @@
         .import _exit
         .import video_mode, video_kernel, video_save, video_restore
         .import sprite_take, sprite_give, sprites_forget
-        .import sprites_taken
+        .importzp sprites_taken
 
         .segment "BSS"
 

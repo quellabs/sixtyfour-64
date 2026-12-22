@@ -25,12 +25,12 @@
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
+IRQ_VECTOR = $FFFE
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
-        .segment "BSS"
+        .segment "KERNELZP2": zeropage
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
-booting: .res 1                 ; 1 until boot_end
 
         .segment "RODATA"
 
@@ -51,14 +51,12 @@ irq_off:
         sta     VIC_IRQ_ENABLE
         ldx     #%00001111
         stx     VIC_IRQ
-        ; fall through, A = 0
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Turns the CIAs' interrupts off, with interrupts off, and sets booting
-; from A.
+; Turns the CIAs' interrupts off, with interrupts off.
 ; ------------------------------------------------------------------------
 cias_off:
-        sta     booting
         lda     #%01111111
         sta     CIA1_ICR
         sta     CIA2_ICR
@@ -72,16 +70,47 @@ cias_off:
 ; ------------------------------------------------------------------------
 irq_boot:
         sei
-        lda     #1
         jsr     cias_off
+        lda     #<start_irq
+        ldx     #>start_irq
+        jsr     set_irq
         cli
         rts
+
+set_irq:
+        sta     IRQ_VECTOR
+        stx     IRQ_VECTOR + 1
+        rts
+
+; ------------------------------------------------------------------------
+; The IRQ of the start: the splash alone; a BRK as ever.
+; ------------------------------------------------------------------------
+start_irq:
+        pha
+        txa
+        pha
+        tya
+        pha
+        cld
+        tsx
+        lda     $0104,x
+        and     #STATUS_B
+        beq     @frame
+        jmp     brk_found
+@frame:
+        lda     #%00000001
+        sta     VIC_IRQ                 ; acknowledge the raster interrupt
+        jsr     BOOT_FRAME
+        jmp     irq_done
 
 ; ------------------------------------------------------------------------
 ; Turns the raster interrupt on, the others off.
 ; ------------------------------------------------------------------------
 irq_init:
         jsr     irq_off
+        lda     #<irq
+        ldx     #>irq
+        jsr     set_irq
 
         lda     #FRAME_LINE
         sta     VIC_RASTER
@@ -143,18 +172,6 @@ irq:
 
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
-        lda     booting
-        beq     @system
-        jsr     BOOT_FRAME
-@done:
-        pla
-        tay
-        pla
-        tax
-        pla
-        rti
-
-@system:
         ldx     phase                   ; the round
         lda     next_line,x
         sta     VIC_RASTER
@@ -174,11 +191,17 @@ irq:
         pha
         jsr     hooks_run               ; C set
         pla
-        bne     @done
+        bne     irq_done
         inc     ticks                   ; the frame's round
-        bne     @done
+        bne     irq_done
         inc     ticks+1
-        bcs     @done                   ; always
+irq_done:
+        pla
+        tay
+        pla
+        tax
+        pla
+        rti
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to
@@ -215,4 +238,6 @@ reset:
         .segment "VECTORS"
         .word   nmi
         .word   reset
+irq_vector:
         .word   irq
+        .assert irq_vector = IRQ_VECTOR, error, "the vectors moved"

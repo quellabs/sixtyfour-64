@@ -288,7 +288,7 @@ system puts the screen and its character set in bank 3:
 
 | Address | What |
 |---|---|
-| `$0002`–`$00FF` | zero page: the kernel's (`$02`–`$09`, `$10`–`$15`) and the main program's (`$0A`–`$0F`, `$16`–`$1F`) |
+| `$0002`–`$00FF` | zero page: the kernel's (`$02`–`$09`, `$10`–`$15`, and its variables at `$20`–`$8F` and `$C0`–`$FA`) and the main program's (`$0A`–`$0F`, `$16`–`$1F`); the unpacker uses `$9E`, `$9F`, `$A7`, `$AE`, `$AF` and `$FD`–`$FF` |
 | `$0100`–`$01FF` | the stack |
 | `$0200`–`$03FF` | the KERNAL's work area during the start (the copier runs at `$0340`); after it, the heap's first free block |
 | `$0400`–`$04FF` | the kernel's jump table (with the main program's room a fixed block of the system's, its header at `$03FA`) (the old screen at `$0400` is free, as the screen moves to bank 3) |
@@ -298,7 +298,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (0.7 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.6 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -3507,6 +3507,28 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   again (`split` for taking and cutting, `first_group`/`next_group`,
   walks ending in `at_end`). Free after boot: 27,321 bytes (506 more);
   the kernel ends at `$FC9E`.
+
+  A kernel size pass (2026-12-22): 967 bytes, 715 free in the high area
+  before it and 1,682 after.
+  - **Variables in the zero page** (603): `$20` to `$8F` and `$C0` to
+    `$FA` were no one's. The busiest variables are there (`KERNELZP`,
+    `KERNELZP2` in `cfg/system.cfg`), each access a byte shorter. The
+    KERNAL uses `$90` to `$BF` while the start loads, and of the rest
+    only what its screen and keyboard need, which nothing calls then.
+  - **What only the start needs, in `BOOT`:** `device_take`,
+    `device_message` (their jump table entries only fail once the start
+    is over: `ext_start_over`, which gives the drives' messages back
+    to the heap), `kext_take`, the splash's interrupt, the
+    copying of icons, keeping the zero page the boot loader shares.
+  - **The unpacker without literal sequences and offsets used again**
+    (exomizer's `-c -P 7`): packed files are some 1% larger (DESKTOP
+    12,912 to 13,024 bytes) and load as fast or slightly faster.
+  - **Shared:** one request in `file.s`, its name in the buffer read
+    into; one table of bits; `copy_down`; `end_of_r0`; the drive's
+    status text in the jump table's page, which has room for 16 more
+    entries.
+  - Looked at and not done, the user's decision: the allocator and the
+    loader in the RAM under the I/O chips.
 
   A size pass (2026-12-20): DESKTOP 1,034 bytes smaller on disk (about
   1.3 KiB of code and data in memory), the kernel's smaller files 190

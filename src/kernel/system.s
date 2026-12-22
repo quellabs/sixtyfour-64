@@ -17,10 +17,12 @@
         .import video_text, keyboard_init, devices_init, irq_init
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
+        .import ext_start_over
         .import kxt_identify, main_load, main_run
         .import mem_grow, mem_grow_fixed, mem_grow_down, mem_fixed_high
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
+        .import __KERNELZP_RUN__, __KERNELZP_SIZE__, __KERNELZP2_RUN__, __KERNELZP2_SIZE__
         .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOTHEAD_RUN__
 
 ; The heap starts after the jump table and the main program's room.
@@ -79,6 +81,7 @@ system_start:
         jsr     keyboard_init
         jsr     devices_init
         jsr     ext_start_all
+        jsr     ext_start_over
         jsr     irq_init
         jsr     screen_on
 
@@ -156,9 +159,20 @@ boot_end:
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the kernel's variables: HIBSS, then BSS.
+; Clears the kernel's variables: its zero page, then HIBSS and BSS.
 ; ------------------------------------------------------------------------
 clear_bss:
+        lda     #0
+        ldx     #<__KERNELZP_SIZE__
+@zp:
+        sta     __KERNELZP_RUN__ - 1,x
+        dex
+        bne     @zp
+        ldx     #<__KERNELZP2_SIZE__
+@zp2:
+        sta     __KERNELZP2_RUN__ - 1,x
+        dex
+        bne     @zp2
         lda     #<__HIBSS_RUN__
         sta     r0
         lda     #>__HIBSS_RUN__

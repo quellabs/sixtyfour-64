@@ -18,9 +18,10 @@
         .export video_mode, video_kernel, video_save, video_restore, video_text
         .export screen_clear
         .export sprite_take, sprite_give, sprites_forget
-        .export sprites_taken           ; for the tests
+        .exportzp sprites_taken         ; for the tests
 
         .importzp r0, r1
+        .import column_bit              ; keyboard.s's: a bit for each of 8
 
 D011_MODE       = %01100000     ; ECM, BMM
 D011_KEEP       = %00011111     ; DEN, RSEL, Y scroll (bit 8 of the raster 0)
@@ -29,17 +30,18 @@ VIC_KEPT        = 4             ; vic_kept's registers
 
         .segment "BSS"
 
+saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
+
+        .segment "KERNELZP": zeropage
+
 sprites_taken: .res 1           ; a bit for each sprite taken
 new_bank:   .res 1              ; video_mode's bank, 0 to 3
-saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
 
         .segment "RODATA"
 
 ; Each mode's bits of $D011 and $D016.
 mode_d011:  .byte   $00, $00, $20, $20, $40
 mode_d016:  .byte   $00, $10, $00, $10, $00
-
-sprite_bit: .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
 ; The VIC-II's registers video_save keeps, from $D000 ($D011, last,
 ; video_restore puts back on its own).
@@ -226,7 +228,7 @@ sprite_take:
         bne     @one
         ldx     #0
 @any:
-        lda     sprite_bit,x
+        lda     column_bit,x
         and     sprites_taken
         beq     @take
         inx
@@ -237,11 +239,11 @@ sprite_take:
         cmp     #8
         bcs     @done
         tax
-        lda     sprite_bit,x
+        lda     column_bit,x
         and     sprites_taken
         bne     @taken
 @take:
-        lda     sprite_bit,x
+        lda     column_bit,x
         ora     sprites_taken
         sta     sprites_taken
         txa
@@ -260,7 +262,7 @@ sprite_take:
 sprite_give:
         and     #7
         tax
-        lda     sprite_bit,x
+        lda     column_bit,x
         eor     #$FF
         pha
         and     sprites_taken

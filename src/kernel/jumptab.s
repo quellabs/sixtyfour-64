@@ -20,7 +20,8 @@ JUMP_TABLE      = $0400
 table:
         .assert table = JUMP_TABLE, error, "the jump table must start at $0400"
         .include "kernel.inc"
-        .assert * - table <= SYSTEM_DRIVE - JUMP_TABLE, error, "the kernel's jump table is full"
+        .import status_text             ; dos.s's: the page's end but SYSTEM_DRIVE
+        .assert * <= status_text, lderror, "the kernel's jump table is full"
 
         .res    SYSTEM_DRIVE - JUMP_TABLE - (* - table)
         .byte   0                       ; SYSTEM_DRIVE, the boot loader's (system.s)
