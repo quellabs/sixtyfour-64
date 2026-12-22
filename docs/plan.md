@@ -897,7 +897,10 @@ block.
 **The list** (decided with the user): the start does not search the disk
 for extensions, which on a real 1541 would mean opening every file at
 every start. A SEQ file, `EXTENSIONS`, names the extensions to load, a
-name a line; the build writes it with the extensions it makes. Later a
+name a line; the build writes it with the extensions it makes, but for
+`RAMDISK` (2026-12-22, the user's decision): it takes 4.4 KB, which an
+REU's owner may need more, so it is on the disk and turned on in
+EXTMANAGER by who wants it. Later a
 driver manager in the system finds the extensions on a disk (by their
 tags, when asked), lets the user choose, and writes the list, as GEOS
 had its input and printer drivers chosen once and remembered. The list
