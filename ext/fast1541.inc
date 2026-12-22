@@ -31,10 +31,12 @@ NAME_SIZE       = 16
 NAME_PAD        = $A0
 CHUNK           = 32            ; the bytes an M-W command carries
 
-; From DATA let go to the first pair's read, in the C64's cycles: the
-; drive answers within 7 of its own, and sends a pair every 12. An NTSC
-; C64 is 4% faster than a PAL one, so it reads earlier by the drive's
-; clock. In VICE 10 to 14 work on PAL and 12 to 15 on NTSC.
+; The delay from letting DATA go to the first pair's LDA, in the C64's
+; cycles; the LDA reads in its fourth, so the read is 4 more (17) after
+; DATA is let go. The drive sees DATA go up to 7 of its own cycles late,
+; and sends a pair every 12. An NTSC C64 is 4% faster than a PAL one, so
+; it reads earlier by the drive's clock. In VICE 10 to 14 work on PAL and
+; 12 to 15 on NTSC.
 FIRST_PAIR      = 13
 
 ; The DOS's version, as its ROM has it at $E5C4 ("1541", the last
