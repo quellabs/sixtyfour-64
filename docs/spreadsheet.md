@@ -21,11 +21,12 @@ Decided (user):
 - Formulas with `+ - * /`, unary minus, parentheses, references
   (`B7`), and the functions `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` of a
   range (`A1:A10`).
-- Recalculation after every change, in passes, `#CYCLE` for a cycle;
-  the errors `#DIV/0`, `#VALUE`, `#CYCLE`, `#OVER`.
+- Recalculation after every change, of the formulas that depend on the
+  cell changed, in passes, `#CYCLE` for a cycle; the errors `#DIV/0`,
+  `#VALUE`, `#CYCLE`, `#OVER`.
 - One column width for all; numbers shown with as many digits as fit.
 - File: New, Open, Save, Save as, in the sheet's text format, through
-  the file dialog (drive 8 for now).
+  the file dialog, on the drive chosen there (drive 8 at first).
 - The drawing in CALC64 itself; a `GRID` widget once a second program
   needs one.
 
@@ -170,22 +171,22 @@ Only cells with something in them take memory (a sparse sheet).
   6510's; `(` may nest five deep, so the 6510's stack stays safe. The
   first error met, left to right, is the formula's.
 - **A range** is walked once in the sorted records, from its first
-  corner (either corner may be typed first). `COUNT` counts in DECIMAL,
-  so all 6630 cells of a sheet would count right.
+  corner (either corner may be typed first). `COUNT` counts in 16
+  bits, so all 6630 cells of a sheet count right.
 - Later, for copying formulas: references relative, `$` parts absolute.
 
 ## Recalculation
 
 Built in passes (instead of the natural-order chain first planned):
-after every change to a cell, and after loading, every formula is
-marked out of date. Then passes go over the records in order: a formula
-whose cells and ranges hold no formula out of date is worked out and
-marked up to date; one that needs a formula out of date waits for the
-next pass. When a pass works none out, those still out of date are in
-a cycle or behind one, and get `#CYCLE` (a range holding its own
-formula is a cycle too). Nothing recurses across cells, so a long chain
-cannot overflow the 6510's stack; a chain written backwards takes a
-pass a cell.
+after a change to a cell the formulas that depend on it are marked out
+of date, after loading all of them. Then passes go over the records in
+order: a formula whose cells and ranges hold no formula out of date is
+worked out and marked up to date; one that needs a formula out of date
+waits for the next pass. When a pass works none out, those still out of
+date are in a cycle or behind one, and get `#CYCLE` (a range holding its
+own formula is a cycle too). Nothing recurses across cells, so a long
+chain cannot overflow the 6510's stack; a chain written backwards takes
+a pass a cell.
 
 After loading, and when a change is followed too far, every formula is
 marked out of date. After a change to one cell only the formulas that
