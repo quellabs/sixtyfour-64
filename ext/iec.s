@@ -77,7 +77,7 @@ DOS_1541        = 1             ; dos_kind: runs a 1541's DOS
 DOS_OTHER       = 2             ; does not (0: not asked yet)
 
 PIECE           = 8             ; bytes a piece
-PLACES_SIZE     = 6             ; d_first, d_id and d_at
+PLACES_SIZE     = 6             ; d_first, d_count, d_upload and d_at
 WAIT_MS         = 10000         ; a drive that is not ready this long has failed
 PATIENCE        = 250           ; ticks the other side may take to get ready
 NOT_READY       = $FF           ; receive_byte and send_next: not yet
@@ -1296,11 +1296,13 @@ copy_name:
 
 ; ------------------------------------------------------------------------
 ; Writes the drive program into the drive at D_CODE, CHUNK bytes to an
-; M-W.
+; M-W, with a new d_upload: it starts counting disks again, so the places
+; told before no longer hold.
 ;
 ; @return C  set when the drive did not take it
 ; ------------------------------------------------------------------------
 upload:
+        inc     drive_image + (d_upload - d_start)
         lda     #<drive_image
         sta     r1
         lda     #>drive_image
@@ -1643,7 +1645,7 @@ tell_places:
         ldy     #>d_first
         jsr     read_memory
         bcs     @done
-        .assert d_id = d_first + 2 && d_at = d_id + 2, error, "the places are read as one"
+        .assert d_count = d_first + 2 && d_upload = d_count + 1 && d_at = d_upload + 1, error, "the places are read as one"
         jsr     asks_places
         cmp     #UNIT_AT
         bne     @first

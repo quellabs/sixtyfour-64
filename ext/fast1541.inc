@@ -17,7 +17,10 @@ D_CLK_OUT       = %00001000     ; 1: CLK pulled
                                 ; bit 7 reads ATN: 1 when pulled
 D_DISK_ID       = $12           ; 2: the ID the jobs expect
 D_HEADER_ID     = $16           ; 2: the ID of the header last read
-D_CHANGED       = $1C           ; 1: the disk may have been changed
+D_CHANGED       = $1C           ; the DOS makes it 1 when the disk may have been
+                                ; changed (its write protect sensor), and reads
+                                ; the BAM again when bit 0 is set, then clears it
+D_MARK          = $81           ; the drive program's: bit 0 set, but not by the DOS
 JOB_READ        = $80
 JOB_SEEK        = $B0           ; reads a header of the track
 JOB_ERRORS      = 2             ; results from here on are errors

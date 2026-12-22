@@ -13,7 +13,6 @@
         .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
-COMMANDS        = 15            ; the unit of a drive's commands
 DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 
         .segment "BSS"
@@ -65,8 +64,8 @@ begin_io:
         iny
         sta     (r0),y
 
-        ; What writes to a drive: IO_WRITE, or an IO_OPEN whose name is a
-        ; command.
+        ; Places hold as long as a drive is only read fast: anything else
+        ; opened may be written to, or be a command.
         ldy     #RQ_COMMAND
         lda     (r0),y
         cmp     #IO_WRITE
@@ -75,7 +74,7 @@ begin_io:
         bne     @reads
         ldy     #RQ_UNIT
         lda     (r0),y
-        cmp     #COMMANDS
+        and     #UNIT_FAST
         bne     @reads
 @writes:
         ldy     #RQ_DEVICE

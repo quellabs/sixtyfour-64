@@ -3,11 +3,10 @@
 ; library purged, an application started again) is opened without the
 ; directory search. Only drives whose extension tells places have any.
 ;
-; A file is known by its drive and a sum of its name. Its place holds the
-; disk's ID, so the drive refuses it on another disk; and every write to a
-; drive, a file's or a command's (begin_io), makes its places forgotten, as
-; the file may have been replaced. A disk changed for one with the same ID
-; (a copy) is not noticed.
+; A file is known by its drive and a sum of its name. The drive refuses a
+; place once the disk was out of it, whatever disk is in it now; and all but
+; reading fast (begin_io) makes a drive's places forgotten, as the file may
+; have been replaced.
 
         .include "request.inc"
 
@@ -146,7 +145,7 @@ place_drop:
         rts
 
 ; ------------------------------------------------------------------------
-; Forgets the places on a drive: it is written to.
+; Forgets the places on a drive: it may be written to.
 ;
 ; @param A  the drive; kept, as is Y
 ; ------------------------------------------------------------------------

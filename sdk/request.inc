@@ -29,9 +29,8 @@
 ;
 ; A file read fast can be read from a place on: what a place is, only the
 ; extension that gave it knows (4 bytes; the first is never 0). It holds
-; until something is written to the drive; on a disk with another ID it is
-; refused. Reading at a place that no longer holds gives whatever is
-; there. In RQ_UNIT, for IO_OPEN beside UNIT_FAST:
+; until the drive is written to, and is refused once a disk was put in or
+; taken out, or the drive was used other than by UNIT_FAST. In RQ_UNIT, for IO_OPEN beside UNIT_FAST:
 ;
 ;   UNIT_PLACE  IO_OPEN: no name; the place in RQ_PLACE, and RQ_SKIP blocks
 ;               (of 254 bytes) of the file passed over from there
@@ -41,8 +40,8 @@
 ;               last one read
 ;
 ; An IO_CLOSE gives 0 for a place there is not, or not known. A drive that
-; cannot do either answers IO_BAD_COMMAND to the IO_OPEN; a place on
-; another disk, or a file shorter than the blocks asked for, gives
+; cannot do either answers IO_BAD_COMMAND to the IO_OPEN; a place
+; refused, or a file shorter than the blocks asked for, gives
 ; IO_NO_FILE.
 
 RQ_DEVICE       = 0             ; 1: the device, 8 to 15 for drives

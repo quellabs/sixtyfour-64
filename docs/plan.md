@@ -863,7 +863,7 @@ the directory.
 - **A missing disk is asked for** in a box from `seg_call`, Retry or
   Cancel, as above; Cancel stops the application.
 - **Libraries and widgets get places too** (built before segments, with
-  the disk's ID instead of the stamp: *Reading by place* in step 7).
+  the drive's sensor instead of the stamp: *Reading by place* in step 7).
 
 ## KERNAL extensions
 
@@ -2143,9 +2143,17 @@ them on:
 *Segments*, "One file, reached by place". Used by `load_file`: main
 programs, libraries and widgets.)
 
-- **A place** is 4 bytes: track, sector and the disk's ID. The drive
-  program compares the ID with that of the disk in the drive, and
-  refuses a place on another (`IO_NO_FILE`).
+- **A place** is 4 bytes: track, sector, a count of the times the disk
+  may have been changed, and the number of the upload of the drive
+  program. The drive program compares the last two with its own and
+  refuses a place that does not have them (`IO_NO_FILE`).
+- **A disk changed** is noticed whatever its ID: the DOS writes 1 in
+  `$1C` when its write protect sensor changes, as it does when a disk
+  goes in or out. The drive program leaves `$81` there; when it does
+  not find that at its next start, it counts one up. Bit 0 set makes the
+  DOS read the BAM again, as before; it then puts 0 there, so a file
+  opened the usual way ends the places too. The disk's ID, tried
+  first, let the wrong file be loaded from a copy with the same ID.
 - **The requests** (`sdk/request.inc`), beside `UNIT_FAST`: `UNIT_PLACE`
   opens at a place (`RQ_PLACE`) with no name, `RQ_SKIP` blocks passed
   over; `UNIT_AT` opens a file by its name from block `RQ_BLOCK` on. An
@@ -2156,17 +2164,12 @@ programs, libraries and widgets.)
 - **The drive program:** a name that starts with 0 is a place, and one
   byte more says how many blocks to pass over. The disk's ID is read
   from the place's own track, so the head does not go to the directory.
-  The program is now 475 of the 512 bytes it can have.
+  The program is now 482 of the 512 bytes it can have.
 - **The places kept** (`src/io/places.s`): the last eight files
   `load_file` read, known by their drive and two sums of their name. A
   file whose place fails to give a good file is read by its name after
-  all. `begin_io` forgets a drive's places at every `IO_WRITE` to it,
-  and every command given as an `IO_OPEN`'s name on unit 15.
-- **What is not noticed:** a disk changed for another with the same ID,
-  as a copy has. An old place then gives the file that is there: right
-  when the copy is the same, wrong when it was changed since. The stamp
-  planned for segments, kept with the place, would notice a file built
-  anew.
+  all. `begin_io` forgets a drive's places at every `IO_WRITE` and every
+  `IO_OPEN` without `UNIT_FAST`.
 - **Its cost:** 321 bytes of the high area, 61 of them the table; 394
   are left there, which the segments' part has to fit in too.
 - **Measured in VICE** on a 1541, LISTBOX and SCROLLBAR (4 blocks each)
@@ -2183,7 +2186,8 @@ programs, libraries and widgets.)
   VICE on a 1541, the places told compared with the blocks on the disk
   image, the data with the file's; loading again after a save, a rename
   sent either way, and the disk changed for one with another ID and
-  with the same one. On a 1571 and a 1581, loading by name as before.
+  with the same one (PAL, NTSC, 1541-II), another file loaded
+  first. On a 1571 and a 1581, loading by name as before.
 
 ### Idea: writing in place
 
