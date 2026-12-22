@@ -579,7 +579,8 @@ library that also gives view classes.
   build checks none does), the decruncher may not go past the part's
   end each time it asks for a byte, and must end at it exactly; else
   `O65_BAD`. Between two bytes it can still write 96 bytes, so each
-  part is unpacked into a block 96 bytes longer, cut back once read.
+  part is unpacked into a block 96 bytes longer (the data's by what its
+  bss is short of that), cut back once read.
   Packing all saves 35-45% of a library (the text alone only some 22%:
   the relocation tables pack well); FILEDLG went from 7 blocks to 5
   (4 once DIRECTORY was out of it), LISTBOX from 6 to 4, SCROLLBAR from
@@ -2581,6 +2582,10 @@ keeps it out for good. Four changes, made before any REU code:
    - **The packed loader's slack:** a packed program's data block is
      taken 96 bytes longer while it is read and cut afterwards
      (`mem_cut_block`), which leaves those bytes free just above it.
+     Since 2026-12-23 the bss, cleared later, is that room as far as it
+     goes, and a program without data needs none: most data blocks lie
+     together with nothing between (672 bytes lost to these gaps with
+     NOTEPAD and CALC64 open before, some 70 after).
    - **Marked:** (built 2026-12-20) `BF_DATA` in the header tells a
      program's data block from the fixed blocks a program asks for
      itself; the loader sets it when it cuts the block to size.

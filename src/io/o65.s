@@ -28,7 +28,9 @@
 ; end at it exactly. Between two packed bytes it can still write SLACK
 ; bytes past (get_crunched_byte), so each packed part is unpacked into a
 ; block that much longer, cut back once read. One part is read at a
-; time: a packed file needs SLACK bytes more free while it loads.
+; time: a packed file needs SLACK bytes more free while it loads. After
+; the data the bss, cleared later, is that room as far as it goes: what
+; is cut off would stay a gap among the data blocks at the heap's top.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -242,6 +244,7 @@ bad_near:
 ; ------------------------------------------------------------------------
 new_block:
         jsr     add_slack
+new_exact:                              ; A/X the size, Y the owner
         jsr     mem_new_block
         bcs     no_room
         rts
@@ -254,8 +257,11 @@ new_block:
 ;            fails (O65_NO_ROOM).
 ; ------------------------------------------------------------------------
 add_slack:
+        ldy     slack
+        sty     left
+add_left:                               ; left in place of slack
         clc
-        adc     slack
+        adc     left
         bcc     @done
         inx
         beq     no_room
@@ -383,7 +389,7 @@ check_tag:
 ; ------------------------------------------------------------------------
 ; Takes a code handle for the text and reads the text, then a fixed block
 ; for data and bss and reads the data: a packed part's block is SLACK
-; longer while it is read.
+; longer while it is read, the data's less its bss.
 ; ------------------------------------------------------------------------
 take_room:
         ldx     #0
@@ -424,8 +430,23 @@ take_room:
         ldx     head + O_TLEN + 1
         jsr     mem_set_size
 
+        ; No data, no stream; a bss of SLACK or more is room enough.
+        lda     head + O_DLEN
+        ora     head + O_DLEN + 1
+        beq     @exact
+        lda     head + O_BLEN + 1
+        bne     @none
+        lda     slack
+        sec
+        sbc     head + O_BLEN
+        bcs     @exact
+@none:
+        lda     #0
+@exact:
+        sta     left
         jsr     data_size
-        jsr     new_block
+        jsr     add_left
+        jsr     new_exact
         sta     o65_data
         stx     o65_data + 1
         ldy     #O_DLEN

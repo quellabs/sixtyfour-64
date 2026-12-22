@@ -547,10 +547,10 @@ if ($Test) {
         $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
         Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65'))
     }
-    # The sample and LIBONE once more, packed: the sample with its
-    # relocation tables plain and packed, LIBONE with them packed.
+    # The sample, LIBONE and BIGBSS once more, packed: the sample with its
+    # relocation tables plain and packed, the others with them packed.
     foreach ($copy in @(@('sample', 'packed', $false), @('sample', 'packed_rest', $true),
-            @('libone', 'libone_p', $true))) {
+            @('libone', 'libone_p', $true), @('bigbss', 'bigbss_p', $true))) {
         $out = Join-Path $build ($copy[1] + '.o65')
         Copy-Item (Join-Path $build ($copy[0] + '.o65')) $out
         Pack-O65 $out -PackRest:$copy[2] -Always
