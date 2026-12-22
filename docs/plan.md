@@ -525,6 +525,14 @@ library that also gives view classes.
   as a list box's in its view), and find another library on each call.
 - **The table** of what is loaded is the widgets' (`WIDGETS_MAX`, 8
   now), shared by both kinds; probably larger.
+- **An owner for each entry** (planned 2026-12-22 with *Segments*, not
+  built): none for a shared library, found by name by any program; an
+  application for a segment, its own library, found by number by it
+  only and thrown away when it quits. A segment has its own data block
+  as any library, and a new call, `lib_app_data`, gives in r0 the data
+  block of the application that owns the library it is called from
+  (none for a shared library). The rest, loading, counting, locking,
+  purging, is one code for both.
 - **A first plain library:** the directory reader. FILEDLG has one
   (`FD_READ`), and the extension manager now has its own. As a library
   (say `DIRECTORY`), both use the one copy: FILEDLG becomes a widget that
@@ -637,7 +645,8 @@ the same wherever its code is:
 
 (Planned 2026-12-22, not built; the user's yes to designing it, after
 GEOS's VLIR applications: a resident core, and modules read into memory
-when called.)
+when called. Revised the same day with the user: a segment is an
+application's own library.)
 
 An application's code is one handle that never moves and is never
 thrown away, all of it in memory from start to quit. Most of it is idle
@@ -645,8 +654,19 @@ most of the time: loading and saving, printing, an import, a dialog
 seldom opened. A **segment** is a part of an application's code that
 is read when it is called and thrown away when the room is needed, as
 the first Macintosh's code segments (`LoadSeg`, `UnloadSeg`) and GEOS's
-VLIR modules. Unlike GEOS's modules a segment has no fixed overlay area:
-it goes wherever the allocator finds room.
+VLIR modules.
+
+**A segment is a library that belongs to one application.** Libraries
+already are code read on demand, counted, locked while used and
+purgeable after (*Libraries*). A segment uses the same loader, the same
+table, the same count and the same rule for purging; what differs is
+who owns it and where it is kept: a shared library is a file of its
+own, found by name by any program; a segment is a **record of its
+application's file**, found by number, by its application only. So
+the application's file is as GEOS's VLIR application: its first record
+the core, always in memory; the others segments, read in and thrown
+away. Unlike GEOS's modules a segment has no fixed overlay area: it
+goes wherever the allocator finds room.
 
 Libraries do this already, but each is a file, and each file costs
 about 1.2 s to find on a 1541 (*Loading fast after boot*), which is why
@@ -661,43 +681,71 @@ the directory.
   BSS, loaded at start. Its views' classes, its handlers, its `idle`,
   its menus' routines: everything the system or another program holds
   an address of stays in the core.
-- **A segment** is code and constants only, with an entry table (a JMP
-  each) at its start, as a library's. It has no data block of its own:
-  it uses the core's (below).
+- **A segment** is a library in all but its owner: an entry table (a
+  JMP each) at its start, its own data and BSS in a block of its own,
+  the libraries it needs in its tag. It is built, packed, loaded and
+  relocated as a library is. Its entry in the libraries' table names
+  the application as its **owner** (*Libraries*): no other program
+  finds it, and it goes when the application quits.
+- **The application's data:** a segment reaches its application's
+  variables through `lib_app_data`, which gives the owner's data block
+  in r0. The application publishes the layout of its variables as an
+  include of offsets (a `.struct`), and the segment reads them with
+  `(r0),y`. What must outlive a call of the segment is written there:
+  the application's data is the object's state, its segments its
+  methods, loaded when called. Reaching a variable this way costs a
+  byte and a cycle or two more than an absolute address, and Y; fit for
+  what goes into segments, which is seldom a tight loop.
+- **Its own data lasts as long as it is held,** and is thrown away with
+  its code: the next read sets it up afresh, as a library's.
 - **Calling one:** a macro in the SDK, `SEG_CALL segment, entry`, is a
   `jsr seg_call` followed by the two numbers as bytes. `seg_call` (the
-  desktop's jump table) finds the segment's handle, reads the segment in
-  if it is not there, locks it, calls the entry, unlocks it on the way
-  back and returns behind the two bytes. A, X, Y, the carry and r0 to
-  r3 pass through both ways, so an entry takes and gives arguments as
-  any routine.
-- **A count, not a flag:** segments may call segments, and a modal
-  dialog opened inside one runs the event loop, whose handlers may call
-  it again; `seg_call` counts the calls under way (as CALC64 counts its
-  bands' enterings), and only the last return unlocks it.
-- **Purgeable once unlocked,** as a widget whose last user is done: it
-  stays in memory until the allocator wants the room, and goes by the
-  allocator's rule (the one locked longest ago first). The handle stays
-  in the application's table of segments; its address reads 0 once it
-  is purged, and the next call reads the segment into it again
-  (`mem_reallocate`). Code is relocated for its address, so a segment is
-  never swapped to the REU: it is read again, from the disk or, with an
-  REU, from the RAM disk or the file cache.
+  desktop's jump table) reads the segment in if it is not there, locks
+  it, calls the entry, unlocks it on the way back and returns behind
+  the two bytes. A, X, Y, the carry and r0 to r3 pass through both
+  ways, so an entry takes and gives arguments as any routine. Held this
+  way, a segment and its data last one call: right for work done in one
+  go (loading a file, printing).
+- **Holding one:** `seg_use segment` reads it in if needed and counts
+  it held; `seg_release segment` counts it free. Between the two,
+  `SEG_CALL` finds it there and its data stays as it was between calls:
+  for work spread over many calls (an import run over idle ticks, a
+  tool active while its window is open). These are `lib_use` and
+  `lib_release` with a record's number instead of a name.
+- **One segment in use at a time** (the user's decision): in use is a
+  segment in a call or held. A segment never calls another segment;
+  and while one is in use, no other may start from anywhere, for a
+  segment that opens a modal dialog runs the event loop, whose handlers
+  in the core could call another segment while the first one's code is
+  still on the stack. Either stops the application (`MAIN_BRK`, the
+  "has stopped" page): a fault of the program, which programs need not
+  check. **The same segment may be entered again** (a modal dialog in
+  it whose handler calls it): nothing is swapped, and `seg_call`
+  counts the calls under way, as CALC64 counts its bands' enterings;
+  only the last return unlocks it. Segments may use shared libraries,
+  which are not segments. So an application never needs more than its
+  core and data, one segment and its data, and the libraries they use;
+  the price is that a held segment keeps every other one out until it
+  is released, so work spread over calls goes into the core, or holds
+  its segment briefly.
+- **One in use, not one in memory** (the user's decision): a segment
+  no longer in use stays in memory, purgeable, as a widget whose last
+  user is done, and goes by the allocator's rule (the one locked
+  longest ago first) when the room is wanted. Calling it again while
+  it is there costs nothing; it takes only room that is free, and goes
+  before any allocation fails. Its code cannot move, so one left in
+  the middle of the heap can stand in the way of a large block until
+  it is purged: that costs time, not room. Whatever shows free memory
+  counts purgeable blocks as free.
+- **Read again, never swapped:** code is relocated for its address, so
+  a purged segment is never swapped to the REU: it is read again, from
+  the disk or, with an REU, from the RAM disk or the file cache.
 - **The rules for a segment** are the library's, for the same reason:
   nothing outside it may keep an address into it after it returns. No
   class tables, no routines handed to the system (handlers, `idle`,
   frame hooks, menus), no address of its own left in a variable. A
   dialog it builds uses the system's and the widgets' classes; one that
   needs a class of the application's own has that class in the core.
-- **Reaching the core:** the segment's data and BSS are the core's. The
-  build links each segment with the same object that holds the
-  application's variables, so their offsets are the same, and keeps
-  from the segment's file only its text and its relocation tables; the
-  loader relocates the segment's references to data and BSS by the
-  core's own deltas instead of taking a block. Routines of the core a
-  segment calls are reached through a table of JMPs in the core's data
-  (relocated when the core loads), never by address. The jump tables at
-  `$0400` and the main program's are fixed and reached as always.
 - **When a segment cannot be read** (no room even after purging, or the
   disk gone): no room stops the application as a `mem_lock` with no room
   does (`MAIN_BRK`, the "has stopped" page), so programs need not check.
@@ -710,7 +758,10 @@ the directory.
   file of its own, each starting a new block of the file (the build pads
   to 254 bytes). The core's header carries an option, `O65_SEGMENTS`:
   for each segment the number of its first block in the file. Loading
-  the core reads only the core and closes the file, as now.
+  the core reads only the core and closes the file, as now. It is a
+  file of records as *Idea: files of records in one chain* has them,
+  written whole by the build and never changed: one chain, so the
+  DOS's validate and copy see all of it.
 - **A stamp against the wrong file:** the build writes a random 16-bit
   number into the core's option and into each segment's header, with the
   segment's number. The loader checks both before taking any memory (as
@@ -726,12 +777,13 @@ the directory.
   place is, only the extension that gave it knows.
 - **The system remembers places:** the table of segments, a block the
   application owns, made from `O65_SEGMENTS` at start, holds for each
-  segment its handle, its place (0 until known) and its count, with
-  the application's device and file name. The first call of a segment
-  opens with `UNIT_AT` and keeps the place it gets; every later read of
-  it opens with `UNIT_PLACE`, with no directory search. A stamp that
-  does not match drops every place of the file, and the read is tried
-  once more by name.
+  segment its place (0 until known) and its entry in the libraries'
+  table (none while it is not in memory), with the application's
+  device and file name. The first read of a segment opens with
+  `UNIT_AT` and keeps the place it gets; every later read of it opens
+  with `UNIT_PLACE`, with no directory search. A stamp that does not
+  match drops every place of the file, and the read is tried once more
+  by name.
 - **What each extension does:**
   - **IEC.KXT on a drive that runs a 1541's DOS:** the drive program
     takes a track and sector instead of a name and sends from there
@@ -755,25 +807,29 @@ the directory.
 ### Building
 
 - An application with segments names its sources by segment in
-  `build.ps1`. The core links with `cfg/program.cfg`; each segment links
-  with a `cfg/segment.cfg` (its entry table first, no tag) and the
-  object of the core's variables. The build checks that the data and
-  BSS come out the same as the core's (sizes, and the labels of the
-  variables object at the same offsets), packs each part as files are
-  packed now, pads, writes the option and the stamp, and joins them.
+  `build.ps1`. The core links with `cfg/program.cfg`; each segment
+  links as a library does, of the kind `KIND_SEGMENT` (its tag without
+  a name: a segment is found by its number). The application's
+  variables are laid out as a `.struct` in an include both the core and
+  its segments use, so the core's data and the segments' offsets agree
+  by construction. The build packs each part as files are packed now,
+  pads, writes the option and the stamp, and joins them.
 - **A main program** (a game, *The kernel on its own*) gets the same:
   its rooms and overlays as segments of its own file, read by place,
   with no directory search between levels.
 
 ### What it costs, and what it gains
 
-- **Costs:** `seg_call` and the table of segments in the desktop (not
-  in the kernel's high area, which has some 112 bytes left); in the
-  loader, the stamp check and the core's deltas for data and BSS, in
-  its high area, to be measured before building; in IEC.KXT, the drive
-  program's second start and the walk, and `U1` reading; a few bytes in
-  every application per call. The drive program is shared with the boot
-  loader and sits in the drive's buffers, so its size is a limit.
+- **Costs:** in the desktop (not in the kernel's high area, which has
+  some 112 bytes left), `seg_call`, `seg_use`, `seg_release`, the check
+  of one segment in use, and the table of segments; in the libraries'
+  code, the owner of an entry and `lib_app_data`; in the loader, the
+  stamp check, in its high area, to be measured before building; in
+  IEC.KXT, the drive program's second start and the walk, and `U1`
+  reading; a few bytes in every application per call, and the indirect
+  reaching of the application's variables in each segment. The drive
+  program is shared with the boot loader and sits in the drive's
+  buffers, so its size is a limit.
 - **Gains, to be measured:** a call to a segment not in memory costs a
   head move and its blocks, not 1.2 s of directory search; a segment
   in memory costs only the call. Candidates: CALC64 (4.7 KiB of code:
@@ -2172,9 +2228,16 @@ DOS's validate, copy and scratch see all of it.
 - **What it costs:** half a block wasted a record on average (as
   VLIR), 4 bytes of each block for the check, and a file that only
   grows between compactions.
-- **To settle with the user:** whether segments' files (*One file,
-  reached by place*) become files of records too, so that the build and
-  the library share one format; whether splicing new blocks into the
+- **Applications' files are files of records already** (*Segments*):
+  record 0 the core, the others its segments, an application's own
+  libraries. They are written whole by the build and never changed, so
+  they need none of the growing and rewriting above, nor the check in
+  each block (the o65 stamp does its work), and their table is the
+  core's option `O65_SEGMENTS`, not a header block.
+- **To settle with the user:** whether the two forms share one header
+  (a header block in both, or the table in the first record's header in
+  both), so that the build and the library read one format; whether
+  splicing new blocks into the
   middle of the chain (`B-A`, and the directory's count of blocks
   rewritten) is ever wanted, which would need the system to allocate
   and so another plan.
