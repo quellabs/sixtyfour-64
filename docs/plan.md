@@ -2105,9 +2105,79 @@ size, a swap file, an index.
     file whole instead.
   - **The RAM disk:** the place is the page; the data copied into the
     REU after the check.
-- **What it is not:** no inserting, no files of parts, no allocation of
-  our own. Those need the system to own the BAM, which it does not;
-  were something to need them, that is another plan.
+- **What it is not:** no inserting, no allocation of our own. Those
+  need the system to own the BAM, which it does not; were something to
+  need them, that is another plan. A file of parts that stays one chain
+  is the next idea.
+
+### Idea: files of records in one chain
+
+**An idea, not decided** (talked over on 2026-12-22, after GEOS's VLIR
+files). Nothing here is approved design; it needs the user's yes before
+it is built. It builds on *Segments* (reading by place) and *Idea:
+writing in place*, and needs both.
+
+A VLIR file is a set of records, each its own chain of blocks, found
+through an index block the directory entry points at. To the DOS only
+the index block belongs to the file: a validate frees every record and
+a copier copies one block. **A file of records** gives what VLIR gives
+(records by number, any record reached at once, one record changed
+without rewriting the others) and stays **one ordinary chain**, so the
+DOS's validate, copy and scratch see all of it.
+
+- **The file:** an ordinary `USR` file made by the DOS. Block 0 is the
+  **header**: a stamp, then for each record the number of its first
+  block in the file and its length in bytes, then a list of free runs
+  (below). Every record starts a new block. A record's place in the
+  file is a block number, never a track and sector, so the header is
+  still right after the file is copied.
+- **Every block carries the check of *writing in place*:** its first
+  four bytes are the file's stamp (2 bytes) and the block's number (2
+  bytes), leaving 250 bytes of data a block. `IO_REWRITE` writes only
+  over the block it means, and a reader knows it has the right one.
+- **Reading a record:** the header's table gives its first block; the
+  block is opened with `UNIT_AT` the first time and with `UNIT_PLACE`
+  after, as segments are. The places learnt are kept in memory, in a
+  table the program owns (or the library's, below), never in the file:
+  a file copied, or rewritten by the DOS, has new places, and a stamp
+  or block number that does not match drops the places and finds the
+  block again by name.
+- **Changing a record in its room:** a record that keeps to its blocks
+  (the same count, or fewer) is written over in place with
+  `IO_REWRITE`, then the header for its new length. Blocks it no longer
+  needs go into the free runs.
+- **Growing a record past its room,** with the DOS doing all the
+  allocating: the record is written in a free run of the file if one is
+  long enough, else **appended to the end of the file** (`,A`, the DOS
+  growing the chain), and the header rewritten in place to point at
+  its new first block. Its old blocks become a free run. Nothing is
+  inserted into the chain, so nothing outside the DOS ever allocates.
+- **Free runs are given back when the file is written whole:** a save
+  of the whole file (or a "compact" the library offers) writes the
+  records one after another with no runs between. Until then a file
+  only grows; a file changed often wastes some blocks, which the
+  header's list shows.
+- **The header's room:** 250 bytes, 4 a record, so some 60 records
+  with a short list of runs. A file that needs more gives the header a
+  second block, named in the first. GEOS's VLIR had 127.
+- **A library, `RECORDS`,** not the kernel: open a file of records,
+  read a record into a handle, write a handle as a record, add and
+  remove records, compact. It owns the table of places and the header
+  in memory. Candidates: a sheet kept as a record per page, a word
+  processor's document by page, a database, settings.
+- **On drives with no places** (an SD2IEC on its own file system):
+  reading by place falls back to reading up to the block (*Segments*),
+  and `IO_REWRITE` answers `IO_BAD_COMMAND`; the library then writes
+  the file whole on every change. Slow, but the same file.
+- **What it costs:** half a block wasted a record on average (as
+  VLIR), 4 bytes of each block for the check, and a file that only
+  grows between compactions.
+- **To settle with the user:** whether segments' files (*One file,
+  reached by place*) become files of records too, so that the build and
+  the library share one format; whether splicing new blocks into the
+  middle of the chain (`B-A`, and the directory's count of blocks
+  rewritten) is ever wanted, which would need the system to allocate
+  and so another plan.
 
 ### Libraries (built)
 
