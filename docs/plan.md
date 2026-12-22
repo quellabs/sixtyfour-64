@@ -2119,15 +2119,18 @@ them on:
 - The other windows still wait while a drive is busy: `send_byte` does
   not come back to the main loop.
 
-**Found on the way, not fixed:**
+**Found on the way:**
 
-- **Saving after a fast load fails on a 1541** when something was saved
-  before it: `71, DIRECTORY ERROR`, and the file is not written. The
-  likely cause is the reading program writing over a buffer where the
-  DOS keeps the BAM. An `I0` to the drive before the save cured it in
-  the test; IEC.KXT could send it when it forgets the program
-  (`check_resident`).
-- **NTSC:** in VICE with `-ntsc` the disk starts to a black screen.
+- **Saving after a fast load failed on a 1541** when something was saved
+  before it: `71, DIRECTORY ERROR`, and the file was not written. The
+  DOS keeps the disk's BAM in a buffer, which the reading program may
+  write over. Fixed the same day: the program tells the DOS that the
+  disk was changed (`$1C`, `D_CHANGED`), so it reads the BAM again
+  before it next opens a file or obeys a command. 4 bytes in the drive,
+  nothing on the bus. Checked in VICE on a 1541 and a 1541-II: saves,
+  a replace and a rename, each after fast loads.
+- **NTSC, not fixed:** in VICE with `-ntsc` the disk starts to a black
+  screen.
 
 ### Idea: writing in place
 
