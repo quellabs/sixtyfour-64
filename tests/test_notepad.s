@@ -49,6 +49,7 @@ t_broken:   .res 1              ; not 0: reading fails after the first piece
 t_wrong:    .res 1              ; the bytes written that were not the file's
 t_count:    .res 2
 t_block:    .res 2
+t_first:    .res 1              ; the first cell drawn last
 t_heap:     .res HEAP
 
         .segment "CODE"
@@ -112,7 +113,7 @@ _main:
         POKE_JMP draw_view, t_draw_view
         POKE_JMP message_box, t_no
         POKE_JMP target_call, t_target
-        POKE_JMP write_row, t_locked
+        POKE_JMP write_row, t_row
         lda     #<memo
         sta     self
         lda     #>memo
@@ -213,6 +214,34 @@ _main:
         EXPECT  t_errors, 0
         EXPECT  named, 6
         EXPECT  held, 0
+        ; 45-47: a shifted letter shows as its capital, reversed only by the
+        ; cursor on it, and stays as it is in the text.
+        OPEN_FILE 300
+        jsr     hold
+        lda     memo + M_TEXT
+        sta     t_to
+        lda     memo + M_TEXT + 1
+        sta     t_to + 1
+        ldy     #0
+        lda     #'A' | REVERSED
+        sta     (t_to),y
+        jsr     let_go
+        lda     #0
+        sta     cursor_on
+        jsr     draw_text
+        EXPECT  t_first, 'A'
+        lda     #1
+        sta     cursor_on
+        lda     memo + V_STATE
+        ora     #SF_FOCUSED
+        sta     memo + V_STATE
+        jsr     draw_text
+        EXPECT  t_first, 'A' | REVERSED
+        ldy     #0
+        lda     (t_to),y
+        sta     t_first
+        EXPECT  t_first, 'A' | REVERSED
+
         lda     #0
         tax
         jmp     _exit
@@ -340,6 +369,12 @@ t_flags:
         lda     (r1),y
         rts
 
+; Keeps the first row's first cell; the text must be locked.
+t_row:
+        txa
+        bne     t_locked
+        lda     buf_code
+        sta     t_first
 t_locked:
         jsr     t_flags
         and     #BF_LOCKED

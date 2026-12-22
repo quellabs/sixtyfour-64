@@ -782,7 +782,8 @@ draw_line:
 ; ------------------------------------------------------------------------
 ; Puts the character in A (put_space: a blank) at column, if that column
 ; is shown; reversed when the cursor is at pos and showing, and the memo
-; has the focus.
+; has the focus. A shifted letter ($C1 to $DA, in other programs' files)
+; shows as its capital: bit 7 is left off here, and stays in the text.
 ; ------------------------------------------------------------------------
 put_space:
         lda     #' '
@@ -796,6 +797,7 @@ put_char:
         bcs     @done
         tax
         tya
+        and     #$FF ^ REVERSED
         sta     buf_code,x
         jsr     pos_is_cursor
         bne     @done
