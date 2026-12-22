@@ -17,14 +17,9 @@ DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 
         .segment "BSS"
 
-request:    .res 2
 waiting:    .res 2
 first:      .res 2              ; the replies' queue: the oldest
 last:       .res 2              ; and the newest
-
-        .segment "DATA"
-
-call_begin: jmp     $0000       ; the extension's begin_io
 
         .segment "HICODE"
 
@@ -54,10 +49,11 @@ drive_known:
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
 begin_io:
-        sta     request
-        stx     request + 1
         sta     r0
         stx     r0+1
+        pha                             ; the request on the stack
+        txa
+        pha
         lda     #0
         ldy     #RQ_ERROR
         sta     (r0),y
@@ -78,23 +74,26 @@ begin_io:
         sta     r0
         lda     ext_tag + 1,x
         sta     r0+1
-        ldy     #TAG_BEGIN_IO
+        ldy     #TAG_BEGIN_IO           ; r0 its begin_io
         lda     (r0),y
-        sta     call_begin + 1
+        pha
         iny
         lda     (r0),y
-        sta     call_begin + 2
-        lda     request
-        ldx     request + 1
-        jmp     call_begin
+        sta     r0+1
+        pla
+        sta     r0
+        pla
+        tax
+        pla
+        jmp     (r0)
 
 @no_device:
+        pla
+        pla
         lda     #IO_NO_DEVICE                   ; r0 is still the request
         ldy     #RQ_ERROR
         sta     (r0),y
-        lda     r0
-        ldx     r0+1
-        ; fall through
+        bne     reply_r0                        ; always
 
 ; ------------------------------------------------------------------------
 ; Marks a request done (jump table, for extensions): RQ_DONE becomes 1,
@@ -106,6 +105,7 @@ begin_io:
 io_reply:
         sta     r0
         stx     r0+1
+reply_r0:
         lda     #1
         ldy     #RQ_DONE
         sta     (r0),y
@@ -172,11 +172,11 @@ queue_done:
         rts
 
 ; ------------------------------------------------------------------------
-; Forgets the replies waiting, when the main program that made them ends.
+; Forgets the replies waiting, when the main program that made them ends:
+; the list is empty when first's high byte is 0.
 ; ------------------------------------------------------------------------
 io_forget:
         lda     #0
-        sta     first
         sta     first + 1
         rts
 
@@ -193,10 +193,9 @@ io_take_reply:
         rts
 
 @one:
+        sta     r0+1
         lda     first
         sta     r0
-        lda     first + 1
-        sta     r0+1
         ldy     #RQ_NEXT
         lda     (r0),y
         sta     first
@@ -213,9 +212,10 @@ io_take_reply:
 ; table), doing the extensions' work meanwhile.
 ;
 ; @param A  the request, low byte (X high byte)
-; @return A  its RQ_ERROR
+; @return A  its RQ_ERROR; Z set when it is IO_OK
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
+        .assert IO_OK = 0, error, "do_io's Z is IO_OK"
 do_io:
         sta     waiting
         stx     waiting + 1
@@ -229,7 +229,7 @@ do_io:
         lda     (r0),y
         bne     @done
         jsr     ext_idle
-        jmp     @wait
+        bcs     @wait                   ; always: ext_idle ends with C set
 @done:
         ldy     #RQ_ERROR
         lda     (r0),y

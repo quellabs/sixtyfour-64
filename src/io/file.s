@@ -27,14 +27,12 @@ close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
 open_name:  .res NAME_MAX + 4   ; its name and ",U,R"
 chunk:      .res CHUNK
-chunk_len:  .res 1
+chunk_len:  .res 1              ; these three in this order (open_file)
 chunk_at:   .res 1
 ended:      .res 1              ; 1 once the file's end was read
 saved_x:    .res 1
 saved_y:    .res 1
-saved_r:    .res 8              ; r0 to r3, while a request is waited for
 load_owner: .res 1
-device:     .res 1              ; the drive read from
 
         .segment "RODATA"
 
@@ -56,7 +54,7 @@ suffix:     .byte ",U,R"
 ;            Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_file:
-        stx     device
+        stx     open_rq + RQ_DEVICE     ; the drive read from
         ldx     start_load + 2
         beq     @requests
         jsr     start_load
@@ -64,13 +62,12 @@ load_file:
 @requests:
         sta     o65_want
         sty     load_owner
-        lda     device
-        sta     open_rq + RQ_DEVICE
+        lda     open_rq + RQ_DEVICE
         sta     read_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     make_open_name
         jsr     open_file
-        bcs     @not_open
+        bcs     @done                   ; A 0
         lda     #<file_byte
         ldx     #>file_byte
         ldy     load_owner
@@ -91,10 +88,6 @@ load_file:
 @failed:
         ldx     o65_kind
         rts
-@not_open:
-        lda     #0
-        sec
-        bcs     @done
 
 ; ------------------------------------------------------------------------
 ; Makes the name to open: the name and ",U,R".
@@ -118,43 +111,41 @@ make_open_name:
         iny
         inx
         bne     @suffix
-        sty     open_rq + RQ_LENGTH
-        lda     #0
-        sta     open_rq + RQ_LENGTH + 1
+        sty     open_rq + RQ_LENGTH     ; its high byte stays 0
         rts
 
 ; ------------------------------------------------------------------------
 ; Opens the file named in open_rq, fast where the drive can; otherwise
 ; the drive's status says whether it opened.
 ;
-; @return C  set when it could not (the file is closed again)
+; @return C  set when it could not (the file is closed again), A then 0
 ; ------------------------------------------------------------------------
 open_file:
+        ldx     #2
         lda     #0
-        sta     chunk_len
-        sta     chunk_at
-        sta     ended
+@clear:
+        sta     chunk_len,x             ; chunk_len, chunk_at, ended
+        dex
+        bpl     @clear
         lda     #UNIT | UNIT_FAST
         sta     open_rq + RQ_UNIT
         lda     #<open_rq
         ldx     #>open_rq
-        jsr     do_io
-        cmp     #IO_OK
+        jsr     do_io                   ; Z set: IO_OK
         bne     @failed
-        lda     open_rq + RQ_UNIT
-        and     #UNIT_FAST
-        beq     @status
-        clc                             ; read fast: no status to ask
-        rts
-
-@status:
-        lda     device
+        clc
+        .assert UNIT_FAST = $40, error, "open_file reads UNIT_FAST as V"
+        bit     open_rq + RQ_UNIT
+        bvs     @done                   ; read fast: no status to ask
+        lda     open_rq + RQ_DEVICE
         jsr     dos_status
         bcs     @close
+@done:
         rts
 @close:
         jsr     close_file
 @failed:
+        lda     #0
         sec
         rts
 
@@ -183,21 +174,18 @@ file_byte:
         bne     @out                    ; C set: none
 
         ; The next chunk; ended set at the file's end or on an error.
-        ldx     #7
+        ; r0 to r3 wait on the stack meanwhile.
+        ldx     #0
 @save:
         lda     r0,x
-        sta     saved_r,x
-        dex
-        bpl     @save
+        pha
+        inx
+        cpx     #8
+        bne     @save
 
-        lda     #<CHUNK
-        sta     read_rq + RQ_LENGTH
-        lda     #>CHUNK
-        sta     read_rq + RQ_LENGTH + 1
-        lda     #<read_rq
+        lda     #<read_rq               ; its RQ_LENGTH stays CHUNK
         ldx     #>read_rq
-        jsr     do_io
-        cmp     #IO_OK
+        jsr     do_io                   ; Z set: IO_OK
         beq     @read
         inc     ended                   ; IO_END, or an error
 @read:
@@ -208,7 +196,7 @@ file_byte:
 
         ldx     #7
 @restore:
-        lda     saved_r,x
+        pla
         sta     r0,x
         dex
         bpl     @restore

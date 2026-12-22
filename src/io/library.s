@@ -64,32 +64,12 @@ handle:     .res 2              ; hold's and drop's
 ; ------------------------------------------------------------------------
 lib_find:
         jsr     find
-        bcs     done
+        bcc     tables
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Gives a loaded widget's tables, from its tag (r0).
-;
-; @return A  its entry table, low byte (X high byte), and r1 its class
-;            tables; C clear
+; Fails: C set.
 ; ------------------------------------------------------------------------
-tables:
-        ldy     #TAG_CLASSES
-        lda     (r0),y
-        sta     r1
-        iny
-        lda     (r0),y
-        sta     r1 + 1
-        iny
-        lda     (r0),y
-        pha
-        iny
-        lda     (r0),y
-        tax
-        pla
-        clc
-done:
-        rts
 done_failed:
         sec
         rts
@@ -156,8 +136,7 @@ lib_use:
 ; @return as lib_use
 ; ------------------------------------------------------------------------
 needs:
-        lda     #1
-        sta     taking,x
+        inc     taking,x                ; 1: it was 0 (checked, or a new slot)
         txa
         pha
         jsr     tag_list
@@ -165,15 +144,38 @@ needs:
         jsr     use_list
         pla
         tax
-        lda     #0
-        sta     taking,x
+        dec     taking,x                ; keeps C
         bcc     @have
         jsr     drop                    ; use_list gave back those it took
         sec
         rts
 @have:
         jsr     slot_tag
-        jmp     tables
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives a loaded widget's tables, from its tag (r0).
+;
+; @return A  its entry table, low byte (X high byte), and r1 its class
+;            tables; C clear
+; ------------------------------------------------------------------------
+tables:
+        ldy     #TAG_CLASSES
+        lda     (r0),y
+        sta     r1
+        iny
+        lda     (r0),y
+        sta     r1 + 1
+        iny
+        lda     (r0),y
+        pha
+        iny
+        lda     (r0),y
+        tax
+        pla
+        clc
+done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Gives a widget back (jump table): one user less; the last makes it
@@ -219,13 +221,15 @@ drop:
 ; Locks slot X's code and makes it unpurgeable. Keeps X.
 ; ------------------------------------------------------------------------
 hold:
-        stx     slot
+        txa
+        pha
         jsr     slot_handle
         jsr     mem_unpurgeable
         lda     handle
         ldx     handle + 1
         jsr     mem_lock
-        ldx     slot
+        pla
+        tax
         rts
 
 ; ------------------------------------------------------------------------
@@ -325,7 +329,7 @@ take_list:
         sta     r1 + 1
         bcs     @failed
         jsr     next_in_list
-        jmp     @name
+        bcc     @name                   ; always
 @done:
         pla
         pla
@@ -392,7 +396,7 @@ release_before:
         pla
         sta     r2 + 1
         jsr     next_in_list
-        jmp     release_before
+        bcc     release_before          ; always
 @done:
         rts
 
@@ -410,6 +414,8 @@ tag_list:
 
 ; ------------------------------------------------------------------------
 ; Moves r1 past the name it points at.
+;
+; @return C  clear
 ; ------------------------------------------------------------------------
 next_in_list:
         ldy     #0
@@ -420,6 +426,7 @@ next_in_list:
 ;
 ; @param r1  the tag (or a name)
 ; @param Y   where the name starts in it
+; @return C  clear
 ; ------------------------------------------------------------------------
 skip_name:
         lda     (r1),y
@@ -433,6 +440,7 @@ skip_name:
         sta     r1
         bcc     @done
         inc     r1 + 1
+        clc
 @done:
         rts
 
@@ -450,7 +458,7 @@ find:
         sec
         sbc     #TAG_WIDGET
         sta     r2
-        lda     name + 1
+        txa
         sbc     #0
         sta     r2 + 1
 
@@ -536,17 +544,21 @@ free_slot:
         rts
 
 @take:
-        stx     slot
+        txa
+        pha
         jsr     slot_handle
         jsr     mem_dispose_handle
-        ldy     slot
+        pla
+        pha
+        tay
         lda     data_hi,y
         beq     @no_data
         tax
         lda     data_lo,y
         jsr     mem_dispose_block
 @no_data:
-        ldx     slot
+        pla
+        tax
         lda     #0
         sta     handle_hi,x
 @free:

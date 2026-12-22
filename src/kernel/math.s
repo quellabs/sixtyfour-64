@@ -9,9 +9,8 @@
 
 factor: .res 1                  ; mul8's
 low:    .res 1
-high:   .res 4                  ; mul32's top half of the product
+high:                           ; mul32's top half of the product
 rest:   .res 4                  ; div32's remainder, while it is worked out
-trial:  .res 3                  ; the remainder less the divisor, if it fits
 
         .segment "HICODE"
 
@@ -49,54 +48,61 @@ mul8:
 ;
 ; @return r0  the product's low 32 bits (r0 and r1)
 ; @return C   set when the product does not fit in 32 bits
+; Changes X and Y.
 ; ------------------------------------------------------------------------
 mul32:
+        jsr     clear_high              ; C clear
+        ldy     #32 + 1                 ; a first round that only shifts r0
+        bcc     @shift                  ; always
+@bit:
+        bcc     @shift
+
+        ; The carry out of this is the product's next bit, shifted in below.
+        ldx     #<-4
+        clc
+@add:
+        lda     high + 4 - $100,x
+        adc     r2 + 4,x                ; r2 to r2 + 3: X wraps in page 0
+        sta     high + 4 - $100,x
+        inx
+        bne     @add
+@shift:
+        ldx     #3
+@high:
+        ror     high,x
+        dex
+        bpl     @high
+        ldx     #3
+@low:
+        ror     r0,x
+        dex
+        bpl     @low
+        dey
+        bne     @bit
+
+        ; Any bit in the top half: too large.
+        ldx     #3
+        lda     #0
+@top:
+        ora     high,x
+        dex
+        bpl     @top
+        cmp     #1
+        rts
+
+; ------------------------------------------------------------------------
+; Clears mul32's top half (div32's remainder).
+;
+; @return X  $FF; C clear
+; ------------------------------------------------------------------------
+clear_high:
+        clc
         ldx     #3
         lda     #0
 @clear:
         sta     high,x
         dex
         bpl     @clear
-        ldx     #32
-        lsr     r0 + 3
-        ror     r0 + 2
-        ror     r0 + 1
-        ror     r0
-@bit:
-        bcc     @shift
-
-        ; The carry out of this is the product's next bit, shifted in below.
-        clc
-        lda     high
-        adc     r2
-        sta     high
-        lda     high + 1
-        adc     r2 + 1
-        sta     high + 1
-        lda     high + 2
-        adc     r2 + 2
-        sta     high + 2
-        lda     high + 3
-        adc     r2 + 3
-        sta     high + 3
-@shift:
-        ror     high + 3
-        ror     high + 2
-        ror     high + 1
-        ror     high
-        ror     r0 + 3
-        ror     r0 + 2
-        ror     r0 + 1
-        ror     r0
-        dex
-        bne     @bit
-
-        ; Any bit in the top half: too large.
-        lda     high
-        ora     high + 1
-        ora     high + 2
-        ora     high + 3
-        cmp     #1
         rts
 
 ; ------------------------------------------------------------------------
@@ -106,6 +112,7 @@ mul32:
 ; @return r0  the quotient (r0 and r1)
 ; @return r2  the remainder (r2 and r3)
 ; @return C   set when the divisor is 0 (nothing changed)
+; Changes X and Y.
 ; ------------------------------------------------------------------------
 div32:
         lda     r2
@@ -117,48 +124,42 @@ div32:
         rts
 
 @divide:
-        ldx     #3
-        lda     #0
-@clear:
-        sta     rest,x
-        dex
-        bpl     @clear
-        ldx     #32
+        jsr     clear_high              ; rest 0
+        ldy     #32
 @bit:
         asl     r0
         rol     r0 + 1
         rol     r0 + 2
         rol     r0 + 3
-        rol     rest
-        rol     rest + 1
-        rol     rest + 2
-        rol     rest + 3
+        ldx     #<-4
+@shift:
+        rol     rest + 4 - $100,x
+        inx
+        bne     @shift
 
         ; The remainder never outgrows 32 bits: it is at most the
-        ; dividend's bits shifted in so far.
-        sec
-        lda     rest
-        sbc     r2
-        sta     trial
-        lda     rest + 1
-        sbc     r2 + 1
-        sta     trial + 1
-        lda     rest + 2
-        sbc     r2 + 2
-        sta     trial + 2
-        lda     rest + 3
-        sbc     r2 + 3
+        ; dividend's bits shifted in so far. When it is at least the
+        ; divisor (compared from the top byte down), the divisor comes
+        ; off it and the quotient's bit is 1.
+        ldx     #3
+@compare:
+        lda     rest,x
+        cmp     r2,x
+        bne     @compared
+        dex
+        bpl     @compare                ; all equal: C set
+@compared:
         bcc     @next
-        sta     rest + 3
-        lda     trial + 2
-        sta     rest + 2
-        lda     trial + 1
-        sta     rest + 1
-        lda     trial
-        sta     rest
+        ldx     #<-4
+@subtract:                              ; C set
+        lda     rest + 4 - $100,x
+        sbc     r2 + 4,x                ; r2 to r2 + 3: X wraps in page 0
+        sta     rest + 4 - $100,x
+        inx
+        bne     @subtract
         inc     r0
 @next:
-        dex
+        dey
         bne     @bit
 
         ldx     #3

@@ -16,6 +16,7 @@
 
         .importzp r0, r1, ticks
         .import key_any, input_read, video_save, video_restore, video_kernel
+        .import screen_clear
 
 COLOR_RED       = 2
 
@@ -68,9 +69,9 @@ system_crash:
 ; ------------------------------------------------------------------------
 error_halt:
         sei
-        jsr     show_page
+        jsr     show_page               ; Z set (print's end)
 @stop:
-        jmp     @stop
+        beq     @stop
 
 ; ------------------------------------------------------------------------
 ; Writes a byte as two hexadecimal digits into crash_digits.
@@ -155,7 +156,8 @@ show_page:
 ; PAGE_MARGIN on the next row (the font is indexed by ASCII).
 ;
 ; @param A  the text, ending in 0, low byte (X high byte)
-; @return r0  the last row's first cell, Y the column after the text
+; @return r0  the last row's first cell, Y the column after the text; Z
+;             set
 ; ------------------------------------------------------------------------
 print:
         sta     r1
@@ -210,17 +212,13 @@ cell_at:
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the screen: spaces in white, on the paper's blue.
+; Clears the screen: spaces in white, on the paper's blue (the sprite
+; pointers kept).
 ; ------------------------------------------------------------------------
 clear_page:
-        ldx     #0
-@cell:
-        lda     #' '
-        sta     SCREEN,x
-        sta     SCREEN + $100,x
-        sta     SCREEN + $200,x
-        sta     SCREEN + $2E8,x
+        jsr     screen_clear            ; X 0
         lda     #COLOR_WHITE
+@cell:
         sta     COLOR_RAM,x
         sta     COLOR_RAM + $100,x
         sta     COLOR_RAM + $200,x
@@ -236,26 +234,17 @@ clear_page:
 ; something is.
 ; ------------------------------------------------------------------------
 wait_key:
-        tya
-        clc
-        adc     r0
-        sta     @get + 1
-        sta     @put + 1
-        lda     r0 + 1
-        adc     #0
-        sta     @get + 2
-        sta     @put + 2
+        sty     column                  ; the cursor's, from r0
         lsr     let_go                  ; bit 7 clear: not let go yet
         lda     ticks
         sta     blink_at
 @blink:
         lda     #BLINK - 1
         sta     blink_left
-@get:
-        lda     $FFFF                   ; the cursor's cell
+        ldy     column
+        lda     (r0),y
         eor     #REVERSED
-@put:
-        sta     $FFFF
+        sta     (r0),y
 @wait:
         lda     ticks
         cmp     blink_at

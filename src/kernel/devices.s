@@ -15,6 +15,7 @@
 
 move_x:     .res 1              ; movement since input_read, signed,
 move_y:     .res 1              ; kept from -128 to 127; down positive
+                                ; (pointer_move takes move_y as move_x + 1)
 held:       .res 1              ; BUTTON_ bits the devices hold this frame
 buttons:    .res 1              ; and those of the last whole frame
 
@@ -34,37 +35,28 @@ devices_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Adds a device's movement since its last call (jump table).
+; Adds a device's movement since its last call (jump table), each sum
+; kept from -128 to 127. Changes X.
 ;
 ; @param A  across, signed: right is positive
 ; @param Y  down, signed: down is positive
 ; ------------------------------------------------------------------------
 pointer_move:
-        clc
-        adc     move_x
-        jsr     limit
-        sta     move_x
+        ldx     #0
+        jsr     @add                    ; across into move_x
         tya
+        inx                             ; down into move_y
+@add:
         clc
-        adc     move_y
-        jsr     limit
-        sta     move_y
-        rts
+        adc     move_x,x
+        bvc     @store
 
-; ------------------------------------------------------------------------
-; Clamps a signed sum to -128 to 127 on an overflow (V).
-;
-; @param A  the sum (V from the addition)
-; @return A  the sum, or 127 or -128
-; ------------------------------------------------------------------------
-limit:
-        bvc     @done
-        bmi     @high                   ; a positive sum that wrapped
-        lda     #$80
-        rts
-@high:
+        ; Too far: two positives give C clear (127), two negatives C set
+        ; (-128).
         lda     #$7F
-@done:
+        adc     #0
+@store:
+        sta     move_x,x
         rts
 
 ; ------------------------------------------------------------------------

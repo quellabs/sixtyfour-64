@@ -27,7 +27,7 @@
         .export chain                   ; for the tests
 
         .import o65_handle, o65_text, o65_data, o65_give_back
-        .import mem_dispose_handle, mem_dispose_block, kext_take
+        .import mem_dispose_handle, mem_dispose_block, kext_take, call_r0
         .importzp r0, r1, r2
 
 EXT_MAX         = 8             ; extensions loaded at once
@@ -41,10 +41,8 @@ ext_tag:    .res 2 * EXT_MAX    ; each one's tag, or 0 once given back
 chain:      .res 2 * EXT_MAX    ; the interrupt routines, in order
 chain_count: .res 1
 round:      .res 1              ; ext_interrupt's
-link:       .res 1
 idle_chain: .res 2 * EXT_MAX    ; the idle routines
 idle_count: .res 1
-idle_link:  .res 1              ; ext_idle's
 device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 drive_message: .res 2 * DRIVES  ; each drive's start-up message, or 0
 taking:     .res 1              ; the slot being started, or $FF
@@ -59,9 +57,7 @@ best:       .res 1              ; the next to start or try, or $FF
 best_priority: .res 1
 arg:        .res 1              ; what A holds when a routine is called
 
-        .segment "DATA"
-
-; Calls the routine written into it.
+; call_field's: calls the routine written into it.
 call:   jmp     $0000
 
         .segment "BOOT"                 ; up to ext_idle
@@ -456,16 +452,18 @@ device_take:
         cmp     #DRIVES
         bcs     @no
         tax
+
+        ; A slot number has bit 7 clear, $FF (none) set: inverted, the
+        ; device's is 0 when free, else has bit 7 set. ORed with taking
+        ; ($FF when none is being started), bit 7 is clear only when it
+        ; can be taken, A then the slot.
         lda     device_ext,x
-        cmp     #$FF
-        bne     @no
-        lda     taking
-        bmi     @no
+        eor     #$FF
+        ora     taking
+        cmp     #$80                    ; C set: it cannot
+        bcs     @no
         sta     device_ext,x
-        clc
-        rts
 @no:
-        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -483,13 +481,11 @@ device_message:
         bcs     @none
         asl
         tax
-        ldy     drive_message + 1,x
+        ldy     drive_message,x
+        lda     drive_message + 1,x
         beq     @none
-        lda     drive_message,x
-        pha
-        tya
         tax
-        pla
+        tya
         clc
         rts
 @none:
@@ -499,19 +495,23 @@ device_message:
 ; ------------------------------------------------------------------------
 ; The idle chain, from the event loop when idle and from do_io: calls
 ; each started extension's idle routine. Changes r0 to r3.
+;
+; @return C  set (do_io counts on it)
 ; ------------------------------------------------------------------------
 ext_idle:
         ldx     #0
 @link:
         cpx     idle_count
         bcs     @done
-        stx     idle_link
+        txa                             ; X on the stack round the call
+        pha
         lda     idle_chain,x
-        sta     call + 1
+        sta     r0
         lda     idle_chain + 1,x
-        sta     call + 2
-        jsr     call
-        ldx     idle_link
+        sta     r0+1
+        jsr     call_r0
+        pla
+        tax
         inx
         inx
         bne     @link
@@ -531,14 +531,16 @@ ext_interrupt:
 @link:
         cpx     chain_count
         bcs     @done
-        stx     link
+        txa                             ; X on the stack round the call
+        pha
         lda     chain,x
         sta     irq_call + 1
         lda     chain + 1,x
         sta     irq_call + 2
         lda     round
         jsr     irq_call
-        ldx     link
+        pla
+        tax
         inx
         inx
         bne     @link
@@ -547,6 +549,6 @@ ext_interrupt:
 
         .segment "DATA"
 
-; The IRQ's own call: the main program's (call) may be half written.
+; ext_interrupt's call: the interrupt uses no zero page.
 irq_call:
         jmp     $0000

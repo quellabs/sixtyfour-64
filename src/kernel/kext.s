@@ -14,7 +14,7 @@
 
         .include "tag.inc"
 
-        .export kext_take, kext_find, kexts_ended
+        .export kext_take, kext_find, kexts_ended, call_r0
         .importzp r0
 
 KEXT_KINDS      = 16            ; the extensions' kinds are below it
@@ -25,12 +25,6 @@ entries_lo: .res KEXT_KINDS     ; each kind's KEXT's entry table, or a
 entries_hi: .res KEXT_KINDS     ; high byte of 0
 first:      .res 1              ; kexts_ended's owners
 last:       .res 1
-kind:       .res 1
-
-        .segment "DATA"
-
-; Calls the entry written into it.
-call:   jmp     $0000
 
         .segment "HICODE"
 
@@ -46,17 +40,15 @@ kext_take:
         bcs     @done
         pha
         lda     entries_hi,y
-        bne     @taken
+        cmp     #1                      ; C set: taken
+        bcs     @taken
         txa
         sta     entries_hi,y
-        pla
-        sta     entries_lo,y
-        clc
-@done:
-        rts
 @taken:
         pla
-        sec
+        bcs     @done
+        sta     entries_lo,y
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -70,23 +62,18 @@ kext_find:
         cmp     #KEXT_KINDS
         bcs     @none
         tax
-        lda     entries_hi,x
+        ldy     entries_hi,x
         beq     @none
-        sta     r0+1
-        lda     entries_lo,x
+        dey                             ; r0 a page below the table, so
+        sty     r0+1                    ; r0 + $FF is the byte before it:
+        lda     entries_lo,x            ; the version
         sta     r0
-        bne     @low
-        dec     r0+1
-@low:
-        dec     r0                      ; the byte before it: the version
-        ldy     #0
+        ldy     #$FF
         lda     (r0),y
         tay
-        lda     entries_lo,x
-        pha
-        lda     entries_hi,x
-        tax
-        pla
+        ldx     r0+1
+        inx
+        lda     r0
         clc
         rts
 @none:
@@ -109,15 +96,23 @@ kexts_ended:
 @kind:
         lda     entries_hi,x
         beq     @next
-        sta     call + 2
+        sta     r0+1
         lda     entries_lo,x
-        sta     call + 1
-        stx     kind
+        sta     r0
+        txa                             ; X on the stack round the call
+        pha
         ldy     first
         lda     last
-        jsr     call
-        ldx     kind
+        jsr     call_r0
+        pla
+        tax
 @next:
         dex
         bne     @kind                   ; kind 0 is none
         rts
+
+; ------------------------------------------------------------------------
+; Jumps to the routine r0 points at: jsr call_r0 calls it.
+; ------------------------------------------------------------------------
+call_r0:
+        jmp     (r0)
