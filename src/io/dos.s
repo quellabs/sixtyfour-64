@@ -6,6 +6,7 @@
         .include "view.inc"
         .include "request.inc"
         .include "controls.inc"
+        .include "tag.inc"
 
         .export dos_status, dos_command, status_text
 
@@ -20,9 +21,8 @@ STATUS_MAX      = 40            ; its status: "62, FILE NOT FOUND,00,00"
 status_rq:  REQUEST 8, STATUS_UNIT, IO_READ, status_text, STATUS_MAX, 0
 command_rq: REQUEST 8, STATUS_UNIT, IO_WRITE, 0, 0, 0
 
-        .segment "HIBSS"
-
-status_text: .res STATUS_MAX + 1
+; In the jump table's page, after its entries (jumptab.s keeps them off).
+status_text     = SYSTEM_DRIVE - STATUS_MAX - 1
 
         .segment "RODATA"
 

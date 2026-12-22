@@ -9,8 +9,8 @@
 ; relocation tables as they are read. Only 6502 files with 16-bit sizes,
 ; byte-wise relocation, no zero page and no open references are loaded.
 ;
-; Header options added by build.ps1: O65_ICON carries an icon, copied to
-; o65_icon (if set) for the splash screen and never kept; O65_TAG copies
+; Header options added by build.ps1: O65_ICON carries an icon, copied at
+; start for the splash screen (o65_icons) and never kept; O65_TAG copies
 ; the tag's start, so a file of the wrong kind (o65_want) is turned away
 ; before any memory is taken.
 ;
@@ -35,17 +35,13 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export o65_load, o65_icon, o65_no_icon, o65_give_back, get_crunched_byte
+        .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back, get_crunched_byte
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want
 
         .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
         .import mem_dispose_handle, mem_dispose_block, decrunch
         .import tabl_bi, tabl_lo, tabl_hi, literal_start1
         .importzp r0, r1, zp_dest_hi
-
-; The decruncher's zero page that a reader may share (the boot loader's
-; $FB to $FE).
-DECRUNCH_ZP     = $FD
 
 ; The longest sequence build.ps1 lets exomizer copy (its -M): it must be
 ; $MAX_SEQUENCE there, and at most 256 (decrunch.s). A table made for it
@@ -99,7 +95,7 @@ owner:      .res 1
 o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 left:       .res 2              ; bytes still to copy or clear
-room        = left              ; an option's bytes to keep, while left is free
+option      = left              ; the type of an option skipped, while left is free
 part_end    = left              ; where a packed part ends, while unpacked
 address_left: .res 1            ; bytes of the address still to give; then
                                 ; 0 (the table), $FF (the main loop)
@@ -250,23 +246,13 @@ skip_options:
         beq     read_tag_option
         cmp     #O65_PACKED
         beq     read_size_option
-        ldy     #0                      ; none kept
-        cmp     #O65_ICON
-        bne     @skip
-        lda     o65_icon + 1
-        beq     @skip
-        ldy     #ICON_SIZE              ; an icon with somewhere to go
-@skip:
-        sty     room
+        sta     option                  ; for option_byte
         ldy     #0
 @byte:
         txa
         beq     skip_options
         jsr     next_byte
-        cpy     room
-        bcs     @over
-        jsr     store_icon
-@over:
+        jsr     option_byte
         dex
         iny
         bne     @byte                   ; always: an option is under 254 bytes
@@ -327,13 +313,6 @@ check_want:
         beq     take_room
         lda     tag_seen
         beq     no_tag
-        ldy     #1
-@magic:
-        lda     tag_head + TAG_MAGIC,y
-        cmp     magic,y
-        bne     no_tag
-        dey
-        bpl     @magic
 
         ; An extension is any kind below the applications'; a library
         ; asked for may be a widget.
@@ -555,6 +534,38 @@ bad_crunch:
         .segment "BOOT"
 
 ; ------------------------------------------------------------------------
+; Has the icons of the files loaded from now on copied (o65_icons), or
+; not (o65_no_icons).
+;
+; @param A  where to, low byte (X high byte)
+; ------------------------------------------------------------------------
+o65_icons:
+        sta     store_icon + 1
+        stx     store_icon + 2
+        lda     #$4C                    ; jmp icon_byte
+        .byte   $2C                     ; bit $xxxx: skips the next lda
+o65_no_icons:
+        lda     #$60                    ; rts
+        sta     option_byte
+        rts
+
+; Stores A when it is byte Y of an icon. Keeps X and Y.
+icon_byte:
+        pha
+        lda     option
+        cmp     #O65_ICON
+        bne     not_icon
+        cpy     #ICON_SIZE
+        bcs     not_icon
+        pla
+store_icon:
+        sta     $0000,y
+        rts
+not_icon:
+        pla
+        rts
+
+; ------------------------------------------------------------------------
 ; Says whether the last file read has KIND_NO_ICON in its tag's copy.
 ;
 ; @return C  set when it did
@@ -656,17 +667,7 @@ get_crunched_byte:
         ldx     got
 
 @read:
-        lda     DECRUNCH_ZP
-        pha
-        lda     DECRUNCH_ZP + 1
-        pha
         jsr     next_byte
-        sta     got
-        pla
-        sta     DECRUNCH_ZP + 1
-        pla
-        sta     DECRUNCH_ZP
-        lda     got
         plp
         rts
 
@@ -911,8 +912,8 @@ mem_at:
         clc
         rts
 
-; Stores A as byte Y of the icon at o65_icon (high byte 0: nowhere).
-store_icon:
-        sta     $0000,y
+; Gets each byte of an option the loader does not know, in A, Y its place
+; and option its type; while the system starts, icon_byte.
+option_byte:
         rts
-o65_icon = store_icon + 1
+        .word   icon_byte

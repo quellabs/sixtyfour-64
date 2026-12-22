@@ -13,6 +13,7 @@
 
         .export keyboard_init, keyboard_scan
         .exportzp port1_lines
+        .export column_bit              ; video.s's sprites too
         .export key_down, key_char, key_matrix, key_any
 
 ; The modifier keys' numbers.

@@ -24,12 +24,27 @@
 
         .export ext_add, ext_start_all, ext_interrupt, ext_count, ext_tag
         .export ext_idle, device_ext, drive_message, device_take, device_message
+        .export ext_start_over
+        .import kext_none
         .export chain                   ; for the tests
 
         .import o65_give_back
         .importzp o65_handle, o65_text, o65_data
         .import mem_dispose_handle, mem_dispose_block, kext_take, call_r0
         .importzp r0, r1, r2
+
+; The jump table's last two entries of the start alone (kernel.inc).
+J_ENTRY         .set 0
+.macro J name
+    .if .xmatch(name, device_take)
+TAKE_ENTRY      = JUMP_TABLE + 3 * J_ENTRY
+    .elseif .xmatch(name, device_message)
+MESSAGE_ENTRY   = JUMP_TABLE + 3 * J_ENTRY
+    .endif
+J_ENTRY         .set J_ENTRY + 1
+.endmacro
+JUMP_TABLE      = $0400
+        .include "kernel.inc"
 
 EXT_MAX         = 8             ; extensions loaded at once
 DRIVE_FIRST     = 8             ; drives are devices 8 to 15 on the bus,
@@ -45,11 +60,11 @@ round:      .res 1              ; ext_interrupt's
 idle_chain: .res 2 * EXT_MAX    ; the idle routines
 idle_count: .res 1
 device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
-drive_message: .res 2 * DRIVES  ; each drive's start-up message, or 0
-taking:     .res 1              ; the slot being started, or $FF
 
         .segment "BOOT"                 ; used only at start: not cleared
 
+drive_message: .res 2 * DRIVES, 0 ; each drive's start-up message, or 0
+taking:     .res 1              ; the slot being started, or $FF
 handle:     .res 2 * EXT_MAX    ; each one's code handle
 data:       .res 2 * EXT_MAX    ; its data block
 started:    .res EXT_MAX        ; 1 once probed and started
@@ -437,8 +452,6 @@ call_field:
         clc
         rts
 
-        .segment "HICODE"
-
 ; ------------------------------------------------------------------------
 ; Takes a device for the extension being started (jump table, in its
 ; start): requests for it go to that extension from now on.
@@ -492,6 +505,21 @@ device_message:
 @none:
         sec
         rts
+
+; ------------------------------------------------------------------------
+; Ends device_take and device_message with the start, as BOOT is given
+; to the heap: from now on their entries in the jump table only fail.
+; ------------------------------------------------------------------------
+ext_start_over:
+        lda     #<kext_none
+        ldx     #>kext_none
+        sta     TAKE_ENTRY + 1
+        stx     TAKE_ENTRY + 2
+        sta     MESSAGE_ENTRY + 1
+        stx     MESSAGE_ENTRY + 2
+        rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; The idle chain, from the event loop when idle and from do_io: calls

@@ -17,6 +17,7 @@
         .import video_text, keyboard_init, devices_init, irq_init
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
+        .import ext_start_over
         .import kxt_identify, main_load, main_run
         .import mem_grow, mem_grow_fixed, mem_grow_down, mem_fixed_high
         .importzp r0, r1, r2
@@ -80,6 +81,7 @@ system_start:
         jsr     keyboard_init
         jsr     devices_init
         jsr     ext_start_all
+        jsr     ext_start_over
         jsr     irq_init
         jsr     screen_on
 

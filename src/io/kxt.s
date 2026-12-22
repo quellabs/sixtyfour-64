@@ -30,7 +30,7 @@
 
         .importzp o65_want
         .import o65_load, ext_add, mem_new_block, drive_message
-        .import o65_icon, o65_no_icon
+        .import o65_icons, o65_no_icons, o65_no_icon
         .importzp r0, r1
 
 ; The KERNAL's routines and variables.
@@ -47,6 +47,7 @@ CLRCHN          = $FFCC
 CHRIN           = $FFCF
 STATUS          = $90           ; the last serial operation's status
 STATUS_EOF      = $40           ; the byte just read was the last
+DECRUNCH_ZP     = $FD           ; 2: the decruncher's
 BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
 
 CHANNEL         = 2             ; the logical file the loader uses
@@ -175,6 +176,29 @@ fast_byte:
         rts
 
 ; ------------------------------------------------------------------------
+; Reads the next byte for the o65 loader (reader: fast_byte or
+; kernal_byte), the decruncher's zero page kept that the boot loader's
+; routines ($FB to $FE) share.
+;
+; @return as they do
+; ------------------------------------------------------------------------
+shared_byte:
+        lda     DECRUNCH_ZP
+        pha
+        lda     DECRUNCH_ZP + 1
+        pha
+        jsr     reader
+        sta     saved_a
+        pla
+        sta     DECRUNCH_ZP + 1
+        pla
+        sta     DECRUNCH_ZP
+        lda     saved_a
+        rts
+reader:
+        jmp     $0000
+
+; ------------------------------------------------------------------------
 ; Counts a byte read: each block is a unit of progress on the splash.
 ; ------------------------------------------------------------------------
 count_byte:
@@ -198,9 +222,8 @@ kxt_load_all:
         lda     #0
         sta     counting
         lda     BOOT_ICON_DATA
-        sta     o65_icon
-        lda     BOOT_ICON_DATA + 1
-        sta     o65_icon + 1
+        ldx     BOOT_ICON_DATA + 1
+        jsr     o65_icons
         lda     SYSTEM_DRIVE
         sta     device
 
@@ -467,8 +490,7 @@ keep_message:
 ; ------------------------------------------------------------------------
 kxt_finish:
         ; No icon is copied: the splash's buffer becomes heap.
-        lda     #0
-        sta     o65_icon + 1
+        jsr     o65_no_icons
         jsr     BOOT_FINISH
         lda     #SHOW_FULL
         sta     tries
@@ -603,11 +625,15 @@ read_named:
         bne     @fast
         lda     #<kernal_byte
         ldx     #>kernal_byte
-        jsr     o65_load
-        jmp     @end
+        bne     @read                   ; always
 @fast:
         lda     #<fast_byte
         ldx     #>fast_byte
+@read:
+        sta     reader + 1
+        stx     reader + 2
+        lda     #<shared_byte
+        ldx     #>shared_byte
         jsr     o65_load
 @end:
         php

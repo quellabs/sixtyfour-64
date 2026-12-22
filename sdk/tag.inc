@@ -43,7 +43,8 @@ HOOK_BOTH       = 1
 
 ; The zero page the main program has, as it likes (the desktop: self,
 ; target and vector): $0A to $0F and $16 to $1F. The kernel's is $02 to
-; $09 (r0 to r3) and $10 to $15 (event, ticks).
+; $09 (r0 to r3), $10 to $15 (event, ticks), and its variables at $20 to
+; $8F and $C0 to $FA; unpacking a file changes $9E to $AF and $FD to $FF.
 MAIN_ZP         = $0A
 MAIN_ZP_MORE    = $16
 

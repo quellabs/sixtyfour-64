@@ -7,7 +7,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: video zp
+; links: video keyboard zp
 
         .include "hw.inc"
         .include "video.inc"

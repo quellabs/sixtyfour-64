@@ -14,10 +14,11 @@
 
         .include "tag.inc"
 
-        .export kext_take, kext_find, kexts_ended, call_r0
+        .export kext_take, kext_find, kext_none, kexts_ended, call_r0
         .importzp r0
 
-KEXT_KINDS      = 16            ; the extensions' kinds are below it
+KEXT_KINDS      = 8             ; the extensions' kinds are below it
+        .assert KIND_SERIAL < KEXT_KINDS, error, "a kind too high"
 
         .segment "BSS"
 
@@ -29,7 +30,7 @@ entries_hi: .res KEXT_KINDS     ; high byte of 0
 first:      .res 1              ; kexts_ended's owners
 last:       .res 1
 
-        .segment "HICODE"
+        .segment "BOOT"                 ; extensions start only then
 
 ; ------------------------------------------------------------------------
 ; Takes a KEXT's entry table for its kind, once it has started (ext.s).
@@ -54,6 +55,8 @@ kext_take:
 @done:
         rts
 
+        .segment "HICODE"
+
 ; ------------------------------------------------------------------------
 ; Gives the entry table of a kind's KEXT. Changes r0.
 ;
@@ -63,10 +66,10 @@ kext_take:
 ; ------------------------------------------------------------------------
 kext_find:
         cmp     #KEXT_KINDS
-        bcs     @none
+        bcs     kext_none
         tax
         ldy     entries_hi,x
-        beq     @none
+        beq     kext_none
         dey                             ; r0 a page below the table, so
         sty     r0+1                    ; r0 + $FF is the byte before it:
         lda     entries_lo,x            ; the version
@@ -79,7 +82,7 @@ kext_find:
         lda     r0
         clc
         rts
-@none:
+kext_none:                              ; also where only failing is wanted (ext.s)
         lda     #0
         tax
         sec

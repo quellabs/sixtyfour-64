@@ -90,6 +90,7 @@
         J       mem_swappable           ; A/X handle: may wait in expansion memory (if there, room)
         J       mem_unswappable         ; A/X handle: back, and stays
 
-        ; Devices (src/io/ext.s), from API_VERSION 12.
+        ; Devices (src/io/ext.s), from API_VERSION 12, in an extension's
+        ; start alone: after it both only fail.
         J       device_take             ; A a device: the extension starting serves it; C taken
         J       device_message          ; A a drive: A/X what it said at start; C none

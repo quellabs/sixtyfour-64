@@ -39,7 +39,8 @@ chooses another.
 The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`). The
 kernel's part is `r0` to `r3` (`$02` to `$09`, scratch, two bytes
 each, arguments of some calls), `event` (`$10`) and `ticks` (`$14`,
-counting frames). The main program has `$0A` to `$0F` (`MAIN_ZP`) and
+counting frames), and its own variables at `$20` to `$8F` and `$C0` to
+`$FA`. The main program has `$0A` to `$0F` (`MAIN_ZP`) and
 `$16` to `$1F` (`MAIN_ZP_MORE`) for its own, which the kernel leaves
 alone (tag.inc); the desktop keeps `self`, `target` and `vector` there
 ([Writing applications](applications.md)). The kernel's calls keep

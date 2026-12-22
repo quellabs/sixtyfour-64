@@ -20,14 +20,13 @@ NAME_MAX        = 16
 
 start_load: jmp     $0000       ; kxt_load while the system starts, or 0
 
-open_rq:    REQUEST 8, UNIT, IO_OPEN, open_name, 0, 0
-read_rq:    REQUEST 8, UNIT, IO_READ, chunk, CHUNK, 0
-close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
+; The one request that opens (chunk then its name), reads and closes.
+file_rq:    REQUEST 8, UNIT, IO_OPEN, chunk, 0, 0
 
         .segment "HIBSS"
 
-open_name:  .res NAME_MAX + 4   ; its name and ",U,R"
-chunk:      .res CHUNK
+chunk:      .res CHUNK          ; what was read; first the name and ",U,R"
+        .assert NAME_MAX + 4 <= CHUNK, error, "the name must fit in chunk"
 
         .segment "KERNELZP": zeropage
 
@@ -58,7 +57,7 @@ suffix:     .byte ",U,R"
 ;            Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_file:
-        stx     open_rq + RQ_DEVICE     ; the drive read from
+        stx     file_rq + RQ_DEVICE     ; the drive read from
         ldx     start_load + 2
         beq     @requests
         jsr     start_load
@@ -66,9 +65,6 @@ load_file:
 @requests:
         sta     o65_want
         sty     load_owner
-        lda     open_rq + RQ_DEVICE
-        sta     read_rq + RQ_DEVICE
-        sta     close_rq + RQ_DEVICE
         jsr     make_open_name
         jsr     open_file
         bcs     @done                   ; A 0
@@ -103,7 +99,7 @@ make_open_name:
 @char:
         lda     (r1),y
         beq     @end
-        sta     open_name,y
+        sta     chunk,y
         iny
         cpy     #NAME_MAX
         bcc     @char
@@ -111,15 +107,15 @@ make_open_name:
         ldx     #<-4                    ; -4 to -1: the suffix's 4
 @suffix:
         lda     suffix + 4 - $100,x
-        sta     open_name,y
+        sta     chunk,y
         iny
         inx
         bne     @suffix
-        sty     open_rq + RQ_LENGTH     ; its high byte stays 0
+        sty     file_rq + RQ_LENGTH     ; its high byte stays 0
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file named in open_rq, fast where the drive can; otherwise
+; Opens the file named in chunk, fast where the drive can; otherwise
 ; the drive's status says whether it opened.
 ;
 ; @return C  set when it could not (the file is closed again), A then 0
@@ -131,17 +127,17 @@ open_file:
         sta     chunk_len,x             ; chunk_len, chunk_at, ended
         dex
         bpl     @clear
-        lda     #UNIT | UNIT_FAST
-        sta     open_rq + RQ_UNIT
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     do_io                   ; Z set: IO_OK
+        lda     #IO_OPEN
+        ldx     #UNIT | UNIT_FAST
+        jsr     request                 ; Z set: IO_OK
         bne     @failed
+        lda     #CHUNK                  ; from now on it reads
+        sta     file_rq + RQ_LENGTH
         clc
         .assert UNIT_FAST = $40, error, "open_file reads UNIT_FAST as V"
-        bit     open_rq + RQ_UNIT
+        bit     file_rq + RQ_UNIT
         bvs     @done                   ; read fast: no status to ask
-        lda     open_rq + RQ_DEVICE
+        lda     file_rq + RQ_DEVICE
         jsr     dos_status
         bcs     @close
 @done:
@@ -157,8 +153,22 @@ open_file:
 ; Closes the file.
 ; ------------------------------------------------------------------------
 close_file:
-        lda     #<close_rq
-        ldx     #>close_rq
+        lda     #IO_CLOSE
+unit_request:
+        ldx     #UNIT
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Has file_rq done.
+;
+; @param A  the command (X the unit)
+; @return A  as do_io: its error, Z set when it is IO_OK
+; ------------------------------------------------------------------------
+request:
+        sta     file_rq + RQ_COMMAND
+        stx     file_rq + RQ_UNIT
+        lda     #<file_rq
+        ldx     #>file_rq
         jmp     do_io
 
 ; ------------------------------------------------------------------------
@@ -187,13 +197,12 @@ file_byte:
         cpx     #8
         bne     @save
 
-        lda     #<read_rq               ; its RQ_LENGTH stays CHUNK
-        ldx     #>read_rq
-        jsr     do_io                   ; Z set: IO_OK
+        lda     #IO_READ
+        jsr     unit_request            ; Z set: IO_OK
         beq     @read
         inc     ended                   ; IO_END, or an error
 @read:
-        lda     read_rq + RQ_ACTUAL
+        lda     file_rq + RQ_ACTUAL
         sta     chunk_len
         lda     #0
         sta     chunk_at
