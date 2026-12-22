@@ -2129,8 +2129,15 @@ them on:
   before it next opens a file or obeys a command. 4 bytes in the drive,
   nothing on the bus. Checked in VICE on a 1541 and a 1541-II: saves,
   a replace and a rename, each after fast loads.
-- **NTSC, not fixed:** in VICE with `-ntsc` the disk starts to a black
-  screen.
+- **On NTSC the disk did not start** with a 1541: LOADER came in
+  garbled. An NTSC C64 is 4% faster than a PAL one, so it read the
+  drive's bits too early. Tried in VICE, starting the desktop, the
+  first pair may be read 10 to 14 cycles after DATA is let go on PAL
+  and 12 to 15 on NTSC; it was 11. Fixed the same day: 13 for both
+  (`FIRST_PAIR` in `ext/fast1541.inc`, for the boot loader and
+  IEC.KXT). Checked in VICE: starting, saves and fast loads on a 1541,
+  1571 and 1581, PAL and NTSC, and with the older NTSC VIC-II (6567R56A)
+  on a 1541. Real machines are still to be tried.
 
 ### Idea: writing in place
 
