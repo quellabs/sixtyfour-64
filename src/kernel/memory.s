@@ -69,13 +69,13 @@ lead:       .res 2              ; fits': the room before a page starts
 block_size: .res 2              ; mem_compact's
 have_gap:   .res 1
 best:       .res 2              ; purge_one's (high byte 0: none yet)
+largest     = best              ; mem_largest's
+last        = best              ; find_high's: the last free block that fits
 best_age:   .res 1
 may_go:     .res 1              ; purge_one's: what may go (BF_SWAP off
                                 ; once one could not go out)
-largest:    .res 2              ; mem_largest's
 target:     .res 2              ; mem_reserve's: the block's address
 old:        .res 2              ; mem_set_size's: the block it had
-last:       .res 2              ; find_high's: the last free block that fits
 entry:      .res 1              ; xm_call's: the entry, A and X
 xm_a:       .res 1
 xm_x:       .res 1
@@ -403,14 +403,11 @@ mem_set_size:
         pha
         jsr     handle_is_r1
         jsr     bring_in                ; out: back first, as it was
-        jsr     r1_is_handle            ; keeps C
         pla
         tax
         pla
-        bcs     @done
-        jmp     set_size
-@done:
-        rts
+        bcs     point_done
+        ; fall through
 
 set_size:
         jsr     want_handle
@@ -540,19 +537,8 @@ out_and_in:
         pha
         lda     want + 1
         pha
-        jsr     master_of_r0
-        ldy     #XM_OUT
-        jsr     xm_call
+        jsr     send_out
         bcs     @none                   ; no memory KEXT, or no place
-        ldy     #MP_ADDRESS             ; out, as purge_one sends it
-        sta     (r1),y
-        iny
-        lda     #MP_OUT
-        sta     (r1),y
-        ldy     #MP_USED
-        txa
-        sta     (r1),y
-        jsr     free_block
         jsr     look_out                ; its flags, into kind
         pla
         sta     want + 1
@@ -560,7 +546,6 @@ out_and_in:
         sta     want
         jsr     bring_sized
         bcc     @done
-        jsr     r1_is_handle
         jsr     bring_in                ; as large as it was, if it can
         sec
 @done:
@@ -568,6 +553,30 @@ out_and_in:
 @none:
         pla
         pla
+        rts
+
+; ------------------------------------------------------------------------
+; Sends the handle's block r0 out to a place the memory KEXT gives it,
+; kept in its master pointer, and frees the block.
+;
+; @return C  set when there is no memory KEXT or no place; r1 the master
+;            pointer
+; ------------------------------------------------------------------------
+send_out:
+        jsr     master_of_r0
+        ldy     #XM_OUT
+        jsr     xm_call
+        bcs     @done
+        ldy     #MP_ADDRESS
+        sta     (r1),y
+        iny
+        lda     #MP_OUT
+        sta     (r1),y
+        ldy     #MP_USED
+        txa
+        sta     (r1),y
+        jmp     free_block              ; keeps C (clear)
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -588,12 +597,9 @@ room_after:
         sta     r3+1
         jsr     next_block
         bcs     @back                   ; at the heap's end
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BK_KIND
+        jsr     coalesce
         sec
         bne     @back                   ; not free
-        jsr     coalesce
         ldy     #H_SIZE
         lda     block_size
         clc
@@ -665,14 +671,11 @@ swap_r0_r3:
 ; @return A  its block's address, low byte (X high byte); 0 when purged
 ; ------------------------------------------------------------------------
 mem_lock:
-        sta     r1
-        stx     r1+1
+        jsr     r1_from_handle          ; and handle_is_r1
         tsx
         stx     lock_sp
-        jsr     handle_is_r1
         jsr     bring_in
         bcs     @no_room
-        jsr     r1_is_handle
         inc     clock
         ldy     #MP_USED
         lda     clock
@@ -731,18 +734,16 @@ done_swap:
 ; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_unswappable:
-        sta     r1
-        stx     r1+1
-        jsr     handle_is_r1
+        jsr     r1_from_handle          ; and handle_is_r1
         jsr     bring_in
         bcs     done_swap
-        jsr     r1_is_handle
         lda     #BF_SWAP
         jmp     clear_flag
 
 ; ------------------------------------------------------------------------
 ; Brings the block of the handle r1 (also in handle and master) back
-; from its place, when it is out, wherever there is room.
+; from its place, when it is out, wherever there is room. r1 is the
+; handle again after it.
 ;
 ; @return C  set when there is no room; it stays out
 ; ------------------------------------------------------------------------
@@ -753,14 +754,15 @@ bring_in:
         rts
 @out:
         jsr     look_out
-        bcs     bring_done
+        bcs     bring_back
         sta     want
         stx     want + 1
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Brings the block of the handle r1 (also in handle and master), which
-; is out, back into a new block of want bytes and kind.
+; is out, back into a new block of want bytes and kind. r1 is the handle
+; again after it.
 ;
 ; @return C  set when there is no room; it stays out
 ; ------------------------------------------------------------------------
@@ -771,7 +773,7 @@ bring_sized:
         lda     #0
         sta     align
         jsr     allocate
-        bcs     bring_done
+        bcs     bring_back
         jsr     r1_is_handle
         jsr     place_of
         ldy     #XM_IN                  ; its data into the block r0, the
@@ -779,9 +781,9 @@ bring_sized:
         ldy     #MP_USED                ; used now, not the place's byte
         lda     clock
         sta     (r1),y
-        jmp     point_master_r0         ; C clear
-bring_done:
-        rts
+        jsr     point_master_r0         ; C clear
+bring_back:
+        jmp     r1_is_handle            ; keeps C
 
 ; ------------------------------------------------------------------------
 ; Reads the size and flags of the block of the handle r1, which is out.
@@ -873,36 +875,6 @@ r1_is_handle:
         rts
 
 ; ------------------------------------------------------------------------
-; Unlocks a handle's block (HUnlock).
-;
-; @param A  the handle, low byte (X high byte)
-; ------------------------------------------------------------------------
-mem_unlock:
-        jsr     r1_from_handle
-        lda     #BF_LOCKED
-        jmp     clear_flag
-
-; ------------------------------------------------------------------------
-; Lets a handle's block be thrown away when room is needed (HPurge).
-;
-; @param A  the handle, low byte (X high byte)
-; ------------------------------------------------------------------------
-mem_purgeable:
-        jsr     r1_from_handle
-        lda     #BF_PURGEABLE
-        jmp     set_flag
-
-; ------------------------------------------------------------------------
-; Keeps a handle's block from being thrown away (HNoPurge).
-;
-; @param A  the handle, low byte (X high byte)
-; ------------------------------------------------------------------------
-mem_unpurgeable:
-        jsr     r1_from_handle
-        lda     #BF_PURGEABLE
-        jmp     clear_flag
-
-; ------------------------------------------------------------------------
 ; Gives back every block and handle of the owners from one on, when
 ; another main program takes over. Not from OWNER_SYSTEM, whose blocks
 ; hold the master pointers.
@@ -928,9 +900,7 @@ dispose:
         jsr     first_block
         bcs     @masters
 @block:
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BK_KIND
+        jsr     kind_r0
         beq     @next                   ; free
         ldy     #H_OWNER
         lda     (r0),y
@@ -1008,10 +978,11 @@ dispose_owner_in_group:
 @in:
         iny                             ; MP_OWNER again
 @next:
-        tya
-        clc
-        adc     #MP_SIZE
-        tay
+        .assert MP_SIZE = 4, error, "four inys"
+        iny
+        iny
+        iny
+        iny
         dex
         bne     @entry
         rts
@@ -1026,10 +997,7 @@ dispose_owner_in_group:
 mem_owner_of:
         sta     r1
         stx     r1 + 1
-        lda     heap_start
-        sta     r0
-        lda     heap_start + 1
-        sta     r0 + 1
+        jsr     first_block
 @block:
         ; The block's end, in r2.
         ldy     #H_SIZE
@@ -1091,11 +1059,8 @@ mem_largest:
         jsr     first_block
         bcs     @done
 @block:
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BK_KIND
-        bne     @next
         jsr     coalesce
+        bne     @next
 
         ldy     #H_SIZE
         lda     (r0),y
@@ -1131,10 +1096,7 @@ mem_compact:
 @block:
         jsr     at_end
         bcs     @end
-        ldy     #H_FLAGS
-        lda     (r0),y
-        tax
-        and     #BK_KIND
+        jsr     kind_r0
         beq     @free
         cmp     #BK_HANDLE
         bne     @stays
@@ -1209,29 +1171,19 @@ move_to_gap:
         sta     r1+1
         jsr     copy_down
 
-        ldy     #H_MASTER
-        lda     (r3),y
-        sta     r1
-        iny
-        lda     (r3),y
-        sta     r1+1
+        ; Its master pointer at its new place, r0 (the old one in r3).
+        jsr     swap_r0_r3
+        jsr     master_of_r0
+        jsr     data_of_r0
         ldy     #MP_ADDRESS
-        lda     r3
-        clc
-        adc     #HEADER
         sta     (r1),y
         iny
-        lda     r3+1
-        adc     #0
+        txa
         sta     (r1),y
 
-        lda     r0
-        clc
-        adc     block_size
-        sta     r0
-        lda     r0+1
-        adc     block_size + 1
-        sta     r0+1
+        ; The gap now starts after it; the old place's header may be
+        ; overwritten, so the block after that is reached by its size.
+        jsr     next_block
         lda     r3
         clc
         adc     block_size
@@ -1239,7 +1191,7 @@ move_to_gap:
         lda     r3+1
         adc     block_size + 1
         sta     r3+1
-        rts
+        jmp     swap_r0_r3
 
 ; ------------------------------------------------------------------------
 ; Copies block_size bytes from r2 down to r1 (r1 below r2, or apart),
@@ -1361,11 +1313,8 @@ find_fit:
         jsr     first_block
         bcs     @done
 @block:
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BK_KIND
-        bne     @next
         jsr     coalesce
+        bne     @next
         jsr     fits
         bcc     @done
 @next:
@@ -1387,11 +1336,8 @@ find_high:
         jsr     first_block
         bcs     @chosen
 @block:
-        ldy     #H_FLAGS
-        lda     (r0),y
-        and     #BK_KIND
-        bne     @next
         jsr     coalesce
+        bne     @next
         jsr     size_of_r0
         jsr     holds_want
         bcs     @next
@@ -1556,9 +1502,8 @@ purge_one:
         jsr     first_block
         bcs     @chosen
 @block:
-        ldy     #H_FLAGS
-        lda     (r0),y
-        tax
+        jsr     kind_r0
+        txa
         and     #BK_KIND | BF_LOCKED
         cmp     #BK_HANDLE
         bne     @next
@@ -1598,34 +1543,20 @@ purge_one:
         and     may_go
         and     #BF_SWAP
         bne     @out
-        jsr     purge_block
         clc
-        rts
+        jmp     purge_block             ; keeps C
 @none:
         sec
         rts
 
         ; Swappable: out to a place, kept in its master pointer.
 @out:
-        jsr     master_of_r0
-        ldy     #XM_OUT
-        jsr     xm_call
-        bcs     @no_place
-        ldy     #MP_ADDRESS
-        sta     (r1),y
-        iny
-        lda     #MP_OUT
-        sta     (r1),y
-        ldy     #MP_USED
-        txa
-        sta     (r1),y
-        jsr     free_block
-        clc
-        rts
-@no_place:
+        jsr     send_out
+        bcc     @done
         lda     #BF_PURGEABLE           ; no room out there: it stays, and
         sta     may_go                  ; only purgeable ones go now
         clc
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1693,10 +1624,10 @@ free_master_in_group:
 @entry:
         lda     (r2),y
         beq     @found
-        tya
-        clc
-        adc     #MP_SIZE
-        tay
+        iny                             ; MP_SIZE on
+        iny
+        iny
+        iny
         dex
         bne     @entry
         sec
@@ -1781,6 +1712,16 @@ want_handle:
         jsr     set_want
         lda     #0
         sta     align
+        beq     handle_is_r1            ; always
+
+; ------------------------------------------------------------------------
+; Points r1, handle and master at a handle.
+;
+; @param A  the handle, low byte (X high byte)
+; ------------------------------------------------------------------------
+r1_from_handle:
+        sta     r1
+        stx     r1+1
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -1821,6 +1762,16 @@ set_want:
         rts
 
 ; ------------------------------------------------------------------------
+; Lets a handle's block be thrown away when room is needed (HPurge).
+;
+; @param A  the handle, low byte (X high byte)
+; ------------------------------------------------------------------------
+mem_purgeable:
+        jsr     r1_from_handle
+        lda     #BF_PURGEABLE
+        ; fall through
+
+; ------------------------------------------------------------------------
 ; Sets a flag of the block of the handle r1, if it has one.
 ;
 ; @param A  the flag
@@ -1835,6 +1786,35 @@ set_flag:
         sta     (r0),y
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Unlocks a handle's block (HUnlock).
+;
+; @param A  the handle, low byte (X high byte)
+; ------------------------------------------------------------------------
+mem_unlock:
+        ldy     #BF_LOCKED
+        bne     clear_of                ; always
+
+; ------------------------------------------------------------------------
+; Keeps a handle's block from being thrown away (HNoPurge).
+;
+; @param A  the handle, low byte (X high byte)
+; ------------------------------------------------------------------------
+mem_unpurgeable:
+        ldy     #BF_PURGEABLE
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Clears a flag of the block of a handle, if it has one.
+;
+; @param A  the handle, low byte (X high byte)
+; @param Y  the flag
+; ------------------------------------------------------------------------
+clear_of:
+        jsr     r1_from_handle
+        tya
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Clears a flag of the block of the handle r1, if it has one.
@@ -1871,16 +1851,6 @@ r0_of_handle:
         rts
 @none:
         sec
-        rts
-
-; ------------------------------------------------------------------------
-; Points r1 at a handle.
-;
-; @param A  the handle, low byte (X high byte)
-; ------------------------------------------------------------------------
-r1_from_handle:
-        sta     r1
-        stx     r1+1
         rts
 
 ; ------------------------------------------------------------------------
@@ -1972,9 +1942,14 @@ free_block:
         rts
 
 ; ------------------------------------------------------------------------
-; Joins the free blocks after the free block r0 to it.
+; Joins the free blocks after the block r0 to it, when it is free.
+;
+; @return Z  set when it is free
 ; ------------------------------------------------------------------------
 coalesce:
+        jsr     kind_r0
+        bne     @done
+@join:
         ldy     #H_SIZE
         lda     (r0),y
         clc
@@ -1989,11 +1964,11 @@ coalesce:
         cmp     heap_end
         lda     r1+1
         sbc     heap_end + 1
-        bcs     @done
+        bcs     @free
         ldy     #H_FLAGS
         lda     (r1),y
         and     #BK_KIND
-        bne     @done
+        bne     @free
 
         ldy     #H_SIZE
         lda     (r0),y
@@ -2004,8 +1979,22 @@ coalesce:
         lda     (r0),y
         adc     (r1),y
         sta     (r0),y
-        jmp     coalesce
+        bcc     @join                   ; always: the heap is below 64 KiB
+@free:
+        lda     #0
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the kind of the block r0.
+;
+; @return A  its kind (BK_), Z set when free; X its H_FLAGS
+; ------------------------------------------------------------------------
+kind_r0:
+        ldy     #H_FLAGS
+        lda     (r0),y
+        tax
+        and     #BK_KIND
         rts
 
 ; ------------------------------------------------------------------------
