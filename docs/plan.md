@@ -2058,6 +2058,57 @@ like that.
   for what needs many (files open together, a validate, a copy) and
   never answers `70, NO CHANNEL` for the program's sake.
 
+### Idea: writing in place
+
+**An idea, not decided** (talked over on 2026-12-22, while exploring
+ways to random access). Nothing here is approved design; it needs the
+user's yes before it is built. Of the ways talked over (reading by
+place only, as planned; this; the DOS's relative files; the system
+owning the BAM and the directory), it was the one written down.
+
+Reading by place (*Segments*) reaches any block of a file without the
+directory. Writing at a place is as cheap, as long as nothing is
+allocated: a block that already belongs to a file can be overwritten,
+its two link bytes kept, and the BAM and the directory stay as the DOS
+left them. So **the DOS still makes and grows files** (a save, an
+append with `,A`), and a program that wants a file it can change
+anywhere makes it at its size, or grows it by appending, then reads
+and rewrites any block. A database, a sheet kept in pages of fixed
+size, a swap file, an index.
+
+- **A new command, `IO_REWRITE`:** a block's data (up to its 254
+  bytes; the last block's no more than it already holds) written at the
+  place in `RQ_POSITION`, as `UNIT_AT` gives it. The link bytes are kept
+  as they are, so no file grows, shrinks or changes its chain. No open
+  and no close: the place is the whole address.
+- **The check against a wrong place:** a stale place (the file
+  rewritten, scratched, the disk changed) would overwrite another file,
+  which no stamp on reading can undo. So a block written in place
+  carries its own check: **its first four bytes of data** are the
+  program's (a stamp of the file and the block's number, for example),
+  and `IO_REWRITE` writes only when the block on the disk starts with
+  the same four bytes; else it writes nothing and answers `IO_STALE`.
+  The program then finds the block again by name (`UNIT_AT`). The check
+  costs a read before the write, at most a turn of the disk.
+- **What each extension does:**
+  - **IEC.KXT on a drive that runs a 1541's DOS:** a third entry of the
+    drive program (with the writing part, *Saving fast*, only IEC.KXT
+    writes it): the block received fast into buffer 0, the block on the
+    disk read into buffer 1 and compared, buffer 0 given the old link
+    bytes and written by the job queue's write job. A write-protected
+    disk or a job error comes back as the error.
+  - **IEC.KXT on other drives:** the standard protocol: `U1` reads the
+    block into a buffer channel, `B-P` and four bytes read for the
+    check, `B-P` to byte 2, the data written, `U2` writes the block.
+  - **An SD2IEC on its own file system** has no places (*Segments*):
+    `IO_REWRITE` answers `IO_BAD_COMMAND`, and the program writes the
+    file whole instead.
+  - **The RAM disk:** the place is the page; the data copied into the
+    REU after the check.
+- **What it is not:** no inserting, no files of parts, no allocation of
+  our own. Those need the system to own the BAM, which it does not;
+  were something to need them, that is another plan.
+
 ### Libraries (built)
 
 As *Libraries* above; built 2026-12-19.
