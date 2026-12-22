@@ -494,6 +494,78 @@ desktop.
   tools of 1 to 2 KiB. Purgeable blocks stretch that; with an REU,
   applications that are not in use make room (below).
 
+### Full-screen applications (designed, not built)
+
+(Talked over on 2026-12-23.) A game, say, wants characters of its own,
+but every window shares the one character set and all of it is in use.
+So an application may take the whole screen but the menu bar.
+
+**Decided with the user:**
+
+- It is a regular application: started from the filer, in the
+  desktop, with menus of its own. The menu bar stays visible.
+- The desktop and the running applications stay in memory. No
+  expansion memory is used: few users have it, and a game needs memory
+  it can count on.
+- It may redefine the characters the menus do not need. When it closes,
+  the font is restored and the windows are drawn again.
+
+**How:**
+
+- **The screen:** a window without a frame over rows 1 to 24, in front
+  of all others. Those are then hidden, and drawing leaves hidden cells
+  alone, so other applications need not know. While it is open, no other
+  window may come in front of it.
+- **The characters:** the font's upper half, codes 128 to 255 (1 KiB at
+  `$CC00`), is the lower half reversed. The application gets those 128;
+  the lower half stays, for the menus and for text of its own. No raster
+  split is needed.
+- **Restoring the font** is reversing the lower half into the upper
+  again (`FONT`'s `reverse_upper_half`), a few bytes of code to keep in
+  the desktop, so that neither `FONT` nor a disk is needed.
+- **The menus** use reversed cells for the whole bar, the chosen item
+  and a box's shadow. While an application is full screen they are drawn
+  without: the bar as plain letters on the paper colour, the open title
+  and the chosen item white among light blue, no shadow. A box already
+  saves the cells under it and puts them back.
+- **While a menu is open** the application gets no events. One that runs
+  from a frame hook must be told to pause.
+- **Sprites:** the pointer keeps sprite 0; the application takes others
+  (`sprite_take`). Their shapes must be in the VIC-II's bank 3, where
+  only the application's own 1 KiB is free: 8 characters given up are
+  one shape. `$C440` to `$C7FF` would hold 15, but programs' data lies
+  there now.
+- **Memory:** a header option gives how much it needs, checked before
+  any is taken; too little, and a box asks to close other applications.
+  An amount that is always there with the others closed is promised to
+  programmers, set once it is measured on the built system. On
+  2026-12-23, without an REU and with only the shell: 30,250 bytes free,
+  the largest piece 21,311.
+- **Ending:** closing, Quit, RUN/STOP+RESTORE and a crash all go through
+  the system's own ending of an application, which restores the font
+  first, before any box or window is drawn.
+
+**To settle:**
+
+- Message boxes, dialogs and the error page need the reversed half (their
+  titles, the cursor in an input line). Either the font is restored
+  while one is open, and the application then told to put its
+  characters back, or they too are drawn without reversed cells.
+- Choosing another application in the system menu: refused, or the
+  full-screen one is put aside with the font restored and told to set
+  its characters again when it is chosen. The second needs the same
+  message as the boxes.
+- Whether a frame hook of an application is allowed at all, or a game
+  runs from the event loop.
+
+**Weighed and not taken:** a game as a main program in place of the
+desktop (*The kernel on its own*; it stays for games with a disk of
+their own); the desktop and applications copied to an REU and back;
+dropping the desktop's code while the game runs and reading it again:
+with the menus kept that gives only some 3.5 KB, costs seconds of
+reading and the system disk in the drive, and a failed read would lose
+the documents not saved.
+
 ## Libraries
 
 (Planned and built 2026-12-19; user's decision: libraries, of which a
