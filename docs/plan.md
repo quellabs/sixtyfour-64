@@ -633,6 +633,169 @@ the same wherever its code is:
 - **Moving:** a widget in use can move as applications' code does: the
   system knows every view and can fix their class pointers.
 
+## Segments
+
+(Planned 2026-12-22, not built; the user's yes to designing it, after
+GEOS's VLIR applications: a resident core, and modules read into memory
+when called.)
+
+An application's code is one handle that never moves and is never
+thrown away, all of it in memory from start to quit. Most of it is idle
+most of the time: loading and saving, printing, an import, a dialog
+seldom opened. A **segment** is a part of an application's code that
+is read when it is called and thrown away when the room is needed, as
+the first Macintosh's code segments (`LoadSeg`, `UnloadSeg`) and GEOS's
+VLIR modules. Unlike GEOS's modules a segment has no fixed overlay area:
+it goes wherever the allocator finds room.
+
+Libraries do this already, but each is a file, and each file costs
+about 1.2 s to find on a 1541 (*Loading fast after boot*), which is why
+splitting a library off seldom pays. So segments come with the second
+half of the idea: **one file, its parts reached directly**, as GEOS
+reached a VLIR file's records through the file's index without searching
+the directory.
+
+### Segments in an application
+
+- **The core** is the application as it is now: tag, code, data and
+  BSS, loaded at start. Its views' classes, its handlers, its `idle`,
+  its menus' routines: everything the system or another program holds
+  an address of stays in the core.
+- **A segment** is code and constants only, with an entry table (a JMP
+  each) at its start, as a library's. It has no data block of its own:
+  it uses the core's (below).
+- **Calling one:** a macro in the SDK, `SEG_CALL segment, entry`, is a
+  `jsr seg_call` followed by the two numbers as bytes. `seg_call` (the
+  desktop's jump table) finds the segment's handle, reads the segment in
+  if it is not there, locks it, calls the entry, unlocks it on the way
+  back and returns behind the two bytes. A, X, Y, the carry and r0 to
+  r3 pass through both ways, so an entry takes and gives arguments as
+  any routine.
+- **A count, not a flag:** segments may call segments, and a modal
+  dialog opened inside one runs the event loop, whose handlers may call
+  it again; `seg_call` counts the calls under way (as CALC64 counts its
+  bands' enterings), and only the last return unlocks it.
+- **Purgeable once unlocked,** as a widget whose last user is done: it
+  stays in memory until the allocator wants the room, and goes by the
+  allocator's rule (the one locked longest ago first). The handle stays
+  in the application's table of segments; its address reads 0 once it
+  is purged, and the next call reads the segment into it again
+  (`mem_reallocate`). Code is relocated for its address, so a segment is
+  never swapped to the REU: it is read again, from the disk or, with an
+  REU, from the RAM disk or the file cache.
+- **The rules for a segment** are the library's, for the same reason:
+  nothing outside it may keep an address into it after it returns. No
+  class tables, no routines handed to the system (handlers, `idle`,
+  frame hooks, menus), no address of its own left in a variable. A
+  dialog it builds uses the system's and the widgets' classes; one that
+  needs a class of the application's own has that class in the core.
+- **Reaching the core:** the segment's data and BSS are the core's. The
+  build links each segment with the same object that holds the
+  application's variables, so their offsets are the same, and keeps
+  from the segment's file only its text and its relocation tables; the
+  loader relocates the segment's references to data and BSS by the
+  core's own deltas instead of taking a block. Routines of the core a
+  segment calls are reached through a table of JMPs in the core's data
+  (relocated when the core loads), never by address. The jump tables at
+  `$0400` and the main program's are fixed and reached as always.
+- **When a segment cannot be read** (no room even after purging, or the
+  disk gone): no room stops the application as a `mem_lock` with no room
+  does (`MAIN_BRK`, the "has stopped" page), so programs need not check.
+  A missing disk asks for it first, in a message box: "Insert the disk
+  with CALC64 in drive 8", Retry or Cancel; Cancel stops it.
+
+### One file, reached by place
+
+- **The file:** the core as an o65 file, then each segment as an o65
+  file of its own, each starting a new block of the file (the build pads
+  to 254 bytes). The core's header carries an option, `O65_SEGMENTS`:
+  for each segment the number of its first block in the file. Loading
+  the core reads only the core and closes the file, as now.
+- **A stamp against the wrong file:** the build writes a random 16-bit
+  number into the core's option and into each segment's header, with the
+  segment's number. The loader checks both before taking any memory (as
+  it checks `O65_TAG`), so a disk changed or a file rewritten while the
+  application runs gives an error, never someone else's code.
+- **Opening at a block:** `IO_OPEN` gets two flags for its unit, beside
+  `UNIT_FAST`, and uses `RQ_POSITION`, which drives do not use yet:
+  - `UNIT_AT`: the file by its name, from its block `RQ_POSITION` on.
+    The extension finds that block however its device allows and gives
+    back its **place** (2 bytes) in `RQ_POSITION`.
+  - `UNIT_PLACE`: no name: the reading starts at the place given.
+  Programs still reach files by device, never by extension: what a
+  place is, only the extension that gave it knows.
+- **The system remembers places:** the table of segments, a block the
+  application owns, made from `O65_SEGMENTS` at start, holds for each
+  segment its handle, its place (0 until known) and its count, with
+  the application's device and file name. The first call of a segment
+  opens with `UNIT_AT` and keeps the place it gets; every later read of
+  it opens with `UNIT_PLACE`, with no directory search. A stamp that
+  does not match drops every place of the file, and the read is tried
+  once more by name.
+- **What each extension does:**
+  - **IEC.KXT on a drive that runs a 1541's DOS:** the drive program
+    takes a track and sector instead of a name and sends from there
+    (`d_file` already does, after the directory search). For `UNIT_AT`
+    it finds the file by its name, follows the links of the blocks
+    before the one asked for without sending them, and sends that
+    block's track and sector first. Following links costs a read per
+    block in the drive (the interleave puts a block about half a turn
+    from the one before it) but nothing on the bus.
+  - **IEC.KXT on other drives** (1571, 1581, CMD drives, an SD2IEC with
+    disk images): the standard protocol, the blocks read by `U1` into a
+    buffer channel; following links reads only each block's first two
+    bytes (`B-P`). The place is a track and sector there too.
+  - **An SD2IEC on its own file system** has no tracks and sectors: to
+    be checked whether it positions in an ordinary file (its `P`
+    command); if not, `UNIT_AT` reads up to the block and throws away
+    what it reads, and places are not kept.
+  - **The RAM disk:** a place is the page where the block starts, found
+    by following the file's chain of pages in the REU.
+
+### Building
+
+- An application with segments names its sources by segment in
+  `build.ps1`. The core links with `cfg/program.cfg`; each segment links
+  with a `cfg/segment.cfg` (its entry table first, no tag) and the
+  object of the core's variables. The build checks that the data and
+  BSS come out the same as the core's (sizes, and the labels of the
+  variables object at the same offsets), packs each part as files are
+  packed now, pads, writes the option and the stamp, and joins them.
+- **A main program** (a game, *The kernel on its own*) gets the same:
+  its rooms and overlays as segments of its own file, read by place,
+  with no directory search between levels.
+
+### What it costs, and what it gains
+
+- **Costs:** `seg_call` and the table of segments in the desktop (not
+  in the kernel's high area, which has some 112 bytes left); in the
+  loader, the stamp check and the core's deltas for data and BSS, in
+  its high area, to be measured before building; in IEC.KXT, the drive
+  program's second start and the walk, and `U1` reading; a few bytes in
+  every application per call. The drive program is shared with the boot
+  loader and sits in the drive's buffers, so its size is a limit.
+- **Gains, to be measured:** a call to a segment not in memory costs a
+  head move and its blocks, not 1.2 s of directory search; a segment
+  in memory costs only the call. Candidates: CALC64 (4.7 KiB of code:
+  reading and writing sheets, the formula parser, its functions),
+  FILER's copying, the word processor to come. Applications without
+  segments are as now.
+
+### To settle with the user
+
+- Whether the first segment's place is learnt while the core loads (the
+  fast loader could send the next block's track and sector with the
+  core's last block) or only at its first call.
+- Whether `seg_call` should also have a variant that returns with the
+  carry set instead of stopping the application, for programs that can
+  go on without a segment.
+- The message for a missing disk: a box from `seg_call`, as above, or
+  the application stopped at once.
+- Whether DIRECTORY, FILEDLG and the other libraries and widgets get
+  places too, kept by the system the first time each is read, so that
+  loading one again after it was purged skips the directory search as
+  well. Nothing in the design above stops it.
+
 ## KERNAL extensions
 
 The hardware around a C64 varies: a 1351 mouse or a joystick, a 1541, an
