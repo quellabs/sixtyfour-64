@@ -1929,8 +1929,8 @@ Built:
   window. It ends when its last window closes. A window a drive (8 to
   11), its directory in a list box, read with FILEDLG's new `FD_READ` (A the drive, Y the files listed, X the owner:
   a block of names, each with its type's letter after its 0, and a
-  table of them); Drives opens the others, or says a drive did not
-  answer at start. A double click, SPACE or File's
+  table of them). The desktop's icons open the others (its Drives menu
+  did too, until 2026-12-22, the user's decision). A double click, SPACE or File's
   Open starts an application (a USR file on drive 8); other files do
   nothing. File's Rename, Delete (after asking) and Copy work on the
   focused file with the drive's DOS commands (`R0:`, `S0:`, `C0:`), or,

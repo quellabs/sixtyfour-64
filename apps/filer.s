@@ -8,8 +8,8 @@
 ; an application (a USR file), SPACE or File's Open starts it from that
 ; drive. Rename, Delete and Copy use the drive's DOS commands (R, S, C);
 ; a copy to another drive is read and written a block at a time. DOS
-; errors are shown as the drive gives them. The Drives menu opens the
-; windows of other drives that answered at start.
+; errors are shown as the drive gives them. Another drive's window is
+; opened from its icon on the desktop.
 ;
 ; The files are listed by name; the View menu lists them by type or as on
 ; the disk instead, in every window (DIRECTORY's DIR_SORT, which does not
@@ -36,13 +36,11 @@ RAM_DRIVE       = 16
 ; Its own commands, in the order of routines.
 CM_OPEN         = CM_USER       ; start the focused application
 CM_REFRESH      = CM_USER + 1   ; read the directory again
-CM_DRIVE        = CM_USER + 2   ; to CM_DRIVE + 4: open drive 8 to 11's window,
-                                ; or the RAM disk's
-CM_RENAME       = CM_USER + 7
-CM_DELETE       = CM_USER + 8
-CM_COPY         = CM_USER + 9
-CM_SORT         = CM_USER + 10  ; to CM_SORT + 2: list the files by DIR_BY_
-COMMANDS        = 13
+CM_RENAME       = CM_USER + 2
+CM_DELETE       = CM_USER + 3
+CM_COPY         = CM_USER + 4
+CM_SORT         = CM_USER + 5   ; to CM_SORT + 2: list the files by DIR_BY_
+COMMANDS        = 8
 
 ; The View menu's orders are DIRECTORY's, DIR_BY_.
 SORTS           = 3
@@ -102,7 +100,7 @@ write_rq:   REQUEST 8, UNIT_TO, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
 
 ; The windows' titles; without their first space, the drives' names in
-; the Drives menu and the copy dialog.
+; the copy dialog.
 title0:     .byte " #8 ", 0
 title1:     .byte " #9 ", 0
 title2:     .byte " #10 ", 0
@@ -133,13 +131,13 @@ filer_class:
 windows:    .word window0, window1, window2, window3, window4
 
 ; The commands' routines, less 1 (filer_handle_event).
-.define ROUTINES start_focused-1, read_list-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, drive_command-1, rename_file-1, delete_file-1, copy_file-1, sort_command-1, sort_command-1, sort_command-1
+.define ROUTINES start_focused-1, read_list-1, rename_file-1, delete_file-1, copy_file-1, sort_command-1, sort_command-1, sort_command-1
 routines_lo: .lobytes ROUTINES
 routines_hi: .hibytes ROUTINES
         .assert CM_SORT - CM_USER + SORTS = COMMANDS, error, "routines follow the commands"
 
-menu_list:  .byte 3
-            .word file_menu, view_menu, drives_menu
+menu_list:  .byte 2
+            .word file_menu, view_menu
 file_menu:  .word file_title
             .byte 8
             ITEM  CM_OPEN, 'o', open_text
@@ -155,13 +153,6 @@ view_menu:  .word view_title
             ITEM  CM_SORT + DIR_BY_NAME, 0, sort_texts
             ITEM  CM_SORT + DIR_BY_TYPE, 0, sort_texts + DIR_BY_TYPE * SORT_TEXT
             ITEM  CM_SORT + DIR_BY_DISK, 0, sort_texts + DIR_BY_DISK * SORT_TEXT
-drives_menu: .word drives_title
-            .byte 5
-            ITEM  CM_DRIVE, 0, title0 + 1
-            ITEM  CM_DRIVE + 1, 0, title1 + 1
-            ITEM  CM_DRIVE + 2, 0, title2 + 1
-            ITEM  CM_DRIVE + 3, 0, title3 + 1
-            ITEM  CM_DRIVE + 4, 0, title4 + 1
 
 file_title:     .byte "File", 0
 open_text:      .byte "Open", 0
@@ -181,7 +172,6 @@ delete_ask:     .byte "Delete this file?", 0
 dialog_views:   .word name_dialog, name_label, name_input, name_ok, name_cancel, 0
                 .word copy_dialog, copy_label, copy_input, to_label, to_drive
                 .word copy_ok, copy_cancel, 0, 0
-drives_title:   .byte "Drives", 0
 view_title:     .byte "View", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
@@ -399,7 +389,7 @@ self_to_index:
         rts
 
 ; ------------------------------------------------------------------------
-; A drive window's events, after the window's own: the Drives and File
+; A drive window's events, after the window's own: the File and View
 ; menus, CM_APP_OPEN, and a file picked in the list, which starts it.
 ; A command's routine returns to arrow.
 ; ------------------------------------------------------------------------
@@ -468,15 +458,6 @@ app_opened:
         txa
         jsr     drive_to_window
         jmp     open_drive
-
-; ------------------------------------------------------------------------
-; The Drives menu: opens or brings forward a drive's window.
-; ------------------------------------------------------------------------
-drive_command:
-        lda     event + EVENT_COMMAND   ; clear_event keeps it
-        sec
-        sbc     #CM_DRIVE
-        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Opens a drive's window and reads its directory, or brings it forward if
