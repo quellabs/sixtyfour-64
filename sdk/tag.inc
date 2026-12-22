@@ -9,14 +9,15 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 14            ; the jump tables' version this system has
+API_VERSION     = 15            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
                                 ; desktop's draw_part, clip_of; 14: the
-                                ; zero page's addresses)
-API_OLDEST      = 14            ; the oldest it runs: 14 moved event, ticks,
-                                ; self, target and vector
+                                ; zero page's addresses; 15: memo_reset
+                                ; and memo_class left the desktop)
+API_OLDEST      = 15            ; the oldest it runs: 15 moved the desktop's
+                                ; entries after memo_reset
 
 ; The main program's room (docs/plan.md, "The kernel on its own"): a
 ; fixed place for its entry table, which the kernel copies there from the

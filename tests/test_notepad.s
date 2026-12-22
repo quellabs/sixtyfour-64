@@ -1,4 +1,4 @@
-; Unit test of NOTEPAD's text (apps/notepad.s, assembled in whole), run
+; Unit test of NOTEPAD's text (apps/notepad.s with memo.inc, whole), run
 ; under sim65 on the real allocator, with a heap of HEAP bytes: typing
 ; makes the text's handle grow, and is refused with a box, the text kept,
 ; when there is no memory; a file is read whatever its length, up to
@@ -6,10 +6,11 @@
 ; the text without a name; Save writes what was read.
 ;
 ; The desktop's jump table is a stand-in, every entry doing nothing but
-; error_box (counted) and the memo's class: its events put the key typed
-; at the text's end, as the system's memo does, and check that the text
-; is locked and has room. fd_run chooses t_name; do_io plays a drive with
-; one file of t_size bytes, byte n being n + its high byte.
+; error_box (counted), message_box (answers No: changes are not saved),
+; target_call (the routine called), draw_view (draws the memo) and
+; write_row (checks that the text is locked while it is drawn). fd_run
+; chooses t_name; do_io plays a drive with one file of t_size bytes, byte
+; n being n + its high byte.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed (98: before the first).
@@ -107,17 +108,17 @@ _main:
         POKE_JMP dos_status, t_status
         POKE_JMP do_io, t_do_io
         POKE_JMP fd_run, t_fd_run
-        lda     #<t_draw
-        sta     memo_class + CLASS_DRAW
-        lda     #>t_draw
-        sta     memo_class + CLASS_DRAW + 1
-        lda     #<t_event
-        sta     memo_class + CLASS_HANDLE_EVENT
-        lda     #>t_event
-        sta     memo_class + CLASS_HANDLE_EVENT + 1
+        POKE_JMP bar_set, t_done
+        POKE_JMP draw_view, t_draw_view
+        POKE_JMP message_box, t_no
+        POKE_JMP target_call, t_target
+        POKE_JMP write_row, t_locked
+        lda     #<memo
+        sta     self
+        lda     #>memo
+        sta     self + 1
         lda     #T_OWNER
         sta     owner
-        jsr     make_class
         lda     #0
         sta     t_check
         sta     t_errors
@@ -322,9 +323,9 @@ right:
 ; @return A  the text's block's flags
 ; ------------------------------------------------------------------------
 t_flags:
-        lda     text
+        lda     block
         sta     r0
-        lda     text + 1
+        lda     block + 1
         sta     r0 + 1
         ldy     #0
         lda     (r0),y
@@ -347,34 +348,32 @@ t_locked:
 :       jmp     t_fail
 
 ; ------------------------------------------------------------------------
-; The system's memo: a draw inside an event unlocks nothing.
+; Draws self when it is the memo; inside an event, that unlocks nothing.
 ; ------------------------------------------------------------------------
-t_event:
-        lda     memo + M_LENGTH
-        cmp     memo + M_SIZE
-        lda     memo + M_LENGTH + 1
-        sbc     memo + M_SIZE + 1
-        bcs     @full
+t_draw_view:
+        lda     self
+        cmp     #<memo
+        bne     t_done
+        lda     self + 1
+        cmp     #>memo
+        bne     t_done
+        ldx     block + 1
+        beq     t_done                  ; no text: nothing to lock
         jsr     draw_text
-        jsr     t_locked
-        lda     memo + M_TEXT
-        clc
-        adc     memo + M_LENGTH
-        sta     r0
-        lda     memo + M_TEXT + 1
-        adc     memo + M_LENGTH + 1
-        sta     r0 + 1
-        ldy     #0
-        lda     event + EVENT_CODE
-        sta     (r0),y
-        inc     memo + M_LENGTH
-        bne     @full
-        inc     memo + M_LENGTH + 1
-@full:
+        lda     held
+        bne     t_locked
+t_done:
         rts
 
-t_draw:
-        jmp     t_locked
+t_no:
+        lda     #CM_NO
+        rts
+
+; self is the memo throughout, and only it is ever the target.
+t_target:
+        sta     t_call + 1
+        stx     t_call + 2
+t_call: jmp     $0000
 
 t_box:
         inc     t_errors

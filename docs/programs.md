@@ -240,8 +240,8 @@ them (docs/plan.md, "The kernel on its own"):
 `sixtyfour.inc` names each entry's address after its routine, so a call
 is `jsr open_window` either way. Entries are only added at the end of a
 table, raising `API_VERSION`; a file built for an older table keeps
-working, back to `API_OLDEST` (6, when `queue_get` left the kernel's
-table for the `EVENTS` library): an older file is refused.
+working, back to `API_OLDEST` (15, when the text editor left
+the desktop's table for NOTEPAD): an older file is refused.
 
 **The kernel's** (`$0400`):
 

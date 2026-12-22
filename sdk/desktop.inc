@@ -64,7 +64,6 @@
         J       buf_text                ; r0 text, A bits to add, X colour: from buf_at on
         J       write_row               ; A column, X row, Y cells: the buffer into self
         J       mouse_rel               ; rel_x, rel_y: the mouse in self
-        J       memo_reset              ; self a memo: new text put in
         J       upper                   ; A a character: in capitals if a letter
         J       text_length             ; r1 a text ending in 0: A its length; keeps X
 

@@ -29,17 +29,6 @@ IL_POS          = VIEW_SIZE + 2 ; 1: the cursor, 0 to IL_LEN
 IL_FIRST        = VIEW_SIZE + 3 ; 1: the first character shown
 IL_DATA         = VIEW_SIZE + 4 ; IL_MAX: the characters
 
-; Memo (TMemo, src/tv/memo.s): text of several lines, lines ended by RETURN.
-M_TEXT          = VIEW_SIZE     ; 2: the text, the program's block
-M_SIZE          = VIEW_SIZE + 2 ; 2: its size: the most bytes it holds
-M_LENGTH        = VIEW_SIZE + 4 ; 2: how many it holds
-M_CURSOR        = VIEW_SIZE + 6 ; 2: the cursor, 0 to M_LENGTH
-M_TOP           = VIEW_SIZE + 8 ; 2: the first line shown, as an offset
-M_LEFT          = VIEW_SIZE + 10 ; 1: the first column shown
-M_CHANGED       = VIEW_SIZE + 11 ; 1: not 0 once the text was changed
-M_BAR           = VIEW_SIZE + 12 ; 2: its vertical scroll bar (SCROLLBAR), or 0
-MEMO_SIZE       = VIEW_SIZE + 14
-
 ; Check boxes and radio buttons (TCluster): one item a row.
 CL_VALUE        = VIEW_SIZE     ; 1: a bit an item (check boxes), or the item
 CL_SEL          = VIEW_SIZE + 1 ; 1: the item the cursor is on

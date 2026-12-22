@@ -1,18 +1,21 @@
-; Notepad: the example application. One window with a memo, and a File
-; menu: Open, Save and Save as read or write a SEQ file on drive 8, asking
-; for its name in the file dialog (FILEDLG); Quit Notepad ends it. Before
-; the window closes or the system quits, it offers to save changes.
+; Notepad: the example application. One window with a memo (its text
+; editor, memo.inc), and a File menu: Open, Save and Save as read or write
+; a SEQ file on drive 8, asking for its name in the file dialog (FILEDLG);
+; Quit Notepad ends it. Before the window closes or the system quits, it
+; offers to save changes.
 ;
 ; quit has nothing to do: the system removes the window and frees its
 ; memory. The file's name is kept in the window's title.
 ;
 ; The text is in a handle that grows by GROW as it fills, so it takes
-; only the memory it needs, and may move between events. The memo's class
-; is Notepad's own: the system's, with the text locked while the memo
-; draws or takes an event. The handle is not marked swappable: a text
-; waiting in expansion memory with no room to come back would be lost.
+; only the memory it needs, and may move between events; it is locked
+; while the memo draws or takes an event. The handle is not marked
+; swappable: a text waiting in expansion memory with no room to come back
+; would be lost.
 
         .include "sixtyfour.inc"
+        .include "hw.inc"
+        .include "charset.inc"
         .include "event.inc"
         .include "commands.inc"
         .include "request.inc"
@@ -36,6 +39,8 @@ CM_SAVE         = CM_USER + 1
 CM_SAVE_AS      = CM_USER + 2
 CM_NOTEPAD_QUIT = CM_USER + 3
 
+        .include "memo.inc"
+
         .segment "TAG"
 
         APPLICATION 1, init, quit, "NOTEPAD", "FILEDLG", "SCROLLBAR"
@@ -46,11 +51,12 @@ window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 5, WF_ALL, file_list, 
 memo:       VIEW   text_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST, GF_GROW_SIZE
             .word  0, 0, 0, 0, 0    ; no text yet
             .byte  0, 0
-            .word  bar
-bar:        SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
+            .word  scroll
+scroll:     SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
 bar_name    = need_2           ; the tag's names
 
-fd_run:     jmp     $0000           ; FILEDLG's FD_RUN, found at init
+fd_run:     jmp     $0000           ; FILEDLG's FD_RUN and SCROLLBAR's SB_SET,
+bar_set:    jmp     $0000           ; found at init
 
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
 read_rq:    REQUEST DEVICE, UNIT, IO_READ, 0, 0, 0
@@ -62,7 +68,7 @@ title:      .byte " Untitled", 0
             .res  NAME_MAX - 7
 name        = title + 1         ; the name, ending in 0
 
-text:       .word 0             ; the text's handle; high byte 0: none yet
+block:      .word 0             ; the text's handle; high byte 0: none yet
 held:       .byte 0             ; how many times hold has locked it
 
         .segment "RODATA"
@@ -70,6 +76,9 @@ held:       .byte 0             ; how many times hold has locked it
 notepad_class:
         .word   view_draw, notepad_handle_event, window_set_state
         .word   group_change_bounds, notepad_valid, view_shutdown
+text_class:
+        .word   draw_text, text_event, memo_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
 
 file_list:  .byte 1
             .word file_menu
@@ -110,7 +119,6 @@ named:      .res 1              ; the name's length; 0: none yet
 missing:    .res 1              ; 1 when open_name found no such file
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
 command:    .res NAME_MAX + 7   ; the open command: "@0:", name, ",S,W"
-text_class: .res CLASS_SIZE     ; the memo's class (make_class)
 
         .segment "CODE"
 
@@ -122,7 +130,6 @@ text_class: .res CLASS_SIZE     ; the memo's class (make_class)
 ; ------------------------------------------------------------------------
 init:
         sta     owner
-        jsr     make_class
 
         ; The window, with the memo current.
         lda     #<window
@@ -133,12 +140,15 @@ init:
         lda     #<bar_name
         ldx     #>bar_name
         jsr     widget_find
-        WIDGET_CLASS bar + V_CLASS, SCROLLBAR_CLASS
+        sta     r2
+        stx     r2 + 1
+        WIDGET_CLASS scroll + V_CLASS, SCROLLBAR_CLASS
+        WIDGET_ENTRY bar_set, SB_SET
         lda     #<memo
         ldx     #>memo
         jsr     put_in_self
-        lda     #<bar
-        ldx     #>bar
+        lda     #<scroll
+        ldx     #>scroll
         jsr     put_in_self
         lda     #0
         jsr     select_next
@@ -166,39 +176,12 @@ put_in_self:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; Makes the memo's class: the system's memo, but for its draw and its
-; events.
-; ------------------------------------------------------------------------
-make_class:
-        ldx     #CLASS_SIZE - 1
-@entry:
-        lda     memo_class,x
-        sta     text_class,x
-        dex
-        bpl     @entry
-        ldx     #1
-@own:
-        lda     text_class + CLASS_DRAW,x
-        sta     memo_draw + 1,x
-        lda     text_class + CLASS_HANDLE_EVENT,x
-        sta     memo_event + 1,x
-        lda     own_draw,x
-        sta     text_class + CLASS_DRAW,x
-        lda     own_event,x
-        sta     text_class + CLASS_HANDLE_EVENT,x
-        dex
-        bpl     @own
-        rts
-
-; ------------------------------------------------------------------------
 ; The memo's draw, the text locked meanwhile.
 ; ------------------------------------------------------------------------
 draw_text:
         jsr     hold
-        jsr     memo_draw
+        jsr     draw_memo
         jmp     let_go
-memo_draw:
-        jmp     $0000                   ; the system's
 
 ; ------------------------------------------------------------------------
 ; The memo's events, the text locked meanwhile. A character typed when
@@ -234,10 +217,8 @@ text_event:
         jmp     clear_event
 @pass:
         jsr     hold
-        jsr     memo_event
+        jsr     memo_handle_event
         jmp     let_go
-memo_event:
-        jmp     $0000                   ; the system's
 
 ; ------------------------------------------------------------------------
 ; Locks the text and gives the memo its address; let_go unlocks it once
@@ -246,9 +227,9 @@ memo_event:
 ; ------------------------------------------------------------------------
 hold:
         inc     held
-        ldx     text + 1
+        ldx     block + 1
         beq     @none
-        lda     text
+        lda     block
         jsr     mem_lock
         sta     memo + M_TEXT
         stx     memo + M_TEXT + 1
@@ -258,9 +239,9 @@ hold:
 let_go:
         dec     held
         bne     @held
-        ldx     text + 1
+        ldx     block + 1
         beq     @held
-        lda     text
+        lda     block
         jmp     mem_unlock
 @held:
         rts
@@ -290,10 +271,10 @@ grow:
         cpx     #>TEXT_SIZE
         bcs     @done
         inx                             ; the size: X pages
-        lda     text + 1
+        lda     block + 1
         beq     @new
         sta     r1 + 1
-        lda     text
+        lda     block
         sta     r1
         lda     #0
         jsr     mem_set_size
@@ -303,8 +284,8 @@ grow:
         ldy     owner                   ; A 0
         jsr     mem_new_handle
         bcs     @done
-        sta     text
-        stx     text + 1
+        sta     block
+        stx     block + 1
 @grown:
         inc     memo + M_SIZE + 1
         clc
@@ -315,13 +296,13 @@ grow:
 ; Gives the text's memory back: the memo is empty.
 ; ------------------------------------------------------------------------
 drop_text:
-        ldx     text + 1
+        ldx     block + 1
         beq     @none
-        lda     text
+        lda     block
         jsr     mem_dispose_handle
 @none:
         lda     #0
-        sta     text + 1
+        sta     block + 1
         ldx     #M_LEFT - M_SIZE        ; its size, length, cursor and what
 @field:                                 ; it shows
         sta     memo + M_SIZE,x
@@ -772,9 +753,6 @@ draw_window:
         jmp     draw_view_of
 
         .segment "RODATA"
-
-own_draw:       .word draw_text
-own_event:      .word text_event
 
 ; The File menu's commands, from CM_OPEN on (less 1, for rts).
 routines:

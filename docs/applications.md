@@ -327,7 +327,6 @@ is `jsr open_window` either way; entries are only added at the end.
 | `buf_text` | r0 text, A bits to add, X colour | |
 | `write_row` | A column, X row, Y cells | the buffer into `self` |
 | `mouse_rel` | | `rel_x`, `rel_y`: the mouse in `self` |
-| `memo_reset` | `self` a memo: new text put in | |
 | `upper` | A a character | A in capitals, if a letter |
 | `text_length` | r1 a text ending in 0 | A its length; keeps X |
 | **Applications and the shell** | | |
