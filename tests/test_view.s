@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: view group program draw rect math dirty ../libraries/events zp io ext o65 decrunch memory kext shared deskzp
+; links: view group program draw rect math dirty ../libraries/events zp io places ext o65 decrunch memory kext shared deskzp
 
         .include "view.inc"
         .include "event.inc"

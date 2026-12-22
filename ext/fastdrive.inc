@@ -6,11 +6,12 @@
 ; d_name. How it finds and sends a file, and the protocol, are told in
 ; boot/fast.s.
 ;
-; Instead of a name, d_name can hold a place: 0, a track and a sector; the
-; file is then sent from that block on, the directory left alone. Either
+; Instead of a name, d_name can hold a place: 0, a track and a sector, and
+; the disk's ID, which must be the one in the drive; the file is then sent
+; from that block on, the directory left alone. Either
 ; way d_skip blocks are passed over first, their links followed in the
 ; drive. Afterwards d_first is the place of the first block sent, and d_at
-; that of the first one not sent (0 when all were): what the serial bus
+; that of the first one not sent (0 when all were), on disk d_id: what the serial bus
 ; extension tells a program (UNIT_PLACE); the boot loader uses none of it.
 
 ; ------------------------------------------------------------------------
@@ -54,18 +55,25 @@ d_start:
 @id:
         lda     D_HEADER_ID
         sta     D_DISK_ID
-        lda     D_HEADER_ID + 1
-        sta     D_DISK_ID + 1
+        sta     d_id
+        ldx     D_HEADER_ID + 1
+        stx     D_DISK_ID + 1
+        stx     d_id + 1
 
+        ldy     d_name
+        bne     @named
+        cmp     d_name + 3
+        bne     @lost                   ; another disk
+        cpx     d_name + 4
+        bne     @lost
         lda     d_name + 1
         ldx     d_name + 2
-        ldy     d_name
-        beq     @file
+        jmp     d_file
+@named:
         lda     #DIR_TRACK
         ldx     #DIR_SECTOR
         cpy     #'$'
         bne     @block
-@file:
         jmp     d_file
 
         ; The directory's blocks, each with 8 entries: the type (bit 7
@@ -296,7 +304,8 @@ d_high:     .byte   0
 d_entry:    .byte   0
 d_end:      .byte   0
 d_track:    .byte   0
-d_first:    .res    2               ; these two together (read by M-R)
+d_first:    .res    2               ; these three together (read by M-R)
+d_id:       .res    2
 d_at:       .res    2
 d_name:     .res    NAME_SIZE       ; these two too (written by M-W)
 d_skip:     .byte   0

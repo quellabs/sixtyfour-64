@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/demo desk main app dos file library memo dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp
+; links: ../tests/demo desk main app dos file library memo dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io places ext o65 decrunch memory kext error ../tests/directory shared deskzp
 
         .include "hw.inc"
         .include "charset.inc"

@@ -10,6 +10,7 @@
 
         .importzp r0, r1
         .import o65_load, o65_want, o65_text, o65_kind, do_io, dos_status
+        .import place_find, place_keep, place_drop
 
 UNIT            = 2             ; the channel they are read through
 CHUNK           = 64            ; bytes read at a time
@@ -21,7 +22,7 @@ start_load: jmp     $0000       ; kxt_load while the system starts, or 0
 
 open_rq:    REQUEST 8, UNIT, IO_OPEN, open_name, 0, 0
 read_rq:    REQUEST 8, UNIT, IO_READ, chunk, CHUNK, 0
-close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
+close_rq:   REQUEST 8, UNIT | UNIT_PLACE, IO_CLOSE, 0, 0, 0
 
         .segment "HIBSS"
 
@@ -65,7 +66,61 @@ load_file:
         lda     open_rq + RQ_DEVICE
         sta     read_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
-        jsr     make_open_name
+        jsr     make_open_name          ; keeps r1
+
+        ; From where it was read before, if that is known; if it is not
+        ; there any more, or not right, by its name.
+        lda     #<open_rq
+        sta     r0
+        lda     #>open_rq
+        sta     r0 + 1
+        lda     open_rq + RQ_DEVICE
+        jsr     place_find
+        bcs     @named
+        lda     open_rq + RQ_LENGTH
+        pha
+        lda     #0
+        sta     open_rq + RQ_SKIP       ; where the name's length is
+        lda     #UNIT | UNIT_FAST | UNIT_PLACE
+        jsr     read_file
+        tay
+        pla
+        sta     open_rq + RQ_LENGTH
+        tya
+        bcc     @done
+        cmp     #O65_NO_ROOM            ; C set when it is
+        beq     @done
+        jsr     place_drop
+@named:
+        lda     #UNIT | UNIT_FAST
+        jsr     read_file
+        bcs     @done
+        lda     #<close_rq
+        sta     r0
+        lda     #>close_rq
+        sta     r0 + 1
+        jsr     place_keep
+        clc
+@done:
+        ldx     #WANT_ANY               ; keeps A and C
+        stx     o65_want
+@text:
+        bcs     @failed
+        lda     o65_text
+        ldx     o65_text + 1
+        rts
+@failed:
+        ldx     o65_kind
+        rts
+
+; ------------------------------------------------------------------------
+; Opens the file, loads it and closes it, asking for its place.
+;
+; @param A  the unit to open: UNIT and its flags
+; @return C  set when it could not be read: A then an O65_ error, or 0 when
+;            it could not be opened. close_rq's RQ_PLACE is its place, or 0.
+; ------------------------------------------------------------------------
+read_file:
         jsr     open_file
         bcs     @done                   ; A 0
         lda     #<file_byte
@@ -78,15 +133,6 @@ load_file:
         pla
         plp
 @done:
-        ldx     #WANT_ANY               ; keeps A and C
-        stx     o65_want
-@text:
-        bcs     @failed
-        lda     o65_text
-        ldx     o65_text + 1
-        rts
-@failed:
-        ldx     o65_kind
         rts
 
 ; ------------------------------------------------------------------------
@@ -115,20 +161,20 @@ make_open_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the file named in open_rq, fast where the drive can; otherwise
-; the drive's status says whether it opened.
+; Opens the file in open_rq, fast where the drive can; otherwise the
+; drive's status says whether it opened.
 ;
+; @param A  the unit, and its flags
 ; @return C  set when it could not (the file is closed again), A then 0
 ; ------------------------------------------------------------------------
 open_file:
+        sta     open_rq + RQ_UNIT
         ldx     #2
         lda     #0
 @clear:
         sta     chunk_len,x             ; chunk_len, chunk_at, ended
         dex
         bpl     @clear
-        lda     #UNIT | UNIT_FAST
-        sta     open_rq + RQ_UNIT
         lda     #<open_rq
         ldx     #>open_rq
         jsr     do_io                   ; Z set: IO_OK
