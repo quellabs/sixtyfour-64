@@ -512,11 +512,11 @@ applications (a clock) and full-screen ones (falling blocks) alike.
   to the view as it does a request's reply (`io_deliver`).
 - None is sent while a menu is open or a window is dragged, as those
   have loops of their own (`queue_get`), so a game pauses by itself.
+- While a dialog is open the other applications' timers go on, not that
+  of the application that opened it.
+- While an application is full screen, the others' timers stop.
+- The shortest time is one frame.
 - The timer ends with its application.
-
-To settle: whether it goes on while a dialog is open (proposed: yes for
-the other applications, no for the dialog's own), and how short a time
-is allowed.
 
 ### The pointer entering and leaving a view (designed, not built)
 
@@ -604,9 +604,6 @@ So an application may take the whole screen but the menu bar.
 - **A call for a box or a dialog** (`message_box`, `error_box`,
   `dialog_run`) made all the same must do no harm: it returns at once,
   as if cancelled.
-
-To settle: whether other applications' timers go on while they are
-hidden (proposed: no, so that the game has all the time).
 
 **Weighed and not taken:** a game as a main program in place of the
 desktop (*The kernel on its own*; it stays for games with a disk of
