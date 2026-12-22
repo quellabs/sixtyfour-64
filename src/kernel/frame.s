@@ -19,8 +19,7 @@ hook_lo:    .res HOOKS_MAX      ; each one's routine
 hook_hi:    .res HOOKS_MAX
 hook_both:  .res HOOKS_MAX      ; 1: both rounds; 0: the frame's alone
 round:      .res 1              ; hooks_run's
-link:       .res 1
-want:       .res 2              ; frame_unhook's routine
+want_hi:    .res 1              ; frame_unhook's routine, high byte
 
         .segment "DATA"
 
@@ -65,22 +64,20 @@ frame_hook:
         rts                             ; C set
 
 ; ------------------------------------------------------------------------
-; Takes a frame hook out; one that is not there is no error.
+; Takes a frame hook out; one that is not there is no error. Changes Y.
 ;
 ; @param A  the routine, low byte (X high byte)
 ; ------------------------------------------------------------------------
 frame_unhook:
-        sta     want
-        stx     want + 1
+        stx     want_hi
         ldx     hook_count
 @find:
         dex
         bmi     @done
-        lda     hook_lo,x
-        cmp     want
+        cmp     hook_lo,x
         bne     @find
-        lda     hook_hi,x
-        cmp     want + 1
+        ldy     hook_hi,x
+        cpy     want_hi
         bne     @find
 
         ; The ones after it move down with interrupts off.
@@ -106,6 +103,7 @@ frame_unhook:
 ;
 ; @param A  the round: 0 the frame's (every hook), 1 the half-way one
 ;           (the hooks of both rounds)
+; @return C  set (irq.s counts on it)
 ; ------------------------------------------------------------------------
 hooks_run:
         sta     round
@@ -113,7 +111,8 @@ hooks_run:
 @hook:
         cpx     hook_count
         bcs     @done
-        stx     link
+        txa                             ; X on the stack round the call
+        pha
         lda     round
         beq     @call
         lda     hook_both,x
@@ -126,7 +125,8 @@ hooks_run:
         lda     round
         jsr     hook_call
 @next:
-        ldx     link
+        pla
+        tax
         inx
         bne     @hook
 @done:

@@ -25,7 +25,6 @@ KEYNUM_CBM      = 7*8 + 5
 matrix:      .res 8             ; this frame's keys, 1 = down; key_matrix
 modifiers:   .res 1             ; gives both: MOD_ bits held now
 port1_lines: .res 1             ; control port 1's lines, 1 = active (the mouse buttons)
-port1_idle:  .res 1             ; the same, 1 = not in use
 
         .segment "RODATA"
 
@@ -95,7 +94,6 @@ keyboard_scan:
         lda     #$FF
         sta     CIA1_PRA
         lda     CIA1_PRB
-        sta     port1_idle
         eor     #$FF
         sta     port1_lines
 
@@ -105,8 +103,8 @@ keyboard_scan:
         eor     #$FF
         sta     CIA1_PRA
         lda     CIA1_PRB
+        ora     port1_lines
         eor     #$FF
-        and     port1_idle
         sta     matrix,x
         dex
         bpl     @row
@@ -172,11 +170,10 @@ key_char:
         tay
         txa
         lsr     a                       ; MOD_SHIFT in C
-        bcc     @normal
-        lda     keys_shifted,y
-        rts
-@normal:
         lda     keys_normal,y
+        bcc     @done
+        lda     keys_shifted,y
+@done:
         rts
 
 ; ------------------------------------------------------------------------
