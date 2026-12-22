@@ -779,18 +779,31 @@ the directory.
   application owns, made from `O65_SEGMENTS` at start, holds for each
   segment its place (0 until known) and its entry in the libraries'
   table (none while it is not in memory), with the application's
-  device and file name. The first read of a segment opens with
-  `UNIT_AT` and keeps the place it gets; every later read of it opens
-  with `UNIT_PLACE`, with no directory search. A stamp that does not
-  match drops every place of the file, and the read is tried once more
-  by name.
+  device and file name. A segment's place, once known, is read with
+  `UNIT_PLACE`, with no directory search. A stamp that does not match
+  drops every place of the file, and the read is tried once more by
+  name.
+- **Places learnt while reading** (the user's decision): on closing a
+  file opened at a place or by name, the extension gives back in
+  `RQ_POSITION` the place of the block after the last one read: the
+  link of that last block, which the drive has read anyway. As every
+  part starts a new block, reading the core gives segment 1's place,
+  and reading any segment to its end gives the next one's, for free.
+  A segment whose place is not known yet is opened with `UNIT_PLACE`
+  at the nearest known place before it and a count of blocks to pass
+  over first (in the request, beside `RQ_POSITION`); only with no
+  place known at all (a stamp that did not match) is it found from the
+  file's start with `UNIT_AT`. So a walk crosses only segments not yet
+  read, never the core.
 - **What each extension does:**
   - **IEC.KXT on a drive that runs a 1541's DOS:** the drive program
     takes a track and sector instead of a name and sends from there
     (`d_file` already does, after the directory search). For `UNIT_AT`
     it finds the file by its name, follows the links of the blocks
     before the one asked for without sending them, and sends that
-    block's track and sector first. Following links costs a read per
+    block's track and sector first; for `UNIT_PLACE` with a count, it
+    follows that many links from the place the same way. It sends the
+    last block's link with it, for the place after. Following links costs a read per
     block in the drive (the interleave puts a block about half a turn
     from the one before it) but nothing on the bus.
   - **IEC.KXT on other drives** (1571, 1581, CMD drives, an SD2IEC with
@@ -837,20 +850,22 @@ the directory.
   FILER's copying, the word processor to come. Applications without
   segments are as now.
 
-### To settle with the user
+### Settled with the user (2026-12-22)
 
-- Whether the first segment's place is learnt while the core loads (the
-  fast loader could send the next block's track and sector with the
-  core's last block) or only at its first call.
-- Whether `seg_call` should also have a variant that returns with the
-  carry set instead of stopping the application, for programs that can
-  go on without a segment.
-- The message for a missing disk: a box from `seg_call`, as above, or
-  the application stopped at once.
-- Whether DIRECTORY, FILEDLG and the other libraries and widgets get
-  places too, kept by the system the first time each is read, so that
-  loading one again after it was purged skips the directory search as
-  well. Nothing in the design above stops it.
+- **Places are learnt while reading** (*Places learnt while reading*
+  above), not by walking at a segment's first call: the core's last
+  block gives segment 1's place.
+- **No variant of `seg_call` that returns with the carry set:** a
+  segment that cannot be read for want of room stops the application.
+  One is added only when a real program needs to go on without a
+  segment.
+- **A missing disk is asked for** in a box from `seg_call`, Retry or
+  Cancel, as above; Cancel stops the application.
+- **Libraries and widgets get places too, after segments:** the system
+  keeps the place of each library and widget file the first time it is
+  read, so that loading one again after it was purged skips the
+  directory search. Their files then carry the o65 stamp, so that a
+  disk changed is caught. A step of its own, once segments work.
 
 ## KERNAL extensions
 
@@ -2234,13 +2249,17 @@ DOS's validate, copy and scratch see all of it.
   they need none of the growing and rewriting above, nor the check in
   each block (the o65 stamp does its work), and their table is the
   core's option `O65_SEGMENTS`, not a header block.
-- **To settle with the user:** whether the two forms share one header
-  (a header block in both, or the table in the first record's header in
-  both), so that the build and the library read one format; whether
-  splicing new blocks into the
-  middle of the chain (`B-A`, and the directory's count of blocks
-  rewritten) is ever wanted, which would need the system to allocate
-  and so another plan.
+- **Settled with the user (2026-12-22):**
+  - **The two forms keep their own tables:** applications' files in
+    the core's o65 option, so they stay o65 files from their first byte
+    and start with nothing more to read; data files in a header block,
+    read by `RECORDS`, which is loaded only by the programs that use
+    it. One reader for both would sit in the loader's resident high
+    area and save only a few dozen bytes.
+  - **No splicing:** a record that grows is moved to a free run or to
+    the end, never given blocks in the middle of the chain. The DOS
+    does all the allocating; a file's holes go when it is written
+    whole.
 
 ### Libraries (built)
 
