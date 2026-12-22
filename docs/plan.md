@@ -494,6 +494,125 @@ desktop.
   tools of 1 to 2 KiB. Purgeable blocks stretch that; with an REU,
   applications that are not in use make room (below).
 
+### Timer events (designed, not built)
+
+(Decided with the user, 2026-12-23.) An application gets an event only
+when the user does something, or a request of its own is done, so
+nothing in it moves by itself. A timer event changes that, for windowed
+applications (a clock) and full-screen ones (falling blocks) alike.
+
+- An application asks for one every so many frames, and may change that
+  or stop it: one timer an application, a new entry at the end of the
+  desktop's jump table (`API_VERSION` raised, `API_OLDEST` not).
+- The event goes to the view it named, whether it has the focus or not,
+  from the event loop: no code of the application runs in the interrupt.
+- It never waits in the queue. The loop compares `ticks` with when the
+  timer is next due, once no other event waits; frames missed (a disk
+  read, a slow redraw) make one event, not several. `get_event` sends it
+  to the view as it does a request's reply (`io_deliver`).
+- None is sent while a menu is open or a window is dragged, as those
+  have loops of their own (`queue_get`), so a game pauses by itself.
+- While a dialog is open the other applications' timers go on, not that
+  of the application that opened it.
+- While an application is full screen, the others' timers stop.
+- The shortest time is one frame.
+- The timer ends with its application.
+
+### The pointer entering and leaving a view (designed, not built)
+
+(The user's idea, 2026-12-23.) A view may be told when the pointer comes
+over it and when it goes: to light up a button, to change the pointer's
+shape over text (`pointer_set`), to explain an item in a line of text.
+
+- **Two broadcasts,** `CM_MOUSE_ENTER` and `CM_MOUSE_LEAVE`, sent to the
+  view alone, as `CM_IO_DONE` is. Not event types: all eight bits of
+  `EVENT_TYPE` are taken.
+- **Only views that ask** get them, by an option bit (two of `V_OPTIONS`
+  are free), so that nothing changes for the others.
+- **When:** the pointer already sends `EV_MOUSE_MOVE` for each new cell,
+  and the group finds the view under it. The desktop keeps the last
+  view that asked and compares: leave to the old one, then enter to the
+  new one. Of views in each other, only the innermost that asks counts.
+- **A view can come or go under a pointer that stands still:** a window
+  opened, closed, moved, or brought forward. So it is looked at again
+  once such a change is drawn, not only when the pointer moves.
+- **A view taken away** is forgotten at once, without a leave: it must
+  never be called after its window or application is gone.
+- **Modal dialogs and menus:** views outside an open dialog get no enter,
+  and one the pointer was over gets its leave when the dialog opens. An
+  open menu reads the events itself, so all is looked at again when it
+  closes.
+
+### Full-screen applications (designed, not built)
+
+(Talked over on 2026-12-23.) A game, say, wants characters of its own,
+but every window shares the one character set and all of it is in use.
+So an application may take the whole screen but the menu bar.
+
+**Decided with the user:**
+
+- It is a regular application, started from the filer. The desktop and
+  the running applications stay in memory. No expansion memory is used:
+  few users have it, and a game needs memory it can count on.
+- The menu bar stays visible, with one thing to choose: Quit.
+- It may redefine the characters the bar does not need. When it closes,
+  the font is restored and the windows are drawn again.
+- No message boxes or dialogs: it draws its own messages, and asks
+  itself about what is not saved.
+- No other application can be brought forward while it runs.
+- It is run through events, the timer's among them; it hooks nothing
+  into the interrupt.
+- The mouse pointer stays, moved by the mouse or the joystick as on the
+  desktop. A game steered by joystick is therefore not possible. These
+  limits on the kinds of game are accepted; one that needs more is a
+  main program (*The kernel on its own*) with a disk of its own.
+
+**How:**
+
+- **The screen:** a window without a frame over rows 1 to 24, in front
+  of all others. Those are then hidden, and drawing leaves hidden cells
+  alone, so other applications need not know.
+- **The keys** that bring windows forward (C=+1 to C=+9) are off, and so
+  are the system menu's applications and About. C=+Q quits the
+  full-screen application, not the system.
+- **The characters:** the bar and its menu need about 12: the system
+  menu's mark, the letters of Quit, the C= logo and the box's six lines.
+  The application has the rest, some 240; those it leaves alone it can
+  use for its text. The bar, the chosen item and a box's shadow are
+  reversed cells today: here they are drawn without, plain letters on
+  the paper colour, the chosen item white among light blue, no shadow.
+  (Or some more characters are kept, for the bar to look as it does.)
+  A box already saves the cells under it and puts them back.
+- **Restoring the font:** `FONT` builds it again. It is kept in memory,
+  not purgeable, while the application runs (704 bytes), so that ending
+  never needs a disk.
+- **Sprites:** the pointer keeps sprite 0 and its shape at `$C400`; the
+  application takes others (`sprite_take`). Their shapes must be in the
+  VIC-II's bank 3, where only the application's own characters are free:
+  8 of them given up are one shape. `$C440` to `$C7FF` would hold 15,
+  but programs' data lies there now.
+- **Memory:** a header option gives how much it needs, checked before
+  any is taken; too little, and a box asks to close other applications.
+  An amount that is always there with the others closed is promised to
+  programmers, set once it is measured on the built system. On
+  2026-12-23, without an REU and with only the shell: 30,250 bytes free,
+  the largest piece 21,311.
+- **Ending:** closing, Quit, RUN/STOP+RESTORE and a crash all go through
+  the system's own ending of an application, which restores the font
+  first, before any box or window is drawn. A message of the system's
+  (no memory, say) comes after that, on the desktop.
+- **A call for a box or a dialog** (`message_box`, `error_box`,
+  `dialog_run`) made all the same must do no harm: it returns at once,
+  as if cancelled.
+
+**Weighed and not taken:** a game as a main program in place of the
+desktop (*The kernel on its own*; it stays for games with a disk of
+their own); the desktop and applications copied to an REU and back;
+dropping the desktop's code while the game runs and reading it again:
+with the menus kept that gives only some 3.5 KB, costs seconds of
+reading and the system disk in the drive, and a failed read would lose
+the documents not saved.
+
 ## Libraries
 
 (Planned and built 2026-12-19; user's decision: libraries, of which a
