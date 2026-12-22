@@ -16,12 +16,10 @@
 ; each time the system is idle. Reading never stops the machine between
 ; bytes: the drive, as talker, waits for the C64 to be ready, and the C64
 ; looks once and comes back next time, for up to PATIENCE ticks. Writing
-; can: once the C64 has said it is ready to send, it must start the bits
-; within 200 microseconds of the drive being ready for data, or the
-; drive takes the pause for EOI. So it waits with interrupts off, and the
-; pointer stops while a drive opens a file or stores a sector (up to a
-; few seconds, as with the KERNAL); the same goes for the bytes under ATN,
-; which a busy drive takes only when it is done.
+; waits for the drive, which may open a file or store a sector meanwhile
+; (up to a few seconds), but with interrupts on, so the pointer moves on
+; (see send_byte); the same goes for the bytes under ATN, which a busy
+; drive takes only when it is done.
 ;
 ; A file opened with UNIT_FAST (the system's loader does, for programs)
 ; is read fast from a drive that runs a 1541's DOS: the boot loader's
@@ -48,6 +46,11 @@ ONE_SHOT        = %00011001     ; start, one shot, load the latch
 TIMER_RUNNING   = %00000001     ; in TIMER_B_CONTROL, until a one-shot runs out
 EOI_WAIT        = 1             ; 256 cycles: the 200 microseconds of EOI
 ONE_MS          = 4             ; 1024 cycles
+
+; send_byte's wait for a listener, in tries of some 400 cycles.
+READY_POLLS     = 16            ; looks at DATA with CLK let go, 11 cycles each
+SETTLE          = 30            ; 5 cycles each: a listener's answer to CLK
+READY_TRIES     = 25000         ; some 10 seconds
 
 ; Commands under ATN.
 LISTEN          = $20
@@ -436,8 +439,7 @@ store_next:
 ; Sends the next byte to write, with EOI when it is the last. A drive
 ; still busy with the last command may take a while to listen (hold
 ; DATA): until it does the byte waits in byte (pending) for the next
-; call. Then the C64 says it is ready to send (CLK let go) and waits,
-; interrupts off, for the drive to be ready for data.
+; call. Then send_byte waits for the drive to be ready for data.
 ;
 ; @return C  clear when it was sent; else A is NOT_READY or the error
 ; ------------------------------------------------------------------------
@@ -466,10 +468,7 @@ send_next:
 @send:
         lda     #0
         sta     pending
-        php
-        sei
         jsr     send_byte
-        plp                             ; the I flag as it was; keeps A
         cmp     #IO_OK + 1              ; C set when not IO_OK
         rts
 @no_device:
@@ -648,6 +647,7 @@ under_atn:
         jsr     data_high
         jsr     atn_on
         jsr     clk_low
+        plp
         lda     #ONE_MS
         jsr     start_timer
 @wait:
@@ -656,14 +656,28 @@ under_atn:
         lda     #0
         sta     eoi
         jsr     send_byte
-        plp                             ; the I flag as it was; keeps A
         cmp     #IO_OK + 1
         rts
 
 ; ------------------------------------------------------------------------
 ; Sends byte (with EOI when eoi is 1) to the listening devices, as
-; talker, holding CLK, waiting for them to be ready. Interrupts must be
-; off. Changes X and Y.
+; talker, holding CLK, waiting for them to be ready. Changes X and Y.
+;
+; A listener that is ready lets DATA go once it sees CLK let go, and then
+; takes 200 microseconds without the bits for EOI. So a byte that is not
+; the last cannot wait with CLK let go and interrupts on: an interrupt
+; would make it one. Instead CLK is let go for a moment only, interrupts
+; off, and pulled again when no answer came. A listener that saw it just
+; then lets DATA go all the same, and takes the CLK pulled for the start
+; of the bits, for which it waits without a limit. Under ATN, where every
+; device listens, one that is ready waits for the others to let DATA go
+; before it looks at CLK again (in the DOS of every drive but the 1540),
+; so it takes none of these moments for a bit.
+;
+; The last byte waits with CLK let go: there an interrupt only makes the
+; pause longer, which is what tells EOI.
+;
+; Interrupts are off only for such a moment and for the bits.
 ;
 ; @return A  IO_OK, IO_NO_DEVICE or IO_TIMEOUT
 ; ------------------------------------------------------------------------
@@ -671,22 +685,62 @@ send_byte:
         ; Someone listening holds DATA.
         jsr     bus
         bcs     @no_device
+        php                             ; the I flag, for between the tries
+        lda     eoi
+        bne     @last
 
-        ; Ready to send; the listener lets DATA go when ready for data.
+        lda     #<READY_TRIES
+        sta     count
+        lda     #>READY_TRIES
+        sta     count + 1
+@try:
+        sei
+        jsr     bus
+        bcs     @bits                   ; answered the last try after all
+        jsr     clk_high
+        ldx     #READY_POLLS
+@poll:
+        lda     CIA2_PRA
+        bmi     @bits                   ; DATA let go: ready
+        dex
+        bne     @poll
+        jsr     clk_low
+        plp
+        php
+        ldx     #SETTLE
+@settle:
+        dex
+        bne     @settle
+        lda     count
+        bne     @low
+        dec     count + 1
+@low:
+        dec     count
+        lda     count
+        ora     count + 1
+        bne     @try
+@late:
+        plp
+@timeout:
+        lda     #IO_TIMEOUT
+        rts
+@no_device:
+        lda     #IO_NO_DEVICE
+        rts
+
+@last:
         jsr     clk_high
         lda     #DATA_IN
         tax
         jsr     wait_line
-        bcs     @timeout
-        lda     eoi
-        beq     @bits
+        bcs     @late
 
         ; EOI: not starting; the listener answers by pulling DATA for a
         ; moment (some 60 microseconds, about 250 after it was ready).
-        ; A poll a bad line holds up can miss so short a pulse: one not
-        ; seen within a millisecond was missed, and the listener already
-        ; waits for the bits. (Waiting for it then lost the byte now and
-        ; then: a name or a command cut short.)
+        ; A poll a bad line or an interrupt holds up can miss so short a
+        ; pulse: one not seen within a millisecond was missed, and the
+        ; listener already waits for the bits. (Waiting for it then lost
+        ; the byte now and then: a name or a command cut short.)
         lda     #ONE_MS
         jsr     start_timer
 @answer:
@@ -699,9 +753,10 @@ send_byte:
         lda     #DATA_IN
         tax
         jsr     wait_line
-        bcs     @timeout
+        bcs     @late
 
 @bits:
+        sei
         ; CLK pulled: the bits come. Each goes onto DATA (released is 1)
         ; while CLK is low, about 55 cycles, and is valid while CLK is let
         ; go, about 25; then CLK is pulled and DATA let go again.
@@ -731,18 +786,13 @@ send_byte:
         dex
         bne     @bit
 
-        ; The listener pulls DATA when it has the byte.
+        ; The listener pulls DATA when it has the byte, and holds it.
+        plp
         lda     #DATA_IN
         ldx     #0
         jsr     wait_line
         bcs     @timeout
         lda     #IO_OK
-        rts
-@no_device:
-        lda     #IO_NO_DEVICE
-        rts
-@timeout:
-        lda     #IO_TIMEOUT
         rts
 
 ; ------------------------------------------------------------------------
@@ -1276,10 +1326,7 @@ send_command:
         iny
 @eoi:
         sty     eoi
-        php
-        sei
         jsr     send_byte
-        plp                             ; the I flag as it was; keeps A
         cmp     #IO_OK + 1
         bcs     @failed
         ldx     cmd_at
