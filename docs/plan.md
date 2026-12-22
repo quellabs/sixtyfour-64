@@ -2425,7 +2425,7 @@ keeps it out for good. Four changes, made before any REU code:
    code, and not purgeable: thrown away, it would pin the code without
    anyone noticing.
 3. **Code a handle that moves by pages.** (Tried 2026-12-20 and
-   dropped; the work is on the branch `heap-move-code`, for reference.)
+   dropped.)
    It was built for applications: the kernel moved an application's
    code down by whole pages between the desktop's events
    (`mem_move_code`) and fixed frame hooks into it; the desktop fixed the
