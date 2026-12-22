@@ -252,7 +252,7 @@ want_col    = want_row + REC_COL
 kind        = want_row + REC_KIND ; set_cell's: the new contents
 data_len    = want_row + REC_LEN
 at:         .res 2              ; its record, or where it would go
-data_at:    .res 2              ; insert_record's: its bytes, less REC_DATA
+data_at:    .res 2              ; set_cell's: its bytes, less REC_DATA
 number:     .res DEC_SIZE       ; a number read
 size:       .res 1              ; a record's bytes
 count:      .res 2              ; the records' length
@@ -1561,14 +1561,14 @@ commit:
         ldx     #>not_formula
         jmp     error_box
 @enter:
-        lda     #0
-        sta     editing
         jsr     enter_text
         bcc     @put
-        lda     #<no_room
+        lda     #<no_room               ; the cell as it was
         ldx     #>no_room
-        jsr     error_box
+        jmp     error_box
 @put:
+        lda     #0
+        sta     editing
         jmp     recalc_cell
 @done:
         rts
@@ -1768,18 +1768,19 @@ enter_text:
         bne     set_kind
 
 @quoted:                                ; the text after the '
-        dec     edit_len
+        ldy     edit_len
+        dey
         lda     #<(edit + 1 - REC_DATA)
         ldx     #>(edit + 1 - REC_DATA)
         jmp     @data
 @text:
+        ldy     edit_len
         lda     #<(edit - REC_DATA)
         ldx     #>(edit - REC_DATA)
 @data:
         sta     r2
         stx     r2 + 1
-        lda     edit_len
-        sta     data_len
+        sty     data_len
         ldx     #KIND_TEXT
         bne     set_kind
 
@@ -1794,7 +1795,7 @@ set_kind:
 
 ; ------------------------------------------------------------------------
 ; Sets a cell, replacing or removing its record, and marks the sheet
-; changed.
+; changed. Without memory for it the cell stays as it was.
 ;
 ; @param want_row, want_col  the cell
 ; @param kind                the new kind, or 0 to clear it
@@ -1803,21 +1804,29 @@ set_kind:
 ; @return C                  set when there was no memory for it
 ; ------------------------------------------------------------------------
 set_cell:
-        lda     #1
-        sta     changed
-        sta     whole
         lda     r2                      ; kept: entering changes r2
-        pha
+        sta     data_at
         lda     r2 + 1
-        pha
+        sta     data_at + 1
         lda     want_row
         jsr     enter_band
-        pla
-        sta     r2 + 1
-        pla
-        sta     r2
         jsr     find
         bne     @new
+        lda     kind
+        beq     @remove
+        jsr     record_size             ; room for what the new record is
+        sta     size                    ; longer first
+        lda     data_len
+        clc
+        adc     #REC_DATA
+        sec
+        sbc     size
+        bcc     @remove
+        beq     @remove
+        sta     size
+        jsr     make_room
+        bcs     @full
+@remove:
         jsr     remove_record
 @new:
         lda     kind
@@ -1836,6 +1845,9 @@ set_cell:
         rts
 @left:
         jsr     leave_band
+        lda     #1
+        sta     changed
+        sta     whole
         clc
         rts
 
@@ -1898,14 +1910,10 @@ remove_record:
 ; Inserts a new record at at.
 ;
 ; @param want_row, want_col, kind  its address and kind
-; @param r2, data_len              what it holds (r2 less REC_DATA)
+; @param data_at, data_len         what it holds (data_at less REC_DATA)
 ; @return C  set when there is no room
 ; ------------------------------------------------------------------------
 insert_record:
-        lda     r2                      ; kept: the allocator changes r2
-        sta     data_at
-        lda     r2 + 1
-        sta     data_at + 1
         lda     data_len
         clc
         adc     #REC_DATA
