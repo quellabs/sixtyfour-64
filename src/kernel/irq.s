@@ -28,7 +28,7 @@ FRAME_LINE = 251                ; the first line below the text area
 IRQ_VECTOR = $FFFE
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
-        .segment "KERNELZP2": zeropage
+        .segment "BSS"
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 

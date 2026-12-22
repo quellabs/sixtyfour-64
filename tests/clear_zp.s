@@ -4,7 +4,6 @@
 
         .export clear_zp
         .import __KERNELZP_RUN__, __KERNELZP_SIZE__
-        .import __KERNELZP2_RUN__, __KERNELZP2_SIZE__
 
         .segment "CODE"
 
@@ -15,11 +14,4 @@ clear_zp:
         sta     __KERNELZP_RUN__ - 1,x
         dex
         bne     @byte
-        ldx     #<__KERNELZP2_SIZE__
-        beq     @done
-@byte2:
-        sta     __KERNELZP2_RUN__ - 1,x
-        dex
-        bne     @byte2
-@done:
         rts

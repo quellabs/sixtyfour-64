@@ -22,5 +22,5 @@ r0              = $02
 r1              = $04
 r2              = $06
 r3              = $08
-event           = $10
-ticks           = $14
+event           = $0A
+ticks           = $0E

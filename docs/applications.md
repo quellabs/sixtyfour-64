@@ -30,7 +30,7 @@ row on the splash screen, or a default one without an `.icn`; with
 the build puts the bit in the file's header only, as `KIND_PACKED`).
 
 The segments are `TAG` (first, always), `CODE`, `RODATA`, `DATA` and
-`BSS`. A program has no zero page of its own: it shares the system's
+`BSS`. A program has no zero page to itself: it shares the system's
 (below). `BSS` is cleared when the file is loaded; `DATA` holds its
 initial values, and as an application is loaded again each time it
 starts, these are fresh every time.
@@ -111,11 +111,18 @@ the desktop's (`self`, `target`, `vector`):
 | Name | Address | What |
 |---|---|---|
 | `r0` to `r3` | `$02` to `$09` | scratch, two bytes each; arguments of some calls |
-| `self` | `$0A` | the view being worked on |
-| `target` | `$0C` | another view: the one inserted, removed, ... |
-| `vector` | `$0E` | the desktop's, for calls through a pointer |
-| `event` | `$10` | the event being handled, four bytes |
-| `ticks` | `$14` | counts frames |
+| `event` | `$0A` | the event being handled, four bytes |
+| `ticks` | `$0E` | counts frames |
+| `self` | `$60` | the view being worked on |
+| `target` | `$62` | another view: the one inserted, removed, ... |
+| `vector` | `$64` | the desktop's, for calls through a pointer |
+| | `$70` to `$FF` | for programs, inside a handler (`PROGRAM_ZP`) |
+
+`$70` to `$FF` the system leaves alone, but every application, widget and
+library may use the same bytes: a value there is lost when the handler
+returns, and at any call that may run another's code, such as a widget's
+or a library's entry, a dialog, or drawing a view
+([the whole layout](zero-page.md)).
 
 `r0` to `r3` may be used inside a handler, but are not kept between
 events, nor across calls into the system: a value needed after a call

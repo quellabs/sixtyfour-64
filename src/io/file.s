@@ -27,15 +27,15 @@ file_rq:    REQUEST 8, UNIT, IO_OPEN, chunk, 0, 0
 
 chunk:      .res CHUNK          ; what was read; first the name and ",U,R"
         .assert NAME_MAX + 4 <= CHUNK, error, "the name must fit in chunk"
+ended:      .res 1              ; 1 once the file's end was read
+load_owner: .res 1
 
         .segment "KERNELZP": zeropage
 
-chunk_len:  .res 1              ; these three in this order (open_file)
+chunk_len:  .res 1
 chunk_at:   .res 1
-ended:      .res 1              ; 1 once the file's end was read
 saved_x:    .res 1
 saved_y:    .res 1
-load_owner: .res 1
 
         .segment "RODATA"
 
@@ -121,12 +121,10 @@ make_open_name:
 ; @return C  set when it could not (the file is closed again), A then 0
 ; ------------------------------------------------------------------------
 open_file:
-        ldx     #2
         lda     #0
-@clear:
-        sta     chunk_len,x             ; chunk_len, chunk_at, ended
-        dex
-        bpl     @clear
+        sta     chunk_len
+        sta     chunk_at
+        sta     ended
         lda     #IO_OPEN
         ldx     #UNIT | UNIT_FAST
         jsr     request                 ; Z set: IO_OK

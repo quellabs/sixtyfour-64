@@ -18,7 +18,7 @@
         .export video_mode, video_kernel, video_save, video_restore, video_text
         .export screen_clear
         .export sprite_take, sprite_give, sprites_forget
-        .exportzp sprites_taken         ; for the tests
+        .export sprites_taken           ; for the tests
 
         .importzp r0, r1
         .import column_bit              ; keyboard.s's: a bit for each of 8
@@ -32,7 +32,7 @@ VIC_KEPT        = 4             ; vic_kept's registers
 
 saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
 
-        .segment "KERNELZP": zeropage
+        .segment "BSS"
 
 sprites_taken: .res 1           ; a bit for each sprite taken
 new_bank:   .res 1              ; video_mode's bank, 0 to 3

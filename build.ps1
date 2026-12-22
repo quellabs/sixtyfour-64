@@ -187,6 +187,24 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
     throw "exomizer not found in ${exoHome}: build it there (see README.md)"
 }
 
+# The kernel's decruncher (src/io/decrunch.s): exomizer's own with its
+# zero page moved to the 8 bytes from UNPACK_ZP on.
+$kernelExo = Join-Path $build 'decrunch'
+New-Item -ItemType Directory -Force $kernelExo | Out-Null
+$text = "; Exomizer's exodecrunch.s, its zero page addresses changed by build.ps1.`n" +
+    [IO.File]::ReadAllText($exodecrunch)
+$places = [ordered]@{ zp_len_lo = '$9e'; zp_len_hi = '$9f'; zp_src_lo = '$ae'
+    zp_bits_hi = '$a7'; zp_bitbuf = '$fd' }
+$offsets = @{ zp_len_lo = 0; zp_len_hi = 1; zp_src_lo = 2; zp_bits_hi = 4; zp_bitbuf = 5 }
+foreach ($name in $places.Keys) {
+    $line = '(?m)^' + $name + '\s*=\s*' + [regex]::Escape($places[$name])
+    if ([regex]::Matches($text, $line).Count -ne 1) {
+        throw "exodecrunch.s does not set $name as expected"
+    }
+    $text = [regex]::Replace($text, $line, "$name = UNPACK_ZP + $($offsets[$name])")
+}
+[IO.File]::WriteAllText((Join-Path $kernelExo 'exodecrunch.s'), $text)
+
 New-Item -ItemType Directory -Force $build | Out-Null
 
 # The main program the kernel starts, for src\kernel\mainprog.s.
@@ -221,7 +239,7 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     }
     $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', (Split-Path $exodecrunch),
+    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', $kernelExo,
         '-I', $build, '-o', $obj, $src.FullName)
     if (@('tv', 'desk') -contains $src.Directory.Name) {
         $deskObjects += $obj
@@ -588,7 +606,7 @@ if ($Test) {
             }
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
             '--asm-include-dir', $include, '--asm-include-dir', $sdk,
-            '--asm-include-dir', (Split-Path $exodecrunch), '--bin-include-dir', $build,
+            '--asm-include-dir', $kernelExo, '--bin-include-dir', $build,
             '-o', $exe, $testFile.FullName) + $linked)
         # At most 200 million cycles: a test that hangs (a modal loop waiting
         # for events it never gets) fails instead of running on.

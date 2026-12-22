@@ -97,10 +97,6 @@ ext_add:
         beq     @not_extension
         cmp     #KIND_APPLICATION
         bcs     @not_extension
-        ldy     #TAG_API                ; a tag without TAG_TABLE
-        lda     (r0),y
-        cmp     #EXT_OLDEST
-        bcc     @too_old
 
         ; Its hardware there? No probe is yes.
         lda     #0
@@ -124,9 +120,6 @@ ext_add:
 
 @not_extension:
         lda     #LOAD_NOT_EXTENSION
-        bne     @refuse
-@too_old:
-        lda     #O65_TOO_OLD
         bne     @refuse
 @not_there:
         lda     #LOAD_NOT_THERE

@@ -288,7 +288,7 @@ system puts the screen and its character set in bank 3:
 
 | Address | What |
 |---|---|
-| `$0002`–`$00FF` | zero page: the kernel's (`$02`–`$09`, `$10`–`$15`, and its variables at `$20`–`$8F` and `$C0`–`$FA`) and the main program's (`$0A`–`$0F`, `$16`–`$1F`); the unpacker uses `$9E`, `$9F`, `$A7`, `$AE`, `$AF` and `$FD`–`$FF` |
+| `$0002`–`$00FF` | zero page ([its layout](zero-page.md)): the kernel's to `$5F`, the main program's from `$60` (the desktop's to `$6F`, programs' from `$70`) |
 | `$0100`–`$01FF` | the stack |
 | `$0200`–`$03FF` | the KERNAL's work area during the start (the copier runs at `$0340`); after it, the heap's first free block |
 | `$0400`–`$04FF` | the kernel's jump table (with the main program's room a fixed block of the system's, its header at `$03FA`) (the old screen at `$0400` is free, as the screen moves to bank 3) |
@@ -298,7 +298,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.6 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.4 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -468,7 +468,8 @@ desktop.
   version it needs, its sizes, and two entry points: `init` (make its
   windows and menus) and `quit`.
 - **Zero page:** an application uses the system's scratch bytes only
-  inside a handler. Nothing of its own lives in zero page between events,
+  and `$70` to `$FF` inside a handler ([the layout](zero-page.md)).
+  Nothing of its own lives in zero page between events,
   so no zero page is saved or swapped.
 - **Switching:** clicking any window of an application, the window keys,
   or the system menu's list of running applications; the menu bar follows
@@ -3508,9 +3509,31 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   walks ending in `at_end`). Free after boot: 27,321 bytes (506 more);
   the kernel ends at `$FC9E`.
 
+  The zero page laid out anew (2026-12-22, the user's design): the
+  kernel lowest, the unpacker with it, then the desktop, and `$70` to
+  `$FF` for programs ([the layout](zero-page.md)).
+  - **A rule from it: the zero page is not a way to make the kernel
+    smaller.** The size pass below had put 169 bytes of variables there
+    for the shorter code alone, arrays too. Making code smaller means
+    better code: tables, shared routines, less to do. A variable goes to
+    the zero page only when it is used in place as a pointer, in an
+    inner loop, for each byte of a file, or throughout a module (the
+    allocator's).
+  - 66 bytes stay: the allocator's, the o65 loader's working values, the
+    file reader's, arithmetic's. The other 103 are back in high memory:
+    256 bytes more there, 1,426 free.
+  - Exomizer's decruncher has its addresses fixed in its source;
+    `build.ps1` moves them to `$10` in the copy the kernel is built with.
+    The start no longer keeps bytes it shared with the boot loader.
+  - `API_VERSION` and `API_OLDEST` 14: `event`, `ticks`, `self`,
+    `target` and `vector` moved, so files built before are refused
+    (`EXT_OLDEST` went, being older).
+  - Open: bytes an application keeps between events, by swapping them or
+    by a piece of its own for each.
+
   A kernel size pass (2026-12-22): 967 bytes, 715 free in the high area
   before it and 1,682 after.
-  - **Variables in the zero page** (603): `$20` to `$8F` and `$C0` to
+  - **Variables in the zero page** (603; most taken back, above): `$20` to `$8F` and `$C0` to
     `$FA` were no one's. The busiest variables are there (`KERNELZP`,
     `KERNELZP2` in `cfg/system.cfg`), each access a byte shorter. The
     KERNAL uses `$90` to `$BF` while the start loads, and of the rest

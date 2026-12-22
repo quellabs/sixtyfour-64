@@ -9,13 +9,14 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 13            ; the jump tables' version this system has
+API_VERSION     = 14            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
-                                ; desktop's draw_part, clip_of)
-API_OLDEST      = 6             ; the oldest it runs: 6 took queue_get out of
-                                ; the kernel's table (the EVENTS library's)
+                                ; desktop's draw_part, clip_of; 14: the
+                                ; zero page's addresses)
+API_OLDEST      = 14            ; the oldest it runs: 14 moved event, ticks,
+                                ; self, target and vector
 
 ; The main program's room (docs/plan.md, "The kernel on its own"): a
 ; fixed place for its entry table, which the kernel copies there from the
@@ -41,12 +42,14 @@ SYSTEM_DRIVE    = $04FF
 HOOK_FRAME      = 0
 HOOK_BOTH       = 1
 
-; The zero page the main program has, as it likes (the desktop: self,
-; target and vector): $0A to $0F and $16 to $1F. The kernel's is $02 to
-; $09 (r0 to r3), $10 to $15 (event, ticks), and its variables at $20 to
-; $8F and $C0 to $FA; unpacking a file changes $9E to $AF and $FD to $FF.
-MAIN_ZP         = $0A
-MAIN_ZP_MORE    = $16
+; The zero page, lowest first: the kernel's to $5F (r0 to r3, event,
+; ticks, the unpacker's, its variables), then the main program's from
+; MAIN_ZP to $FF, as it likes. The desktop keeps self, target and vector
+; there and leaves programs PROGRAM_ZP to $FF. While the system starts,
+; the KERNAL uses $90 and up: what a main program's boot entry puts there
+; is lost before run.
+MAIN_ZP         = $60
+PROGRAM_ZP      = $70
 
 ; The part every file has.
 TAG_MAGIC       = 0             ; 2: "64"
@@ -65,9 +68,6 @@ TAG_IDLE        = 14            ; 2: a piece of a request's work, or 0
 TAG_INTERRUPT   = 16            ; 2: called each frame, or 0
 TAG_TABLE       = 18            ; 2: its entry table, for programs (a KEXT's), or 0
 TAG_EXTENSION   = 20            ; its name
-EXT_OLDEST      = 12            ; storage ones took devices then (device_take),
-                                ; and the drives' match texts went: older
-                                ; ones are refused
 
 ; The main program's.
 TAG_BOOT        = 5             ; 2: called while the boot loader still reads fast

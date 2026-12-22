@@ -16,7 +16,7 @@
         .import _exit
         .import video_mode, video_kernel, video_save, video_restore
         .import sprite_take, sprite_give, sprites_forget
-        .importzp sprites_taken
+        .import sprites_taken
 
         .segment "BSS"
 
