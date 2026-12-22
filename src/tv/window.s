@@ -693,6 +693,7 @@ put_title:
         cpy     title_len
         beq     @done
         lda     (r1),y
+        and     #$FF ^ REVERSED         ; shifted letters: buf_text
         ora     reverse
         sta     buf_code,x
         lda     ink

@@ -178,7 +178,9 @@ buf_fill:
 
 ; ------------------------------------------------------------------------
 ; Puts a 0-ended text in the draw buffer at buf_at, and moves buf_at on.
-; The character set is indexed by ASCII (charset.inc).
+; The character set is indexed by ASCII (charset.inc). A shifted letter
+; ($C1 to $DA, in names other programs gave their files) shows as its
+; capital: bit 7 of a character is left off.
 ;
 ; @param r0  the text
 ; @param A   bits put into every code: REVERSED, or 0
@@ -192,6 +194,7 @@ buf_text:
 @char:
         lda     (r0),y
         beq     @done
+        and     #$FF ^ REVERSED
         ora     fill_code
         sta     buf_code,x
         lda     fill_color

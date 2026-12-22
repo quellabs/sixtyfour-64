@@ -392,6 +392,7 @@ find_letter:
         jsr     item_text
         ldy     #0
         lda     (r0),y
+        and     #$7F                    ; a shifted letter: its capital
         jsr     upper
         cmp     letter
         bne     @try
