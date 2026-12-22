@@ -110,8 +110,6 @@ mem_init:
         sta     fixed_high
         jmp     mem_grow                ; from nothing to r1
 
-        .segment "HICODE"
-
 ; ------------------------------------------------------------------------
 ; Takes fixed blocks from the heap's top from now on: called when the
 ; start is over and the heap has all its memory. Until then they are
@@ -196,6 +194,8 @@ mem_grow_down:
         lda     r0+1
         sta     heap_start + 1
         jmp     set_kind
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Takes memory at a fixed address, for what must be there (a VIC-II bank,

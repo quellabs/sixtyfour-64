@@ -21,7 +21,7 @@
         .import mem_grow, mem_grow_fixed, mem_grow_down, mem_fixed_high
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
-        .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOT_RUN__
+        .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOTHEAD_RUN__
 
 ; The heap starts after the jump table and the main program's room.
 HEAP_START      = (__JUMPTAB_RUN__ + __JUMPTAB_SIZE__ + $FF) & $FF00
@@ -32,7 +32,13 @@ LOW_START       = $0200         ; the KERNAL's work area: the heap's after boot
         .segment "BSS"
 
 
-        .segment "BOOT"                 ; up to boot_done
+        .segment "BOOTHEAD"
+
+; Room for the header boot_done's growth writes at the heap's end, so it
+; misses BOOT, where boot_done runs.
+        .res    HEADER
+
+        .segment "BOOT"                 ; up to screen_reset
 
 no_loader:  .byte "SYSTEM is started by the boot", 13
             .byte "loader: load SIXTYFOUR/64 and RUN it.", 0
@@ -116,7 +122,8 @@ find_drive:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes HEAP_START to $BFFF the heap: until boot_done only up to BOOT, or
+; Makes HEAP_START to $BFFF the heap: until boot_done only up to BOOTHEAD
+; (the 6 bytes before BOOT, where boot_done's growth writes a header), or
 ; BOOT_LOW if lower.
 ; ------------------------------------------------------------------------
 heap_init:
@@ -126,12 +133,12 @@ heap_init:
         sta     r0+1
         ldx     BOOT_LOW
         ldy     BOOT_LOW + 1
-        cpx     #<__BOOT_RUN__
+        cpx     #<__BOOTHEAD_RUN__
         tya
-        sbc     #>__BOOT_RUN__
+        sbc     #>__BOOTHEAD_RUN__
         bcc     @init                   ; BOOT_LOW is lower
-        ldx     #<__BOOT_RUN__
-        ldy     #>__BOOT_RUN__
+        ldx     #<__BOOTHEAD_RUN__
+        ldy     #>__BOOTHEAD_RUN__
 @init:
         stx     r1
         sty     r1+1
@@ -188,13 +195,13 @@ clear_area:
 @done:
         rts
 
-        .segment "HICODE"
-
 ; ------------------------------------------------------------------------
 ; Ends the start: BOOT and the loader's memory join the heap, which goes
 ; on round the screen and the pointer's sprite (a fixed block of the
-; system's) up to the character set; then the main program runs. Not in
-; BOOT, which it gives to the heap.
+; system's) up to the character set; then the main program runs. In
+; BOOT, though it gives BOOT to the heap: growing writes only the header
+; at the heap's old end, in BOOTHEAD, and nothing is allocated before the
+; main program runs.
 ; ------------------------------------------------------------------------
 boot_done:
         lda     #<(SCREEN - HEADER)
@@ -217,6 +224,8 @@ set_r1:
         sta     r1
         stx     r1+1
         rts
+
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
 ; Sets the screen up again for the next main program, as at start.
