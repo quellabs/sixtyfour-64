@@ -508,7 +508,8 @@ device_message:
 
 ; ------------------------------------------------------------------------
 ; Ends device_take and device_message with the start, as BOOT is given
-; to the heap: from now on their entries in the jump table only fail.
+; to the heap: from now on their entries in the jump table only fail, and
+; the drives' messages (kxt.s) are given back.
 ; ------------------------------------------------------------------------
 ext_start_over:
         lda     #<kext_none
@@ -517,6 +518,21 @@ ext_start_over:
         stx     TAKE_ENTRY + 2
         sta     MESSAGE_ENTRY + 1
         stx     MESSAGE_ENTRY + 2
+
+        ldy     #2 * DRIVES - 1
+@message:
+        ldx     drive_message,y         ; the high byte
+        beq     @next
+        tya
+        pha
+        lda     drive_message - 1,y
+        jsr     mem_dispose_block
+        pla
+        tay
+@next:
+        dey
+        dey
+        bpl     @message
         rts
 
         .segment "HICODE"

@@ -3517,7 +3517,8 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     only what its screen and keyboard need, which nothing calls then.
   - **What only the start needs, in `BOOT`:** `device_take`,
     `device_message` (their jump table entries only fail once the start
-    is over: `ext_start_over`), `kext_take`, the splash's interrupt, the
+    is over: `ext_start_over`, which gives the drives' messages back
+    to the heap), `kext_take`, the splash's interrupt, the
     copying of icons, keeping the zero page the boot loader shares.
   - **The unpacker without literal sequences and offsets used again**
     (exomizer's `-c -P 7`): packed files are some 1% larger (DESKTOP
