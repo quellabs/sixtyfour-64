@@ -19,6 +19,13 @@ d_start:
         lda     #D_CLK_OUT
         sta     D_PORT
 
+        ; The DOS may keep the disk's BAM in a buffer used here: told that
+        ; the disk was changed, it reads the BAM again before it next opens
+        ; a file or obeys a command. (Without this a save after a load
+        ; failed with 71, DIRECTORY ERROR.)
+        lda     #1
+        sta     D_CHANGED
+
         ; The disk's ID, from a header on the directory's track: the jobs
         ; fail on a disk whose ID the DOS does not know (after a reset).
         lda     #DIR_TRACK
