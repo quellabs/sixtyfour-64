@@ -1770,13 +1770,10 @@ Built:
   that rule and gives back those no drive took.
 - `IEC.KXT` (`ext/iec.s`, for any drive) works off one request at a time,
   eight bytes a piece. Reading never stops the machine between bytes:
-  the drive waits for the C64, which looks once a turn. Writing cannot
-  do that: once the C64 has said it is ready to send, it must start the
-  bits within 200 µs of the drive being ready for data, or the drive
-  takes the pause for EOI. So it waits with interrupts off, and the
-  pointer stops while a drive opens a file or stores a sector (up to a
-  few seconds, as with the KERNAL), and the same for the bytes under ATN,
-  which a busy drive takes only when it is done. Timeouts use CIA 1's
+  the drive waits for the C64, which looks once a turn. Writing
+  waits for the drive, which may open a file or store a sector meanwhile
+  (up to a few seconds), and so do the bytes under ATN; since 2026-12-22
+  with interrupts on (*Saving without stopping the pointer*). Timeouts use CIA 1's
   timer B.
 - The demo's Test menu has Directory: drive 8's directory in a window,
   read in the background.
@@ -2061,73 +2058,76 @@ Done after 7h was moved (user's choice, 2026-12-19).
 
 ### Saving fast
 
-(Planned 2026-12-22, not built; the user's wish: IEC.KXT reads fast but
-writes only by the standard protocol.)
+(Planned 2026-12-22; tried the same day and not built, in favour of
+*Saving without stopping the pointer* below, which is.)
 
-Writing goes byte by byte over the standard bus, some 400 bytes a
-second, and worse: once the C64 has said it will send a byte it must
-start the bits within 200 microseconds, so IEC.KXT waits for a busy
-drive with interrupts off, and the pointer stops while the drive opens
-the file or stores a sector (up to a few seconds). Saving a sheet or a
-text, the extension manager's list, `SETTINGS` (*Settings*) all wait
-like that.
+The plan was a writing part of the drive program: the DOS opens the
+file, the program takes its bytes fast and hands each to the DOS's own
+routine (`$CFB7`, the byte in `$85`, the channel by `$83` and `$84`),
+and the DOS closes it. Tried in VICE with a drive program that makes the
+bytes itself:
 
-- **The DOS keeps the file system.** The drive program does not
-  allocate blocks, write the BAM or the directory entry: that is the
-  most of a DOS, and the drive program has the 512 bytes of buffers 2
-  and 3. So the file is opened the usual way (`NAME,S,W` on its unit,
-  by the standard protocol): the DOS makes the entry and gives the
-  channel its buffer. Then IEC.KXT starts the drive program's **writing
-  entry** with that unit, and the program takes the bytes fast and hands
-  each to the routine the DOS's own LISTEN loop hands a byte to (to be
-  found in the 1541 ROM's disassembly), which fills the channel's buffer
-  and writes a full block itself, taking the next. At the end the
-  program goes back to the DOS, and IEC.KXT closes the file the usual
-  way: the DOS writes the last block, the entry and the BAM. A file
-  written fast is a file the DOS wrote; nothing about it is ours.
-- **The DOS must keep off the program.** It hands buffers to channels
-  from its map of buffers in use; buffers 2 and 3 are marked in use
-  (M-W into the map, before the open) so it never gives the channel the
-  program's memory, and given back when the program is no longer
-  resident.
-- **The protocol**, the reading one turned round: the C64 sends a byte
-  two bits at a time on CLK and DATA, timed to the cycle, after a raster
-  line where the VIC-II takes no cycles (no bad line, not the pointer
-  sprite's lines), interrupts off for the byte only; the drive, which
-  has no bad lines, syncs on the C64's first edge and samples on its own
-  count. The bytes go in **pieces**: a count, then that many bytes; a
-  count of 0 ends the file. Between pieces the drive holds CLK while it
-  is busy (storing a block): IEC.KXT looks once each idle and comes back
-  next time, as when reading, so **the pointer no longer stops** while
-  a sector is stored.
-- **Always fast** (the user's decision): no one asks for it. Every
-  `IO_OPEN` whose name asks for writing (`,W`) on a drive that runs a
-  1541's DOS is written fast; `UNIT_FAST` stays the readers' flag. On
-  any other drive, or when the program does not start, the writes go
-  the usual way, unseen by the program that saves.
-- **The program's room:** the reading program is 358 bytes of the 512.
-  The writing entry is a second part of `ext/fastdrive.inc` that only
-  IEC.KXT writes into the drive; the boot loader, which never writes,
-  carries none of it, so booting takes no longer. It shares the room
-  with what *Segments* adds (the second start, the walk, `U1`), so the
-  sizes are to be measured together.
-- **Errors:** after the last piece the program leaves the DOS's error
-  channel as the DOS set it (a full disk, a write-protected one), and
-  IEC.KXT reads it at the close, as now.
-- **The gain, to be measured:** the bus stops being the slow part, so a
-  block costs what the drive takes to write it, about a turn or two of
-  the disk; and the machine keeps moving meanwhile, which counts for
-  more than the time.
+- **It works for new files:** 10 to 5,000 bytes right, the DOS's errors
+  (72, 26) left in its error channel. An error never returns to the
+  program: the DOS sets its stack again and goes to its idle loop, so
+  the C64 would have to notice by a timeout.
+- **Two buffers cannot be taken.** With buffers 2 and 3 marked in use,
+  replacing a file (`@0:`, as NOTEPAD and CALC64 save) ends in `70, NO
+  CHANNEL` at the close, and the saves after it cross-link blocks: a
+  damaged disk. The standard protocol does the same with two buffers
+  gone, so it is the DOS that needs them. With only buffer 3 taken every
+  replace was right, but then the writing part has 256 bytes, and cannot
+  stay in the drive with the reading program (358).
+- **It gains little.** 5,000 bytes to a new file took 16.0 s by the
+  standard protocol and 12.8 s this way, before sending the bytes and
+  writing the program into the drive (some 1.4 s, estimated) are
+  counted: most of the time is the DOS writing its blocks.
 
-- **Resident across a save** (the user's decision): IEC.KXT now forgets
-  the program when another request uses the drive, as the DOS may have
-  put a channel in its buffers. A save's own open and close are no such
-  request: buffers 2 and 3 are marked in use, so the program survives
-  them, and the loads and saves after it skip the 2 s of writing it in.
-  Any other request to that drive gives the buffers back (M-W into the
-  map) and forgets the program, as now, so the DOS has all its buffers
-  for what needs many (files open together, a validate, a copy) and
-  never answers `70, NO CHANNEL` for the program's sake.
+### Saving without stopping the pointer
+
+(Built 2026-12-22, `send_byte` in `ext/iec.s`.) What was wrong with
+saving was less its time than that everything stood still: IEC.KXT
+waited for a busy drive with interrupts off, as a listener that is
+ready takes 200 microseconds without the bits for EOI. Now it waits with
+them on:
+
+- **A byte that is not the last:** CLK is let go for a moment only
+  (some 200 cycles, interrupts off) and pulled again when the drive did
+  not answer. A drive that saw it just then lets DATA go all the same
+  and takes the CLK pulled for the start of the bits, for which it waits
+  without a limit; `send_byte` sees DATA let go and sends them.
+- **The last byte** waits with CLK let go and interrupts on: an
+  interrupt only makes longer the pause that tells EOI.
+- **Under ATN every drive listens.** One that is ready waits for the
+  others to let DATA go before it looks at CLK again, so it takes none
+  of those moments for a bit. Read in the ROMs of the 1541, 1541-II,
+  1570, 1571 and 1581; the 1540's lacks it.
+- **Nothing in the drive,** so it is the same for every drive, and
+  covers opening and closing too.
+- **Measured in VICE** (PAL; a main program saving through `do_io`, a
+  frame hook timing the longest the interrupt was held up; a 1541 as
+  drive 9 beside each): the saves take as long as before, and
+
+  | Drive 8 | Longest without interrupts, before | Now |
+  |---|---|---|
+  | 1541 | 7.3 s | 21 ms (a frame) |
+  | 1571 | 8.7 s | 22 ms |
+  | 1581 | 2.7 s | 22 ms |
+
+  Every file was read back right, also with one drive spoken to while
+  the other was busy opening a file. Not tried: real drives, an SD2IEC.
+- The other windows still wait while a drive is busy: `send_byte` does
+  not come back to the main loop.
+
+**Found on the way, not fixed:**
+
+- **Saving after a fast load fails on a 1541** when something was saved
+  before it: `71, DIRECTORY ERROR`, and the file is not written. The
+  likely cause is the reading program writing over a buffer where the
+  DOS keeps the BAM. An `I0` to the drive before the save cured it in
+  the test; IEC.KXT could send it when it forgets the program
+  (`check_resident`).
+- **NTSC:** in VICE with `-ntsc` the disk starts to a black screen.
 
 ### Idea: writing in place
 
@@ -2163,8 +2163,7 @@ size, a swap file, an index.
   costs a read before the write, at most a turn of the disk.
 - **What each extension does:**
   - **IEC.KXT on a drive that runs a 1541's DOS:** a third entry of the
-    drive program (with the writing part, *Saving fast*, only IEC.KXT
-    writes it): the block received fast into buffer 0, the block on the
+    drive program (only IEC.KXT writes it, not the boot loader): the block received fast into buffer 0, the block on the
     disk read into buffer 1 and compared, buffer 0 given the old link
     bytes and written by the job queue's write job. A write-protected
     disk or a job error comes back as the error.
