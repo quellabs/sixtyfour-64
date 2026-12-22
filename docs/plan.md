@@ -1953,7 +1953,8 @@ Built:
   too. A shifted letter in a name ($C1 to $DA) shows as its capital
   (2026-12-22; reversed before): lists, message boxes and titles leave
   bit 7 of a character off as they draw it, so the name itself keeps the
-  byte the drive needs.
+  byte the drive needs. NOTEPAD draws a document's the same way, and
+  saves them as they were (2026-12-23).
 - The shell is the desk (`desk_menus`, so it is neither quit nor
   ended), with no menus or command routine of its own (both 0): with no
   window active the bar has only the system menu. Jump table: `app_start`, `desk_menus`, `drive_known`,
