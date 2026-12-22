@@ -9,7 +9,8 @@
         .export load_file, start_load
 
         .importzp r0, r1
-        .import o65_load, o65_want, o65_text, o65_kind, do_io, dos_status
+        .importzp o65_want, o65_text, o65_kind
+        .import o65_load, do_io, dos_status
 
 UNIT            = 2             ; the channel they are read through
 CHUNK           = 64            ; bytes read at a time
@@ -27,6 +28,9 @@ close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
 open_name:  .res NAME_MAX + 4   ; its name and ",U,R"
 chunk:      .res CHUNK
+
+        .segment "KERNELZP": zeropage
+
 chunk_len:  .res 1              ; these three in this order (open_file)
 chunk_at:   .res 1
 ended:      .res 1              ; 1 once the file's end was read

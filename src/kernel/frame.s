@@ -7,12 +7,12 @@
         .include "tag.inc"
 
         .export frame_wait, frame_hook, frame_unhook, hooks_run, hooks_forget
-        .export hook_count              ; for the tests
+        .exportzp hook_count            ; for the tests
         .importzp ticks
 
 HOOKS_MAX       = 8
 
-        .segment "BSS"
+        .segment "KERNELZP2": zeropage
 
 hook_count: .res 1              ; the hooks in use
 hook_lo:    .res HOOKS_MAX      ; each one's routine

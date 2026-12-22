@@ -7,16 +7,17 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: library o65 decrunch memory kext zp
+; links: ../tests/clear_zp library o65 decrunch memory kext zp
 
         .include "memory.inc"
         .include "tag.inc"
         .include "o65.inc"
 
         .export _main, load_file
-        .import _exit
+        .import _exit, clear_zp
         .import lib_find, lib_use, lib_release
-        .import o65_load, o65_want
+        .import o65_load
+        .importzp o65_want
         .import mem_init
         .import __HIBSS_RUN__, __HIBSS_SIZE__
         .importzp r0, r1
@@ -115,6 +116,7 @@ call:   jmp     $0000
 ; @return A  0 (X = 0)
 ; ------------------------------------------------------------------------
 _main:
+        jsr     clear_zp
         ; HIBSS cleared, as the system does at start (sim65's crt0 clears
         ; only BSS): the libraries' slots empty.
         .assert __HIBSS_SIZE__ < 256, error, "HIBSS too large to clear so"

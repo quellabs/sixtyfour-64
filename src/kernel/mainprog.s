@@ -23,7 +23,7 @@
         .import error_halt, nmi_ignore, system_crash, hooks_forget, sprites_forget
         .importzp r0, r1, r2, r3
 
-        .segment "BSS"
+        .segment "KERNELZP": zeropage
 
 main_tag:   .res 2              ; the main program's tag, or 0
 main_why:   .res 1              ; why it could not be read (load_file's A)

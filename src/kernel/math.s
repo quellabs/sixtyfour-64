@@ -5,7 +5,7 @@
         .export mul8, mul32, div32
         .importzp r0, r2
 
-        .segment "BSS"
+        .segment "KERNELZP2": zeropage
 
 factor: .res 1                  ; mul8's
 low:    .res 1
@@ -61,9 +61,9 @@ mul32:
         ldx     #<-4
         clc
 @add:
-        lda     high + 4 - $100,x
+        lda     high + 4,x
         adc     r2 + 4,x                ; r2 to r2 + 3: X wraps in page 0
-        sta     high + 4 - $100,x
+        sta     high + 4,x
         inx
         bne     @add
 @shift:
@@ -133,7 +133,7 @@ div32:
         rol     r0 + 3
         ldx     #<-4
 @shift:
-        rol     rest + 4 - $100,x
+        rol     rest + 4,x
         inx
         bne     @shift
 
@@ -152,9 +152,9 @@ div32:
         bcc     @next
         ldx     #<-4
 @subtract:                              ; C set
-        lda     rest + 4 - $100,x
+        lda     rest + 4,x
         sbc     r2 + 4,x                ; r2 to r2 + 3: X wraps in page 0
-        sta     rest + 4 - $100,x
+        sta     rest + 4,x
         inx
         bne     @subtract
         inc     r0

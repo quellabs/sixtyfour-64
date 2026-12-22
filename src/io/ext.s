@@ -26,7 +26,8 @@
         .export ext_idle, device_ext, drive_message, device_take, device_message
         .export chain                   ; for the tests
 
-        .import o65_handle, o65_text, o65_data, o65_give_back
+        .import o65_give_back
+        .importzp o65_handle, o65_text, o65_data
         .import mem_dispose_handle, mem_dispose_block, kext_take, call_r0
         .importzp r0, r1, r2
 

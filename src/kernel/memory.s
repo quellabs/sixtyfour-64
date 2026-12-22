@@ -45,7 +45,7 @@ AT_TARGET       = $80           ; align: the data at target (mem_reserve)
 
         .assert GROUP_NEXT = 0, error, "first_group reads groups as a group"
 
-        .segment "BSS"
+        .segment "KERNELZP": zeropage
 
 heap_start: .res 2
 heap_end:   .res 2
@@ -309,7 +309,7 @@ new_handle:
         ldx     #<-ARGS
 @back:
         pla
-        sta     want + ARGS - 256,x
+        sta     want + ARGS,x           ; from want on: X wraps in page 0
         inx
         bne     @back
         bcs     @done

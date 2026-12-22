@@ -27,9 +27,12 @@ STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
-        .segment "BSS"
+        .segment "KERNELZP2": zeropage
 
 phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
+
+        .segment "KERNELZP": zeropage
+
 booting: .res 1                 ; 1 until boot_end
 
         .segment "RODATA"

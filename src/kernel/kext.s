@@ -23,6 +23,9 @@ KEXT_KINDS      = 16            ; the extensions' kinds are below it
 
 entries_lo: .res KEXT_KINDS     ; each kind's KEXT's entry table, or a
 entries_hi: .res KEXT_KINDS     ; high byte of 0
+
+        .segment "KERNELZP2": zeropage
+
 first:      .res 1              ; kexts_ended's owners
 last:       .res 1
 

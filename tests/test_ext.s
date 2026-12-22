@@ -9,7 +9,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ext o65 decrunch memory kext devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
+; links: ../tests/clear_zp ext o65 decrunch memory kext devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -20,7 +20,7 @@
         .include "commands.inc"
 
         .export _main, pointer_set
-        .import _exit
+        .import _exit, clear_zp
         .import o65_load, ext_add, ext_start_all, ext_interrupt
         .import ext_count, ext_tag, chain, ext_idle, device_ext, drive_message
         .import begin_io, do_io, io_deliver
@@ -171,6 +171,7 @@ routines_end:
 ; @return A  0 (X = 0)
 ; ------------------------------------------------------------------------
 _main:
+        jsr     clear_zp
         lda     #0
         sta     check
         jsr     make_jump_table

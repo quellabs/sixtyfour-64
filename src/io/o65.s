@@ -35,9 +35,8 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export o65_load, o65_handle, o65_text, o65_data, o65_icon, o65_kind
-        .export o65_no_icon
-        .export o65_want, o65_give_back, get_crunched_byte
+        .export o65_load, o65_icon, o65_no_icon, o65_give_back, get_crunched_byte
+        .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want
 
         .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
         .import mem_dispose_handle, mem_dispose_block, decrunch
@@ -82,7 +81,7 @@ R_LOW           = $20
 SEG_ABSOLUTE    = 1
 SEG_BSS         = 4
 
-        .segment "BSS"
+        .segment "KERNELZP": zeropage
 
 ; o65_load clears o65_handle to packed_size at once: no handles yet,
 ; absolute values do not move, no tag seen and nothing unpacked.

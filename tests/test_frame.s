@@ -10,7 +10,8 @@
 
         .export _main
         .import _exit
-        .import frame_hook, frame_unhook, hooks_run, hooks_forget, hook_count
+        .import frame_hook, frame_unhook, hooks_run, hooks_forget
+        .importzp hook_count
 
         .segment "BSS"
 

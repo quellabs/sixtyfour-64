@@ -27,7 +27,7 @@ RETURN          = 13
 BLINK           = 17            ; PAL frames per cursor change: a third of
                                 ; a second, as the KERNAL's 20 at 60 Hz
 
-        .segment "BSS"
+        .segment "KERNELZP2": zeropage
 
 line:       .res 1              ; the row and column being written
 column:     .res 1
