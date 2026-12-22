@@ -33,6 +33,7 @@ CM_IO_DONE              = 56    ; info: the request done (request.inc)
 CM_SCROLLBAR_CHANGED    = 53    ; info: the scroll bar (widget SCROLLBAR)
 CM_LIST_ITEM_SELECTED   = 54    ; info: the list box (widget LISTBOX)
 CM_LIST_ITEM_FOCUSED    = 57    ; info: the list box
+CM_TIMER                = 58    ; info: the frames since the last (timer_set)
 
 ; The first command free for applications.
 CM_USER         = 100

@@ -25,11 +25,12 @@
         .include "tag.inc"
         .include "o65.inc"
         .include "hw.inc"
+        .include "app.inc"
 
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
-        .export desktop_to_self, pop_self
+        .export desktop_to_self, pop_self, active_owner
 
         .import pointer_set
         .importzp r0, r1, r2, self, target, event, vector
@@ -40,16 +41,10 @@
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
+        .import timer_forget, timers_free
         .import first_to_target, desk_open, select_target, desk_shell
 
-APPS_MAX        = 6             ; running at once
-OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot
 NAME_MAX        = 16
-
-; An owner is made with ORA and its slot taken back with AND.
-.if OWNER_FIRST_APP <> 16 || APPS_MAX > 16
-        .error "owners need OWNER_FIRST_APP = 16 and APPS_MAX <= 16"
-.endif
 
         .segment "DATA"
 
@@ -751,6 +746,7 @@ remove_app:
         jsr     owner_slot
         lda     #0
         sta     app_tag_hi,x
+        jsr     timer_forget
         jsr     build_menu
         jmp     pop_self
 
@@ -1002,6 +998,7 @@ go_on:
 ; Removes modal dialogs and the application owner, and redraws.
 ; ------------------------------------------------------------------------
 take_out:
+        jsr     timers_free
         jsr     remove_modal
         jsr     remove_app
         lda     root_view

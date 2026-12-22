@@ -494,45 +494,56 @@ desktop.
   tools of 1 to 2 KiB. Purgeable blocks stretch that; with an REU,
   applications that are not in use make room (below).
 
-### Timer events (designed, not built)
+### Timer events (built 2026-12-23)
 
 (Decided with the user, 2026-12-23.) An application gets an event only
 when the user does something, or a request of its own is done, so
 nothing in it moves by itself. A timer event changes that, for windowed
 applications (a clock) and full-screen ones (falling blocks) alike.
 
-- An application asks for one every so many frames, and may change that
-  or stop it: one timer an application, a new entry at the end of the
-  desktop's jump table (`API_VERSION` raised, `API_OLDEST` not).
-- The event goes to the view it named, whether it has the focus or not,
-  from the event loop: no code of the application runs in the interrupt.
-- It never waits in the queue. The loop compares `ticks` with when the
-  timer is next due, once no other event waits; frames missed (a disk
-  read, a slow redraw) make one event, not several. `get_event` sends it
-  to the view as it does a request's reply (`io_deliver`).
+- An application asks for one every so many frames (1 to 255), and may
+  change that or stop it: `timer_set` (jump table, API 16), with a view
+  of its own. One timer an application, found by the memory the view is
+  in.
+- The view gets the broadcast `CM_TIMER`, whether it has the focus or
+  not, from the event loop (`get_event`, `src/desk/timer.s`): no code of
+  the application runs in the interrupt.
+- It never waits in the queue: `ticks` is compared with the last one's,
+  once no other event waits. Frames missed (a disk read, a slow redraw)
+  make one event, with the frames since the last as its info, so that a
+  clock can keep time.
+- One event a round, each application in turn, and dirty parts are drawn
+  between them, so an application too slow for its timer stops neither
+  the others nor the drawing.
 - None is sent while a menu is open or a window is dragged, as those
   have loops of their own (`queue_get`), so a game pauses by itself.
 - While a dialog is open the other applications' timers go on, not that
-  of the application that opened it.
-- While an application is full screen, the others' timers stop.
-- The shortest time is one frame.
+  of the application that opened it. Nor is one sent while its last is
+  still handled, as a dialog opened from there runs the loop again.
+- To come with full-screen applications: the others' timers stop.
 - The timer ends with its application.
+- 264 bytes of code, 37 of variables. In VICE, two applications at once:
+  every 50 frames gave 54 events in 2,730 frames; every frame, with a
+  line drawn at each, one in 2.2 frames. `tests/test_timer.s`.
 
 ### The pointer entering and leaving a view (designed, not built)
 
-(The user's idea, 2026-12-23.) A view may be told when the pointer comes
+(The user's idea, 2026-12-23.) A view is told when the pointer comes
 over it and when it goes: to light up a button, to change the pointer's
 shape over text (`pointer_set`), to explain an item in a line of text.
 
 - **Two broadcasts,** `CM_MOUSE_ENTER` and `CM_MOUSE_LEAVE`, sent to the
   view alone, as `CM_IO_DONE` is. Not event types: all eight bits of
   `EVENT_TYPE` are taken.
-- **Only views that ask** get them, by an option bit (two of `V_OPTIONS`
-  are free), so that nothing changes for the others.
+- **Every view gets them** (the user's decision): there is nothing to
+  ask for, unlike a timer. A view that does not care ignores them, as it
+  does any broadcast it does not know.
 - **When:** the pointer already sends `EV_MOUSE_MOVE` for each new cell,
   and the group finds the view under it. The desktop keeps the last
-  view that asked and compares: leave to the old one, then enter to the
-  new one. Of views in each other, only the innermost that asks counts.
+  view and compares.
+- **Views in each other:** going from a window onto a button in it is an
+  enter for the button, and no leave for the window, as the pointer is
+  still over it. A group does not pass them on to its views.
 - **A view can come or go under a pointer that stands still:** a window
   opened, closed, moved, or brought forward. So it is looked at again
   once such a change is drawn, not only when the pointer moves.

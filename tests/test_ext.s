@@ -20,6 +20,7 @@
         .include "commands.inc"
 
         .export _main, pointer_set
+        .export timer_deliver           ; none here
         .import _exit, clear_zp
         .import o65_load, ext_add, ext_start_all, ext_interrupt
         .import ext_count, ext_tag, chain, ext_idle, device_ext, drive_message
@@ -621,4 +622,7 @@ fail:
 ; @param A  a POINTER_ shape
 ; ------------------------------------------------------------------------
 pointer_set:
+        rts
+
+timer_deliver:
         rts
