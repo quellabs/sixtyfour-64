@@ -11,7 +11,7 @@
         .export _main
         .import _exit
         .import frame_hook, frame_unhook, hooks_run, hooks_forget
-        .importzp hook_count
+        .import hook_count
 
         .segment "BSS"
 

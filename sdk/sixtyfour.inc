@@ -18,11 +18,11 @@ r0              = $02
 r1              = $04
 r2              = $06
 r3              = $08
-self            = $0A
-target          = $0C
-vector          = $0E
-event           = $10
-ticks           = $14
+event           = $0A
+ticks           = $0E
+self            = $60
+target          = $62
+vector          = $64
 
 ; The variables programs share with the desktop, at fixed addresses in
 ; the main program's room (src/desk/shared.s): the draw buffer a view

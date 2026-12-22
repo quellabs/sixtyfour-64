@@ -5,7 +5,7 @@
         .export mul8, mul32, div32
         .importzp r0, r2
 
-        .segment "KERNELZP2": zeropage
+        .segment "KERNELZP": zeropage
 
 factor: .res 1                  ; mul8's
 low:    .res 1

@@ -77,19 +77,28 @@ R_LOW           = $20
 SEG_ABSOLUTE    = 1
 SEG_BSS         = 4
 
-        .segment "KERNELZP": zeropage
+        .segment "BSS"
 
-; o65_load clears o65_handle to packed_size at once: no handles yet,
-; absolute values do not move, no tag seen and nothing unpacked.
-o65_handle: .res 2              ; the code handle, or 0
-o65_data:   .res 2              ; the data and bss block, or 0
-tag_seen:   .res 1              ; not 0 once the O65_TAG option was read
-unpacked:   .res 2              ; the block the rest was unpacked into, or 0
+; Cleared by o65_load too: absolute values do not move, nothing packed.
 delta_low:  .res SEG_BSS + 1    ; what each segment moved by
 delta_high: .res SEG_BSS + 1
 tag_head:   .res TAG_COMMON     ; the O65_TAG option's bytes
 head:       .res O_HEAD
 packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
+
+        .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
+; read_header reads the marker into the 6 bytes before head, both written
+; again before they are used: the bss's delta and tag_head.
+        .assert tag_head + TAG_COMMON = head && head - 6 = delta_high + SEG_BSS, error, "the marker lands before head"
+
+        .segment "KERNELZP": zeropage
+
+; o65_load clears o65_handle to unpacked at once: no handles yet, no tag
+; seen and nothing unpacked.
+o65_handle: .res 2              ; the code handle, or 0
+o65_data:   .res 2              ; the data and bss block, or 0
+tag_seen:   .res 1              ; not 0 once the O65_TAG option was read
+unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 o65_text:   .res 2              ; where the text went (the tag)
 owner:      .res 1
 o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
@@ -103,11 +112,6 @@ stack_at:   .res 1              ; the stack in read_header, to fail out
 got:        .res 1
 reach:      .res 1              ; the last length entry's bits, as counted
 slack:      .res 1              ; SLACK for a packed file, else 0
-
-        .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
-; read_header reads the marker into the 6 bytes before head, both written
-; again before they are used: the bss's delta and tag_head.
-        .assert tag_head + TAG_COMMON = head && head - 6 = delta_high + SEG_BSS, error, "the marker lands before head"
 
 ; start_part finds a part's segment from its length's field.
         .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
@@ -135,8 +139,13 @@ o65_load:
         stx     read_byte + 2
         sty     owner
         lda     #0
-        ldx     #packed_size + 1 - o65_handle
+        ldx     #unpacked + 1 - o65_handle
         jsr     clear
+        ldx     #packed_size + 1 - delta_low
+@clear:
+        sta     delta_low,x
+        dex
+        bpl     @clear
 
         ; read_header goes on through every step to check_tag; then the
         ; unpacked rest's block, if any, is given back.
@@ -584,7 +593,7 @@ o65_no_icon:
 
 ; ------------------------------------------------------------------------
 ; Gives the decruncher its next byte: r0's high byte, then low byte, then
-; the packed bytes via read_byte, saving the zero page a reader may share.
+; the packed bytes via read_byte.
 ; A failed read, a bad table or a write past the part's end fails
 ; (O65_BAD).
 ;

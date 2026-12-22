@@ -36,14 +36,15 @@ chooses another.
 
 ## The zero page and registers
 
-The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`). The
-kernel's part is `r0` to `r3` (`$02` to `$09`, scratch, two bytes
-each, arguments of some calls), `event` (`$10`) and `ticks` (`$14`,
-counting frames), and its own variables at `$20` to `$8F` and `$C0` to
-`$FA`. The main program has `$0A` to `$0F` (`MAIN_ZP`) and
-`$16` to `$1F` (`MAIN_ZP_MORE`) for its own, which the kernel leaves
-alone (tag.inc); the desktop keeps `self`, `target` and `vector` there
-([Writing applications](applications.md)). The kernel's calls keep
+The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`): the
+kernel has it to `$5F`, the main program from `$60` (`MAIN_ZP`) to
+`$FF`. Of the kernel's part, programs use `r0` to `r3` (`$02` to `$09`,
+scratch, two bytes each, arguments of some calls), `event` (`$0A`) and
+`ticks` (`$0E`, counting frames). The desktop keeps `self`, `target` and
+`vector` in its part and leaves `$70` and up to its applications
+([Writing applications](applications.md)). Until `run` is called, the
+KERNAL still uses `$90` and up. [The zero page](zero-page.md) has the
+whole layout. The kernel's calls keep
 neither `r0` to `r3` nor A, X and Y, unless the call says so.
 
 ## Memory

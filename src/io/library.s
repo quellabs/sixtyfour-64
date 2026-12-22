@@ -49,7 +49,7 @@ data_hi:    .res WIDGETS_MAX
 users:      .res WIDGETS_MAX
 taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 
-        .segment "KERNELZP": zeropage
+        .segment "HIBSS"
 
 slot:       .res 1
 look_first: .res 1              ; use_list's drive to look on first, or 0

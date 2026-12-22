@@ -9,9 +9,9 @@
 
         .export devices_init, input_frame, input_read
         .export pointer_move, pointer_buttons, pointer_port1
-        .importzp port1_lines
+        .import port1_lines
 
-        .segment "KERNELZP2": zeropage
+        .segment "BSS"
 
 move_x:     .res 1              ; movement since input_read, signed,
 move_y:     .res 1              ; kept from -128 to 127; down positive

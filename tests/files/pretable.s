@@ -1,11 +1,11 @@
-; An extension for test_ext built before TAG_TABLE (EXT_OLDEST), its
+; An extension for test_ext built before TAG_TABLE (API_OLDEST), its
 ; name where TAG_TABLE is now: refused.
 
         .include "sixtyfour.inc"
 
         .segment "TAG"
 
-        .byte   $36, $34, EXT_OLDEST - 1, KIND_POINTER, 1, 0
+        .byte   $36, $34, API_OLDEST - 1, KIND_POINTER, 1, 0
         .word   0, 0, 0, 0, 0, 0, 0
         .byte   "OLD", 0
 

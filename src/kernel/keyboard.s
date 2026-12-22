@@ -12,7 +12,7 @@
         .include "event.inc"
 
         .export keyboard_init, keyboard_scan
-        .exportzp port1_lines
+        .export port1_lines
         .export column_bit              ; video.s's sprites too
         .export key_down, key_char, key_matrix, key_any
 
@@ -22,7 +22,7 @@ KEYNUM_RSHIFT   = 6*8 + 4
 KEYNUM_CTRL     = 7*8 + 2
 KEYNUM_CBM      = 7*8 + 5
 
-        .segment "KERNELZP2": zeropage
+        .segment "BSS"
 
 matrix:      .res 8             ; this frame's keys, 1 = down; key_matrix
 modifiers:   .res 1             ; gives both: MOD_ bits held now
