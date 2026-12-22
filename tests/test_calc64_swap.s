@@ -12,7 +12,9 @@
 ; entered or locked. Editing a cell whose band is out, and putting it
 ; back, keeps it; so does putting it back with nothing typed, even with
 ; the line empty; with its text deleted it is cleared. A cell changed
-; changes its row's SUM and the SUM of all.
+; changes its row's SUM and the SUM of all. A longer text without memory
+; for it is refused: the cell and the text typed stay, and it goes in once
+; there is memory.
 ;
 ; Built with STOP defined (1 after reading, 2 after working out, 3 after
 ; a change), it ends there: sim65 -c then gives the cycles so far.
@@ -79,10 +81,14 @@ sum_less:       .byte "23248", 0        ; A1 cleared: and Z1 1 less
 sum_changed:    .byte "23448", 0        ; A19 119: and Z19 100 more
 row_changed:    .byte "575", 0          ; Z19: 24 times 19, and 119
 count_wanted:   .byte "780", 0          ; 26 times 30
+sum_text:       .byte "23210", 0        ; A19 a text: and Z19 119 less
+long_text:      .byte "A LONGER TEXT"
+LONG            = * - long_text
 
         .segment "BSS"
 
 t_check:    .res 1                      ; the number of the check running
+t_refuse:   .res 1                      ; not 0: an error is to be shown
 left:       .res 2                      ; the stand-in's bytes to go
 file_at:    .res 2                      ; t_do_io's: the next byte of file
 stash:      .res 1                      ; not 0: the C64 to the REU
@@ -132,6 +138,7 @@ _main:
         jsr     forget_bands
         lda     #0
         sta     t_check
+        sta     t_refuse
 
         ; 1: the file read: no failure.
         lda     #<t_do_io               ; do_io the stand-in
@@ -288,8 +295,88 @@ _main:
         lda     #<sum_changed
         ldx     #>sum_changed
         jsr     t_shows
+        bcc     :+
+        jmp     t_fail
+:
+        ; 12-13: a longer text in A19, its band full and no block growing:
+        ; an error shown, the text still being typed, the sum the same.
+        inc     t_check
+        lda     cap_lo + 18 / BAND_ROWS
+        pha
+        lda     cap_hi + 18 / BAND_ROWS
+        pha
+        lda     len_lo + 18 / BAND_ROWS
+        sta     cap_lo + 18 / BAND_ROWS
+        lda     len_hi + 18 / BAND_ROWS
+        sta     cap_hi + 18 / BAND_ROWS
+        lda     mem_set_size + 1
+        pha
+        lda     mem_set_size + 2
+        pha
+        lda     #<t_no_memory
+        sta     mem_set_size + 1
+        lda     #>t_no_memory
+        sta     mem_set_size + 2
+        ldx     #LONG - 1
+@long:
+        lda     long_text,x
+        sta     edit,x
+        dex
+        bpl     @long
+        lda     #LONG
+        sta     edit_len
+        lda     #1
+        sta     editing
+        sta     edited
+        sta     t_refuse
+        lda     #0
+        sta     changed
+        jsr     commit
+        pla
+        sta     mem_set_size + 2
+        pla
+        sta     mem_set_size + 1
+        pla
+        sta     cap_hi + 18 / BAND_ROWS
+        pla
+        sta     cap_lo + 18 / BAND_ROWS
+        lda     t_refuse                ; shown, once
+        ora     changed
+        bne     @lost
+        lda     editing
+        beq     @lost
+        lda     edit_len
+        cmp     #LONG
+        beq     :+
+@lost:
+        jmp     t_fail
+:       inc     t_check
+        jsr     recalc                  ; from the cells as they are
+        lda     #0
+        sta     want_col
+        lda     #<sum_changed
+        ldx     #>sum_changed
+        jsr     t_shows
+        bcc     :+
+        jmp     t_fail
+:
+        ; 14: with memory it goes in.
+        inc     t_check
+        jsr     commit
+        lda     editing
+        bne     @lost
+        lda     #0
+        sta     want_col
+        lda     #<sum_text
+        ldx     #>sum_text
+        jsr     t_shows
         bcc     t_pass
         jmp     t_fail
+
+; mem_set_size's stand-in: no memory.
+t_no_memory:
+        sec
+        rts
 
 t_pass:
         lda     #0
@@ -430,7 +517,11 @@ t_shows_row:
 ; The desktop's error_box (the sheet full): the check fails.
 ; ------------------------------------------------------------------------
 t_error:
-        lda     t_check
+        lda     t_refuse
+        beq     :+
+        dec     t_refuse
+        rts
+:       lda     t_check
         ldx     #0
         jmp     _exit
 
