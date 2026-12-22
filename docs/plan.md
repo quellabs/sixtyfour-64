@@ -862,8 +862,8 @@ the directory.
   segment.
 - **A missing disk is asked for** in a box from `seg_call`, Retry or
   Cancel, as above; Cancel stops the application.
-- **Libraries and widgets get places too** (built before segments, with
-  the drive's sensor instead of the stamp: *Reading by place* in step 7).
+- **Libraries and widgets do not get places** (tried, not worth it:
+  *Reading by place* in step 7).
 
 ## KERNAL extensions
 
@@ -2140,8 +2140,7 @@ them on:
 ### Reading by place
 
 (Built 2026-12-22 for drives that run a 1541's DOS; the first part of
-*Segments*, "One file, reached by place". Used by `load_file`: main
-programs, libraries and widgets.)
+*Segments*, "One file, reached by place". Nothing uses it until then.)
 
 - **A place** is 4 bytes: track, sector, a count of the times the disk
   may have been changed, and the number of the upload of the drive
@@ -2165,15 +2164,20 @@ programs, libraries and widgets.)
   byte more says how many blocks to pass over. The disk's ID is read
   from the place's own track, so the head does not go to the directory.
   The program is now 482 of the 512 bytes it can have.
-- **The places kept** (`src/io/places.s`): the last eight files
-  `load_file` read, known by their drive and two sums of their name. A
-  file whose place fails to give a good file is read by its name after
-  all. `begin_io` forgets a drive's places at every `IO_WRITE` and every
-  `IO_OPEN` without `UNIT_FAST`.
-- **Its cost:** 321 bytes of the high area, 61 of them the table; 394
-  are left there, which the segments' part has to fit in too.
-- **Measured in VICE** on a 1541, LISTBOX and SCROLLBAR (4 blocks each)
-  loaded in turn: 1.1 to 1.4 s by place, 2.5 to 3.5 s by name.
+- **Not for libraries** (tried, taken out; the user's decision): the
+  kernel kept the places of the last eight files `load_file` read. In
+  VICE on a 1541 a library read again took 1.1 to 1.4 s instead of 2.5
+  to 3.5, but it cost 321 of the 715 bytes free in the high area, helped
+  only until the drive was used otherwise, and nothing but the drive's
+  sensor told that a place was right. Segments keep their places in the
+  application's own table, and have the stamp as a second check.
+- **Libraries near the directory instead:** the build writes the
+  libraries and widgets first, after the boot loader's first stage, so
+  they are on the tracks beside the directory's and early in it. Always
+  read by name. In VICE on a 1541 one loads in 1.70 s instead of 2.41
+  (the mean of the seven; NTSC 1.76 for 2.51); the start is 0.25 s
+  longer, CALC64 0.35 s. A 1581 gains nothing, so its disk has them last.
+  Nor does a disk the files were copied to in another order.
 - **Other drives and the RAM disk** answer `IO_BAD_COMMAND` to an open
   with a place or a block, and give no places, so their files are always
   read by name: still to be built, `U1` for the drives, the page for the
@@ -2182,12 +2186,11 @@ programs, libraries and widgets.)
   a byte was asked of. The kernel's reader asks for 64 bytes at a time
   (`CHUNK`, `src/io/file.s`), which crosses from one block into the
   next; for segments it has to be 127, two a block.
-- **Tests:** `test_places` (the table), `test_ramdisk` (refused). In
-  VICE on a 1541, the places told compared with the blocks on the disk
-  image, the data with the file's; loading again after a save, a rename
-  sent either way, and the disk changed for one with another ID and
-  with the same one (PAL, NTSC, 1541-II), another file loaded
-  first. On a 1571 and a 1581, loading by name as before.
+- **Tests:** `test_ramdisk` (refused). In VICE on a 1541 (PAL, NTSC) and
+  a 1541-II, the places told compared with the blocks on the disk image,
+  the data with the file's; while the kernel kept places, the disk
+  changed for one with another ID and with the same one, another file
+  loaded first.
 
 ### Idea: writing in place
 

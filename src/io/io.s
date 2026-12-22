@@ -9,7 +9,7 @@
 
         .export begin_io, do_io, io_reply, io_queue, io_take_reply, io_forget, drive_known
 
-        .import device_ext, ext_tag, ext_idle, place_forget
+        .import device_ext, ext_tag, ext_idle
         .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
@@ -64,23 +64,6 @@ begin_io:
         iny
         sta     (r0),y
 
-        ; Places hold as long as a drive is only read fast: anything else
-        ; opened may be written to, or be a command.
-        ldy     #RQ_COMMAND
-        lda     (r0),y
-        cmp     #IO_WRITE
-        beq     @writes
-        cmp     #IO_OPEN
-        bne     @reads
-        ldy     #RQ_UNIT
-        lda     (r0),y
-        and     #UNIT_FAST
-        bne     @reads
-@writes:
-        ldy     #RQ_DEVICE
-        lda     (r0),y
-        jsr     place_forget
-@reads:
         ldy     #RQ_DEVICE
         lda     (r0),y
         jsr     drive_known             ; A its extension

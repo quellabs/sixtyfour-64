@@ -28,9 +28,10 @@
 ; file the usual way instead.
 ;
 ; A file read fast can be read from a place on: what a place is, only the
-; extension that gave it knows (4 bytes; the first is never 0). It holds
-; until the drive is written to, and is refused once a disk was put in or
-; taken out, or the drive was used other than by UNIT_FAST. In RQ_UNIT, for IO_OPEN beside UNIT_FAST:
+; extension that gave it knows (4 bytes; the first is never 0). It is
+; refused once a disk was put in or taken out, or the drive opened a file
+; without UNIT_FAST. It does not say which file is there: whoever keeps
+; one checks what is read by it. In RQ_UNIT, for IO_OPEN beside UNIT_FAST:
 ;
 ;   UNIT_PLACE  IO_OPEN: no name; the place in RQ_PLACE, and RQ_SKIP blocks
 ;               (of 254 bytes) of the file passed over from there
