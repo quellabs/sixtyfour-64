@@ -1,6 +1,6 @@
 ; Unit test of the directory library's DIR_SORT (libraries/directory.s,
 ; assembled in whole), run under sim65: tables of names as DIR_READ gives
-; them, sorted by name, by type and back to the disk's order, for 0 to 128 files.
+; them, sorted by name, by type, by size and back to the disk's order, for 0 to 128 files.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -14,25 +14,27 @@
 
         .segment "RODATA"
 
-; A directory: names with their types, as on the disk; then the order each
+; A directory: names with their types and blocks, as on the disk; then the order each
 ; DIR_BY_ gives, as numbers in it.
-.macro NAMED text, letter
+.macro NAMED text, letter, size
         .byte   text, 0, letter
+        .word   size
 .endmacro
 t_names:
-        NAMED   "ZEBRA", 'U'            ; 0
-        NAMED   "note", 'S'             ; 1: as if in capitals
-        NAMED   "NOTEPAD", 'U'          ; 2
-        NAMED   "NOTE", 'S'             ; 3: as 1, later on the disk
-        NAMED   "ABCDEFGHIJKLMNOP", 'P' ; 4
-        NAMED   "10", 'S'               ; 5
-        NAMED   "", 'P'                 ; 6
-        NAMED   "ABCDEFGHIJKLMNOO", 'U' ; 7
-        NAMED   "2", 'S'                ; 8
-        .byte   $CE, $CF, $D4, 'E', 0, 'U'      ; 9: NOTE, shifted letters
+        NAMED   "ZEBRA", 'U', 5            ; 0
+        NAMED   "note", 'S', 700             ; 1: as if in capitals
+        NAMED   "NOTEPAD", 'U', 5          ; 2
+        NAMED   "NOTE", 'S', 256             ; 3: as 1, later on the disk
+        NAMED   "ABCDEFGHIJKLMNOP", 'P', 255 ; 4
+        NAMED   "10", 'S', 0               ; 5
+        NAMED   "", 'P', 1                 ; 6
+        NAMED   "ABCDEFGHIJKLMNOO", 'U', 700 ; 7
+        NAMED   "2", 'S', 65535                ; 8
+        .byte   $CE, $CF, $D4, 'E', 0, 'U', 6, 0 ; 9: NOTE, shifted letters
 T_NAMES         = 10
 t_by_name:  .byte 6, 5, 8, 7, 4, 1, 3, 9, 2, 0
 t_by_type:  .byte 6, 4, 5, 8, 1, 3, 7, 9, 2, 0
+t_by_size:  .byte 8, 7, 1, 3, 4, 9, 2, 0, 6, 5
 t_by_disk:  .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 
         .segment "BSS"
@@ -67,16 +69,17 @@ _main:
         lda     #0
         sta     t_check
 
-        ; 1-6: each order, from another each time.
+        ; 1-7: each order, from another each time.
         jsr     t_fill
         SORTED  DIR_BY_NAME, t_by_name
         SORTED  DIR_BY_DISK, t_by_disk
         SORTED  DIR_BY_TYPE, t_by_type
         SORTED  DIR_BY_NAME, t_by_name
         SORTED  DIR_BY_TYPE, t_by_type
+        SORTED  DIR_BY_SIZE, t_by_size
         SORTED  DIR_BY_DISK, t_by_disk
 
-        ; 7-135: 0 to 128 files, by name, then in the disk's order again;
+        ; 8-136: 0 to 128 files, by name, then in the disk's order again;
         ; nothing written past the table.
         lda     #0
         sta     t_n
@@ -146,9 +149,9 @@ t_fill:
         iny
         lda     (r0),y
         bne     @end
-        tya                             ; past its 0 and its type
+        tya                             ; past its 0, type and blocks
         clc
-        adc     #2
+        adc     #4
         adc     r0
         sta     r0
         bcc     :+

@@ -1936,8 +1936,10 @@ Built:
   focused file with the drive's DOS commands (`R0:`, `S0:`, `C0:`), or,
   copying to another drive, a block of 254 bytes at a time; the drive's
   error is shown as it gives it, and the directory read again.
-  The files are listed by name; View's By name, By type (then by name)
-  and On disk choose the order, for every window, until FILER ends. The
+  Each file has its size in blocks beside it (2026-12-22: DIRECTORY keeps
+  them, 2 bytes a file; the list box calls FILER's routine, `LB_DETAIL`,
+  to add a column). The files are listed by name; View's By name, By
+  type, By size (the largest first) and On disk choose the order, for every window, until FILER ends. The
   table of names is sorted (a Shell sort, capitals, small and shifted
   letters alike), not the names, which stay in the disk's order: another
   order needs no reading (2026-12-22). DIRECTORY does it (`DIR_SORT`, its
@@ -1968,7 +1970,9 @@ Built:
 - Drives are reset and asked who they are one at a time: resetting them
   all first hung the bus with two drives (a 1541 holds DATA while it
   starts again).
-- `EXTMANAGER` (`apps/extmanager.s`), started from the filer:
+- `EXTMANAGER` (`apps/extmanager.s`), started from the filer (since
+  2026-12-22 it lists by name, and looks at every USR file, not only the
+  first 16: the system disk has 20):
   the USR files on drive 8 whose tag is an extension's (read from the
   first header option, as the system does), as check boxes, checked as
   EXTENSIONS names them. Save writes `EXTENSIONS.TMP` first, then

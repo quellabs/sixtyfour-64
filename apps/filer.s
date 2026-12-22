@@ -4,7 +4,8 @@
 ; opens or brings forward that drive's window. It ends when its last
 ; window closes.
 ;
-; Each window lists a drive's directory in a list box. A double click on
+; Each window lists a drive's directory in a list box, each file with its
+; size in the drive's blocks. A double click on
 ; an application (a USR file), SPACE or File's Open starts it from that
 ; drive. Rename, Delete and Copy use the drive's DOS commands (R, S, C);
 ; a copy to another drive is read and written a block at a time. DOS
@@ -12,7 +13,7 @@
 ; opened from its icon on the desktop.
 ;
 ; The files are listed by name; the View menu lists them by type or as on
-; the disk instead, in every window (DIRECTORY's DIR_SORT, which does not
+; the disk instead, or the largest first, in every window (DIRECTORY's DIR_SORT, which does not
 ; read the disk again).
 
         .include "sixtyfour.inc"
@@ -39,11 +40,11 @@ CM_REFRESH      = CM_USER + 1   ; read the directory again
 CM_RENAME       = CM_USER + 2
 CM_DELETE       = CM_USER + 3
 CM_COPY         = CM_USER + 4
-CM_SORT         = CM_USER + 5   ; to CM_SORT + 2: list the files by DIR_BY_
-COMMANDS        = 8
+CM_SORT         = CM_USER + 5   ; to CM_SORT + 3: list the files by DIR_BY_
+COMMANDS        = 9
 
 ; The View menu's orders are DIRECTORY's, DIR_BY_.
-SORTS           = 3
+SORTS           = 4
 SORT_TEXT       = 10            ; the bytes of each one's text
 
 UNIT_FROM       = 2             ; channels for reading and writing files
@@ -58,10 +59,10 @@ COPY_BLOCK      = 254           ; bytes copied at a time
 ; A drive's window: its list box and scroll bar. Its number is the
 ; window's (W_NUMBER) less 1. Every drive's opens at the same place.
 .macro DRIVE_WINDOW number
-        WINDOW_OF filer_class, 1, 1, 20, 16, .ident(.sprintf("title%d", number)), number + 1, WF_ALL, menu_list, 0
-        LIST_BOX 1, 1, 17, 14, .ident(.sprintf("bar%d", number)), GF_GROW_SIZE
+        WINDOW_OF filer_class, 1, 1, 26, 16, .ident(.sprintf("title%d", number)), number + 1, WF_ALL, menu_list, 0
+        LIST_BOX 1, 1, 23, 14, .ident(.sprintf("bar%d", number)), GF_GROW_SIZE, draw_size
 .ident(.sprintf("bar%d", number)):
-        SCROLL_BAR 18, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
+        SCROLL_BAR 24, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
 .endmacro
 
         .segment "DATA"
@@ -116,6 +117,7 @@ sort_texts:
         SORT_ITEM CH_BULLET, " By name"
         SORT_ITEM ' ', " By type"
         SORT_ITEM ' ', " On disk"
+        SORT_ITEM ' ', " By size"
 order:      .byte DIR_BY_NAME       ; the order chosen
 
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found at init
@@ -131,7 +133,7 @@ filer_class:
 windows:    .word window0, window1, window2, window3, window4
 
 ; The commands' routines, less 1 (filer_handle_event).
-.define ROUTINES start_focused-1, read_list-1, rename_file-1, delete_file-1, copy_file-1, sort_command-1, sort_command-1, sort_command-1
+.define ROUTINES start_focused-1, read_list-1, rename_file-1, delete_file-1, copy_file-1, sort_command-1, sort_command-1, sort_command-1, sort_command-1
 routines_lo: .lobytes ROUTINES
 routines_hi: .hibytes ROUTINES
         .assert CM_SORT - CM_USER + SORTS = COMMANDS, error, "routines follow the commands"
@@ -152,6 +154,7 @@ view_menu:  .word view_title
             .byte SORTS
             ITEM  CM_SORT + DIR_BY_NAME, 0, sort_texts
             ITEM  CM_SORT + DIR_BY_TYPE, 0, sort_texts + DIR_BY_TYPE * SORT_TEXT
+            ITEM  CM_SORT + DIR_BY_SIZE, 0, sort_texts + DIR_BY_SIZE * SORT_TEXT
             ITEM  CM_SORT + DIR_BY_DISK, 0, sort_texts + DIR_BY_DISK * SORT_TEXT
 
 file_title:     .byte "File", 0
@@ -573,6 +576,92 @@ show_list:
         rts
 
 ; ------------------------------------------------------------------------
+; Adds a file's size to its row (the lists' LB_DETAIL): its blocks, up to
+; the column before the row's last; none when that would touch the name,
+; nor in a row under 6 cells (a window's smallest list has 9).
+;
+; @param r0  the file's name, after its 0 its type and its blocks
+; @param A   the bits to add to the codes
+; ------------------------------------------------------------------------
+number      = PROGRAM_ZP        ; 2: what is left of the blocks
+bits        = PROGRAM_ZP + 2
+digit       = PROGRAM_ZP + 3
+
+draw_size:
+        sta     bits
+        ldy     #$FF
+@end:
+        iny
+        lda     (r0),y
+        bne     @end
+        iny
+        iny
+        lda     (r0),y
+        sta     number
+        iny
+        lda     (r0),y
+        sta     number + 1
+
+        ldx     #0                      ; the first digit: past leading 0s
+@leading:
+        jsr     compare_power
+        bcs     @first
+        inx
+        cpx     #POWERS - 1
+        bcc     @leading
+@first:
+        ldy     #V_W                    ; its column: X's of the last ones
+        lda     (self),y
+        sec
+        sbc     #POWERS + 1
+        bcc     @done
+        stx     digit
+        clc
+        adc     digit
+        cmp     buf_at
+        bcc     @done
+        beq     @done
+        tay
+@digit:
+        lda     #'0'
+        sta     digit
+@count:
+        jsr     compare_power
+        bcc     @put
+        sta     number + 1
+        lda     number
+        sbc     powers_lo,x             ; C set
+        sta     number
+        inc     digit
+        bne     @count                  ; always
+@put:
+        lda     digit
+        ora     bits
+        sta     buf_code,y
+        iny
+        inx
+        cpx     #POWERS
+        bcc     @digit
+@done:
+        rts
+
+; Compares number with power X: C clear when it is less; else A is the
+; high byte of what is left without it.
+compare_power:
+        lda     number
+        cmp     powers_lo,x
+        lda     number + 1
+        sbc     powers_hi,x
+        rts
+
+        .segment "RODATA"
+.define TENS 10000, 1000, 100, 10, 1
+powers_lo:  .lobytes TENS
+powers_hi:  .hibytes TENS
+POWERS      = * - powers_hi
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
 ; The View menu: chooses an order, marks it in the menu and lists the
 ; files of every open window by it. Keeps self.
 ; ------------------------------------------------------------------------
@@ -613,7 +702,7 @@ mark_order:
         rts
 
         .segment "RODATA"
-sort_marks: .byte 0, SORT_TEXT, 2 * SORT_TEXT
+sort_marks: .byte 0, SORT_TEXT, 2 * SORT_TEXT, 3 * SORT_TEXT
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
