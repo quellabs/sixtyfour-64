@@ -15,7 +15,8 @@
         .export _main, call_method
         .import _exit
         .importzp r0, r1, self, vector
-        .import buf_at, buf_fill, write_row, paint, full_paint_area, paint_area
+        .import buf_at, buf_fill, buf_text, buf_code
+        .import write_row, paint, full_paint_area, paint_area
         .import rect_intersect, rect_union, rect_empty
         .import mark_dirty, dirty, dirty_count
         .import outline, invert_outline
@@ -42,6 +43,9 @@ back:   LINKED  class, root, 0, front, 0, 0, 10, 5,  SF_VISIBLE, 0
 
 rect_a: .byte   0, 0, 0, 0
 rect_b: .byte   0, 0, 0, 0
+
+; A name with a shifted D, plain and reversed.
+name:   .byte   $C4, "Os", 0
 
         .segment "RODATA"
 
@@ -167,6 +171,7 @@ _main:
         jsr     rect_checks
         jsr     dirty_checks
         jsr     outline_checks
+        jsr     text_checks
         lda     #0
         tax
         rts
@@ -176,6 +181,36 @@ fail:
         lda     check
         ldx     #0
         jmp     _exit
+
+; ------------------------------------------------------------------------
+; buf_text: a shifted letter goes in as its capital, plain or reversed as
+; asked, never by its own bit 7.
+; ------------------------------------------------------------------------
+text_checks:
+        ; 34-36: its length, the plain one, the reversed one.
+        lda     #0
+        sta     buf_at
+        lda     #<name
+        sta     r0
+        lda     #>name
+        sta     r0 + 1
+        lda     #0
+        ldx     #COLOR_WHITE
+        jsr     buf_text
+        lda     #REVERSED
+        ldx     #COLOR_WHITE
+        jsr     buf_text
+        inc     check
+        EXPECT_BYTE buf_at, 6
+        inc     check
+        EXPECT_BYTE buf_code, 'D'
+        EXPECT_BYTE buf_code + 1, 'O'
+        EXPECT_BYTE buf_code + 2, 's'
+        inc     check
+        EXPECT_BYTE buf_code + 3, 'D' | REVERSED
+        EXPECT_BYTE buf_code + 4, 'O' | REVERSED
+        EXPECT_BYTE buf_code + 5, 's' | REVERSED
+        rts
 
 ; ------------------------------------------------------------------------
 ; Checks intersecting and joining rectangles with negative corners.

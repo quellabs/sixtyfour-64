@@ -263,6 +263,7 @@ put_line:
         beq     @put
         bcs     @char                   ; past the width: left out
 @put:
+        and     #$FF ^ REVERSED         ; shifted letters: buf_text
         sta     buf_code - 1,y
         jmp     @char
 
