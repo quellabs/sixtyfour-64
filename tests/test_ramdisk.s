@@ -225,6 +225,22 @@ _main:
         jsr     same_bytes
         SEND    IO_CLOSE, 3, 0, 0
 
+        ; From a place, or a block on: refused. A close asking for places
+        ; gets none, and closes.
+        OPEN    3 | UNIT_FAST | UNIT_PLACE, name_r, copy_cmd
+        EXPECT_DONE 0, IO_BAD_COMMAND
+        OPEN    3 | UNIT_FAST | UNIT_AT, name_r, copy_cmd
+        EXPECT_DONE 0, IO_BAD_COMMAND
+        OPEN    3 | UNIT_FAST, name_r, copy_cmd
+        lda     #$FF
+        sta     rq + RQ_PLACE
+        sta     rq + RQ_AFTER + 1
+        SEND    IO_CLOSE, 3 | UNIT_PLACE, 0, 0
+        EXPECT_DONE 0, IO_OK
+        lda     rq + RQ_PLACE
+        ldx     rq + RQ_AFTER + 1
+        EXPECT_AX 0
+
         ; Written again without "@": it exists.
         OPEN    2, name_w, name_r
         EXPECT_STATUS st_exists, st_missing

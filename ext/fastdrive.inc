@@ -5,6 +5,13 @@
 ; D_CODE (M-W) and started there for each file (M-E), with the name in
 ; d_name. How it finds and sends a file, and the protocol, are told in
 ; boot/fast.s.
+;
+; Instead of a name, d_name can hold a place: 0, a track and a sector; the
+; file is then sent from that block on, the directory left alone. Either
+; way d_skip blocks are passed over first, their links followed in the
+; drive. Afterwards d_first is the place of the first block sent, and d_at
+; that of the first one not sent (0 when all were): what the serial bus
+; extension tells a program (UNIT_PLACE); the boot loader uses none of it.
 
 ; ------------------------------------------------------------------------
 ; The drive program, run at D_CODE.
@@ -28,8 +35,13 @@ d_start:
 
         ; The disk's ID, from a header on the directory's track: the jobs
         ; fail on a disk whose ID the DOS does not know (after a reset).
-        lda     #DIR_TRACK
-        sta     D_TRACK
+        ; At a place, its own track: the head need not go elsewhere.
+        ldx     #DIR_TRACK
+        lda     d_name
+        bne     @track
+        ldx     d_name + 1
+@track:
+        stx     D_TRACK
         lda     #JOB_SEEK
         sta     D_JOB
 @seek:
@@ -37,6 +49,7 @@ d_start:
         bmi     @seek
         cmp     #JOB_ERRORS
         bcc     @id
+@lost:
         jmp     d_failed
 @id:
         lda     D_HEADER_ID
@@ -44,18 +57,22 @@ d_start:
         lda     D_HEADER_ID + 1
         sta     D_DISK_ID + 1
 
+        lda     d_name + 1
+        ldx     d_name + 2
+        ldy     d_name
+        beq     @file
         lda     #DIR_TRACK
         ldx     #DIR_SECTOR
-        ldy     d_name
         cpy     #'$'
         bne     @block
+@file:
         jmp     d_file
 
         ; The directory's blocks, each with 8 entries: the type (bit 7
         ; set: a closed file), the first block, the name.
 @block:
         jsr     d_read
-        bcs     d_failed
+        bcs     @lost
         ldy     #2
 @entry:
         sty     d_entry
@@ -91,7 +108,25 @@ d_start:
 d_file:
         jsr     d_read
         bcs     d_failed
+        lda     d_skip
+        beq     @first
+        dec     d_skip
+        ldx     D_BUF + 1
+        lda     D_BUF
+        bne     d_file
+        beq     d_failed                ; the file is not that long
+@first:
+        lda     D_TRACK
+        sta     d_first
+        sta     D_TRACK + 2             ; as if it had been read ahead
+        lda     D_SECTOR
+        sta     d_first + 1
+        sta     D_SECTOR + 2
 @block:
+        lda     D_TRACK + 2
+        sta     d_at
+        lda     D_SECTOR + 2
+        sta     d_at + 1
         ldx     D_BUF + 1
         lda     D_BUF
         sta     d_track
@@ -120,6 +155,8 @@ d_file:
 
 d_ended:
         lda     #0
+        sta     d_at
+        sta     d_at + 1
         .byte   $2C                     ; bit $xxxx: skips the next lda
 d_failed:
         lda     #255
@@ -259,7 +296,10 @@ d_high:     .byte   0
 d_entry:    .byte   0
 d_end:      .byte   0
 d_track:    .byte   0
-d_name:     .res    NAME_SIZE
+d_first:    .res    2               ; these two together (read by M-R)
+d_at:       .res    2
+d_name:     .res    NAME_SIZE       ; these two too (written by M-W)
+d_skip:     .byte   0
 
 d_image_end:
         .reloc

@@ -767,7 +767,8 @@ the directory.
   segment's number. The loader checks both before taking any memory (as
   it checks `O65_TAG`), so a disk changed or a file rewritten while the
   application runs gives an error, never someone else's code.
-- **Opening at a block:** `IO_OPEN` gets two flags for its unit, beside
+- **Opening at a block** (built for the 1541, with the places told at
+  the close instead: *Reading by place* in step 7): `IO_OPEN` gets two flags for its unit, beside
   `UNIT_FAST`, and uses `RQ_POSITION`, which drives do not use yet:
   - `UNIT_AT`: the file by its name, from its block `RQ_POSITION` on.
     The extension finds that block however its device allows and gives
@@ -2138,6 +2139,43 @@ them on:
   IEC.KXT). Checked in VICE: starting, saves and fast loads on a 1541,
   1571 and 1581, PAL and NTSC, and with the older NTSC VIC-II (6567R56A)
   on a 1541. Real machines are still to be tried.
+
+### Reading by place
+
+(Built 2026-12-22 for drives that run a 1541's DOS; the first part of
+*Segments*, "One file, reached by place". Nothing uses it yet.)
+
+- **The requests** (`sdk/request.inc`), beside `UNIT_FAST`: `UNIT_PLACE`
+  opens at a place (`RQ_PLACE`, 2 bytes) with no name, `UNIT_AT` a file
+  by its name from a block on; either passes over `RQ_SKIP` blocks
+  first. An `IO_CLOSE` with `UNIT_PLACE` gives back the places of the
+  first block read and of the block after the last one read (0: none, or
+  not known). So the places are asked for at the close, by those who
+  want them; it costs an `M-R`, some 35 ms.
+- **The drive program:** a name that starts with 0 is a place, and one
+  byte more says how many blocks to pass over. The disk's ID is read
+  from the place's own track, so the head does not go to the directory.
+  69 bytes; the program is now 431 of the 512 it can have.
+- **Measured in VICE** on a 1541, with the program in the drive: a file
+  open with its first block read in 0.43 s by place (the head near it),
+  in 1.8 s by name; a block passed over costs some 130 ms.
+- **Other drives and the RAM disk** answer `IO_BAD_COMMAND` to an open
+  with a place or a block, and give no places: still to be built, `U1`
+  for the drives, the page for the RAM disk.
+- **For whoever reads parts:** the place after counts from the last block
+  a byte was asked of. The kernel's reader asks for 64 bytes at a time
+  (`CHUNK`, `src/io/file.s`), which crosses from one block into the
+  next; for segments it has to be 127, two a block.
+- **To settle before libraries use it:** when a kept place no longer
+  holds. The name in a file's header tells another file, but not an old
+  copy of the same one, scratched and partly written over. Forgetting a
+  drive's places at every write or command to it covers what the system
+  does itself; a disk changed needs the drive to compare the disk's ID,
+  which it reads at every start anyway.
+- **Tests:** in VICE on a 1541 (PAL, NTSC) and a 1541-II, the places
+  told compared with the blocks on the disk image, the data with the
+  file's; past the file's end, no place, another request in between;
+  refused on a 1571 and a 1581. `test_ramdisk`: refused.
 
 ### Idea: writing in place
 

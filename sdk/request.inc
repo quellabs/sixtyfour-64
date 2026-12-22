@@ -26,12 +26,31 @@
 ; drive's status is not to be asked about it; a file that is not there
 ; gives IO_NO_FILE. The extension takes UNIT_FAST away when it opens the
 ; file the usual way instead.
+;
+; A file read fast can be read from a place on: what a place is, only the
+; extension that gave it knows (2 bytes; the first is never 0), and it
+; holds until the file is written again or the disk changed. Reading at a
+; place that no longer holds gives whatever is there: what is read must
+; say itself what it is. In RQ_UNIT, beside UNIT_FAST:
+;
+;   UNIT_PLACE  IO_OPEN: no name; the place in RQ_PLACE, and RQ_SKIP blocks
+;               (of 254 bytes) of the file passed over from there
+;               IO_CLOSE: asks for places: RQ_PLACE becomes that of the
+;               first block read, RQ_AFTER that of the block after the
+;               last one read; 0 when there is none, or not known
+;   UNIT_AT     IO_OPEN: the file by its name, from its block RQ_SKIP on
+;
+; A drive that cannot do either answers IO_BAD_COMMAND to the IO_OPEN; a
+; file shorter than RQ_SKIP blocks gives IO_NO_FILE.
 
 RQ_DEVICE       = 0             ; 1: the device, 8 to 15 for drives
 RQ_UNIT         = 1             ; 1: which part of it (and UNIT_FAST)
 RQ_COMMAND      = 2             ; 1: IO_
 RQ_ERROR        = 3             ; 1: set by the extension
-RQ_POSITION     = 4             ; 4: as the command says (unused by drives)
+RQ_POSITION     = 4             ; 4: as the command says; for drives:
+RQ_PLACE        = RQ_POSITION   ; 2: a place (UNIT_PLACE)
+RQ_SKIP         = RQ_POSITION + 2 ; 1: blocks to pass over (IO_OPEN)
+RQ_AFTER        = RQ_POSITION + 2 ; 2: the place after (IO_CLOSE)
 RQ_LENGTH       = 8             ; 2: how much to do
 RQ_ACTUAL       = 10            ; 2: how much was done
 RQ_DATA         = 12            ; 2: where the data or the name is
@@ -41,6 +60,8 @@ RQ_NEXT         = 17            ; 2: the system's and the extension's link
 RQ_SIZE         = 19
 
 UNIT_FAST       = $40           ; IO_OPEN: read fast if the drive can
+UNIT_PLACE      = $20           ; read from a place; or tell places
+UNIT_AT         = $10           ; read from block RQ_SKIP on
 
 ; Commands.
 IO_OPEN         = 1

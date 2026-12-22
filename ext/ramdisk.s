@@ -19,6 +19,7 @@
 ; (15) S: scratch, R: rename and C: copy, and its status. Every request is
 ; done at once: data go straight between the REU and the request's
 ; memory, no buffer between. UNIT_FAST is taken away: it is fast anyway.
+; It gives no places: an IO_OPEN with UNIT_PLACE or UNIT_AT is refused.
 ; Nothing is kept through a reset: the RAM disk starts empty.
 
         .include "sixtyfour.inc"
@@ -107,6 +108,7 @@ size:       .res 3              ; start's
 
 ; The request.
 unit:       .res 1
+placed:     .res 1              ; its UNIT_PLACE and UNIT_AT
 data:       .res 2              ; where its data go or come from, on
 want:       .res 2              ; how many bytes are still to go
 done:       .res 2              ; how many went
@@ -333,7 +335,12 @@ take_request:
         jsr     get
         and     #<~UNIT_FAST
         jsr     put
+        tax
+        and     #%00001111
         sta     unit
+        txa
+        and     #UNIT_PLACE | UNIT_AT
+        sta     placed
         ldy     #RQ_DATA
         jsr     get
         sta     data
@@ -350,6 +357,8 @@ take_request:
         jsr     get
         cmp     #IO_OPEN
         bne     :+
+        lda     placed
+        bne     @refused
         jmp     open
 :       cmp     #IO_READ
         bne     :+
@@ -360,7 +369,9 @@ take_request:
 :       cmp     #IO_CLOSE
         bne     :+
         jmp     close
-:       lda     #IO_BAD_COMMAND
+:
+@refused:
+        lda     #IO_BAD_COMMAND
         sta     error
         ; fall through
 
@@ -997,6 +1008,16 @@ write:
 ; IO_CLOSE.
 ; ------------------------------------------------------------------------
 close:
+        lda     placed
+        beq     @unplaced
+        lda     #0
+        ldy     #RQ_PLACE + 3
+@place:
+        jsr     put
+        dey
+        cpy     #RQ_PLACE
+        bcs     @place
+@unplaced:
         lda     unit
         cmp     #UNIT_COMMANDS
         beq     @done
