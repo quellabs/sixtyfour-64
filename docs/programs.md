@@ -155,7 +155,7 @@ does, and given back when the last one ends, as a Windows DLL. A
 **widget** is a library that also gives view classes: the controls most
 applications do without (`SCROLLBAR`, `LISTBOX`, `FILEDLG`). A plain
 library gives only entries: `DIRECTORY` reads a drive's directory for
-the file dialog, the filer and the extension manager. A library is
+the file dialog, the filer and the extension manager, and sorts it. A library is
 looked for on the drive of the program that needs it, then on the
 system drive, where the shared ones are; so an application may bring
 libraries of its own on its disk.

@@ -1929,8 +1929,8 @@ Built:
   window. It ends when its last window closes. A window a drive (8 to
   11), its directory in a list box, read with FILEDLG's new `FD_READ` (A the drive, Y the files listed, X the owner:
   a block of names, each with its type's letter after its 0, and a
-  table of them); Drives opens the others, or says a drive did not
-  answer at start. A double click, SPACE or File's
+  table of them). The desktop's icons open the others (its Drives menu
+  did too, until 2026-12-22, the user's decision). A double click, SPACE or File's
   Open starts an application (a USR file on drive 8); other files do
   nothing. File's Rename, Delete (after asking) and Copy work on the
   focused file with the drive's DOS commands (`R0:`, `S0:`, `C0:`), or,
@@ -1940,7 +1940,9 @@ Built:
   and On disk choose the order, for every window, until FILER ends. The
   table of names is sorted (a Shell sort, capitals, small and shifted
   letters alike), not the names, which stay in the disk's order: another
-  order needs no reading (2026-12-22; `tests/test_filer.s`).
+  order needs no reading (2026-12-22). DIRECTORY does it (`DIR_SORT`, its
+  version 2; `tests/test_dirsort.s`), and FILEDLG lists by name with it
+  too.
 - The shell is the desk (`desk_menus`, so it is neither quit nor
   ended), with no menus or command routine of its own (both 0): with no
   window active the bar has only the system menu. Jump table: `app_start`, `desk_menus`, `drive_known`,
