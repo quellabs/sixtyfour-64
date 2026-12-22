@@ -16,6 +16,7 @@
         .include "video.inc"
 
         .export video_mode, video_kernel, video_save, video_restore, video_text
+        .export screen_clear
         .export sprite_take, sprite_give, sprites_forget
         .export sprites_taken           ; for the tests
 
@@ -24,12 +25,13 @@
 D011_MODE       = %01100000     ; ECM, BMM
 D011_KEEP       = %00011111     ; DEN, RSEL, Y scroll (bit 8 of the raster 0)
 D016_MODE       = %00010000     ; MCM
+VIC_KEPT        = 4             ; vic_kept's registers
 
         .segment "BSS"
 
 sprites_taken: .res 1           ; a bit for each sprite taken
 new_bank:   .res 1              ; video_mode's bank, 0 to 3
-saved:      .res 5              ; port A, $D011, $D016, $D018, $D015
+saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
 
         .segment "RODATA"
 
@@ -38,6 +40,11 @@ mode_d011:  .byte   $00, $00, $20, $20, $40
 mode_d016:  .byte   $00, $10, $00, $10, $00
 
 sprite_bit: .byte   $01, $02, $04, $08, $10, $20, $40, $80
+
+; The VIC-II's registers video_save keeps, from $D000 ($D011, last,
+; video_restore puts back on its own).
+vic_kept:   .byte   <VIC_MEMPTR, <VIC_CTRL2, <VIC_SPR_ENABLE, <VIC_CTRL1
+        .assert * - vic_kept = VIC_KEPT, error, "vic_kept's length"
 
         .segment "HICODE"
 
@@ -109,16 +116,6 @@ video_text:
         lda     VIC_CTRL1
         bmi     @frame
 
-        ldx     #0
-        lda     #' '
-@clear:
-        sta     SCREEN,x
-        sta     SCREEN + $0100,x
-        sta     SCREEN + $0200,x
-        sta     SCREEN + 1000 - $0100,x
-        inx
-        bne     @clear
-
         php
         sei
         lda     #BANK_CHARROM
@@ -152,32 +149,46 @@ video_text:
         sta     CHARSET + 225 * 8 - 1,x
         dex
         bne     @lower
-        rts
+                                        ; on into screen_clear
 
-        .segment "HICODE"
+; ------------------------------------------------------------------------
+; Clears the kernel's text screen to spaces, the sprite pointers kept.
+;
+; @return X  0
+; ------------------------------------------------------------------------
+screen_clear:
+        ldx     #0
+        lda     #' '
+@clear:
+        sta     SCREEN,x
+        sta     SCREEN + $0100,x
+        sta     SCREEN + $0200,x
+        sta     SCREEN + 1000 - $0100,x
+        inx
+        bne     @clear
+        rts
 
 ; ------------------------------------------------------------------------
 ; Keeps the program's screen (bank, mode, memory, sprites shown) while
-; the error page shows the kernel's.
+; the error page shows the kernel's. Changes Y.
 ; ------------------------------------------------------------------------
 video_save:
         lda     CIA2_PRA
         sta     saved
-        lda     VIC_CTRL1
-        sta     saved + 1
-        lda     VIC_CTRL2
-        sta     saved + 2
-        lda     VIC_MEMPTR
-        sta     saved + 3
-        lda     VIC_SPR_ENABLE
-        sta     saved + 4
+        ldx     #VIC_KEPT - 1
+@register:
+        ldy     vic_kept,x
+        lda     VIC_SPR0_X,y
+        sta     saved + 1,x
+        dex
+        bpl     @register
         lda     #0
         sta     VIC_SPR_ENABLE
         rts
 
 ; ------------------------------------------------------------------------
 ; Puts back the screen video_save kept: its bank as it was, the serial
-; bus's lines as they are now.
+; bus's lines as they are now. Changes Y.
 ; ------------------------------------------------------------------------
 video_restore:
         php
@@ -188,18 +199,19 @@ video_restore:
         eor     saved
         sta     CIA2_PRA
         plp
-        lda     saved + 3
-        sta     VIC_MEMPTR
+        ldx     #VIC_KEPT - 2           ; all but $D011
+@register:
+        ldy     vic_kept,x
+        lda     saved + 1,x
+        sta     VIC_SPR0_X,y
+        dex
+        bpl     @register
         lda     VIC_CTRL1               ; DEN as it is now, the rest saved
-        eor     saved + 1
+        eor     saved + VIC_KEPT
         and     #%00010000
-        eor     saved + 1
+        eor     saved + VIC_KEPT
         and     #%01111111              ; bit 8 of the raster 0
         sta     VIC_CTRL1
-        lda     saved + 2
-        sta     VIC_CTRL2
-        lda     saved + 4
-        sta     VIC_SPR_ENABLE
         rts
 
 ; ------------------------------------------------------------------------

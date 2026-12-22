@@ -69,14 +69,29 @@ system_start:
         jsr     kxt_identify
         jsr     boot_end
 
-        jsr     screen_off
-        jsr     screen_init
-        jsr     video_text
+        jsr     screen_ready
         jsr     keyboard_init
         jsr     devices_init
         jsr     ext_start_all
         jsr     irq_init
         jsr     screen_on
+
+        ; The heap goes on down to $0200: below it the jump table and the
+        ; main program's room (the system's), then the KERNAL's work
+        ; area, free now that the KERNAL is never banked in again.
+        lda     #<(__JUMPTAB_RUN__ - HEADER)
+        ldx     #>(__JUMPTAB_RUN__ - HEADER)
+        jsr     set_r1
+        lda     #BK_FIXED
+        ldx     #OWNER_SYSTEM
+        jsr     mem_grow_down
+        lda     #<LOW_START
+        ldx     #>LOW_START
+        jsr     set_r1
+        lda     #BK_FREE
+        tax
+        jsr     mem_grow_down
+        jsr     mem_fixed_high          ; fixed blocks from its top from now on
         jmp     boot_done
 
         ; Loaded without the boot loader: no extensions, no drive.
@@ -178,8 +193,8 @@ clear_area:
 ; ------------------------------------------------------------------------
 ; Ends the start: BOOT and the loader's memory join the heap, which goes
 ; on round the screen and the pointer's sprite (a fixed block of the
-; system's) up to the character set, and down to $0200; fixed blocks are
-; taken from its top from now on; then the main program runs.
+; system's) up to the character set; then the main program runs. Not in
+; BOOT, which it gives to the heap.
 ; ------------------------------------------------------------------------
 boot_done:
         lda     #<(SCREEN - HEADER)
@@ -192,25 +207,6 @@ boot_done:
         lda     #<CHARSET
         ldx     #>CHARSET
         jsr     grow_to
-
-        ; Below it: the jump table and the main program's room (the
-        ; system's), then the KERNAL's work area, free now that the
-        ; KERNAL is never banked in again.
-        lda     #<(__JUMPTAB_RUN__ - HEADER)
-        ldx     #>(__JUMPTAB_RUN__ - HEADER)
-        jsr     set_r1
-        lda     #BK_FIXED
-        ldx     #OWNER_SYSTEM
-        jsr     mem_grow_down
-        lda     #<LOW_START
-        ldx     #>LOW_START
-        jsr     set_r1
-        lda     #BK_FREE
-        tax
-        jsr     mem_grow_down
-
-        ; The heap is whole: fixed blocks from its top from now on.
-        jsr     mem_fixed_high
         jmp     main_run
 
 grow_to:
@@ -226,9 +222,7 @@ set_r1:
 ; Sets the screen up again for the next main program, as at start.
 ; ------------------------------------------------------------------------
 screen_reset:
-        jsr     screen_off
-        jsr     screen_init
-        jsr     video_text
+        jsr     screen_ready
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -251,13 +245,15 @@ store_ctrl1:
         rts
 
 ; ------------------------------------------------------------------------
-; Points the VIC-II at bank 3 (screen $C000, characters $C800) and sets
-; the theme's colours: blue paper, light blue border.
+; Turns the picture off, points the VIC-II at bank 3 (screen $C000,
+; characters $C800), sets the theme's colours (blue paper, light blue
+; border) and makes the text screen ready (video_text).
 ; ------------------------------------------------------------------------
-screen_init:
+screen_ready:
+        jsr     screen_off
         jsr     video_kernel            ; bank 3, text, $C000 and $C800
         lda     #COLOR_LIGHTBLUE
         sta     VIC_BORDER
         lda     #COLOR_BLUE
         sta     VIC_PAPER
-        rts
+        jmp     video_text

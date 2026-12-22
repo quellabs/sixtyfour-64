@@ -34,8 +34,8 @@ booting: .res 1                 ; 1 until boot_end
 
         .segment "RODATA"
 
-; The next round's line, by phase after the round.
-next_line: .byte FRAME_LINE, MOUSE_LINE
+; The next round's line, by the round.
+next_line: .byte MOUSE_LINE, FRAME_LINE
 
         .segment "BOOT"                 ; only at start
 
@@ -146,18 +146,23 @@ irq:
         lda     booting
         beq     @system
         jsr     BOOT_FRAME
-        jmp     @done
+@done:
+        pla
+        tay
+        pla
+        tax
+        pla
+        rti
 
 @system:
-        lda     phase                   ; the round, on the stack
+        ldx     phase                   ; the round
+        lda     next_line,x
+        sta     VIC_RASTER
+        txa                             ; on the stack
         pha
         eor     #1
         sta     phase
-        tax
-        lda     next_line,x
-        sta     VIC_RASTER
-        pla
-        pha
+        txa
         jsr     ext_interrupt
         pla
         pha
@@ -167,19 +172,13 @@ irq:
 @hooks:
         pla
         pha
-        jsr     hooks_run
+        jsr     hooks_run               ; C set
         pla
         bne     @done
         inc     ticks                   ; the frame's round
         bne     @done
         inc     ticks+1
-@done:
-        pla
-        tay
-        pla
-        tax
-        pla
-        rti
+        bcs     @done                   ; always
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to
