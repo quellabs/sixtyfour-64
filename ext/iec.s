@@ -77,6 +77,8 @@ DOS_1541        = 1             ; dos_kind: runs a 1541's DOS
 DOS_OTHER       = 2             ; does not (0: not asked yet)
 
 PIECE           = 8             ; bytes a piece
+READ_SIZE       = 4             ; read_memory's bytes
+        .assert DOS_TEXT_SIZE = READ_SIZE, error, "ask_version reads READ_SIZE"
 WAIT_MS         = 10000         ; a drive that is not ready this long has failed
 PATIENCE        = 250           ; ticks the other side may take to get ready
 NOT_READY       = $FF           ; receive_byte and send_next: not yet
@@ -220,8 +222,10 @@ work:
         ldy     #RQ_UNIT
         lda     (r0),y
         and     #UNIT_FAST
-        beq     do_open
+        beq     @usual_open
         jmp     do_fast_open
+@usual_open:
+        jmp     open_named
 @read:
         jsr     for_fast
         bne     @usual_read
@@ -229,13 +233,22 @@ work:
 @usual_read:
         jmp     do_read
 @close:
+        jsr     forget_places
         jsr     for_fast
         bne     do_close
         jmp     fast_close
 
 ; ------------------------------------------------------------------------
-; IO_OPEN: the name to the unit, all at once (it is short).
+; IO_OPEN: the name to the unit, all at once (it is short). Only a file
+; read fast is read from a place on.
 ; ------------------------------------------------------------------------
+open_named:
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #UNIT_PLACE | UNIT_AT
+        beq     do_open
+        lda     #IO_BAD_COMMAND
+        jmp     finish
 do_open:
         lda     #SA_OPEN
         jsr     listen
@@ -999,6 +1012,13 @@ data_high:
 ; not start, the usual IO_OPEN, UNIT_FAST taken away.
 ; ------------------------------------------------------------------------
 do_fast_open:
+        jsr     asks_places
+        beq     @somewhere
+        ldy     #RQ_PLACE
+        lda     (r0),y
+        bne     @somewhere
+        jmp     open_named              ; no place: refused
+@somewhere:
         lda     secondary
         sta     f_unit_new
         lda     #15                     ; the commands go to channel 15
@@ -1058,7 +1078,7 @@ usual_open:
         lda     (r0),y
         and     #<~UNIT_FAST
         sta     (r0),y
-        jmp     do_open
+        jmp     open_named
 
 ; ------------------------------------------------------------------------
 ; Tells whether the device runs a 1541's DOS: asked once (M-R), then
@@ -1094,31 +1114,10 @@ is_1541:
 ; @return C  clear when it is a 1541's
 ; ------------------------------------------------------------------------
 ask_version:
-        lda     #'R'
         ldx     #<DOS_TEXT
         ldy     #>DOS_TEXT
-        jsr     memory_head
-        lda     #DOS_TEXT_SIZE
-        sta     cmd_buf + 5
-        lda     #6
-        jsr     send_command
+        jsr     read_memory
         bcs     @done
-        lda     #SA_DATA
-        jsr     talk
-        bcs     @done
-        ; All of it read (a drive left with some of it unread may not
-        ; talk on its other channels), then compared.
-        ldx     #0
-@byte:
-        stx     cmd_at
-        jsr     get_byte
-        bcs     @other
-        ldx     cmd_at
-        sta     cmd_buf,x
-        inx
-        cpx     #DOS_TEXT_SIZE
-        bne     @byte
-        jsr     untalk
         ldx     #DOS_TEXT_SIZE - 1
 @compare:
         lda     cmd_buf,x
@@ -1128,9 +1127,46 @@ ask_version:
         bpl     @compare
         clc
         rts
+@differ:
+        sec
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads READ_SIZE bytes of the drive's memory (M-R) into cmd_buf. The unit
+; must be 15.
+;
+; @param X  the address, low byte (Y high byte)
+; @return C  set when they did not come
+; ------------------------------------------------------------------------
+read_memory:
+        lda     #'R'
+        jsr     memory_head
+        lda     #READ_SIZE
+        sta     cmd_buf + 5
+        lda     #6
+        jsr     send_command
+        bcs     @done
+        lda     #SA_DATA
+        jsr     talk
+        bcs     @done
+        ; All of it read (a drive left with some of it unread may not
+        ; talk on its other channels).
+        ldx     #0
+@byte:
+        stx     cmd_at
+        jsr     get_byte
+        bcs     @other
+        ldx     cmd_at
+        sta     cmd_buf,x
+        inx
+        cpx     #READ_SIZE
+        bne     @byte
+        jsr     untalk
+        clc
+        rts
 @other:
         jsr     untalk
-@differ:
         sec
 @done:
         rts
@@ -1157,8 +1193,8 @@ get_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the drive program into the drive, the file's name into it, and
-; starts it.
+; Writes the drive program into the drive, the file's name (or place) and
+; the blocks to pass over into it, and starts it.
 ;
 ; @return C  set when the drive did not take it, or did not start it
 ; ------------------------------------------------------------------------
@@ -1177,11 +1213,11 @@ start_program:
         ldx     #<d_name
         ldy     #>d_name
         jsr     memory_head
-        lda     #NAME_SIZE
+        lda     #NAME_SIZE + 1          ; and d_skip
         sta     cmd_buf + 5
         jsr     current_r0
         jsr     copy_name
-        lda     #6 + NAME_SIZE
+        lda     #6 + NAME_SIZE + 1
         jsr     send_command
         bcs     @done
 
@@ -1198,9 +1234,34 @@ start_program:
 
 ; ------------------------------------------------------------------------
 ; Copies the request's name into cmd_buf after an M-W's head: up to its
-; first comma or its end, padded with NAME_PAD as the directory pads it.
+; first comma or its end, padded with NAME_PAD as the directory pads it;
+; or 0 and its place. After it the blocks to pass over.
 ; ------------------------------------------------------------------------
 copy_name:
+        ldx     #0
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #UNIT_PLACE | UNIT_AT
+        beq     @skip
+        ldy     #RQ_SKIP
+        lda     (r0),y
+        tax
+@skip:
+        stx     cmd_buf + 6 + NAME_SIZE
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #UNIT_PLACE
+        beq     @named
+        lda     #0
+        sta     cmd_buf + 6
+        ldy     #RQ_PLACE
+        lda     (r0),y
+        sta     cmd_buf + 7
+        iny
+        lda     (r0),y
+        sta     cmd_buf + 8
+        rts
+@named:
         ldy     #RQ_DATA
         lda     (r0),y
         sta     r1
@@ -1533,6 +1594,10 @@ fast_read:
         lda     f_pos
         cmp     f_count
         bne     @byte
+        ; The block used up: the next one only when more is asked for, so
+        ; that a close tells its place as the one after (tell_places).
+        jsr     sent_all
+        bcs     @full
         rts
 @full:
         lda     #IO_OK
@@ -1544,12 +1609,75 @@ fast_read:
 ; ------------------------------------------------------------------------
 fast_close:
         lda     f_state
+        pha
         bne     @closed
         jsr     stop_fast
 @closed:
+        pla
+        cmp     #F_FAILED
+        beq     @told
+        jsr     tell_places
+@told:
         jsr     fast_done
         lda     #IO_OK
         jmp     finish
+
+; ------------------------------------------------------------------------
+; Gives an IO_CLOSE with UNIT_PLACE the file's places, as the drive
+; program left them; they stay 0 when it is no longer in the drive.
+; ------------------------------------------------------------------------
+tell_places:
+        jsr     asks_places
+        beq     @done
+        lda     resident
+        cmp     device
+        bne     @done
+        lda     #15
+        sta     secondary
+        ldx     #<d_first
+        ldy     #>d_first
+        jsr     read_memory
+        bcs     @done
+        jsr     current_r0
+        ldy     #RQ_PLACE + READ_SIZE - 1
+        ldx     #READ_SIZE - 1
+@byte:
+        lda     cmd_buf,x
+        sta     (r0),y
+        dey
+        dex
+        bpl     @byte
+        .assert d_at = d_first + 2 .and RQ_AFTER = RQ_PLACE + 2, error, "the places are read as one"
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Makes the places an IO_CLOSE with UNIT_PLACE asks for 0: not known.
+; ------------------------------------------------------------------------
+forget_places:
+        jsr     asks_places
+        beq     @done
+        lda     #0
+        ldy     #RQ_PLACE + READ_SIZE - 1
+@byte:
+        sta     (r0),y
+        dey
+        cpy     #RQ_PLACE
+        bcs     @byte
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the request has UNIT_PLACE.
+;
+; @return Z  clear when it has; r0 the request
+; ------------------------------------------------------------------------
+asks_places:
+        jsr     current_r0
+        ldy     #RQ_UNIT
+        lda     (r0),y
+        and     #UNIT_PLACE
+        rts
 
 ; ------------------------------------------------------------------------
 ; Stops a file being read fast when a request comes that is not for it:
