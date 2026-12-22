@@ -1988,6 +1988,76 @@ Done after 7h was moved (user's choice, 2026-12-19).
   meanwhile. A reader of the drive's own (*The boot loader*) is the next
   gain. IEC.KXT grew from 1.6 to 3.3 KB on disk.
 
+### Saving fast
+
+(Planned 2026-12-22, not built; the user's wish: IEC.KXT reads fast but
+writes only by the standard protocol.)
+
+Writing goes byte by byte over the standard bus, some 400 bytes a
+second, and worse: once the C64 has said it will send a byte it must
+start the bits within 200 microseconds, so IEC.KXT waits for a busy
+drive with interrupts off, and the pointer stops while the drive opens
+the file or stores a sector (up to a few seconds). Saving a sheet or a
+text, the extension manager's list, `SETTINGS` (*Settings*) all wait
+like that.
+
+- **The DOS keeps the file system.** The drive program does not
+  allocate blocks, write the BAM or the directory entry: that is the
+  most of a DOS, and the drive program has the 512 bytes of buffers 2
+  and 3. So the file is opened the usual way (`NAME,S,W` on its unit,
+  by the standard protocol): the DOS makes the entry and gives the
+  channel its buffer. Then IEC.KXT starts the drive program's **writing
+  entry** with that unit, and the program takes the bytes fast and hands
+  each to the routine the DOS's own LISTEN loop hands a byte to (to be
+  found in the 1541 ROM's disassembly), which fills the channel's buffer
+  and writes a full block itself, taking the next. At the end the
+  program goes back to the DOS, and IEC.KXT closes the file the usual
+  way: the DOS writes the last block, the entry and the BAM. A file
+  written fast is a file the DOS wrote; nothing about it is ours.
+- **The DOS must keep off the program.** It hands buffers to channels
+  from its map of buffers in use; buffers 2 and 3 are marked in use
+  (M-W into the map, before the open) so it never gives the channel the
+  program's memory, and given back when the program is no longer
+  resident.
+- **The protocol**, the reading one turned round: the C64 sends a byte
+  two bits at a time on CLK and DATA, timed to the cycle, after a raster
+  line where the VIC-II takes no cycles (no bad line, not the pointer
+  sprite's lines), interrupts off for the byte only; the drive, which
+  has no bad lines, syncs on the C64's first edge and samples on its own
+  count. The bytes go in **pieces**: a count, then that many bytes; a
+  count of 0 ends the file. Between pieces the drive holds CLK while it
+  is busy (storing a block): IEC.KXT looks once each idle and comes back
+  next time, as when reading, so **the pointer no longer stops** while
+  a sector is stored.
+- **Always fast** (the user's decision): no one asks for it. Every
+  `IO_OPEN` whose name asks for writing (`,W`) on a drive that runs a
+  1541's DOS is written fast; `UNIT_FAST` stays the readers' flag. On
+  any other drive, or when the program does not start, the writes go
+  the usual way, unseen by the program that saves.
+- **The program's room:** the reading program is 358 bytes of the 512.
+  The writing entry is a second part of `ext/fastdrive.inc` that only
+  IEC.KXT writes into the drive; the boot loader, which never writes,
+  carries none of it, so booting takes no longer. It shares the room
+  with what *Segments* adds (the second start, the walk, `U1`), so the
+  sizes are to be measured together.
+- **Errors:** after the last piece the program leaves the DOS's error
+  channel as the DOS set it (a full disk, a write-protected one), and
+  IEC.KXT reads it at the close, as now.
+- **The gain, to be measured:** the bus stops being the slow part, so a
+  block costs what the drive takes to write it, about a turn or two of
+  the disk; and the machine keeps moving meanwhile, which counts for
+  more than the time.
+
+- **Resident across a save** (the user's decision): IEC.KXT now forgets
+  the program when another request uses the drive, as the DOS may have
+  put a channel in its buffers. A save's own open and close are no such
+  request: buffers 2 and 3 are marked in use, so the program survives
+  them, and the loads and saves after it skip the 2 s of writing it in.
+  Any other request to that drive gives the buffers back (M-W into the
+  map) and forgets the program, as now, so the DOS has all its buffers
+  for what needs many (files open together, a validate, a copy) and
+  never answers `70, NO CHANNEL` for the program's sake.
+
 ### Libraries (built)
 
 As *Libraries* above; built 2026-12-19.
