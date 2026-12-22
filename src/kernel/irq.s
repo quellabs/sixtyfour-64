@@ -19,6 +19,7 @@
 
         .export irq_init, irq_off, irq_boot
         .importzp ticks
+        .import brk_at
 
         .import ext_interrupt, input_frame, keyboard_scan, hooks_run
         .export nmi_ignore, reset
@@ -27,10 +28,6 @@ STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
 IRQ_VECTOR = $FFFE
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
-
-        .segment "BSS"
-
-phase:  .res 1                  ; 0 at FRAME_LINE, 1 at MOUSE_LINE
 
         .segment "RODATA"
 
@@ -96,7 +93,7 @@ start_irq:
         lda     $0104,x
         and     #STATUS_B
         beq     @frame
-        jmp     brk_found
+        jmp     brk_at
 @frame:
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
@@ -131,26 +128,6 @@ irq_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; A BRK: the stack is started again and MAIN_BRK gets where the BRK was
-; (the address pushed is the one after its second byte). Until a main
-; program is there, error.s's system_crash stops the machine.
-;
-; @param X  the stack pointer, as the IRQ's tsx left it
-; ------------------------------------------------------------------------
-brk_found:
-        lda     $0105,x
-        sec
-        sbc     #2
-        tay
-        lda     $0106,x
-        sbc     #0
-        ldx     #$FF
-        txs
-        tax
-        tya
-        jmp     MAIN_BRK
-
-; ------------------------------------------------------------------------
 ; The IRQ. At FRAME_LINE: the chain first, while port 1's paddle lines
 ; are still picked for the 1351, then keyboard, buttons and hooks. At
 ; MOUSE_LINE: chain and hooks. Each sets the other's line. The chain and
@@ -168,11 +145,15 @@ irq:
         tsx
         lda     $0104,x
         and     #STATUS_B
-        bne     brk_found
-
+        beq     @raster
+        jmp     brk_at                  ; MAIN_BRK gets where it was; until a
+                                        ; main program is there, system_crash
+@raster:
         lda     #%00000001
         sta     VIC_IRQ                 ; acknowledge the raster interrupt
-        ldx     phase                   ; the round
+this_round:
+phase       = this_round + 1            ; 0 at FRAME_LINE, 1 at MOUSE_LINE
+        ldx     #0                      ; phase, written below
         lda     next_line,x
         sta     VIC_RASTER
         txa                             ; on the stack

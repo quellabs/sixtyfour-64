@@ -10,7 +10,7 @@ kernel's, the desktop's come next, and everything above is for programs.
 | `$0A`–`$0D` | 4 | the kernel | `event`: the event being handled |
 | `$0E`–`$0F` | 2 | the kernel | `ticks`: counts frames |
 | `$10`–`$17` | 8 | the kernel | the unpacker, while a packed file loads |
-| `$18`–`$5F` | 72 | the kernel | its own variables (6 bytes free) |
+| `$18`–`$5F` | 72 | the kernel | its own variables (9 bytes free) |
 | `$60`–`$6F` | 16 | the main program | the desktop: `self`, `target`, `vector` and a pointer of its own (8 bytes free) |
 | **`$70`–`$FF`** | **144** | **programs** | nothing of the system's |
 
@@ -53,10 +53,10 @@ Programs do not use these; the linker places them (`KERNELZP` in
 | Address | Bytes | Source | What |
 |---|---|---|---|
 | `$18`–`$1B` | 4 | `src/io/file.s` | the place in the piece of a file last read, and the registers kept for each byte |
-| `$1C`–`$2E` | 19 | `src/io/o65.s` | the loader's working values |
-| `$2F`–`$34` | 6 | `src/kernel/math.s` | multiplying and dividing |
-| `$35`–`$59` | 37 | `src/kernel/memory.s` | the allocator's |
-| `$5A`–`$5F` | 6 | | free |
+| `$1C`–`$2D` | 18 | `src/io/o65.s` | the loader's working values |
+| `$2E`–`$33` | 6 | `src/kernel/math.s` | multiplying and dividing |
+| `$34`–`$56` | 35 | `src/kernel/memory.s` | the allocator's |
+| `$57`–`$5F` | 9 | | free |
 
 **What belongs there:** a pointer that is used in place, and a variable
 used in an inner loop, for each byte of a file or throughout a module.

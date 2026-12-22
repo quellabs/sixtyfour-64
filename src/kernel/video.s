@@ -35,7 +35,6 @@ saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
         .segment "BSS"
 
 sprites_taken: .res 1           ; a bit for each sprite taken
-new_bank:   .res 1              ; video_mode's bank, 0 to 3
 
         .segment "RODATA"
 
@@ -74,7 +73,7 @@ video_mode:
         bcs     @done
         cpx     #4
         bcs     @done
-        stx     new_bank
+        stx     @bank + 1
         tax                             ; the mode
         php
         sei
@@ -84,7 +83,9 @@ video_mode:
         sta     CIA2_DDRA
         lda     CIA2_PRA
         ora     #%00000011
-        eor     new_bank                ; port A has bank 0 as %11
+@bank:
+        eor     #0                      ; the bank, written above: port A has
+                                        ; bank 0 as %11
         sta     CIA2_PRA
         sty     VIC_MEMPTR
         lda     VIC_CTRL1
@@ -154,18 +155,24 @@ video_text:
                                         ; on into screen_clear
 
 ; ------------------------------------------------------------------------
-; Clears the kernel's text screen to spaces, the sprite pointers kept.
+; Clears the kernel's text screen to spaces in white, the sprite
+; pointers kept.
 ;
 ; @return X  0
 ; ------------------------------------------------------------------------
 screen_clear:
         ldx     #0
-        lda     #' '
 @clear:
+        lda     #' '
         sta     SCREEN,x
         sta     SCREEN + $0100,x
         sta     SCREEN + $0200,x
         sta     SCREEN + 1000 - $0100,x
+        lda     #COLOR_WHITE
+        sta     COLOR_RAM,x
+        sta     COLOR_RAM + $0100,x
+        sta     COLOR_RAM + $0200,x
+        sta     COLOR_RAM + 1000 - $0100,x
         inx
         bne     @clear
         rts

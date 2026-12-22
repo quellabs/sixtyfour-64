@@ -25,10 +25,6 @@ KEXT_KINDS      = 8             ; the extensions' kinds are below it
 entries_lo: .res KEXT_KINDS     ; each kind's KEXT's entry table, or a
 entries_hi: .res KEXT_KINDS     ; high byte of 0
 
-        .segment "BSS"
-
-first:      .res 1              ; kexts_ended's owners
-last:       .res 1
 
         .segment "BOOT"                 ; extensions start only then
 
@@ -58,7 +54,7 @@ kext_take:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Gives the entry table of a kind's KEXT. Changes r0.
+; Gives the entry table of a kind's KEXT. Uses no zero page.
 ;
 ; @param A  the kind
 ; @return C  set when there is none (A/X 0); else A the entry table, low
@@ -70,16 +66,15 @@ kext_find:
         tax
         ldy     entries_hi,x
         beq     kext_none
-        dey                             ; r0 a page below the table, so
-        sty     r0+1                    ; r0 + $FF is the byte before it:
-        lda     entries_lo,x            ; the version
-        sta     r0
-        ldy     #$FF
-        lda     (r0),y
-        tay
-        ldx     r0+1
+        dey                             ; a page below the table, plus $FF:
+        sty     @version + 2            ; the byte before it, the version
+        lda     entries_lo,x
+        sta     @version + 1
+        ldx     #$FF
+@version:
+        ldy     $FF00,x                 ; (its address written above)
+        ldx     @version + 2
         inx
-        lda     r0
         clc
         rts
 kext_none:                              ; also where only failing is wanted (ext.s)
@@ -96,8 +91,8 @@ kext_none:                              ; also where only failing is wanted (ext
 ; @param A  the last ($FF: every one from the first on)
 ; ------------------------------------------------------------------------
 kexts_ended:
-        sta     last
-        sty     first
+        sta     @last + 1
+        sty     @first + 1
         ldx     #KEXT_KINDS - 1
 @kind:
         lda     entries_hi,x
@@ -107,8 +102,10 @@ kexts_ended:
         sta     r0
         txa                             ; X on the stack round the call
         pha
-        ldy     first
-        lda     last
+@first:
+        ldy     #0                      ; the owners, written above
+@last:
+        lda     #0
         jsr     call_r0
         pla
         tax

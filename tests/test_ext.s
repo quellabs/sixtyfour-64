@@ -269,8 +269,9 @@ start_checks:
         ldx     #2
         jsr     interrupt_of
         inc     check
-        lda     chain
-        cmp     p
+        ldx     chain                   ; (each less 1, for an rts)
+        inx                             ; (none starts a page here)
+        cpx     p
         bne     @fail
         lda     chain + 1
         cmp     p + 1
@@ -280,8 +281,9 @@ start_checks:
         ldx     #0
         jsr     interrupt_of
         inc     check
-        lda     chain + 2
-        cmp     p
+        ldx     chain + 2
+        inx                             ; (none starts a page here)
+        cpx     p
         bne     @fail
         lda     chain + 3
         cmp     p + 1

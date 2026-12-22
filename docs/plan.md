@@ -3563,6 +3563,30 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       but each handler has to call for it, and one that does not fails
       only beside another application).
 
+  A second kernel size pass (2026-12-22), by the rule above: 539 bytes
+  from shorter code, 1,965 free in the high area after it. The zero page
+  got no variables (it has 3 fewer).
+  - **The allocator** (some 400): compacting lets a free block and the
+    movable one after it change places, with no gap kept beside the
+    heap's chain; one routine for what a block has over the size wanted
+    (`rest_of_r0`), one for copying a block, one for a master pointer; a
+    block that grows joins the free ones after it, and its old size
+    parts them again when that is not enough; an owner's handles go the
+    way one handle does; the memory KEXT's entries are called by their
+    place in its table. Its `XM_VERSION` is no longer checked.
+  - **Self-modifying code:** a variable read in one place is the operand
+    there (`phase`, `border`, `main_why`, `look_first`, ...), which saves
+    the variable and a byte of the instruction.
+  - **Shared:** the interrupt and idle chains are called by one loop
+    (each routine kept as its address less 1, for an RTS); the loader
+    reads its two header options in the loop that skips the others;
+    a BRK and a lock without room end in one routine (`brk_at`);
+    clearing the text screen sets its colours too.
+  - Looked at and not done: the keyboard's shifted codes worked out
+    instead of a second table (11 bytes, and harder to read).
+  - `tests/test_heap.s` came with it: 1,400 random calls on 16 blocks,
+    the whole heap and every block's bytes checked after each.
+
   A kernel size pass (2026-12-22): 967 bytes, 715 free in the high area
   before it and 1,682 after.
   - **Variables in the zero page** (603; most taken back, above): `$20` to `$8F` and `$C0` to

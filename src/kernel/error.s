@@ -31,9 +31,7 @@ BLINK           = 17            ; PAL frames per cursor change: a third of
 
 line:       .res 1              ; the row and column being written
 column:     .res 1
-border:     .res 1              ; the border's colour before the page
 let_go:     .res 1              ; bit 7 set once nothing was held
-blink_at:   .res 1              ; ticks when last looked
 blink_left: .res 1              ; frames before the cursor changes
 
         .segment "DATA"
@@ -113,10 +111,13 @@ error_page:
         jsr     print
         jsr     wait_key
 
-        jsr     clear_page
-        lda     border
+        jsr     screen_clear
+@border:
+        lda     #0                      ; border, written elsewhere
         sta     VIC_BORDER
         jmp     video_restore
+
+border = @border + 1                    ; the colour before the page
 
 ; ------------------------------------------------------------------------
 ; Shows the kernel's text screen (the program's kept), clears it with a
@@ -135,7 +136,7 @@ show_page:
         sta     border
         lda     #COLOR_RED
         sta     VIC_BORDER
-        jsr     clear_page
+        jsr     screen_clear
 
         ; The title's RETURNs put the text 3 rows down, at PAGE_MARGIN.
         lda     #PAGE_TOP
@@ -191,6 +192,8 @@ print:
 ; ------------------------------------------------------------------------
 ; Points r0 at the cell at row line, column column. Changes X.
 ; ------------------------------------------------------------------------
+; Points r0 at the cell at row line, column column. Changes X.
+; ------------------------------------------------------------------------
         .assert <SCREEN = 0, error, "cell_at takes SCREEN on a page"
 cell_at:
         lda     #>SCREEN
@@ -209,22 +212,6 @@ cell_at:
         bne     @row
 @done:
         sta     r0
-        rts
-
-; ------------------------------------------------------------------------
-; Clears the screen: spaces in white, on the paper's blue (the sprite
-; pointers kept).
-; ------------------------------------------------------------------------
-clear_page:
-        jsr     screen_clear            ; X 0
-        lda     #COLOR_WHITE
-@cell:
-        sta     COLOR_RAM,x
-        sta     COLOR_RAM + $100,x
-        sta     COLOR_RAM + $200,x
-        sta     COLOR_RAM + $2E8,x
-        inx
-        bne     @cell
         rts
 
 ; ------------------------------------------------------------------------
@@ -247,7 +234,8 @@ wait_key:
         sta     (r0),y
 @wait:
         lda     ticks
-        cmp     blink_at
+@blink_at:
+        cmp     #0                      ; blink_at, written elsewhere
         beq     @key
         sta     blink_at
         dec     blink_left
@@ -265,6 +253,8 @@ wait_key:
         bit     let_go
         bpl     @wait
         rts
+
+blink_at = @blink_at + 1                ; ticks when last looked
 
         .segment "RODATA"
 

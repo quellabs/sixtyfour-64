@@ -85,19 +85,20 @@ delta_high: .res SEG_BSS + 1
 tag_head:   .res TAG_COMMON     ; the O65_TAG option's bytes
 head:       .res O_HEAD
 packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
+KEPT        = * - tag_head      ; what the options fill, from tag_head on
 
         .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
 ; read_header reads the marker into the 6 bytes before head, both written
-; again before they are used: the bss's delta and tag_head.
+; again before they are used: the bss's delta and tag_head (whose first
+; byte it leaves at 0, as the tag's magic is not: no O65_TAG read yet).
         .assert tag_head + TAG_COMMON = head && head - 6 = delta_high + SEG_BSS, error, "the marker lands before head"
 
         .segment "KERNELZP": zeropage
 
-; o65_load clears o65_handle to unpacked at once: no handles yet, no tag
-; seen and nothing unpacked.
+; o65_load clears o65_handle to unpacked at once: no handles yet and
+; nothing unpacked.
 o65_handle: .res 2              ; the code handle, or 0
 o65_data:   .res 2              ; the data and bss block, or 0
-tag_seen:   .res 1              ; not 0 once the O65_TAG option was read
 unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 o65_text:   .res 2              ; where the text went (the tag)
 owner:      .res 1
@@ -165,49 +166,6 @@ o65_load:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the O65_TAG option's first TAG_COMMON bytes into tag_head.
-;
-; @param X  its bytes left
-; ------------------------------------------------------------------------
-read_tag_option:
-        ldy     #0
-@byte:
-        txa
-        beq     @done
-        jsr     next_byte
-        cpy     #TAG_COMMON
-        bcs     @over
-        sta     tag_head,y
-@over:
-        dex
-        iny
-        bne     @byte                   ; always: an option is under 254 bytes
-@done:
-        cpy     #TAG_COMMON
-        bcc     skip_options
-        sty     tag_seen
-        bcs     skip_options
-
-; ------------------------------------------------------------------------
-; Reads the O65_PACKED option's two bytes into packed_size.
-;
-; @param X  its bytes left: 2
-; ------------------------------------------------------------------------
-read_size_option:
-        cpx     #2
-        bne     bad_near
-        ldy     #0
-@byte:
-        jsr     next_byte
-        sta     packed_size,y
-        iny
-        dex
-        bne     @byte
-        beq     skip_options
-bad_near:
-        jmp     bad                     ; for the branches here
-
-; ------------------------------------------------------------------------
 ; Reads the marker, the header and its options, and checks them; then
 ; takes the room, reads the parts, relocates them and checks the tag.
 ; Whatever fails on the way returns from here (bad).
@@ -241,7 +199,8 @@ read_header:
 
 ; ------------------------------------------------------------------------
 ; Reads the header's options (length counting itself, type, bytes) up to
-; a length of 0, then checks the tag's copy against o65_want.
+; a length of 0, O65_TAG's bytes into tag_head and O65_PACKED's into
+; packed_size, then checks the tag's copy against o65_want.
 ; ------------------------------------------------------------------------
 skip_options:
         jsr     next_byte
@@ -251,20 +210,28 @@ skip_options:
         beq     skip_options
         jsr     next_byte               ; the type
         dex
-        cmp     #O65_TAG
-        beq     read_tag_option
-        cmp     #O65_PACKED
-        beq     read_size_option
         sta     option                  ; for option_byte
-        ldy     #0
+        ldy     #0                      ; where its bytes go, from tag_head
+        cmp     #O65_TAG
+        beq     @byte
+        ldy     #packed_size - tag_head
+        cmp     #O65_PACKED
+        beq     @byte
+        ldy     #KEPT                   ; past it: nowhere
 @byte:
         txa
         beq     skip_options
         jsr     next_byte
         jsr     option_byte
+        cpy     #KEPT
+        bcs     @over
+        sta     tag_head,y
+@over:
         dex
         iny
-        bne     @byte                   ; always: an option is under 254 bytes
+        bne     @byte                   ; an option too long is refused
+bad_near:
+        jmp     bad                     ; for the branches here
 
 ; ------------------------------------------------------------------------
 ; Takes a fixed block for a part, with slack.
@@ -320,7 +287,7 @@ data_size:
 check_want:
         ldx     o65_want
         beq     take_room
-        lda     tag_seen
+        lda     tag_head                ; the magic, or 0: no O65_TAG
         beq     no_tag
 
         ; An extension is any kind below the applications'; a library
@@ -420,7 +387,7 @@ check_tag:
 ; ------------------------------------------------------------------------
 take_room:
         ldx     #0
-        lda     tag_seen
+        lda     tag_head                ; the magic, or 0: no O65_TAG
         beq     @plain
         lda     tag_head + TAG_KIND
         bpl     @plain
@@ -549,6 +516,11 @@ bad_crunch:
 ; @param A  where to, low byte (X high byte)
 ; ------------------------------------------------------------------------
 o65_icons:
+        sec                             ; icon_byte's Y starts at KEPT
+        sbc     #KEPT
+        bcs     @page
+        dex
+@page:
         sta     store_icon + 1
         stx     store_icon + 2
         lda     #$4C                    ; jmp icon_byte
@@ -558,13 +530,13 @@ o65_no_icons:
         sta     option_byte
         rts
 
-; Stores A when it is byte Y of an icon. Keeps X and Y.
+; Stores A when it is byte Y - KEPT of an icon. Keeps X and Y.
 icon_byte:
         pha
         lda     option
         cmp     #O65_ICON
         bne     not_icon
-        cpy     #ICON_SIZE
+        cpy     #KEPT + ICON_SIZE
         bcs     not_icon
         pla
 store_icon:
@@ -581,7 +553,7 @@ not_icon:
 ; ------------------------------------------------------------------------
 o65_no_icon:
         clc
-        lda     tag_seen
+        lda     tag_head                ; the magic, or 0: no O65_TAG
         beq     @done
         lda     tag_head + TAG_KIND
         and     #KIND_NO_ICON
@@ -921,7 +893,7 @@ mem_at:
         clc
         rts
 
-; Gets each byte of an option the loader does not know, in A, Y its place
+; Gets each byte of an option the loader does not know, in A, Y its place + KEPT
 ; and option its type; while the system starts, icon_byte.
 option_byte:
         rts
