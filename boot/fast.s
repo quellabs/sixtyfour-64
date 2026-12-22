@@ -24,12 +24,14 @@
 ; it is busy, and lets it go when it has a byte ready; the C64 holds DATA
 ; while it is not ready, and lets it go when it is. The drive then puts
 ; the four pairs on the lines 12 microseconds apart, and holds CLK again;
-; the C64 reads them 12 cycles apart, the first 15 cycles after letting
-; DATA go, and holds DATA again. The drive's wait for DATA takes up to 7
-; cycles, so the C64's reads fall at least 2 cycles inside each pair's
-; 12. Nothing may stop the C64 in the middle: it waits until no bad
-; line can come (the raster line's place among the character rows,
-; VIC_CTRL1's scroll), with interrupts off; sprites must be off.
+; the C64 reads them 12 cycles apart, the first 17 cycles after letting
+; DATA go, and holds DATA again. The drive sees DATA go up to 7 cycles
+; late, so only some 5 of each pair's 12 cycles are sure; the reads fall
+; in those, on PAL and NTSC, with a cycle to spare either way
+; (FIRST_PAIR, ext/fast1541.inc). Nothing may stop the C64 in the
+; middle: it waits until no bad line can come (the raster line's place
+; among the character rows, VIC_CTRL1's scroll), with interrupts off;
+; sprites must be off.
 ;
 ; Before each block the drive asks whether to go on: it lets CLK go, and
 ; the C64 either lets DATA go (send it: the drive holds CLK again, the C64

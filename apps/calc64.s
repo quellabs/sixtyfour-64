@@ -10,8 +10,10 @@
 ; anything that does not read as a number, or starts with '.
 ;
 ; A formula is kept as its text (in capitals, without spaces), with its
-; value and how it came out (ok or an error). After every change all
-; formulas are worked out again, in passes over the records (recalc).
+; value and how it came out (ok or an error). After a change to a cell
+; only the formulas that depend on it are worked out again (recalc_cell);
+; all of them after loading, or when too many cells change with it
+; (recalc). Both go in passes over the records.
 ;
 ; Only filled cells take memory: records sorted by row then column, in
 ; bands of BAND_ROWS rows, each band a handle of its own that grows GROW
@@ -21,8 +23,8 @@
 ; read or changed, which locks it, and left (leave_band) after; entering
 ; counts, so a band entered twice (a formula's range in its own band) is
 ; unlocked only when left twice. Nothing stays entered between events.
-; The File menu reads and writes the sheet as a SEQ file on drive 8, one
-; line per cell.
+; The File menu reads and writes the sheet as a SEQ file, one line per
+; cell, on the drive chosen in the file dialog (drive 8 at first).
 
         .include "sixtyfour.inc"
         .include "rect.inc"
