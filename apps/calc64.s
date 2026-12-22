@@ -3566,8 +3566,13 @@ open_file:
         ldx     #>not_sheet
         cpy     #2
         beq     @box
+
+        ; Not opened: the sheet there was stays, but ask_name gave it the
+        ; file's name, and Save would write over that file.
 @failed:
         jsr     arrow
+        jsr     no_name
+        jsr     draw_window
         lda     #<not_read
         ldx     #>not_read
         ldy     missing
