@@ -161,7 +161,9 @@ not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
 not_sheet:      .byte "That is not a Calc64 sheet.", 0
 not_written:    .byte "The file could not be written.", 0
-full_text:      .byte "The sheet is full.", 0
+no_room:        .byte "There is not enough memory.", 0
+not_all:        .byte "There is not enough memory", KEY_RETURN
+                .byte "for the whole sheet.", 0
 not_formula:    .byte "That is not a formula.", 0
 names:          .byte "SUM(MAX(MIN(COUNT(AVG(", 0
 result_at:      .byte 0, 7, 14, 21, 21, 0 ; by function: its accumulator
@@ -350,6 +352,13 @@ init:
 ; ------------------------------------------------------------------------
 untitled_sheet:
         jsr     empty_sheet
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Takes the sheet's name away: the title says Untitled, and Save asks for
+; a name.
+; ------------------------------------------------------------------------
+no_name:
         lda     #0
         sta     name
         ldx     #$FF
@@ -1555,6 +1564,11 @@ commit:
         lda     #0
         sta     editing
         jsr     enter_text
+        bcc     @put
+        lda     #<no_room
+        ldx     #>no_room
+        jsr     error_box
+@put:
         jmp     recalc_cell
 @done:
         rts
@@ -1780,13 +1794,13 @@ set_kind:
 
 ; ------------------------------------------------------------------------
 ; Sets a cell, replacing or removing its record, and marks the sheet
-; changed. Says so when there is no room.
+; changed.
 ;
 ; @param want_row, want_col  the cell
 ; @param kind                the new kind, or 0 to clear it
 ; @param r2, data_len        what it holds: the bytes (less REC_DATA),
 ;                            their number
-; @return C                  set when there was no room (and it said so)
+; @return C                  set when there was no memory for it
 ; ------------------------------------------------------------------------
 set_cell:
         lda     #1
@@ -1818,9 +1832,8 @@ set_cell:
         jmp     @left
 @full:
         jsr     leave_band
-        lda     #<full_text
-        ldx     #>full_text
-        jmp     error_box               ; C set
+        sec
+        rts
 @left:
         jsr     leave_band
         clc
@@ -3525,16 +3538,24 @@ open_file:
         jsr     recalc                  ; the arrow back after it
         lda     #0
         sta     changed
-        jsr     show_name
         lda     io_failed
-        beq     @done
-        cmp     #3                      ; the sheet full: said already
-        beq     @done
-        cmp     #2
-        bne     @failed
+        bne     @partly
+        jmp     show_name
+
+        ; Not all of the file is in the sheet: it does not get its name,
+        ; or Save would replace the file with what was read.
+@partly:
+        jsr     no_name
+        jsr     draw_window
+        lda     #<not_all
+        ldx     #>not_all
+        ldy     io_failed
+        cpy     #3
+        beq     @box
         lda     #<not_sheet
         ldx     #>not_sheet
-        jmp     error_box
+        cpy     #2
+        beq     @box
 @failed:
         jsr     arrow
         lda     #<not_read
@@ -3552,7 +3573,7 @@ open_file:
 ; Reads the open file a block at a time, and its lines into cells.
 ;
 ; @return io_failed  0, 1 when it could not be read, 2 when it is not a
-;                    sheet, 3 when the sheet was full (the rest not read)
+;                    sheet, 3 when there was no memory for all of it
 ; ------------------------------------------------------------------------
 read_sheet:
         lda     #0
@@ -3669,8 +3690,8 @@ read_line:
         sty     edit_len
         jsr     enter_text
         bcc     @done
-        lda     #3                      ; no room: the rest not read, the
-        sta     io_failed               ; box already shown
+        lda     #3                      ; no memory: the rest not read
+        sta     io_failed
 @done:
         rts
 

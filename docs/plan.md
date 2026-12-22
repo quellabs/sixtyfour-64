@@ -2855,7 +2855,10 @@ in the REU, below.)
       by 255 (some 76 KiB of records) loads and works out; a snapshot
       showed 61 of its 64 bands in the REU and every cell as in the
       file. Loading now stops at the first cell with no room, saying so
-      once (before, a box came for every line left). `test_calc64` runs
+      once (before, a box came for every line left). Such a sheet is
+      Untitled (since 2026-12-22; also when the file could not be read to
+      its end), so Save asks for a name and does not replace the whole
+      file with the part. `test_calc64` runs
       on the real allocator and checks after every case that no band is
       left entered or locked; `test_calc64_swap` loads a sheet three
       times its heap through `read_sheet`, with the REU KEXT on a
