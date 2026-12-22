@@ -830,7 +830,9 @@ every start. A SEQ file, `EXTENSIONS`, names the extensions to load, a
 name a line; the build writes it with the extensions it makes. Later a
 driver manager in the system finds the extensions on a disk (by their
 tags, when asked), lets the user choose, and writes the list, as GEOS
-had its input and printer drivers chosen once and remembered.
+had its input and printer drivers chosen once and remembered. The list
+is to become one record of the system's settings file, `SETTINGS`
+(*Settings*, below).
 
 The system loads the extensions at start with the C64's own KERNAL
 (`src/io/kxt.s`): those the boot disk's list names (or, later, those in an
@@ -1082,6 +1084,154 @@ extension requests.
 - **Loading and unloading while running,** from the shell, is a later
   step: `stop` lets the device go and the pages are freed; loading is
   what start does, followed by matching for the devices no one took.
+
+## Settings
+
+(Planned 2026-12-22, not built; the user's decisions: one binary file,
+`SETTINGS`, for the system's settings only; safe defaults when it is
+damaged; applications keep their own settings, and may use the same
+library for them.)
+
+The extension list `EXTENSIONS` is the only setting the system keeps
+between starts; everything else a user might want to choose is a
+constant in the code (`DOUBLE_TIME` in `src/desk/pointer.s`, the
+desktop's pattern and colours). A second setting would mean a second
+file, a second safe way of writing it, and a second name for the
+directory to hide. So the list becomes one record of a file for all the
+system's settings, as the Amiga's `ENVARC:` kept Preferences and GEOS
+its chosen drivers in its kernal file: read once at start, written only
+by the programs that change a setting.
+
+### The file
+
+- **`SETTINGS`**, a SEQ file on the system drive, **at most one block**:
+  254 bytes on a 1541. One block is one read, at start and after; a
+  fixed buffer of 256 bytes holds it whole, and no one handles a file
+  longer than its buffer.
+- **Binary, in records** (the user's decision): the C64 code reads it
+  without parsing text, and the extension manager and the other system
+  programs are its editors, not a text editor.
+
+| Bytes | What |
+|---|---|
+| 2 | `64`, the magic |
+| 1 | the file's kind: `S` for the system's settings |
+| tag, length, data | a record, again and again |
+| 1 | 0, the end |
+
+- **A record** is its tag (1 byte, not 0), the length of its data
+  (1 byte) and the data. A program walks the file by the lengths and
+  takes the records whose tags it knows. A record shorter than its
+  reader expects is ignored (its default is used); a longer one is
+  taken for its first bytes, so a setting can grow fields at its end.
+- **Unknown records are kept.** Whoever writes the file copies the
+  records it does not know as they are, so the extension manager never
+  drops what a later program set.
+- **The first records:**
+
+| Tag | Name | Data |
+|---|---|---|
+| 1 | extensions | the names of the extensions to load, each ending in 0, at most `BOOT_KXT_MAX` |
+| 2 | pointer | the double click's time in frames (`DOUBLE_TIME`) |
+| 3 | desktop | the pattern's character and its colours, the screen's border |
+| 4 | an extension's | the extension's name ending in 0, then its own bytes (the 1351's port, the RAM disk's size); one record for each extension that has options |
+
+  An extension's options are keyed by its name, not by a tag of its own,
+  so no one hands out tags to extensions. More tags are added as
+  settings come; only the system's programs and extensions add them.
+- **Room:** eight names of 16 characters take 138 bytes with their
+  record's head; the rest of the block (some 110 bytes) is for the
+  system's other settings. Applications' settings are never kept here
+  (the user's decision).
+
+### Reading it at start
+
+The boot loader reads `SETTINGS` where it now reads `EXTENSIONS`, fast
+or with the KERNAL, whole, into a block of its own, and **checks** it:
+the magic and the kind, every record's length within the block, the
+end's 0 within it. A file that fails any check, or a missing one, is
+taken as no file. Then the loader uses **the build's defaults**: the
+same records the build writes as `SETTINGS` on the disk, written into
+the loader too (as `BOOT_NAMES` is, in `build/main.inc`). So whatever
+is on the disk, what the system gets is a checked block, and a damaged
+file starts the system with the build's extensions (its storage
+extension among them), never without a disk.
+
+- The loader takes the extension names from record 1 for counting the
+  units, as it takes the list's now.
+- **The table hands over the block**, not the list: `BOOT_KXTS` becomes
+  `BOOT_SETTINGS`, the address of the checked block. `src/io/kxt.s`
+  takes the names from record 1; the desktop takes the pointer's and the
+  desktop's records in its boot; each extension may look for its own
+  record 4 in its `start`. All this happens before `$B000` is given to
+  the heap, so no one reads the file again, and what each needs it
+  copies into its own variables.
+- **A record that is missing** (in a good file) gives its reader's own
+  default: the constant that is in the code now.
+- **The file cut short by a save** (below): when `SETTINGS` is missing
+  and `SETTINGS.TMP` is there, the loader reads `SETTINGS.TMP`. A save
+  scratches the old file only after the new one is closed, so a
+  `SETTINGS.TMP` without a `SETTINGS` is always whole; it is checked
+  like any other.
+
+### The library
+
+The extension manager's safe writing becomes a library's, **`RECORDS`**
+(`KIND_LIBRARY`, `sdk/records.inc`), for any file of this shape: the
+system's settings, and an application's own settings file when it wants
+one (the user's decision: applications look after their own settings,
+in their own files, and may use the library to). Its file kind (the
+third byte) tells a program's file from another's. Each call takes the
+caller's buffer of 256 bytes, so the library keeps nothing of its own
+between calls:
+
+- `REC_READ`: a file by name on a drive into the buffer, checked as the
+  loader checks it, with its kind; the carry set when it is missing or
+  fails, the buffer then holding an empty file of that kind.
+- `REC_FIND`: a tag, from a place in the buffer, to the record's data
+  and length; called again from there, the next with that tag (the
+  records 4).
+- `REC_PUT`: a record's data in place of the one found, or added
+  before the end; the carry set when the block has no room.
+- `REC_DROP`: the record found taken out.
+- `REC_SAVE`: the buffer written as `<name>.TMP`, then the old file
+  scratched and the new renamed into its place, as `apps/extmanager.s`
+  does now: an old `.TMP` scratched first; on any error the old file is
+  left as it was.
+
+A program that changes a setting reads the file, changes its record,
+saves, all at once: two programs that save at nearly the same time can
+lose the slower one's change, never damage the file.
+
+### What changes
+
+- **The build** writes `SETTINGS` in place of `EXTENSIONS`: record 1
+  with the extensions it lists now, and the defaults of the others, the
+  same bytes written into the loader for when the file fails.
+- **The boot loader:** `read_list` becomes reading and checking the
+  block, with the fallbacks above, and a walk of its records for
+  record 1. Its block of 256 bytes lies in `$B000`-`$BFFF`, its room to
+  be measured against the splash's.
+- **The kernel:** `kxt.s` reads record 1 from `BOOT_SETTINGS`.
+- **The desktop:** `DOUBLE_TIME` and the pattern become variables set
+  from records 2 and 3 in its boot.
+- **The extension manager** reads `SETTINGS` with `RECORDS`, puts
+  record 1, and saves; it still refuses a list without a storage
+  extension.
+- **DIRECTORY** hides `SETTINGS` and `SETTINGS.TMP` in place of
+  `EXTENSIONS`.
+
+### To settle with the user
+
+- Whether a changed setting takes effect at once: the extension list
+  cannot (extensions load only at start), but the double click's time
+  and the desktop's pattern could, if the system had an entry to tell
+  them. Otherwise every change waits for the next start.
+- A program to change the other settings (a control panel, as the
+  Mac's) or one per setting, as GEOS's preference managers.
+- The library's name: `RECORDS` cannot be `SETTINGS`, as the file has
+  that name and a library is a file too.
+
 ## Memory beyond 64 KiB
 
 The 6510 has no memory management unit: no page tables and no page
