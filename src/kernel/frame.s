@@ -18,8 +18,6 @@ hook_count: .res 1              ; the hooks in use
 hook_lo:    .res HOOKS_MAX      ; each one's routine
 hook_hi:    .res HOOKS_MAX
 hook_both:  .res HOOKS_MAX      ; 1: both rounds; 0: the frame's alone
-round:      .res 1              ; hooks_run's
-want_hi:    .res 1              ; frame_unhook's routine, high byte
 
         .segment "DATA"
 
@@ -69,7 +67,7 @@ frame_hook:
 ; @param A  the routine, low byte (X high byte)
 ; ------------------------------------------------------------------------
 frame_unhook:
-        stx     want_hi
+        stx     @high + 1
         ldx     hook_count
 @find:
         dex
@@ -77,7 +75,8 @@ frame_unhook:
         cmp     hook_lo,x
         bne     @find
         ldy     hook_hi,x
-        cpy     want_hi
+@high:
+        cpy     #0                      ; (written above)
         bne     @find
 
         ; The ones after it move down with interrupts off.
@@ -106,14 +105,15 @@ frame_unhook:
 ; @return C  set (irq.s counts on it)
 ; ------------------------------------------------------------------------
 hooks_run:
-        sta     round
+        sta     @round + 1
         ldx     #0
 @hook:
         cpx     hook_count
         bcs     @done
         txa                             ; X on the stack round the call
         pha
-        lda     round
+@round:
+        lda     #0                      ; the round, written above
         beq     @call
         lda     hook_both,x
         beq     @next
@@ -122,7 +122,7 @@ hooks_run:
         sta     hook_call + 1
         lda     hook_hi,x
         sta     hook_call + 2
-        lda     round
+        lda     @round + 1
         jsr     hook_call
 @next:
         pla

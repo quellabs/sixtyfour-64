@@ -27,8 +27,6 @@ file_rq:    REQUEST 8, UNIT, IO_OPEN, chunk, 0, 0
 
 chunk:      .res CHUNK          ; what was read; first the name and ",U,R"
         .assert NAME_MAX + 4 <= CHUNK, error, "the name must fit in chunk"
-ended:      .res 1              ; 1 once the file's end was read
-load_owner: .res 1
 
         .segment "KERNELZP": zeropage
 
@@ -70,7 +68,8 @@ load_file:
         bcs     @done                   ; A 0
         lda     #<file_byte
         ldx     #>file_byte
-        ldy     load_owner
+@load_owner:
+        ldy     #0                      ; load_owner, written elsewhere
         jsr     o65_load
         php
         pha
@@ -88,6 +87,8 @@ load_file:
 @failed:
         ldx     o65_kind
         rts
+
+load_owner = @load_owner + 1            ; its memory's owner, written above
 
 ; ------------------------------------------------------------------------
 ; Makes the name to open: the name and ",U,R".
@@ -182,7 +183,8 @@ file_byte:
         ldx     chunk_at
         cpx     chunk_len
         bcc     @have
-        lda     ended
+@ended:
+        lda     #0                      ; ended, written elsewhere
         bne     @out                    ; C set: none
 
         ; The next chunk; ended set at the file's end or on an error.
@@ -220,4 +222,6 @@ file_byte:
         ldx     saved_x
         ldy     saved_y
         rts
+
+ended = @ended + 1                      ; 1 once the file's end was read
 

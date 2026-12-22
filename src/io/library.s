@@ -51,11 +51,7 @@ taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
 
         .segment "HIBSS"
 
-slot:       .res 1
-look_first: .res 1              ; use_list's drive to look on first, or 0
-why:        .res 1              ; the last read's O65_ error, or 0
 name:       .res 2              ; the name looked for
-handle:     .res 2              ; hold's and drop's
 
         .segment "HICODE"
 
@@ -98,26 +94,30 @@ lib_use:
         ldy     users,x
         dey
         bne     tables
-        beq     @hold
+        beq     hold_new
 
 @read:
         jsr     free_slot
         bcs     done
         stx     slot
-        ldx     look_first
+@look_first:
+        ldx     #0                      ; look_first, written elsewhere
         beq     @system
         cpx     SYSTEM_DRIVE
         beq     @system
         jsr     read_from
-        bcc     @read_it
+        bcc     read_it
 @system:
         ldx     SYSTEM_DRIVE
         jsr     read_from
-        bcc     @read_it
+        bcc     read_it
         sta     why                     ; load_file's reason
         rts
-@read_it:
-        ldx     slot
+look_first = @look_first + 1            ; use_list's drive to look on first, or 0
+
+read_it:
+slot        = read_it + 1               ; the slot being read into
+        ldx     #0                      ; slot, written above
         lda     o65_handle
         sta     handle_lo,x
         lda     o65_handle + 1
@@ -128,7 +128,7 @@ lib_use:
         sta     data_hi,x
         lda     #1
         sta     users,x
-@hold:
+hold_new:
         jsr     hold
         ; fall through to its own widgets
 
@@ -217,8 +217,8 @@ drop:
         sta     users,x
         jsr     slot_handle
         jsr     mem_unlock
-        lda     handle
-        ldx     handle + 1
+        lda     r1                      ; still the handle
+        ldx     r1 + 1
         jmp     mem_purgeable
 
 ; ------------------------------------------------------------------------
@@ -229,24 +229,23 @@ hold:
         pha
         jsr     slot_handle
         jsr     mem_unpurgeable
-        lda     handle
-        ldx     handle + 1
+        lda     r1                      ; still the handle
+        ldx     r1 + 1
         jsr     mem_lock
         pla
         tax
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the code handle of the widget in slot X, also kept in handle.
+; Gives the code handle of the widget in slot X. Changes r1.
 ;
 ; @return A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 slot_handle:
         lda     handle_hi,x
-        sta     handle + 1
+        sta     r1 + 1
         lda     handle_lo,x
-        sta     handle
-        ldx     handle + 1
+        ldx     r1 + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -303,8 +302,11 @@ use_list:
         pla
         sta     look_first
         tya
-        ldy     why
+@why:
+        ldy     #0                      ; why, written elsewhere
         rts
+
+why = @why + 1                          ; the last read's O65_ error, or 0
 
 ; ------------------------------------------------------------------------
 ; Takes each widget of a list into use, as use_list says.
@@ -555,12 +557,10 @@ free_slot:
         pla
         pha
         tay
-        lda     data_hi,y
-        beq     @no_data
+        lda     data_hi,y               ; the loader always takes a block
         tax
         lda     data_lo,y
         jsr     mem_dispose_block
-@no_data:
         pla
         tax
         lda     #0

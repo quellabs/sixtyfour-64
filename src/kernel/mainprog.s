@@ -25,11 +25,6 @@
         .import error_halt, nmi_ignore, system_crash, hooks_forget, sprites_forget
         .importzp r0, r1, r2, r3
 
-        .segment "BSS"
-
-main_tag:   .res 2              ; the main program's tag, or 0
-main_why:   .res 1              ; why it could not be read (load_file's A)
-
         .segment "RODATA"
 
 ; The error page's texts, one the end of the other, and the name the end
@@ -73,7 +68,7 @@ main_load:
 main_run:
         ldx     #$FF
         txs
-        lda     main_tag + 1
+        lda     main_tag_hi
         beq     @cannot
         ldy     #TAG_RUN
         jsr     main_entry
@@ -97,13 +92,16 @@ main_run:
 @cannot:
         lda     #<no_main
         ldx     #>no_main
-        ldy     main_why
+@main_why:
+        ldy     #0                      ; main_why, written elsewhere
         cpy     #O65_NO_ROOM
         bne     @halt
         lda     #<no_room
         ldx     #>no_room
 @halt:
         jmp     error_halt
+
+main_why = @main_why + 1                ; why it could not be read
 
 ; ------------------------------------------------------------------------
 ; Reads the main program from the system drive, puts its room in place,
@@ -121,8 +119,8 @@ prepare:
         jsr     load_file
         sta     main_why
         bcs     @failed
-        sta     main_tag
-        stx     main_tag + 1
+        sta     main_tag_lo
+        stx     main_tag_hi
         jsr     copy_room               ; r1 the tag
         ldy     #TAG_PROGRAM
         jsr     skip_name
@@ -134,7 +132,7 @@ prepare:
         jmp     main_entry
 @failed:
         lda     #0
-        sta     main_tag + 1
+        sta     main_tag_hi
         rts
 
 ; ------------------------------------------------------------------------
@@ -168,11 +166,15 @@ copy_room:
 ; Points r1 at the main program's tag.
 ; ------------------------------------------------------------------------
 tag_to_r1:
-        lda     main_tag
+@main_tag_lo:
+        lda     #0                      ; main_tag_lo, written elsewhere
         sta     r1
-        lda     main_tag + 1
+        lda     #0                      ; main_tag_hi, written elsewhere
         sta     r1 + 1
         rts
+
+main_tag_lo = @main_tag_lo + 1          ; the tag; high byte 0: none
+main_tag_hi = main_tag_lo + 4
 
 ; ------------------------------------------------------------------------
 ; Calls an entry of the main program's tag, r1 pointing at the tag.
@@ -182,11 +184,9 @@ tag_to_r1:
 main_entry:
         jsr     tag_to_r1
         lda     (r1),y
-        pha
+        sta     r0
         iny
         lda     (r1),y
         sta     r0 + 1
-        pla
-        sta     r0
         jmp     (r0)
 

@@ -30,7 +30,7 @@
 
         .import o65_give_back
         .importzp o65_handle, o65_text, o65_data
-        .import mem_dispose_handle, mem_dispose_block, kext_take, call_r0
+        .import mem_dispose_handle, mem_dispose_block, kext_take
         .importzp r0, r1, r2
 
 ; The jump table's last two entries of the start alone (kernel.inc).
@@ -54,11 +54,10 @@ DRIVES          = 9             ; and 16, on none (the RAM disk)
 
 ext_count:  .res 1              ; slots in use, given back ones included
 ext_tag:    .res 2 * EXT_MAX    ; each one's tag, or 0 once given back
-chain:      .res 2 * EXT_MAX    ; the interrupt routines, in order
-chain_count: .res 1
-round:      .res 1              ; ext_interrupt's
-idle_chain: .res 2 * EXT_MAX    ; the idle routines
-idle_count: .res 1
+chain:      .res 2 * EXT_MAX    ; the interrupt routines, in order, each its
+                                ; address less 1 (run_chain); a high
+            .res 2              ; byte of 0 ends the chain
+idle_chain: .res 2 * EXT_MAX + 2 ; the idle routines, as chain
 device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 
         .segment "BOOT"                 ; used only at start: not cleared
@@ -371,30 +370,12 @@ start_one:
 ; ------------------------------------------------------------------------
 join_chains:
         jsr     slot_tag
-        ldy     #TAG_INTERRUPT + 1
-        lda     (r0),y
-        beq     @idle
-        ldx     chain_count
-        sta     chain + 1,x
-        dey
-        lda     (r0),y
-        sta     chain,x
-        inx
-        inx
-        stx     chain_count
-@idle:
-        ldy     #TAG_IDLE + 1
-        lda     (r0),y
-        beq     @done
-        ldx     idle_count
-        sta     idle_chain + 1,x
-        dey
-        lda     (r0),y
-        sta     idle_chain,x
-        inx
-        inx
-        stx     idle_count
-@done:
+        ldy     #TAG_INTERRUPT
+        ldx     #0
+        jsr     join
+        ldy     #TAG_IDLE
+        ldx     #idle_chain - chain
+        jsr     join
         jsr     slot_tag
         ldy     #TAG_TABLE + 1
         lda     (r0),y
@@ -409,6 +390,35 @@ join_chains:
         pla
         jmp     kext_take               ; the first of its kind
 @no_table:
+        rts
+
+; ------------------------------------------------------------------------
+; Adds the routine in the tag at r0, if there is one, to a chain.
+;
+; @param Y  the tag's field
+; @param X  the chain's start, from chain
+; ------------------------------------------------------------------------
+join:
+        iny
+        lda     (r0),y
+        beq     @done
+        dex
+        dex
+@end:
+        inx
+        inx
+        lda     chain + 1,x
+        bne     @end
+        dey
+        lda     (r0),y
+        sec
+        sbc     #1
+        sta     chain,x
+        iny
+        lda     (r0),y
+        sbc     #0
+        sta     chain + 1,x
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -537,56 +547,44 @@ ext_start_over:
 ; @return C  set (do_io counts on it)
 ; ------------------------------------------------------------------------
 ext_idle:
-        ldx     #0
-@link:
-        cpx     idle_count
-        bcs     @done
-        txa                             ; X on the stack round the call
-        pha
-        lda     idle_chain,x
-        sta     r0
-        lda     idle_chain + 1,x
-        sta     r0+1
-        jsr     call_r0
-        pla
-        tax
-        inx
-        inx
-        bne     @link
-@done:
-        rts
+        ldx     #idle_chain - chain
+        .byte   $2C                     ; bit abs: skips the ldx
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; The interrupt chain, from the IRQ: calls each started extension's
-; interrupt routine. Uses no zero page.
+; interrupt routine. Uses no zero page, and keeps all it needs on the
+; stack: the IRQ may come while the idle chain runs.
 ;
 ; @param A  the round: 0 for the frame's, 1 for the half-way one; each
 ;           routine gets it in A
+; @return C  set
 ; ------------------------------------------------------------------------
 ext_interrupt:
-        sta     round
         ldx     #0
 @link:
-        cpx     chain_count
-        bcs     @done
-        txa                             ; X on the stack round the call
+        ldy     chain + 1,x
+        beq     @done
+        pha                             ; the round
+        txa
         pha
-        lda     chain,x
-        sta     irq_call + 1
-        lda     chain + 1,x
-        sta     irq_call + 2
-        lda     round
-        jsr     irq_call
+        jsr     @call
         pla
         tax
+        pla
         inx
         inx
-        bne     @link
+        bne     @link                   ; always
 @done:
+        sec
         rts
 
-        .segment "DATA"
-
-; ext_interrupt's call: the interrupt uses no zero page.
-irq_call:
-        jmp     $0000
+        ; Its address less 1 on the stack: the rts goes there.
+@call:
+        tya
+        pha
+        lda     chain,x
+        pha
+        tsx
+        lda     $0106,x                 ; the round: under the address, the
+        rts                             ; jsr's own and X

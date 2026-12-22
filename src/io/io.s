@@ -20,10 +20,6 @@ DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 first:      .res 2              ; the replies' queue: the oldest
 last:       .res 2              ; and the newest
 
-        .segment "BSS"
-
-waiting:    .res 2              ; do_io's request
-
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
@@ -74,17 +70,15 @@ begin_io:
         asl
         tax
         lda     ext_tag,x
-        sta     r0
+        sta     r1
         lda     ext_tag + 1,x
-        sta     r0+1
+        sta     r1+1
         ldy     #TAG_BEGIN_IO           ; r0 its begin_io
-        lda     (r0),y
-        pha
-        iny
-        lda     (r0),y
-        sta     r0+1
-        pla
+        lda     (r1),y
         sta     r0
+        iny
+        lda     (r1),y
+        sta     r0+1
         pla
         tax
         pla
@@ -220,13 +214,15 @@ io_take_reply:
 ; ------------------------------------------------------------------------
         .assert IO_OK = 0, error, "do_io's Z is IO_OK"
 do_io:
-        sta     waiting
-        stx     waiting + 1
+        sta     @low + 1
+        stx     @high + 1
         jsr     begin_io
 @wait:
-        lda     waiting
+@low:
+        lda     #0                      ; the request, written above
         sta     r0
-        lda     waiting + 1
+@high:
+        lda     #0
         sta     r0+1
         ldy     #RQ_DONE
         lda     (r0),y
