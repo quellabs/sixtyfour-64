@@ -518,6 +518,31 @@ To settle: whether it goes on while a dialog is open (proposed: yes for
 the other applications, no for the dialog's own), and how short a time
 is allowed.
 
+### The pointer entering and leaving a view (designed, not built)
+
+(The user's idea, 2026-12-23.) A view may be told when the pointer comes
+over it and when it goes: to light up a button, to change the pointer's
+shape over text (`pointer_set`), to explain an item in a line of text.
+
+- **Two broadcasts,** `CM_MOUSE_ENTER` and `CM_MOUSE_LEAVE`, sent to the
+  view alone, as `CM_IO_DONE` is. Not event types: all eight bits of
+  `EVENT_TYPE` are taken.
+- **Only views that ask** get them, by an option bit (two of `V_OPTIONS`
+  are free), so that nothing changes for the others.
+- **When:** the pointer already sends `EV_MOUSE_MOVE` for each new cell,
+  and the group finds the view under it. The desktop keeps the last
+  view that asked and compares: leave to the old one, then enter to the
+  new one. Of views in each other, only the innermost that asks counts.
+- **A view can come or go under a pointer that stands still:** a window
+  opened, closed, moved, or brought forward. So it is looked at again
+  once such a change is drawn, not only when the pointer moves.
+- **A view taken away** is forgotten at once, without a leave: it must
+  never be called after its window or application is gone.
+- **Modal dialogs and menus:** views outside an open dialog get no enter,
+  and one the pointer was over gets its leave when the dialog opens. An
+  open menu reads the events itself, so all is looked at again when it
+  closes.
+
 ### Full-screen applications (designed, not built)
 
 (Talked over on 2026-12-23.) A game, say, wants characters of its own,
