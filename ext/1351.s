@@ -75,7 +75,7 @@ read_pots:
         rts
 
 ; ------------------------------------------------------------------------
-; From the interrupt chain: moves the pointer by the readings' change,
+; From the interrupt: moves the pointer by the readings' change,
 ; and in the frame's round gives the buttons.
 ;
 ; @param A  the round: 0 for the frame's, 1 for the half-way one

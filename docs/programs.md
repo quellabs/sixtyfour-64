@@ -291,7 +291,7 @@ the desktop's table for NOTEPAD): an older file is refused.
 | `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
 | **Frames** (from `API_VERSION` 5) | | |
 | `frame_wait` | | returns at the next frame |
-| `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (8 hooks) |
+| `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (at least 8 fit) |
 | `frame_unhook` | A/X a routine | |
 | **Input** (from `API_VERSION` 6; events are the `EVENTS` library's) | | |
 | `key_down` | A a key (row * 8 + column) | Z clear when it is down |

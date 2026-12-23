@@ -39,6 +39,8 @@ MAIN_BRK        = MAIN_ROOM + 3
 ; A byte at a fixed place, after the kernel's jump table.
 SYSTEM_DRIVE    = $04FF
 
+EXT_MAX         = 8             ; extensions loaded at once
+
 ; frame_hook's rounds (src/kernel/frame.s): the frame's alone (below the
 ; text area), or both, the frame's and the half-way one.
 HOOK_FRAME      = 0

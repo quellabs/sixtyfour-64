@@ -2,10 +2,10 @@
 ; from the RAM at $FFFA, which are the system's own.
 ;
 ; The IRQ comes from the VIC-II's raster twice a frame: below the text
-; area for the whole round, and half a frame later for the extensions'
-; chain and the hooks. The 1351 gives its position modulo 64, so a mouse
+; area for the frame's round, and half a frame later for the routines of
+; both rounds (frame.s). The 1351 gives its position modulo 64, so a mouse
 ; moved more than 31 steps between readings seems to move the other way;
-; calling the chain twice a frame halves the steps.
+; reading it twice a frame halves the steps.
 ;
 ; The NMI (RESTORE) goes to MAIN_NMI with RUN/STOP held, else is ignored.
 ; A BRK (code run where there is none: zeroed memory is BRKs) comes
@@ -21,7 +21,8 @@
         .importzp ticks
         .import brk_at
 
-        .import ext_interrupt, input_frame, keyboard_scan, hooks_run
+        .import input_frame, keyboard_scan
+        .import frame_hook, hooks_run, hook_count, hooks_kept
         .export nmi_ignore, reset
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
@@ -101,10 +102,17 @@ start_irq:
         jmp     irq_done
 
 ; ------------------------------------------------------------------------
-; Turns the raster interrupt on, the others off.
+; Turns the raster interrupt on, the others off, with the kernel's own
+; round put after the extensions' (started before): these stay.
 ; ------------------------------------------------------------------------
 irq_init:
         jsr     irq_off
+        lda     #<input_round
+        ldx     #>input_round
+        ldy     #HOOK_FRAME
+        jsr     frame_hook
+        lda     hook_count
+        sta     hooks_kept
         lda     #<irq
         ldx     #>irq
         jsr     set_irq
@@ -128,10 +136,11 @@ irq_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; The IRQ. At FRAME_LINE: the chain first, while port 1's paddle lines
-; are still picked for the 1351, then keyboard, buttons and hooks. At
-; MOUSE_LINE: chain and hooks. Each sets the other's line. The chain and
-; hooks get the round in A: 0 for the frame's, 1 for the half-way one.
+; The IRQ, at FRAME_LINE and MOUSE_LINE in turn, each setting the other's
+; line: calls the routines of its round (frame.s), 0 the frame's and 1 the
+; half-way one. The extensions' come first, while port 1's paddle lines
+; are still picked for the 1351, then the kernel's input_round, then the
+; hooks of programs.
 ; ------------------------------------------------------------------------
 irq:
         pha
@@ -156,23 +165,13 @@ phase       = this_round + 1            ; 0 at FRAME_LINE, 1 at MOUSE_LINE
         ldx     #0                      ; phase, written below
         lda     next_line,x
         sta     VIC_RASTER
-        txa                             ; on the stack
-        pha
+        txa
         eor     #1
         sta     phase
         txa
-        jsr     ext_interrupt
-        pla
-        pha
-        bne     @hooks                  ; half way: the hooks alone
-        jsr     keyboard_scan
-        jsr     input_frame
-@hooks:
-        pla
-        pha
-        jsr     hooks_run               ; C set
-        pla
-        bne     irq_done
+        jsr     hooks_run
+        lda     phase
+        beq     irq_done                ; the half-way round's end
         inc     ticks                   ; the frame's round
         bne     irq_done
         inc     ticks+1
@@ -183,6 +182,14 @@ irq_done:
         tax
         pla
         rti
+
+; ------------------------------------------------------------------------
+; The kernel's own work in the frame's round: the keyboard and the
+; devices' buttons.
+; ------------------------------------------------------------------------
+input_round:
+        jsr     keyboard_scan
+        jmp     input_frame
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to

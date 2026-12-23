@@ -1,5 +1,5 @@
 ; The pointing devices' input (docs/plan.md, "Input, not a pointer"):
-; what the KEXTs (1351, JOY) report from the interrupt chain, kept as
+; what the KEXTs (1351, JOY) report from the interrupt, kept as
 ; state for the main program. The kernel draws no pointer and sends no
 ; mouse events; the desktop does, from this state.
 ;
@@ -80,7 +80,7 @@ pointer_port1:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes this frame's buttons, from the interrupt after the chain.
+; Takes this frame's buttons, from the interrupt after the KEXTs.
 ; ------------------------------------------------------------------------
 input_frame:
         lda     held
