@@ -1,18 +1,17 @@
 ; The extension manager: chooses which extensions the system loads at
 ; start. It finds the extensions on the system drive (USR files whose tag,
 ; read from the first header option O65_TAG, is an extension's) and lists
-; them with a check box each, checked when the file EXTENSIONS names them.
+; them with a check box each, checked when the settings (SETTINGS) name them.
 ; One that needs a kind of KEXT (the RAM disk, expansion memory) is grey
 ; and cannot be toggled while none of that kind is checked, whether or not
 ; one runs now. It keeps its check meanwhile, also in the file.
-; Save rewrites EXTENSIONS; changes take effect at the next start. A click
+; Save writes them there; changes take effect at the next start. A click
 ; on a box, SPACE or a double click toggles it.
 ;
-; The list is written as EXTENSIONS.TMP first, then the old one is
-; scratched and the new one renamed: a list cut short would leave a system
-; that cannot start. Nor is a list saved without a storage extension, as
-; the system could not then read its disk (one that needs a KEXT does not
-; count). Those that need one are listed last, so it is loaded before.
+; The settings are read and written with RECORDS, which never leaves them
+; half written, and the other records in them stay as they are. A list is
+; not saved without a storage extension, as the system could not then read
+; its disk (one that needs a KEXT does not count). Those that need one are listed last, so it is loaded before.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -26,6 +25,8 @@
         .include "listbox.inc"
         .include "request.inc"
         .include "directory.inc"
+        .include "records.inc"
+        .include "settings.inc"
 
 EXTENSIONS_MAX  = 8             ; as many as the system loads (BOOT_KXT_MAX)
 FOUND_MAX       = 16            ; extensions shown
@@ -41,7 +42,7 @@ LIST_W          = 23            ; the list's columns; the bar follows
 LIST_H          = 8
 
 UNIT            = 2             ; the channel files go through
-COMMAND_MAX     = 40
+COMMAND_MAX     = 24
 LIST_MAX        = EXTENSIONS_MAX * NAME_SIZE ; at most that many checked
 
 ; A file's first bytes, as build.ps1 writes them: the o65 header (26
@@ -53,7 +54,7 @@ TAG_AT          = 28
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, "EXTMANAGER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
+        APPLICATION 1, init, quit, "EXTMANAGER", "DIRECTORY", "LISTBOX", "SCROLLBAR", "RECORDS"
 
         .segment "DATA"
 
@@ -65,15 +66,18 @@ note:       STATIC_TEXT 2, 13, 26, 2, note_text
 save:       BUTTON 3, 16, 10, save_text, CM_OK, BF_DEFAULT
 cancel:     BUTTON 16, 16, 10, cancel_text, CM_CANCEL, 0
 
-; Drives, and lengths and where to read, are filled in at run time.
+; Drives and the name's length are filled in at run time.
 open_rq:    REQUEST 8, UNIT, IO_OPEN, command, 0, 0
-read_rq:    REQUEST 8, UNIT, IO_READ, 0, 0, 0
-write_rq:   REQUEST 8, UNIT, IO_WRITE, list_text, 0, 0
+read_rq:    REQUEST 8, UNIT, IO_READ, file_head, HEAD_SIZE, 0
 close_rq:   REQUEST 8, UNIT, IO_CLOSE, 0, 0, 0
 
 new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST, found at init
 dir_read:   jmp     $0000           ; DIRECTORY's DIR_READ, found when read
 dir_sort:   jmp     $0000           ; and its DIR_SORT
+rec_read:   jmp     $0000           ; RECORDS's, found at init
+rec_find:   jmp     $0000
+rec_put:    jmp     $0000
+rec_save:   jmp     $0000
 
         .segment "RODATA"
 
@@ -96,18 +100,11 @@ no_storage: .byte "Without a storage extension", KEY_RETURN
 dir_name    = need_1           ; the tag's names
 list_name   = need_2
 bar_name    = need_3
+records_name = need_4
 too_many:   .byte "At most 8 extensions are", KEY_RETURN
             .byte "loaded at start.", 0
-list_read:  .byte "EXTENSIONS,S,R"
-LIST_READ   = * - list_read
-tmp_write:  .byte "EXTENSIONS.TMP,S,W"
-TMP_WRITE   = * - tmp_write
-tmp_scratch: .byte "S0:EXTENSIONS.TMP"
-TMP_SCRATCH = * - tmp_scratch
-list_scratch: .byte "S0:EXTENSIONS"
-LIST_SCRATCH = * - list_scratch
-tmp_rename: .byte "R0:EXTENSIONS=EXTENSIONS.TMP"
-TMP_RENAME  = * - tmp_rename
+full_text:  .byte "The settings are full.", 0
+file_name:  .byte SETTINGS_NAME, 0
 usr_read:   .byte ",U,R"
 box:        .byte "[ ] "            ; a line's start (set_mark)
 
@@ -128,12 +125,13 @@ table:      .res 2              ; its table
 found:      .res 1              ; the USR files in it
 box_click:  .res 1              ; 1 while a press on a box is handled
 click_row:  .res 1              ; its row in the list
-list_text:  .res LIST_MAX + 1   ; the list, as read or as written
-list_len:   .res 1
+list_text:  .res LIST_MAX + 1   ; the list, as read or as written: names, each
+list_len:   .res 1              ; ending in 0
+settings:   .res REC_BUFFER     ; the settings
 at:         .res 1              ; where in the list or a name
 item:       .res 1              ; the check box worked on
 last:       .res 1              ; make_list's: 1 for those that need a KEXT
-command:    .res COMMAND_MAX    ; a DOS command, or a name to open
+command:    .res COMMAND_MAX    ; a name to open
 command_len: .res 1
 
         .segment "CODE"
@@ -149,7 +147,6 @@ init:
         lda     SYSTEM_DRIVE
         sta     open_rq + RQ_DEVICE
         sta     read_rq + RQ_DEVICE
-        sta     write_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
         jsr     busy                    ; count starts at 0 (BSS)
@@ -194,7 +191,7 @@ quit:
 
 ; ------------------------------------------------------------------------
 ; Finds what the tag loaded: LISTBOX's class and LB_NEW_LIST, and
-; SCROLLBAR's class, put in the list and its bar.
+; SCROLLBAR's class, put in the list and its bar; RECORDS's entries.
 ; ------------------------------------------------------------------------
 find_widgets:
         lda     #<list_name
@@ -214,6 +211,15 @@ find_widgets:
         sta     bar + V_CLASS
         lda     r1 + 1
         sta     bar + V_CLASS + 1
+        lda     #<records_name
+        ldx     #>records_name
+        jsr     lib_find
+        sta     r2
+        stx     r2 + 1
+        LIB_ENTRY rec_read, REC_READ
+        LIB_ENTRY rec_find, REC_FIND
+        LIB_ENTRY rec_put, REC_PUT
+        LIB_ENTRY rec_save, REC_SAVE
         rts
 
 ; ------------------------------------------------------------------------
@@ -645,9 +651,6 @@ look_at_file:
 read_head:
         jsr     open_unit
         bcs     @close
-        lda     #<file_head
-        ldx     #>file_head
-        ldy     #HEAD_SIZE
         jsr     read_unit
         jsr     close_unit
         lda     read_rq + RQ_ACTUAL
@@ -659,25 +662,29 @@ read_head:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads EXTENSIONS and checks the extensions it names; none if it cannot
-; be read.
+; Reads the settings and checks the extensions they name; none if they
+; cannot be read.
 ; ------------------------------------------------------------------------
 read_list:
-        lda     #<list_read
-        ldx     #>list_read
-        ldy     #LIST_READ
-        jsr     command_copy
-        jsr     open_unit
-        bcs     @close
-        lda     #<list_text
-        ldx     #>list_text
-        ldy     #LIST_MAX
-        jsr     read_unit
-        lda     read_rq + RQ_ACTUAL
+        jsr     read_settings
+        bcs     @done                   ; no such record
+        cmp     #LIST_MAX + 1
+        bcs     @done                   ; more than there can be
         sta     list_len
-        jsr     close_unit
+        tax
+        beq     @done
+        iny                             ; its data
+        iny
+        ldx     #0
+@byte:
+        lda     settings,y
+        sta     list_text,x
+        iny
+        inx
+        cpx     list_len
+        bne     @byte
 
-        ; Each line ends in RETURN or at the list's end.
+        ; Each name ends in 0 or at the list's end.
         lda     #0
         sta     at
 @line:
@@ -686,14 +693,44 @@ read_list:
         bcs     @done
         jsr     check_line
         jmp     @line
-@close:
-        jmp     close_unit
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks the extension named by the line at at, if any, and moves at past
-; the line.
+; Reads the settings and finds the extensions' record.
+;
+; @return Y  its place, A its data's length; C set when there is none (Y 0)
+; ------------------------------------------------------------------------
+read_settings:
+        jsr     name_and_buffer
+        lda     SYSTEM_DRIVE
+        ldx     #SETTINGS_KIND
+        jsr     rec_read                ; none good: one with no records
+        lda     #<settings
+        sta     r2
+        lda     #>settings
+        sta     r2 + 1
+        lda     #SET_EXTENSIONS
+        ldy     #REC_FIRST
+        jmp     rec_find
+
+; ------------------------------------------------------------------------
+; Points r1 at the settings' name and r2 at their buffer.
+; ------------------------------------------------------------------------
+name_and_buffer:
+        lda     #<file_name
+        sta     r1
+        lda     #>file_name
+        sta     r1 + 1
+        lda     #<settings
+        sta     r2
+        lda     #>settings
+        sta     r2 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Checks the extension with the name at at, if any, and moves at past
+; it.
 ; ------------------------------------------------------------------------
 check_line:
         lda     #<list_text
@@ -704,13 +741,12 @@ check_line:
         adc     #0
         sta     r1 + 1
 
-        ; End the line with a 0.
+        ; Its end.
         ldx     at
 @end:
         cpx     list_len
         bcs     @ended
         lda     list_text,x
-        cmp     #KEY_RETURN
         beq     @ended
         inx
         bne     @end
@@ -761,8 +797,8 @@ item_matches:
 
 
 ; ------------------------------------------------------------------------
-; Writes the checked extensions' names as EXTENSIONS.TMP, then puts it in
-; the old list's place.
+; Writes the checked extensions' names into the settings, read again for
+; what other programs changed in them.
 ;
 ; @return C  set when not written (the reason shown)
 ; ------------------------------------------------------------------------
@@ -773,34 +809,29 @@ write_list:
         bcs     @too_many
         jsr     make_list
 
-        ; Scratch any copy left by a failed write.
-        lda     #<tmp_scratch
-        ldx     #>tmp_scratch
-        ldy     #TMP_SCRATCH
-        jsr     send_command
-        lda     #<tmp_write
-        ldx     #>tmp_write
-        ldy     #TMP_WRITE
-        jsr     command_copy
-        jsr     open_unit
-        bcs     @close
-        jsr     write_unit
-        jsr     close_unit
-        jsr     check_status
-        bcs     @failed
+        jsr     read_settings
+        lda     #<list_text
+        sta     r1
+        lda     #>list_text
+        sta     r1 + 1
+        ldx     list_len
+        lda     #SET_EXTENSIONS
+        jsr     rec_put                 ; in the old one's place, if any
+        bcs     @full
+        jsr     name_and_buffer
+        lda     SYSTEM_DRIVE
+        jsr     rec_save
+        bcc     @saved
+        lda     r1                      ; why
+        ldx     r1 + 1
+        jmp     error_box
+@saved:
+        rts
 
-        ; Then the new list in the old one's place. The scratch's result
-        ; is not looked at: 62 (no list yet) is fine, and after any other
-        ; error (already shown) the rename fails, keeping the old list.
-        lda     #<list_scratch
-        ldx     #>list_scratch
-        ldy     #LIST_SCRATCH
-        jsr     send_command
-        lda     #<tmp_rename
-        ldx     #>tmp_rename
-        ldy     #TMP_RENAME
-        jmp     send_command
-
+@full:
+        lda     #<full_text
+        ldx     #>full_text
+        jmp     error_box
 @no_storage:
         lda     #<no_storage
         ldx     #>no_storage
@@ -809,11 +840,6 @@ write_list:
         lda     #<too_many
         ldx     #>too_many
         jmp     error_box
-@close:
-        jsr     close_unit
-@failed:
-        sec
-        rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether a storage extension is checked that needs no KEXT.
@@ -857,7 +883,7 @@ count_checked:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the list: each checked extension's name and a RETURN, those that
+; Makes the list: each checked extension's name and a 0, those that
 ; need a KEXT last.
 ; ------------------------------------------------------------------------
 make_list:
@@ -893,7 +919,7 @@ make_list:
         iny
         bne     @char
 @end:
-        lda     #KEY_RETURN
+        lda     #0
         sta     list_text,x
         inx
         stx     list_len
@@ -936,24 +962,6 @@ add_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies a text into the command.
-;
-; @param A  the text, low byte (X high byte)
-; @param Y  its length
-; ------------------------------------------------------------------------
-command_copy:
-        sta     r0
-        stx     r0 + 1
-        sty     command_len
-        dey
-@char:
-        lda     (r0),y
-        sta     command,y
-        dey
-        bpl     @char
-        rts
-
-; ------------------------------------------------------------------------
 ; Opens the unit with the name in the command.
 ;
 ; @return C  set when it failed (the drive's error shown)
@@ -969,29 +977,13 @@ open_unit:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads from the unit.
-;
-; @param A  where to, low byte (X high byte)
-; @param Y  how many bytes
+; Reads a file's first bytes from the unit.
 ; ------------------------------------------------------------------------
 read_unit:
-        sta     read_rq + RQ_DATA
-        stx     read_rq + RQ_DATA + 1
-        sty     read_rq + RQ_LENGTH     ; its high byte stays 0
         lda     #0
         sta     read_rq + RQ_ACTUAL
         lda     #<read_rq
         ldx     #>read_rq
-        jmp     do_io
-
-; ------------------------------------------------------------------------
-; Writes the list to the unit.
-; ------------------------------------------------------------------------
-write_unit:
-        lda     list_len
-        sta     write_rq + RQ_LENGTH    ; its high byte stays 0
-        lda     #<write_rq
-        ldx     #>write_rq
         jmp     do_io
 
 ; ------------------------------------------------------------------------
@@ -1003,20 +995,6 @@ close_unit:
         jmp     do_io
 
 ; ------------------------------------------------------------------------
-; Sends a DOS command to the system drive and checks its status.
-;
-; @param A  the command, low byte (X high byte)
-; @param Y  its length
-; @return C  set when it was an error (shown)
-; ------------------------------------------------------------------------
-send_command:
-        sta     r1
-        stx     r1 + 1
-        lda     SYSTEM_DRIVE
-        jsr     dos_command
-        jmp     status_seen
-
-; ------------------------------------------------------------------------
 ; Reads the drive's status and shows it if an error (20 and up), except
 ; 62, FILE NOT FOUND.
 ;
@@ -1025,7 +1003,6 @@ send_command:
 check_status:
         lda     SYSTEM_DRIVE
         jsr     dos_status
-status_seen:
         bcc     @done
         ldy     #0
         lda     (r1),y

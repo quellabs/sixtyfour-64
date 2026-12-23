@@ -26,10 +26,9 @@ BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when none,
                                   ; A then 0 at the end, 1 after an error.
                                   ; Keeps X and Y.
 BOOT_CLOSE      = BOOT_TABLE + 22 ; jmp: ends reading it, at its end or not
-BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the extensions' names are, as
-                                  ; EXTENSIONS gives them: their count, then
-                                  ; BOOT_KXT_MAX names of BOOT_KXT_SIZE
-                                  ; bytes, each ending in 0
+BOOT_KXTS       = BOOT_TABLE + 25 ; 2: where the extensions' names are: how
+                                  ; many bytes, then the names, each ending
+                                  ; in 0 (the settings' SET_EXTENSIONS)
 BOOT_DEVICE     = BOOT_TABLE + 27 ; 2: where the boot drive's number is
 BOOT_LOW        = BOOT_TABLE + 29 ; 2: the lowest address the splash uses
                                   ; (BOOT_TABLE when none): the heap ends
@@ -39,9 +38,11 @@ BOOT_LOW        = BOOT_TABLE + 29 ; 2: the lowest address the splash uses
 BOOT_FRAME      = BOOT_TABLE + 31 ; jmp: once a frame in the interrupt while
                                   ; the boot goes on, for a splash that
                                   ; moves. Uses no zero page.
+BOOT_SETTINGS   = BOOT_TABLE + 34 ; 2: where the settings are (settings.inc),
+                                  ; checked: SETTINGS as it was read, or the
+                                  ; build's own
 BOOT_FRAME_LINE = 251             ; the raster line it comes at
-BOOT_KXT_MAX    = 8
-BOOT_KXT_SIZE   = 17
+BOOT_KXT_MAX    = 8               ; names used
 
 ; Where the loader starts the system: after start.s's 10 SYS 2061.
 SYSTEM_START    = 2061

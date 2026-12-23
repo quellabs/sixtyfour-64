@@ -6,18 +6,21 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/demo desk main app timer dos file library dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp
+; links: ../tests/demo desk main app timer dos file library dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp settings
 
         .include "hw.inc"
         .include "charset.inc"
         .include "event.inc"
         .include "view.inc"
         .include "controls.inc"
+        .include "settings.inc"
 
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method
         .import queue_init, queue_put, queue_peek
         .import redraw, dirty_count, menu_idle
+        .import settings_boot, settings_read, border_set, double_time
+        .import desk_pattern, desk_color, desk_border
         .import name_input, options, colours, cancel_button
         .importzp self
 
@@ -27,6 +30,15 @@ check:    .res 1
 program:  .res 2
 snapshot: .res 4
 an_event: .res EVENT_SIZE       ; QUEUE's
+
+        .segment "RODATA"
+
+; Settings with a record too short, one it does not know and no desktop's.
+no_settings:
+        .byte   "64S", SET_POINTER, 0, 99, 2, 1, 2, 0
+; And with both, one byte longer than it knows.
+some_settings:
+        .byte   "64S", SET_DESKTOP, 4, '*', 7, 2, 99, SET_POINTER, 2, 10, 99, 0
 
         .segment "CODE"
 
@@ -66,6 +78,16 @@ an_event: .res EVENT_SIZE       ; QUEUE's
 :
 .endmacro
 
+; Fails the test unless the byte at address is value.
+.macro EXPECT_BYTE address, value
+        inc     check
+        lda     address
+        cmp     #value
+        beq     :+
+        jmp     fail
+:
+.endmacro
+
 ; ------------------------------------------------------------------------
 ; Runs the checks.
 ;
@@ -75,6 +97,9 @@ _main:
         lda     #0
         sta     check
         jsr     queue_init
+        lda     #<no_settings
+        ldx     #>no_settings
+        jsr     settings_boot
         jsr     demo_setup
         lda     self
         sta     program
@@ -115,6 +140,21 @@ _main:
         jsr     window_checks
         jsr     menu_checks
         jsr     dialog_checks
+        ; Settings: the defaults where a record is missing or too short, then
+        ; those of records longer than known, in any order.
+        EXPECT_BYTE double_time, DEFAULT_DOUBLE
+        EXPECT_BYTE desk_pattern, DEFAULT_PATTERN
+        EXPECT_BYTE desk_color, DEFAULT_COLOR
+        EXPECT_BYTE desk_border, DEFAULT_BORDER
+        lda     #<some_settings
+        ldx     #>some_settings
+        jsr     settings_read
+        jsr     border_set
+        EXPECT_BYTE double_time, 10
+        EXPECT_BYTE desk_pattern, '*'
+        EXPECT_BYTE desk_color, 7
+        EXPECT_BYTE VIC_BORDER, 2
+
         lda     #0
         tax
         rts

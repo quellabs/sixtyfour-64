@@ -16,6 +16,7 @@
         .include "sixtyfour.inc"
         .include "request.inc"
         .include "directory.inc"
+        .include "settings.inc"
 
 PIECE           = 128           ; the listing's bytes read at a time
 FILES_MAX       = 128           ; the most files listed
@@ -38,7 +39,8 @@ entries:
 dollar:         .byte "$"
 
 ; The system's own files, never listed: not for the user to open or write.
-hidden:         .byte "EXTENSIONS", 0
+hidden:         .byte SETTINGS_NAME, 0, SETTINGS_NAME, ".TMP", 0
+HIDDEN_LENGTH   = * - hidden
 
         .segment "DATA"
 
@@ -448,16 +450,25 @@ keep:
         sta     r0
         lda     dest + 1
         sta     r0 + 1
+        ldx     #0
+@hidden:
         ldy     #0
 @char:
         lda     (r0),y
-        cmp     hidden,y
-        bne     @shown
+        cmp     hidden,x
+        bne     @other
         iny
+        inx
         cmp     #0
         bne     @char
         rts
-@shown:
+@other:                                 ; on to the next one, past its 0
+        lda     hidden,x
+        inx
+        cmp     #0
+        bne     @other
+        cpx     #HIDDEN_LENGTH
+        bcc     @hidden
         lda     used
         clc
         adc     len

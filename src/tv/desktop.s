@@ -16,6 +16,7 @@
         .import fill_view, view_handle_event, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
         .import group_handle_event
+        .import desk_pattern, desk_color ; shared.s
 
         .segment "RODATA"
 
@@ -58,6 +59,6 @@ program_handle_event:
 ; Draws the desktop's background: its pattern in every cell.
 ; ------------------------------------------------------------------------
 draw_background:
-        lda     #CH_DESKTOP
-        ldx     #COLOR_LIGHTBLUE
+        lda     desk_pattern
+        ldx     desk_color
         jmp     fill_view

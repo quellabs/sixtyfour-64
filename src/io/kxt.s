@@ -1,6 +1,6 @@
 ; Loading the extensions at start (docs/plan.md, "Built in and loaded"):
-; those named in the boot disk's list (the SEQ file EXTENSIONS, which the
-; boot loader read). The disk is not searched; a listed file whose tag
+; those named in the settings (SETTINGS on the boot disk, which the boot
+; loader read). The disk is not searched; a listed file whose tag
 ; says it is no extension, or that cannot be loaded, is left out. One that
 ; needs a KEXT not loaded (yet) is given up after its first bytes, and
 ; tried again after the others.
@@ -53,7 +53,6 @@ BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
 
 CHANNEL         = 2             ; the logical file the loader uses
 NAME_MAX        = 16            ; a name's characters on a 1541
-NAME_SIZE       = BOOT_KXT_SIZE
 COMMANDS        = 15            ; the logical file and channel of a drive's commands
 DRIVE_FIRST     = 8
 DRIVES          = 8
@@ -67,7 +66,6 @@ SA_COMMANDS     = $6F
         .segment "BOOT"                 ; read with the KERNAL in: not under it
 
 device:     .res 1
-name_count: .res 1              ; the loader's list's (BOOT_KXTS)
 open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
 open_len:   .res 1
 ended:      .res 1              ; 1 once the last byte was read
@@ -195,7 +193,7 @@ count_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Loads the extensions the boot disk's list names (ext_add); those that
+; Loads the extensions the settings name (ext_add); those that
 ; cannot be loaded are left out. Interrupts must be off.
 ; ------------------------------------------------------------------------
 kxt_load_all:
@@ -207,7 +205,6 @@ kxt_load_all:
         lda     SYSTEM_DRIVE
         sta     device
 
-        jsr     find_names
         lda     #1
         ldx     #BOOT_KXT_MAX - 1
 @name:
@@ -223,8 +220,11 @@ kxt_load_all:
         sta     added
 @file:
         ldx     current
-        cpx     name_count
+        cpx     #BOOT_KXT_MAX
         bcs     @end
+        jsr     current_name
+        bcs     @end
+        ldx     current
         lda     to_load,x
         beq     @next
         jsr     load_file
@@ -521,53 +521,57 @@ pause:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the count from the boot loader's list and points current_name at
-; the list, read in place.
-; ------------------------------------------------------------------------
-find_names:
-        lda     BOOT_KXTS
-        sta     r0
-        sta     name_char + 1
-        lda     BOOT_KXTS + 1
-        sta     r0+1
-        sta     name_char + 2
-        ldy     #0
-        lda     (r0),y
-        sta     name_count
-        rts
-
-; ------------------------------------------------------------------------
-; Copies the name current, from the boot loader's list, into file_name.
+; Copies the name current of the settings' (BOOT_KXTS) into file_name,
+; cut to NAME_MAX.
+;
+; @return C  set when there are not so many
 ; ------------------------------------------------------------------------
 current_name:
-        ldx     current
-        lda     #1                      ; past the count
-@offset:
-        dex
-        bmi     @at
-        clc
-        adc     #NAME_SIZE
-        bne     @offset
-@at:
-        tax
+        lda     BOOT_KXTS
+        sta     r0
+        lda     BOOT_KXTS + 1
+        sta     r0+1
         ldy     #0
-name_char:
-        lda     $FFFF,x                 ; the list (find_names)
-        sta     file_name,y
-        beq     @done
-        inx
+        lda     (r0),y                  ; the names' bytes, which follow
+        sta     @length + 1
         iny
-        bne     name_char
+        ldx     current
+@skip:
+        dex
+        bmi     @length
+@past:
+        lda     (r0),y
+        iny
+        cmp     #0
+        bne     @past
+        beq     @skip                   ; always
+@length:
+        cpy     #0                      ; the names' bytes, written above
+        beq     @name
+        bcs     @none
+@name:
+        ldx     #0
+@char:
+        lda     (r0),y
+        sta     file_name,x
+        beq     @done
+        iny
+        inx
+        cpx     #NAME_MAX
+        bcc     @char
+        lda     #0
+        sta     file_name,x
 @done:
+        clc
+@none:
         rts
 
 ; ------------------------------------------------------------------------
-; Loads the file named current as an extension, or silently skips it.
+; Loads the file file_name as an extension, or silently skips it.
 ;
 ; @return C  set when it was left out: A then why
 ; ------------------------------------------------------------------------
 load_file:
-        jsr     current_name
         lda     #WANT_EXTENSION
         sta     o65_want
         ldy     #OWNER_SYSTEM
