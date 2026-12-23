@@ -1,18 +1,20 @@
-; The desktop's settings (sdk/settings.inc): its pattern and the pattern's
-; colour, the screen's border. Read from the
-; boot loader's settings while the system starts, and from a program's
-; buffer when it has changed them (settings_use).
+; The desktop's settings (sdk/settings.inc): the shape of its pattern and
+; the pattern's colour, the screen's border. Read from the boot loader's
+; settings while the system starts, and from a program's buffer when it
+; has changed them (settings_use).
 
         .include "hw.inc"
+        .include "charset.inc"
         .include "settings.inc"
 
-        .export settings_use, settings_read, settings_boot, border_set
+        .export settings_use, settings_read, settings_boot, look_set
 
         .importzp r0, r1
         .import background, draw_view_of
         .import desk_pattern, desk_border ; shared.s
 
-        .assert SD_PATTERN = 0 && SD_COLOR = 1 && SD_BORDER = 2 && SD_SIZE = 3, error, "shared.s has SET_DESKTOP's record"
+PATTERN_SHAPE   = CHARSET + 8 * CH_DESKTOP
+        .assert SD_PATTERN = 0 && SD_COLOR = 8, error, "the pattern comes first in its record"
 
         .segment "RODATA"
 
@@ -36,9 +38,8 @@ settings_boot:
         bmi     settings_read           ; always
 
 ; ------------------------------------------------------------------------
-; Uses settings from now on (jump table): the desktop's
-; record; one that is missing or too short leaves things as they are.
-; Keeps self; changes target, r0 and r1.
+; Uses settings from now on (jump table): the desktop's record;
+; one that is missing or too short leaves things as they are. Keeps self; changes target, r0 and r1.
 ;
 ; @param A  the settings as REC_READ gives them, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -50,9 +51,18 @@ settings_use:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Gives the border its colour.
+; Gives the pattern's character its shape, reversed in the upper half as
+; every character is, and the border its colour.
 ; ------------------------------------------------------------------------
-border_set:
+look_set:
+        ldx     #SD_COLOR - 1
+@row:
+        lda     desk_pattern,x
+        sta     PATTERN_SHAPE,x
+        eor     #$FF
+        sta     PATTERN_SHAPE + 8 * REVERSED,x
+        dex
+        bpl     @row
         lda     desk_border
         sta     VIC_BORDER
         rts

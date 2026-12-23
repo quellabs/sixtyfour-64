@@ -184,7 +184,7 @@ picture_row:
         stx     line
         lda     #0
         sta     buf_at
-        lda     desk_pattern
+        lda     #CH_DESKTOP
         ldx     desk_color
         ldy     #ICON_W
         jsr     buf_fill

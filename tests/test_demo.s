@@ -19,7 +19,7 @@
         .import _exit, demo_setup, get_event, pending, call_method
         .import queue_init, queue_put, queue_peek
         .import redraw, dirty_count, menu_idle
-        .import settings_boot, settings_read, border_set
+        .import settings_boot, settings_read, look_set
         .import desk_pattern, desk_color, desk_border
         .import name_input, options, colours, cancel_button
         .importzp self
@@ -38,7 +38,7 @@ no_settings:
         .byte   "64S", SET_DESKTOP, 2, 1, 2, 99, 2, 1, 2, 0
 ; And with it one byte longer than it knows, after another.
 some_settings:
-        .byte   "64S", 99, 2, 10, 99, SET_DESKTOP, 4, '*', 7, 2, 99, 0
+        .byte   "64S", 99, 2, 10, 99, SET_DESKTOP, 11, 1, 2, 3, 4, 5, 6, 7, $F8, 7, 2, 99, 0
 
         .segment "CODE"
 
@@ -142,14 +142,16 @@ _main:
         jsr     dialog_checks
         ; Settings: the defaults where the record is too short, then those
         ; of one longer than known.
-        EXPECT_BYTE desk_pattern, DEFAULT_PATTERN
+        EXPECT_BYTE desk_pattern, $88
         EXPECT_BYTE desk_color, DEFAULT_COLOR
         EXPECT_BYTE desk_border, DEFAULT_BORDER
         lda     #<some_settings
         ldx     #>some_settings
         jsr     settings_read
-        jsr     border_set
-        EXPECT_BYTE desk_pattern, '*'
+        jsr     look_set
+        EXPECT_BYTE CHARSET + 8 * CH_DESKTOP, 1
+        EXPECT_BYTE CHARSET + 8 * CH_DESKTOP + 7, $F8
+        EXPECT_BYTE CHARSET + 8 * (CH_DESKTOP | REVERSED) + 7, $07
         EXPECT_BYTE desk_color, 7
         EXPECT_BYTE VIC_BORDER, 2
 

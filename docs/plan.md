@@ -1376,7 +1376,7 @@ by the programs that change a setting.
 | Tag | Name | Data |
 |---|---|---|
 | 1 | extensions | the names of the extensions to load, each ending in 0, at most `BOOT_KXT_MAX` |
-| 2 | desktop | the pattern's character, its colour, the screen's border |
+| 2 | desktop | the pattern's 8 rows of pixels, its colour, the screen's border |
 | 3 | an extension's | the extension's name ending in 0, then its own bytes (the 1351's port, the RAM disk's size); one record for each extension that has options |
 
   An extension's options are keyed by its name, not by a tag of its own,
@@ -1423,6 +1423,7 @@ it, takes the desktop's record from it, and draws the desktop again in its new l
 saving, or before, to show a choice. The extensions' record waits for
 the next start: extensions load only then. The pattern and its colour
 are among the variables programs share (`desk_pattern`, `desk_color`),
+the pattern always the character `CH_DESKTOP`, whose shape is the user's,
 as the shell's icons lie on it.
 
 ### The library
@@ -1469,15 +1470,22 @@ to change.)
 
 - **Extensions** (`EXTMANAGER`), record 1.
 - **Appearance** (`APPEARANCE`, `apps/appearance.s`), record 2: the
-  pattern (16 to choose from, `patterns`), its colour and the border's,
-  each a row of swatches, the chosen one underlined. A click chooses, or
-  LEFT and RIGHT. The desktop shows a choice at once (`settings_use` on a
-  file of that one record); ended without Save, its `quit` puts the old
-  look back. The name `DESKTOP` is the main program's.
+  pattern, its colour and the border's. The user draws the pattern (the
+  user's decision: no list of patterns to choose from): one character, 8
+  by 8 pixels, as a grid of cells. A press changes a pixel and dragging
+  gives the others the same; or the cursor keys and SPACE. A pixel goes
+  straight into the character, so the whole desktop shows it with nothing
+  drawn again. The colours are rows of swatches, the chosen one
+  underlined, shown with `settings_use` on a file of that one record.
+  Ended without Save, its `quit` puts the old look back. The name
+  `DESKTOP` is the main program's.
+- **Every window gets every event** (`WINDOW_EVENTS`), the pointer's
+  moves too, as Turbo Vision's groups do; its views choose with their own
+  masks. Before, dragging inside a view of a window could not work.
 - Each reads `SETTINGS` with `RECORDS`, puts its own record and saves;
   the others' it leaves as they are.
-- `tests/test_appearance.s`. In VICE: choosing with the pointer, Cancel
-  and the close box putting the old look back, Save kept through a
+- `tests/test_appearance.s`. In VICE: drawing by clicks and by
+  dragging, the colours, Cancel putting the old look back, Save kept through a
   restart, the extensions' record as it was.
 
 ## Memory beyond 64 KiB

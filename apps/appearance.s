@@ -1,7 +1,10 @@
-; Appearance: chooses the desktop's pattern, the pattern's colour and the
-; screen's border. Each is a row of 16 swatches (a picker), the chosen one
-; underlined: a click chooses, and so do LEFT and RIGHT in the picker with
-; the focus. A choice shows on the desktop at once.
+; Appearance: the user draws the desktop's pattern, and chooses its colour
+; and the screen's border's. The pattern is one character, 8 by 8 pixels,
+; shown as a grid of cells: a press on a cell sets or clears its pixel and
+; dragging does the same to the others it passes; the cursor keys move a
+; cursor and SPACE changes the pixel under it. The colours are rows of 16
+; swatches (pickers), the chosen one underlined: a click chooses, and so do
+; LEFT and RIGHT. All shows on the desktop at once.
 ;
 ; Save writes them to the settings (SETTINGS) with RECORDS, the other
 ; records in them left as they are. Ended without it, in whatever way, the
@@ -18,34 +21,33 @@
         .include "records.inc"
         .include "settings.inc"
 
-SWATCHES        = 16            ; in each picker
-SWATCH_W        = 2             ; a swatch's columns
-PICKER_W        = SWATCHES * SWATCH_W
+SWATCHES        = 16            ; in each picker, a column each
+SIDE            = 8             ; the grid's columns and rows
+PATTERN_SHAPE   = CHARSET + 8 * CH_DESKTOP
 
 ; A picker's own field.
-PK_FIELD        = VIEW_SIZE     ; 1: what it chooses: SD_PATTERN, SD_COLOR
-                                ; or SD_BORDER
+PK_FIELD        = VIEW_SIZE     ; 1: what it chooses: SD_COLOR or SD_BORDER
 
         .segment "TAG"
 
         APPLICATION 1, init, quit, "APPEARANCE", "RECORDS"
 
 .macro PICKER yy, field
-        VIEW    picker_class, 2, yy, PICKER_W, 2, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN
+        VIEW    picker_class, 13, yy, SWATCHES, 2, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN
         .byte   field
 .endmacro
 
         .segment "DATA"
 
-window:     WINDOW_OF look_class, 2, 1, PICKER_W + 4, 17, title, 0, WF_MOVE | WF_CLOSE, 0, 0
-pattern_label: LABEL 1, 2, 9, pattern_text, pattern
-pattern:    PICKER 3, SD_PATTERN
-color_label: LABEL 1, 6, 8, color_text, color
-color:      PICKER 7, SD_COLOR
-border_label: LABEL 1, 10, 8, border_text, border
-border:     PICKER 11, SD_BORDER
-save:       BUTTON 7, 14, 10, save_text, CM_OK, BF_DEFAULT
-cancel:     BUTTON 20, 14, 10, cancel_text, CM_CANCEL, 0
+window:     WINDOW_OF look_class, 4, 1, 31, 15, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+pattern_label: LABEL 2, 2, 8, pattern_text, grid
+grid:       VIEW    grid_class, 2, 3, SIDE, SIDE, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_MOUSE_MOVE | EV_KEY_DOWN
+color_label: LABEL 13, 2, 7, color_text, color
+color:      PICKER 3, SD_COLOR
+border_label: LABEL 13, 6, 7, border_text, border
+border:     PICKER 7, SD_BORDER
+save:       BUTTON 4, 12, 10, save_text, CM_OK, BF_DEFAULT
+cancel:     BUTTON 17, 12, 10, cancel_text, CM_CANCEL, 0
 
 ; The settings as settings_use takes them, with the desktop's record
 ; alone: what is chosen.
@@ -63,19 +65,17 @@ rec_save:   jmp     $0000
 look_class:
         .word   view_draw, look_handle_event, window_set_state
         .word   group_change_bounds, group_valid, view_shutdown
+grid_class:
+        .word   draw_grid, grid_handle_event, control_set_state
+        .word   view_change_bounds, view_valid, view_shutdown
 picker_class:
-        .word   draw_picker, picker_handle_event, picker_set_state
+        .word   draw_picker, picker_handle_event, control_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-views:      .word pattern_label, pattern, color_label, color
+views:      .word pattern_label, grid, color_label, color
             .word border_label, border, save, cancel, 0
 
-; The patterns to choose from: a plain desktop, a filled one, and
-; characters.
-patterns:   .byte CH_DESKTOP, ' ', ' ' | REVERSED, CH_TRACK
-            .byte '.', ':', '-', '=', '+', '*', '#', '%', '/', '\'
-            .byte CH_BULLET, CH_VLINE
-PATTERNS        = * - patterns
+pixels:     .byte $80, $40, $20, $10, $08, $04, $02, $01
 
 title:      .byte " Appearance ", 0
 pattern_text: .byte "~P~attern", 0
@@ -92,6 +92,11 @@ file_name:  .byte SETTINGS_NAME, 0
 owner:      .res 1
 before:     .res SD_SIZE        ; the look to go back to: at the start's, or
                                 ; the one saved
+cursor_x:   .res 2              ; the grid's cursor: the pixel
+cursor_y    = cursor_x + 1      ; and its row
+ink:        .res 1              ; $FF while a drag sets pixels, 0 clears them
+drawing:    .res 1              ; not 0 while a press in the grid is held
+line:       .res 1              ; draw_grid's: the row
 place:      .res 1              ; put_together's: where in views
 settings:   .res REC_BUFFER     ; the settings
 
@@ -152,8 +157,8 @@ show:
         jmp     settings_use
 
 ; ------------------------------------------------------------------------
-; Builds the window: its frame, then its views in tab order, the first
-; picker current.
+; Builds the window: its frame, then its views in tab order, the grid
+; current.
 ; ------------------------------------------------------------------------
 put_together:
         lda     #<window
@@ -179,9 +184,16 @@ put_together:
         jmp     select_next
 
 ; ------------------------------------------------------------------------
-; The window's events: Save writes the settings and ends, Cancel ends.
+; The window's events: Save writes the settings and ends, Cancel ends. A
+; press ends the grid's drag, if it let go outside.
 ; ------------------------------------------------------------------------
 look_handle_event:
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_DOWN
+        bne     @views
+        lda     #0
+        sta     drawing
+@views:
         jsr     window_handle_event
         lda     event + EVENT_TYPE
         cmp     #EV_COMMAND
@@ -279,57 +291,185 @@ name_and_buffer:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws a picker: its swatches, the patterns in the colour chosen, and a
-; line under the chosen one, white with the focus.
+; Draws the grid: a block for each pixel set, a dot for one that is not;
+; the one under the cursor white with the focus.
 ; ------------------------------------------------------------------------
-draw_picker:
+draw_grid:
         lda     #0
-        sta     buf_at
+        sta     line
+@row:
+        ldx     line
+        lda     look + SD_PATTERN,x
         sta     PROGRAM_ZP
-@swatch:
-        ldy     #PK_FIELD
-        lda     (self),y
-        cmp     #SD_PATTERN
-        beq     @pattern
-        lda     #' ' | REVERSED
-        ldx     PROGRAM_ZP
-        bcs     @fill                   ; always: past SD_PATTERN
-@pattern:
-        ldx     PROGRAM_ZP
-        lda     patterns,x
-        ldx     look + SD_COLOR
-@fill:
-        ldy     #SWATCH_W
-        jsr     buf_fill
-        inc     PROGRAM_ZP
-        lda     PROGRAM_ZP
-        cmp     #SWATCHES
-        bne     @swatch
         ldx     #0
-        jsr     write_line
+@pixel:
+        ldy     #COLOR_GREY
+        lda     #CH_BULLET
+        asl     PROGRAM_ZP
+        bcc     @put
+        ldy     #COLOR_LIGHTBLUE
+        lda     #CH_THUMB
+@put:
+        sta     buf_code,x
+        tya
+        sta     buf_color,x
+        inx
+        cpx     #SIDE
+        bne     @pixel
 
-        lda     #0
-        sta     buf_at
-        lda     #' '
-        ldx     #COLOR_LIGHTBLUE
-        ldy     #PICKER_W
-        jsr     buf_fill
-        jsr     find_chosen
-        bcs     @line                   ; none of them
-        txa
-        asl     a
-        sta     buf_at
-        ldx     #COLOR_LIGHTBLUE
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED
-        beq     @ink
-        ldx     #COLOR_WHITE
+        beq     @write
+        lda     line
+        cmp     cursor_y
+        bne     @write
+        ldx     cursor_x
+        lda     #COLOR_WHITE
+        sta     buf_color,x
+@write:
+        lda     #0
+        ldx     line
+        ldy     #SIDE
+        jsr     write_row
+        inc     line
+        lda     line
+        cmp     #SIDE
+        bne     @row
+        rts
+
+; ------------------------------------------------------------------------
+; The grid's events: a press changes the pixel under it, and dragging
+; gives the others the same; the cursor keys and SPACE.
+; ------------------------------------------------------------------------
+grid_handle_event:
+        jsr     view_handle_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_DOWN
+        beq     @press
+        cmp     #EV_MOUSE_MOVE
+        beq     @drag
+        cmp     #EV_KEY_DOWN
+        bne     @done
+        lda     event + EVENT_MODS
+        and     #MOD_CBM
+        bne     @done
+        ldx     #0                      ; the cursor's column
+        lda     event + EVENT_CODE
+        cmp     #' '
+        beq     @change
+        cmp     #KEY_LEFT
+        beq     @less
+        cmp     #KEY_RIGHT
+        beq     @more
+        inx                             ; its row
+        cmp     #KEY_UP
+        beq     @less
+        cmp     #KEY_DOWN
+        bne     @done
+@more:
+        inc     cursor_x,x
+        jmp     @moved
+@less:
+        dec     cursor_x,x
+@moved:
+        lda     cursor_x,x              ; round at the edges
+        and     #SIDE - 1
+        sta     cursor_x,x
+        jsr     draw_view
+        jmp     clear_event
+
+@drag:
+        lda     event + EVENT_BUTTONS
+        and     #BUTTON_LEFT
+        and     drawing
+        sta     drawing                 ; let go outside: no longer
+        beq     @done
+        jsr     to_mouse
+        jmp     paint
+
+@press:
+        lda     #BUTTON_LEFT
+        sta     drawing
+        jsr     to_mouse
+@change:
+        ldx     cursor_x
+        ldy     cursor_y
+        lda     look + SD_PATTERN,y
+        and     pixels,x
+        cmp     #1                      ; C clear when it is clear
+        lda     #$FF
+        adc     #0                      ; 0 when it was set, else $FF
+        sta     ink
+        jmp     paint
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the grid's cursor under the pointer, which is in the grid.
+; ------------------------------------------------------------------------
+to_mouse:
+        jsr     mouse_rel
+        lda     rel_x
+        sta     cursor_x
+        lda     rel_y
+        sta     cursor_y
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the pixel under the cursor the ink, on the desktop too: straight
+; into its character, as every cell of the desktop then shows it with
+; nothing drawn again. Takes the event.
+; ------------------------------------------------------------------------
+paint:
+        ldx     cursor_x
+        ldy     cursor_y
+        lda     look + SD_PATTERN,y
+        eor     ink
+        and     pixels,x                ; not 0 when it must change
+        eor     look + SD_PATTERN,y
+        sta     look + SD_PATTERN,y
+        sta     PATTERN_SHAPE,y
+        eor     #$FF
+        sta     PATTERN_SHAPE + 8 * REVERSED,y
+        jsr     draw_view
+        jmp     clear_event
+
+; ------------------------------------------------------------------------
+; Draws a picker: its swatches, and a line under the chosen one, white
+; with the focus.
+; ------------------------------------------------------------------------
+draw_picker:
+        ldx     #SWATCHES - 1
+@swatch:
+        lda     #' ' | REVERSED
+        sta     buf_code,x
+        txa
+        sta     buf_color,x
+        dex
+        bpl     @swatch
+        ldx     #0
+        jsr     write_line
+
+        ldx     #SWATCHES - 1
+        lda     #' '
+@blank:
+        sta     buf_code,x
+        dex
+        bpl     @blank
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_FOCUSED
+        beq     @ink                    ; A 0
+        lda     #COLOR_WHITE ^ COLOR_LIGHTBLUE
 @ink:
+        eor     #COLOR_LIGHTBLUE
+        pha
+        jsr     find_chosen
+        pla
+        sta     buf_color,x
         lda     #CH_DHLINE
-        ldy     #SWATCH_W
-        jsr     buf_fill
-@line:
+        sta     buf_code,x
         ldx     #1
         ; fall through
 
@@ -340,45 +480,32 @@ draw_picker:
 ; ------------------------------------------------------------------------
 write_line:
         lda     #0
-        ldy     #PICKER_W
+        ldy     #SWATCHES
         jmp     write_row
 
-        .assert SWATCH_W = 2, error, "the swatches' places are times 2"
-        .assert SD_PATTERN = 0, error, "draw_picker counts on SD_PATTERN"
-
 ; ------------------------------------------------------------------------
-; Finds the swatch chosen in the picker self.
+; Gives the colour chosen in the picker self.
 ;
-; @return X  its number; C set when it is none of them (X then $FF)
+; @return X  the colour
+; @return Y  its place in look
 ; ------------------------------------------------------------------------
 find_chosen:
         ldy     #PK_FIELD
         lda     (self),y
         tay
-        ldx     #SWATCHES - 1
-@swatch:
-        txa
-        cpy     #SD_PATTERN
-        bne     @compare
-        lda     patterns,x
-@compare:
-        cmp     look,y
-        beq     @found
-        dex
-        bpl     @swatch
-        sec
-        rts
-@found:
-        clc
+        lda     look,y
+        and     #SWATCHES - 1           ; whatever the file had
+        tax
         rts
 
 ; ------------------------------------------------------------------------
-; A picker's state: drawn again when it gets or loses the focus.
+; The grid's and a picker's state: drawn again when it gets or loses the
+; focus.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
 ; ------------------------------------------------------------------------
-picker_set_state:
+control_set_state:
         pha
         jsr     view_set_state
         pla
@@ -412,24 +539,16 @@ picker_handle_event:
         bmi     @taken
         bpl     @choose                 ; always
 @right:
-        inx                             ; from none ($FF): the first
+        inx
         cpx     #SWATCHES
         bcc     @choose
         bcs     @taken                  ; always
 @click:
         jsr     mouse_rel
-        lda     rel_x
-        lsr     a
-        tax
+        jsr     find_chosen
+        ldx     rel_x
 @choose:
-        ldy     #PK_FIELD
-        lda     (self),y
-        tay
         txa
-        cpy     #SD_PATTERN
-        bne     @store
-        lda     patterns,x
-@store:
         sta     look,y
         jsr     show
 @taken:

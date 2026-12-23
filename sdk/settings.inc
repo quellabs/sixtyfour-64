@@ -20,12 +20,14 @@ SET_OPTIONS     = 3             ; an extension's own: its name, ending in 0,
                                 ; then its bytes; one for each that has any
 
 ; The desktop's.
-SD_PATTERN      = 0             ; 1: the character it is filled with
-SD_COLOR        = 1             ; 1: and its colour
-SD_BORDER       = 2             ; 1: the screen's border
-SD_SIZE         = 3
+SD_PATTERN      = 0             ; 8: its pattern: the rows of the character
+                                ; CH_DESKTOP, the top first, the left
+                                ; pixel in bit 7
+SD_COLOR        = 8             ; 1: and its colour
+SD_BORDER       = 9             ; 1: the screen's border
+SD_SIZE         = 10
 
 ; What holds without them.
-DEFAULT_PATTERN = 27            ; CH_DESKTOP
+        .define DEFAULT_PATTERN $88, $00, $22, $00, $88, $00, $22, $00
 DEFAULT_COLOR   = 14            ; COLOR_LIGHTBLUE
 DEFAULT_BORDER  = 14

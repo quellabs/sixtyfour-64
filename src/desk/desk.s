@@ -31,7 +31,7 @@
         .import static_text_class, app_start, app_run, app_load, draw_view
         .import redraw_menu_bar, redraw, enable_all_commands
         .import desktop_to_self, pop_self
-        .import settings_boot, border_set
+        .import settings_boot, look_set
 
         .segment "DATA"
 
@@ -106,7 +106,7 @@ desk_start:
 
         ; Drawn at once: the splash screen is still in screen memory, and
         ; the shell first reads the system drive's directory.
-        jsr     border_set
+        jsr     look_set
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop
