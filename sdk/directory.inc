@@ -10,7 +10,7 @@
 ; table of the names' addresses, two bytes each. The listing
 ; ("$") is read a piece at a time and never kept whole, so a directory
 ; takes some 22 bytes a file. At most 128 files are listed; the system's
-; own (EXTENSIONS) are left out.
+; own (SETTINGS) is left out.
 
 ; Its entries.
 DIR_READ        = 0             ; A the drive, Y the files listed: DIR_,

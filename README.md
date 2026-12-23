@@ -90,9 +90,10 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/include/` | the system's own include files |
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC` |
-| `libraries/`, `widgets/` | shared libraries: `DIRECTORY`, `EVENTS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
+| `libraries/`, `widgets/` | shared libraries: `DIRECTORY`, `EVENTS`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
 | `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `EXTMANAGER`, `CALCULATOR` |
 | `programs/` | main programs other than the desktop: `HELLO` |
+| `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |
 | `docs/` | the plan, and how to write programs |
 | `tests/` | unit tests, run under sim65 |

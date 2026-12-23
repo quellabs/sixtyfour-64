@@ -184,8 +184,8 @@ picture_row:
         stx     line
         lda     #0
         sta     buf_at
-        lda     #CH_DESKTOP
-        ldx     #COLOR_LIGHTBLUE
+        lda     desk_pattern
+        ldx     desk_color
         ldy     #ICON_W
         jsr     buf_fill
         ldy     #ICON_DRIVE             ; the RAM disk's: the second

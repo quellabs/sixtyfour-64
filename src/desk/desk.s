@@ -15,10 +15,11 @@
         .include "commands.inc"
         .include "controls.inc"
         .include "tag.inc"
+        .include "boot.inc"
 
         .export desk_boot, desk_start, desk_setup, desk_put, desk_run
         .export desk_program, desk_handle_event, shell_name, desk_add
-        .export desk_open, select_target, desk_shell
+        .export desk_open, select_target, desk_shell, background
 
         .importzp self, target, event
         .import events_link, pointer_init, lib_use, lib_release
@@ -30,6 +31,7 @@
         .import static_text_class, app_start, app_run, app_load, draw_view
         .import redraw_menu_bar, redraw, enable_all_commands
         .import desktop_to_self, pop_self
+        .import settings_boot, border_set
 
         .segment "DATA"
 
@@ -60,10 +62,13 @@ font_name:  .byte "FONT", 0
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Reads the FONT library, the shell and its widgets while the boot loader
-; reads fast; desk_start starts them.
+; Takes the settings the boot loader read, then reads the FONT library,
+; the shell and its widgets while it reads fast; desk_start starts them.
 ; ------------------------------------------------------------------------
 desk_boot:
+        lda     BOOT_SETTINGS
+        ldx     BOOT_SETTINGS + 1
+        jsr     settings_boot
         lda     #<font_name
         ldx     #>font_name
         jsr     lib_use
@@ -101,6 +106,7 @@ desk_start:
 
         ; Drawn at once: the splash screen is still in screen memory, and
         ; the shell first reads the system drive's directory.
+        jsr     border_set
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop

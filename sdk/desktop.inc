@@ -84,3 +84,6 @@
 
         ; Timer events (timer.s), from API_VERSION 16.
         J       timer_set               ; A/X a view, Y frames (0: stop): CM_TIMER so often; C no application's
+
+        ; The settings (settings.s), from API_VERSION 18.
+        J       settings_use            ; A/X a settings file as read (settings.inc): used from now on

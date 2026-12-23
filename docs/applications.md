@@ -345,6 +345,7 @@ is `jsr open_window` either way; entries are only added at the end.
 | `send_message` | A type, X command, r1 info | sent to `self` at once |
 | `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
 | `timer_set` (from `API_VERSION` 16) | A/X a view, Y frames (0: stop) | `CM_TIMER` that often; C no application's view |
+| `settings_use` (from `API_VERSION` 18) | A/X a settings file as `REC_READ` gives it | the double click's time, the pattern and the border used from now on |
 | **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |

@@ -8,6 +8,7 @@
 SCREEN_COLUMNS  = 40            ; draw.s's
 
         .export buf_code, buf_color, buf_at, rel_x, rel_y, cursor_on
+        .export desk_pattern, desk_color, desk_border
 
 buf_code        = MAIN_ROOM + $01C0     ; the draw buffer: screen codes,
 buf_color       = buf_code + SCREEN_COLUMNS ; and their colours
@@ -15,7 +16,11 @@ buf_at          = buf_color + SCREEN_COLUMNS ; where buf_fill and buf_text write
 rel_x           = buf_at + 1            ; mouse_rel's: the mouse in self
 rel_y           = buf_at + 2
 cursor_on       = buf_at + 3            ; 1 while the blinking cursor is shown
+desk_pattern    = buf_at + 4            ; the desktop's character, its colour and the
+desk_color      = buf_at + 5            ; border's: SET_DESKTOP's record, in its order
+desk_border     = buf_at + 6            ; (settings.s)
 
         .assert buf_code = $06C0 && buf_color = $06E8, error, "the draw buffer moved"
         .assert buf_at = $0710 && rel_x = $0711 && rel_y = $0712, error, "buf_at moved"
         .assert cursor_on = $0713, error, "cursor_on moved"
+        .assert desk_pattern = $0714 && desk_color = $0715, error, "desk_pattern moved"

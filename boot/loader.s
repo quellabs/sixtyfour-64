@@ -2,7 +2,7 @@
 ; LOADER, which the first (boot/stage1.s) loads at $B000, under BASIC's
 ; ROM, out of the way of the system, and starts at main. It is the
 ; mechanism, the same in every build: it reads the directory for the
-; units and the list file EXTENSIONS for the extensions' names, loads the
+; units and the settings (SETTINGS) for the extensions' names, loads the
 ; system and starts it: fast from a 1541 (boot/fast.s), otherwise with
 ; the KERNAL, byte by byte. The system then loads its extensions,
 ; calling the loader's table at $B000 (src/include/boot.inc).
@@ -22,6 +22,7 @@
 
         .include "boot.inc"
         .include "main.inc"             ; BOOT_NAMES (build.ps1)
+        .include "settings.inc"
 
         .import fast_open, fast_byte, fast_block, fast_close
         .import F_BUF, device
@@ -89,10 +90,11 @@ table_data:     .word   splash_icon_data
 table_open:     jmp     fast_open
 table_byte:     jmp     fast_byte
 table_close:    jmp     fast_close
-table_kxts:     .word   kxt_list
+table_kxts:     .word   default_settings + DEFAULT_KXTS
 table_device:   .word   device
 table_low:      .word   SPLASH_LOW
 table_frame:    jmp     splash_frame
+table_settings: .word   default_settings
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -106,6 +108,7 @@ table_frame:    jmp     splash_frame
         .assert table_device = BOOT_DEVICE, error, "BOOT_DEVICE moved"
         .assert table_low = BOOT_LOW, error, "BOOT_LOW moved"
         .assert table_frame = BOOT_FRAME, error, "BOOT_FRAME moved"
+        .assert table_settings = BOOT_SETTINGS, error, "BOOT_SETTINGS moved"
 
         .segment "BSS"
 
@@ -123,11 +126,16 @@ name:       .res NAME_MAX + 1   ; a directory line's name, ending in 0
 name_len:   .res 1
 left:       .res 1              ; count_units': bytes of the block not yet read
 at:         .res 1              ; and where its next entry is in F_BUF
-list_at:    .res 1              ; is_listed's: the entry, where and which
-list_entry: .res 1
-kxt_list:                       ; the extensions' names (table)
-kxt_count:  .res 1
-kxt_names:  .res BOOT_KXT_MAX * BOOT_KXT_SIZE
+names_end:  .res 1              ; is_in_list's: past the list's last byte
+got:        .res 1              ; try_settings': the bytes read
+kxts_at:    .res 1              ; and where the extensions' record is, or 0
+opening:    .res 2              ; open_named's
+
+        .segment "FASTBSS"              ; the room beside the fast loader
+
+SETTINGS_ROOM   = 256
+settings:   .res SETTINGS_ROOM  ; SETTINGS as read
+        .assert settings + SETTINGS_ROOM <= F_BUF, lderror, "the settings run into F_BUF"
 
         .segment "CODE"
 
@@ -145,7 +153,7 @@ main:
 
         jsr     splash_screen
         jsr     frames_on
-        jsr     read_list
+        jsr     read_settings
         jsr     count_units
         lda     #<system_name
         ldx     #>system_name
@@ -349,12 +357,16 @@ count_listing:
 ; ------------------------------------------------------------------------
 ; Counts the file read (name, blocks) when the start loads it: SYSTEM,
 ; the main program and what its boot reads (boot_names), or an extension
-; the list names.
+; the settings name.
 ; ------------------------------------------------------------------------
 note_file:
-        jsr     is_boot_file
+        lda     #<boot_names
+        ldx     #>boot_names
+        jsr     is_in_list
         bcs     @count
-        jsr     is_listed
+        lda     table_kxts
+        ldx     table_kxts + 1
+        jsr     is_in_list
         bcc     @done
 @count:
         lda     total
@@ -364,36 +376,6 @@ note_file:
         lda     total + 1
         adc     blocks + 1
         sta     total + 1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Keeps the name read in kxt_list, while there is room.
-; ------------------------------------------------------------------------
-keep_kxt:
-        lda     kxt_count
-        cmp     #BOOT_KXT_MAX
-        bcs     @done
-        tax
-        lda     #0
-@place:
-        dex
-        bmi     @copy
-        clc
-        adc     #BOOT_KXT_SIZE
-        jmp     @place
-@copy:
-        tax
-        ldy     #0
-@char:
-        lda     name,y
-        sta     kxt_names,x
-        beq     @kept
-        inx
-        iny
-        bne     @char
-@kept:
-        inc     kxt_count
 @done:
         rts
 
@@ -435,19 +417,27 @@ read_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the name read is one of boot_names: SYSTEM, and the files
-; the build says the main program reads at start.
+; Tells whether a list has the name read: boot_names, or the extensions'.
 ;
-; @return C  set when it is
+; @param A  the list, low byte (X high byte): how many bytes, then the
+;           names, each ending in 0
+; @return C  set when it has
 ; ------------------------------------------------------------------------
-is_boot_file:
-        ldy     #0                      ; the list's place
+is_in_list:
+        sta     ptr
+        stx     ptr + 1
+        ldy     #0
+        lda     (ptr),y
+        clc
+        adc     #1
+        sta     names_end
+        iny
 @name:
-        lda     boot_names,y
-        beq     @no                     ; the list's end
+        cpy     names_end
+        bcs     @no
         ldx     #0
 @char:
-        lda     boot_names,y
+        lda     (ptr),y
         cmp     name,x
         bne     @skip
         iny
@@ -458,110 +448,106 @@ is_boot_file:
         rts
 @skip:
         ; On to the next name: past this one's 0.
-        lda     boot_names,y
+        lda     (ptr),y
         iny
         cmp     #0
         bne     @skip
-        beq     @name
+        beq     @name                   ; always
 @no:
         clc
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the list names the name read.
+; Reads the settings for the system: SETTINGS, or what a save cut short
+; left (RECORDS' REC_SAVE scratches the old file only once the new one is
+; whole), or when neither is good the build's, which the table has.
+; ------------------------------------------------------------------------
+read_settings:
+        lda     #<settings_name
+        ldx     #>settings_name
+        jsr     try_settings
+        bcc     @done
+        lda     #<settings_tmp
+        ldx     #>settings_tmp
+        jmp     try_settings
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a file into settings and, if it is good, puts it in the table: its
+; magic and kind, its records one after the other, and the 0 that ends
+; them within what was read. A file with no record for the extensions
+; leaves the build's.
 ;
-; @return C  set when it does
+; @param A  its name, low byte (X high byte)
+; @return C  set when it is not good
 ; ------------------------------------------------------------------------
-is_listed:
+try_settings:
+        jsr     open_named
+        bcs     @close
         lda     #0
-        sta     list_at
-        sta     list_entry
-@entry:
-        lda     list_entry
-        cmp     kxt_count
-        bcs     @no
-        ldy     #0
-        ldx     list_at
-@char:
-        lda     name,y
-        cmp     kxt_names,x
-        bne     @next
-        inx
-        iny
-        cmp     #0
-        bne     @char
-        sec
-        rts
-@next:
-        lda     list_at
-        clc
-        adc     #BOOT_KXT_SIZE
-        sta     list_at
-        inc     list_entry
-        jmp     @entry
-@no:
-        clc
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the list of extensions to load (LIST_NAME: a name a line, each
-; ending in RETURN) into kxt_list, for the system: fast when the drive
-; allows, otherwise with the KERNAL. With no list, none are loaded.
-; ------------------------------------------------------------------------
-read_list:
-        lda     #0
-        sta     kxt_count
-        sta     failed
-        sta     name_len
-        lda     #<list_name
-        ldx     #>list_name
-        jsr     fast_open
-        bcc     @fast
-        cmp     #0
-        bne     @done                   ; the drive found no list
-        lda     #LIST_OPEN_LENGTH
-        ldx     #<list_open
-        ldy     #>list_open
-        jsr     SETNAM
-        lda     #CHANNEL
-        jsr     open_file
-        lda     #0
-        .byte   $2C                     ; bit $xxxx: skips the next lda
-@fast:
-        lda     #1
-        sta     is_fast
-
+        sta     got
+        sta     kxts_at
 @byte:
         jsr     next_byte
         bcs     @end
-        cmp     #RETURN
-        beq     @line
-        ldx     name_len
-        cpx     #NAME_MAX
+        ldx     got
+        cpx     #SETTINGS_ROOM - 1
         bcs     @byte
-        sta     name,x
-        inc     name_len
-        bne     @byte
-@line:
-        jsr     list_name_read
-        jmp     @byte
+        sta     settings,x
+        inc     got
+        bne     @byte                   ; always
 @end:
-        jsr     list_name_read
-        jmp     close_system
-@done:
-        rts
+        jsr     close_system
+        lda     failed
+        bne     @bad
 
-; ------------------------------------------------------------------------
-; Ends a name read from the list, and keeps it (an empty line is none).
-; ------------------------------------------------------------------------
-list_name_read:
-        ldx     name_len
+        ldx     #SETTINGS_HEAD - 1
+@head:
+        lda     settings,x
+        cmp     default_settings,x
+        bne     @bad
+        dex
+        bpl     @head
+        ldx     #SETTINGS_HEAD
+@record:
+        cpx     got
+        bcs     @bad
+        lda     settings,x              ; its tag, or the end's 0
+        beq     @good
+        inx
+        cmp     #SET_EXTENSIONS
+        bne     @next
+        stx     kxts_at
+@next:
+        txa                             ; past its length and its data
+        sec
+        adc     settings,x
+        tax
+        bcc     @record
+@bad:
+        sec
+        rts
+@close:
+        jsr     close_system
+        sec
+        rts
+@good:
+        lda     #<settings
+        sta     table_settings
+        ldx     #>settings
+        stx     table_settings + 1
+        ldy     kxts_at
         beq     @done
-        lda     #0
-        sta     name,x
-        sta     name_len
-        jmp     keep_kxt
+        clc
+        adc     kxts_at
+        sta     table_kxts
+        bcc     @page
+        inx
+@page:
+        stx     table_kxts + 1
 @done:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -670,31 +656,47 @@ load_blocks:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens SYSTEM: fast when the drive allows, otherwise with the KERNAL.
+; Opens SYSTEM, or a file: fast when the drive allows, otherwise with the
+; KERNAL.
 ;
+; @param A  its name (open_named), low byte (X high byte)
 ; @return C  set when it cannot be opened
 ; ------------------------------------------------------------------------
 open_system:
-        lda     #0
-        sta     failed
         lda     #<system_name
         ldx     #>system_name
+open_named:
+        sta     opening
+        stx     opening + 1
+        ldy     #0
+        sty     failed
+        sty     is_fast
         jsr     fast_open
-        lda     #1
         bcc     @fast
-        lda     #SYSTEM_LENGTH
-        ldx     #<system_name
-        ldy     #>system_name
+        cmp     #1                      ; 1: the drive found none, nor would
+        bcs     @done                   ; the KERNAL
+        lda     opening
+        sta     ptr
+        lda     opening + 1
+        sta     ptr + 1
+        ldy     #$FF
+@length:
+        iny
+        lda     (ptr),y
+        bne     @length
+        tya
+        ldx     opening
+        ldy     opening + 1
         jsr     SETNAM
         lda     #CHANNEL
-        jsr     open_file
-        lda     #0
+        jmp     open_file
 @fast:
-        sta     is_fast
+        inc     is_fast
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Closes SYSTEM or the list, as it was opened.
+; Closes SYSTEM or the settings, as it was opened.
 ; ------------------------------------------------------------------------
 close_system:
         lda     is_fast
@@ -702,7 +704,7 @@ close_system:
         jmp     fast_close
 
 ; ------------------------------------------------------------------------
-; Reads the next byte of SYSTEM or the list, as it was opened.
+; Reads the next byte of SYSTEM or the settings, as it was opened.
 ;
 ; @return A  the byte; C set when there is none (the end, or an error:
 ;            failed 1)
@@ -783,10 +785,17 @@ get_byte:
         .segment "RODATA"
 
 system_name:    .byte   "SYSTEM", 0
-SYSTEM_LENGTH = * - system_name - 1
-boot_names:     .byte   "SYSTEM", 0, BOOT_NAMES, 0
+settings_name:  .byte   SETTINGS_NAME, 0
+settings_tmp:   .byte   SETTINGS_NAME, ".TMP", 0
+boot_names:     .byte   boot_names_end - boot_names - 1
+                .byte   "SYSTEM", 0, BOOT_NAMES
+boot_names_end:
 cannot:         .byte   "?CANNOT LOAD SYSTEM", 0
 dollar:         .byte   "$", 0
-list_name:      .byte   "EXTENSIONS", 0
-list_open:      .byte   "EXTENSIONS,S"
-LIST_OPEN_LENGTH = * - list_open
+
+; The settings the build puts on the disk too (disk/settings.s): their
+; head, then the extensions' record, whose length the table points at.
+default_settings:
+        .incbin "settings.seq"
+SETTINGS_HEAD   = 3
+DEFAULT_KXTS    = SETTINGS_HEAD + 1

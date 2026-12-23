@@ -4,7 +4,7 @@
 ; and names come across pieces; the names gather in a handle of the real
 ; allocator (memtable), on a heap of the test's own.
 ;
-; Checks the names, types and sizes kept, the filter, the system's own file
+; Checks the names, types and sizes kept, the filter, the system's own files
 ; left out, a splat file, a name too long cut at 16 characters, the
 ; block just as large as the names and their table, nothing left behind
 ; once it is given back, 130 files cut at 128 (the handle grown many
@@ -45,7 +45,8 @@ small:
         .byte   1, 1, 0, 0, $12, $22, "TEST DISK       ", $22, " 64 2A", 0
         FILE_LINE {"  ", $22, "BIG", $22, "              SEQ  "}, 664
         FILE_LINE {"  ", $22, "CALC64", $22, "           USR  "}, 0
-        FILE_LINE {"  ", $22, "EXTENSIONS", $22, "       SEQ  "}
+        FILE_LINE {"  ", $22, "SETTINGS", $22, "         SEQ  "}
+        FILE_LINE {"  ", $22, "SETTINGS.TMP", $22, "     SEQ  "}
         FILE_LINE {"  ", $22, "OPEN", $22, "             *SEQ "}
         FILE_LINE {"  ", $22, "ABCDEFGHIJKLMNOPQRS", $22, " PRG  "}, $1234
         .byte   1, 1, $10, $02, "BLOCKS FREE.", 0
@@ -161,7 +162,7 @@ _main:
         sta     t_answers
 
         ; 1-17: all: BIG, CALC64, OPEN (a splat file), the long name cut;
-        ; not EXTENSIONS; each with its type and blocks.
+        ; not SETTINGS nor SETTINGS.TMP; each with its type and blocks.
         READ_LIST small, small_end, DIR_ALL
         bcc     :+
         jmp     t_fail

@@ -6,7 +6,7 @@
 # writes build/sixtyfour64.d64: the boot loader's first stage first, so
 # LOAD"*",8 finds it, then the libraries and widgets (near the
 # directory, as they are read most), its second as LOADER, the system
-# (packed) as SYSTEM, the list of extensions to load as EXTENSIONS (SEQ), then the
+# (packed) as SYSTEM, the system's settings as SETTINGS (SEQ), then the
 # extensions as USR files named <name>, with no suffix. -Test also builds
 # the programs in tests\files as o65 files (cfg/program.cfg) and runs the
 # unit tests in tests under sim65. -Main names the main program the
@@ -243,7 +243,7 @@ if ($Main -ne 'DESKTOP' -and -not (Test-Path (Join-Path $root "programs\$Main.s"
     throw "no main program $($Main): it is DESKTOP or one in programs"
 }
 # The files the start reads besides SYSTEM and the extensions (which the
-# boot loader takes from the list EXTENSIONS on the disk), for its
+# boot loader takes from the file SETTINGS on the disk), for its
 # progress bar: the main program, and what it reads in its boot. They
 # are the build's to know: DESKTOP's library EVENTS, and FONT and SHELL,
 # which its boot reads (src/desk/desk.s); another main program's are
@@ -253,10 +253,27 @@ if ($Main -eq 'DESKTOP') {
     $BootFiles += @('EVENTS', 'FONT', 'SHELL')
 }
 $bootNames = ($BootFiles | ForEach-Object { "`"$_`", 0" }) -join ', '
+# The extensions in ext, but those in $optional: they are on the disk but
+# not loaded at the start unless the user turns them on in EXTMANAGER.
+# RAMDISK takes some 4.4 KB.
+$optional = @('RAMDISK')
+$kxtNames = (Get-ChildItem (Join-Path $root 'ext') -Filter '*.s' |
+    Where-Object { $_.BaseName -notin $optional } |
+    ForEach-Object { "`"$($_.BaseName.ToUpper())`", 0" }) -join ', '
 [IO.File]::WriteAllText((Join-Path $build 'main.inc'),
     "; Written by build.ps1: the main program the kernel starts, and the`n" +
     "; files the start reads besides SYSTEM and the extensions.`n" +
-    ".define MAIN_NAME `"$Main`"`n.define BOOT_NAMES $bootNames`n")
+    ".define MAIN_NAME `"$Main`"`n.define BOOT_NAMES $bootNames`n" +
+    "; The extensions loaded at start unless the settings on the disk say other.`n" +
+    ".define BOOT_EXTENSIONS $kxtNames`n")
+
+# The settings on the disk, SETTINGS (disk/settings.s), which the boot
+# loader has too for when that file is damaged.
+$settings = Join-Path $build 'settings.seq'
+Invoke-Tool $ca65 @('-I', $sdk, '-I', $build, '-o', (Join-Path $build 'settings_file.o'),
+    (Join-Path $root 'disk\settings.s'))
+Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\settings.cfg'), '-o', $settings,
+    (Join-Path $build 'settings_file.o'))
 
 # Assemble every source: the kernel's (src\kernel, src\io) and the
 # desktop's (src\tv, src\desk).
@@ -485,20 +502,13 @@ function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, 
 }
 
 # The extensions, each as build\<name>.kxt, on the disk as a USR file
-# named <name>, with no suffix: the system tells them by their tag. All
-# are on the disk; those in $optional are not loaded at the start unless
-# the user turns them on in EXTMANAGER. RAMDISK takes some 4.4 KB.
-$optional = @('RAMDISK')
+# named <name>, with no suffix: the system tells them by their tag.
 $extensions = @()
-$listed = @()
 foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
     $obj = Join-Path $build ('ext_' + $src.BaseName + '.o')
     $kxt = Join-Path $build ($src.BaseName.ToLower() + '.kxt')
     Build-Program $src.FullName $obj $kxt
     $extensions += '-write', $kxt, ($src.BaseName.ToLower() + ',u')
-    if ($src.BaseName -notin $optional) {
-        $listed += $src.BaseName.ToUpper()
-    }
 }
 
 # The main program DESKTOP (src/desk/main.s): the desktop's objects with
@@ -551,13 +561,6 @@ foreach ($src in $apps + $libraries) {
     }
 }
 
-# The list of extensions loaded at start (src/kxt.s), as a SEQ file named
-# EXTENSIONS: a name a line, each ending in RETURN (13), in the C64's
-# character codes (upper case as ASCII's).
-$list = Join-Path $build 'extensions.seq'
-$listBytes = [Text.Encoding]::ASCII.GetBytes((($listed | ForEach-Object { $_ + "`r" }) -join ''))
-[IO.File]::WriteAllBytes($list, $listBytes)
-
 # The disk: the boot loader's first stage first, so LOAD"*",8 finds it,
 # then the libraries and widgets, its second, the system and the
 # extensions. c1541 fills a disk from the directory outwards, and the
@@ -568,7 +571,7 @@ Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $boot, 'sixtyfour/64') + $shared + @(
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
-    '-write', $list, 'extensions,s') + $extensions) | Out-Null
+    '-write', $settings, 'settings,s') + $extensions) | Out-Null
 # The same files on a 1581's disk, as sixtyfour64.d81; there the libraries
 # gain nothing by coming first.
 $d81 = Join-Path $build 'sixtyfour64.d81'
@@ -576,7 +579,7 @@ Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd81', $d81,
     '-write', $boot, 'sixtyfour/64',
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
-    '-write', $list, 'extensions,s') + $extensions + $shared) | Out-Null
+    '-write', $settings, 'settings,s') + $extensions + $shared) | Out-Null
 Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
     "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
     "$((Get-Item $loader).Length))")
