@@ -2,8 +2,9 @@
 ; start. It finds the extensions on the system drive (USR files whose tag,
 ; read from the first header option O65_TAG, is an extension's) and lists
 ; them with a check box each, checked when the file EXTENSIONS names them.
-; One that needs a kind of KEXT that is not running (the RAM disk without
-; expansion memory) is not shown; if the list names it, it stays there.
+; One that needs a kind of KEXT (the RAM disk, expansion memory) is grey
+; and cannot be toggled while none of that kind is checked, whether or not
+; one runs now. It keeps its check meanwhile, also in the file.
 ; Save rewrites EXTENSIONS; changes take effect at the next start. A click
 ; on a box, SPACE or a double click toggles it.
 ;
@@ -14,6 +15,7 @@
 ; count). Those that need one are listed last, so it is loaded before.
 
         .include "sixtyfour.inc"
+        .include "hw.inc"
         .include "event.inc"
         .include "commands.inc"
         .include "view.inc"
@@ -31,7 +33,8 @@ NAME_MAX        = 16            ; a file name's characters
 NAME_SIZE       = NAME_MAX + 1
 MARK_AT         = 1             ; the check mark's place in a line: "[x] "
 TEXT_AT         = 4             ; and the name's
-TEXT_SIZE       = TEXT_AT + NAME_SIZE
+GREY_AT         = TEXT_AT + NAME_SIZE ; after it: 0 when it can be toggled
+TEXT_SIZE       = GREY_AT + 1
 BOX_W           = 3             ; the box's columns, at the row's start
 LIST_X          = 2
 LIST_W          = 23            ; the list's columns; the bar follows
@@ -111,16 +114,12 @@ box:        .byte "[ ] "            ; a line's start (set_mark)
         .segment "BSS"
 
 owner:      .res 1
-; Each extension found: those shown, the lines, from 0 up to count, the
-; others from hidden up. The kinds of the rest are 0.
-count:      .res 1
-hidden:     .res 1
-slot:       .res 1              ; the one worked on
+count:      .res 1              ; the extensions found (the lines)
 file:       .res 1              ; the one looked at
 kinds:      .res FOUND_MAX      ; each extension's KIND_
-needs:      .res FOUND_MAX      ; 1 when it needs a KEXT
+needs:      .res FOUND_MAX      ; the kind of KEXT it needs, or 0
 checked:    .res FOUND_MAX      ; 1 when its box is checked
-texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and a name
+texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] ", a name, grey
 items:      .res FOUND_MAX * 2  ; the list's table of them
 file_head:  .res HEAD_SIZE      ; a file's first bytes
 block:      .res 2              ; DIRECTORY's block, while its files are
@@ -153,8 +152,6 @@ init:
         sta     write_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
-        lda     #FOUND_MAX
-        sta     hidden
         jsr     busy                    ; count starts at 0 (BSS)
         jsr     find_extensions
         jsr     read_list
@@ -320,7 +317,8 @@ ext_handle_event:
 
 ; ------------------------------------------------------------------------
 ; Puts a line at the very start of its row, where the list box leaves a
-; blank (the list's LB_DETAIL).
+; blank, and makes it grey when it cannot be toggled (the list's
+; LB_DETAIL).
 ;
 ; @param r0  the line's text
 ; @param A   the bits to add to the codes
@@ -339,6 +337,16 @@ draw_line:
         lda     #' '                    ; over the last one as it was
         ora     PROGRAM_ZP
         sta     buf_code,y
+        ldy     #GREY_AT
+        lda     (r0),y
+        beq     @done
+        lda     #COLOR_GREY
+        ldy     #LIST_W - 1
+@colour:
+        sta     buf_color,y
+        dey
+        bpl     @colour
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -378,16 +386,20 @@ clicked_line:
         rts
 
 ; ------------------------------------------------------------------------
-; Toggles the focused line's box and redraws the list.
+; Toggles the focused line's box, unless it is grey, and redraws the
+; list: those that need this one's kind turn grey or back.
 ; ------------------------------------------------------------------------
 toggle_focused:
         ldx     list + LB_FOCUSED
         cpx     count
         bcs     @done
+        jsr     is_met
+        bcs     @done
+        ldx     list + LB_FOCUSED
         lda     checked,x
         eor     #1
         sta     checked,x
-        jsr     set_mark
+        jsr     make_texts
         PUSH_SELF
         jsr     list_to_self
         jsr     draw_view
@@ -396,8 +408,8 @@ toggle_focused:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes each line, "[x] name", and the list's table of them. The names
-; are in place already.
+; Makes each line, "[x] name" and whether it is grey, and the list's
+; table of them. The names are in place already.
 ; ------------------------------------------------------------------------
 make_texts:
         ldx     count
@@ -414,8 +426,39 @@ make_texts:
         lda     r0 + 1
         sta     items + 1,x
         ldx     item
+        jsr     is_met
+        lda     #0
+        rol     a
+        ldy     #GREY_AT
+        sta     (r0),y
+        ldx     item
         bpl     @item                   ; always
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether extension X can be loaded with those checked: it needs no
+; KEXT, or one of the kind it needs is checked.
+;
+; @param X  the extension
+; @return C  clear when it can. Changes X and Y; keeps r0.
+; ------------------------------------------------------------------------
+is_met:
+        lda     needs,x
+        beq     @yes
+        ldx     count
+@item:
+        dex
+        bmi     @no
+        cmp     kinds,x
+        bne     @item
+        ldy     checked,x
+        beq     @item
+@yes:
+        clc
+        rts
+@no:
+        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -480,7 +523,7 @@ text_place:
 
 ; ------------------------------------------------------------------------
 ; Looks at each USR file on the system drive, in the order of their
-; names, for the extensions: count, hidden and their names.
+; names, for the extensions: count and the lines' names.
 ; ------------------------------------------------------------------------
 find_extensions:
         lda     #<dir_name
@@ -510,8 +553,8 @@ find_extensions:
         cmp     found
         bcs     @given
         lda     count
-        cmp     hidden
-        bcs     @given                  ; no room for another
+        cmp     #FOUND_MAX
+        bcs     @given
         jsr     look_at_file
         inc     file
         bne     @file                   ; always: at most 128
@@ -523,13 +566,11 @@ find_extensions:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies the name of file to extension A, cut to NAME_MAX.
+; Copies the name of file to line count, cut to NAME_MAX.
 ;
-; @param A   the extension, for slot
 ; @return r1  the name there
 ; ------------------------------------------------------------------------
 copy_name:
-        sta     slot
         lda     table
         sta     r0
         lda     table + 1
@@ -542,7 +583,7 @@ copy_name:
         iny
         lda     (r0),y
         sta     r2 + 1
-        lda     slot
+        lda     count
         jsr     name_place
         sta     r1
         sty     r1 + 1
@@ -560,11 +601,9 @@ copy_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Looks at file: if an extension, it becomes a line of the list, or one
-; hidden when what it needs is not running.
+; Looks at file: if an extension, it becomes a line of the list.
 ; ------------------------------------------------------------------------
 look_at_file:
-        lda     count
         jsr     copy_name
         lda     #0                      ; the command emptied
         sta     command_len
@@ -590,24 +629,11 @@ look_at_file:
         beq     @done
         cmp     #KIND_APPLICATION
         bcs     @done
-        lda     file_head + TAG_AT + TAG_NEEDS
-        beq     @shown
-        jsr     kext_find
-        bcc     @shown
-        dec     hidden
-        lda     hidden
-        jsr     copy_name
-        jmp     @keep
-@shown:
-        inc     count
-@keep:
-        ldx     slot
-        lda     file_head + TAG_AT + TAG_KIND
+        ldx     count                   ; (checked is 0: BSS)
         sta     kinds,x
         lda     file_head + TAG_AT + TAG_NEEDS
-        beq     @done                   ; needs and checked are 0 (BSS)
-        lda     #1
         sta     needs,x
+        inc     count
 @done:
         rts
 
@@ -694,12 +720,10 @@ check_line:
         inx
         stx     at
 
-        ldx     #FOUND_MAX
+        ldx     count
 @item:
         dex
         bmi     @done
-        lda     kinds,x
-        beq     @item                   ; none there
         stx     item
         jsr     item_matches
         ldx     item
@@ -797,7 +821,7 @@ write_list:
 ; @return C  clear when one is
 ; ------------------------------------------------------------------------
 storage_checked:
-        ldx     #FOUND_MAX
+        ldx     count
 @item:
         dex
         bmi     @none
@@ -821,7 +845,7 @@ storage_checked:
 ; ------------------------------------------------------------------------
 count_checked:
         lda     #0
-        ldx     #FOUND_MAX
+        ldx     count
 @item:
         dex
         bmi     @counted
@@ -845,11 +869,14 @@ make_list:
         sta     item
 @item:
         ldx     item
-        cpx     #FOUND_MAX
+        cpx     count
         bcs     @listed
         lda     checked,x
         beq     @next
-        lda     needs,x
+        lda     needs,x                 ; C set when it needs one
+        cmp     #1
+        lda     #0
+        rol     a
         cmp     last
         bne     @next
         txa

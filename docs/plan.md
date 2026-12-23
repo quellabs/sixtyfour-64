@@ -1191,18 +1191,21 @@ as the REU's.
   before memory is taken: without an REU the RAM disk's 23 blocks are
   no longer read. It is tried again after the others, as long as a round
   brought any, so the order of the list does not matter.
-- **The extension manager** does not show one whose need is not running
-  (`kext_find`). If the list names it, it stays in the list when saved,
-  so it is back when the REU is. Those that need a KEXT are written
-  last, so one round is enough. When the REU's own extension is turned
-  off, it must be turned on and the system started again before the RAM
-  disk is shown.
+- **The extension manager** shows it grey, its box not to be toggled,
+  while no extension of the kind it needs is checked (the user's design).
+  What counts is the check boxes, not what runs now: an REU can be there
+  while its KEXT was off or could not be loaded, and both can then be
+  turned on at once. Neither turns the other on or off: a RAM disk that
+  was on keeps its check while grey, also in the file, and is back with
+  the REU's. Those that need a KEXT are written last, so one round is
+  enough.
 - **Cost:** nothing resident but 2 bytes of BSS; the code is start-only.
   API 17: an extension's fields moved up by one, so files built before
   are refused.
 - Tested: `test_ext` 49 to 55; in VICE with a list naming RAMDISK before
-  REU, with an REU and without one, what was loaded, what the extension
-  manager shows and what it saves.
+  REU, with an REU and without one, what was loaded; the extension
+  manager's grey line, its box refused and then taken as REU is checked,
+  and what it saves.
 
 ### Matching
 
@@ -2167,7 +2170,9 @@ Built:
   boxes; up to 16 shown. A press on a line's box checks or clears it,
   as do SPACE and a double click on the line. It reads the directory
   itself, as LOAD"$" gives it, so it needs no FILEDLG. Save refuses
-  more than 8 checked, as many as the system loads. Tested in VICE:
+  more than 8 checked, as many as the system loads. Since 2026-12-23
+  LISTBOX hides its scroll bar while all its items are in sight (user),
+  here, in the filer and in the file dialog. Tested in VICE:
   the list, a box clicked, SPACE, the refusal, a save read back.
 - `CALCULATOR` (`apps/calculator.s`): whole numbers from -2^31 to
   2^31 - 1; a keypad of buttons that cannot be selected (so every key
