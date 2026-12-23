@@ -9,7 +9,8 @@ kernel](programs.md). The examples
 are the applications in `apps/`: `calculator.s` is the shortest whole
 one; `notepad.s` reads and writes files; `extmanager.s` reads the
 directory and tags, shows a list box and writes a list;
-`appearance.s` has a view class of its own and writes a setting; `filer.s` uses
+`appearance.s` has a view class of its own and writes a setting; `klondike.s` is a full-screen
+game with characters and sprites of its own; `filer.s` uses
 libraries and widgets and the drive's DOS commands; `shell.s` draws views of its own
 on the desktop.
 
@@ -273,6 +274,47 @@ in front. `draw_view` asks for `self` to be drawn again; the drawing
 happens when the system next draws what changed. `mouse_rel` gives the
 mouse's cell in `self` (`rel_x`, `rel_y`).
 
+## A full-screen application
+
+A game wants characters of its own, but all windows share one character
+set. An application may therefore take the whole screen but the menu
+bar. It declares its window with `FULL_WINDOW` (`sdk/window.inc`), with
+a window class of its own, puts its views in it, and calls
+`screen_take` where another calls `open_window`:
+
+```asm
+window:     FULL_WINDOW window_class
+...
+        lda     #<window
+        ldx     #>window
+        ldy     owner                   ; as init got it
+        jsr     screen_take
+        bcs     @done                   ; not to be had: init only returns
+        ; its characters, its colours, its timer
+```
+
+- **The window** is 40 by 24, without a frame, over all others; the
+  screen under the bar is blank until the event loop draws its views, so
+  change the characters right after the call.
+- **The characters:** it may write new shapes at `CHARSET + 8 * code` for
+  all but the 20 the menu bar and its menu need: the space, `Q`, `u`,
+  `i`, `t`, `CH_SYSTEM` and `CH_CBM`, these seven reversed (+ `$80`), and
+  `CH_HLINE` to `CH_BOTTOMRIGHT`. Those it leaves alone it can use as
+  they are, for its text.
+- **Colours and sprites:** it may change `VIC_BORDER`, `VIC_PAPER` (the
+  bar's paper too: not light blue) and the pointer's colour
+  (`VIC_SPR0_COLOR`), and take sprites but 0, the pointer's
+  (`sprite_take`). Their shapes must be in the VIC-II's bank 3, so in
+  characters given up: 8 of them are one shape.
+- **While it runs** the menu bar has Quit alone (C=+Q), no window comes
+  forward, no application starts, and only its own timer runs.
+  `message_box`, `error_box` and `dialog_run` return at once, with
+  `CM_CANCEL`: it asks and tells on its own screen.
+- **At its end**, Quit, `app_quit`, a crash or RUN/STOP+RESTORE, the
+  system puts the characters, the colours and the sprites back.
+
+Only one application at a time has the screen.
+
 ## The pointer
 
 The pointer's shape is the application's to choose: `pointer_set` with
@@ -347,6 +389,7 @@ is `jsr open_window` either way; entries are only added at the end.
 | `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
 | `timer_set` (from `API_VERSION` 16) | A/X a view, Y frames (0: stop) | `CM_TIMER` that often; C no application's view |
 | `settings_use` (from `API_VERSION` 18) | A/X a settings file as `REC_READ` gives it | the desktop's pattern, its colour and the border used from now on |
+| `screen_take` (from `API_VERSION` 19) | A/X a `FULL_WINDOW`, Y the owner init got | the screen but the menu bar is the application's; C not (it said why, and the application ends) |
 | **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |

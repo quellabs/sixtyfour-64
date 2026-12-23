@@ -31,7 +31,8 @@ extension manager (`EXTMANAGER`, started from the filer) chooses the
 extensions loaded at the next start (`RAMDISK`, a drive in the REU's
 memory, is off until turned on there, and needs `REU` on). `APPEARANCE`
 chooses the desktop's pattern, its colour and the border's. `NOTEPAD` edits SEQ files, `CALCULATOR`
-works with whole numbers.
+works with whole numbers. `KLONDIKE` is the patience, on the whole
+screen: drag the cards, or double-click one to send it where it fits.
 
 Click a window to bring it forward, drag its title to move it or its
 bottom right corner to size it. The menu bar shows the system menu (≡)
@@ -92,7 +93,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC` |
 | `libraries/`, `widgets/` | shared libraries: `DIRECTORY`, `EVENTS`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE` |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE` |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |

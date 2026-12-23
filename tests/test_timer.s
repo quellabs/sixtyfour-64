@@ -1,6 +1,7 @@
 ; Unit test of the timer events (src/desk/timer.s) under sim65: when one
 ; is due, to which view, each application in turn, frames missed, and
-; none for an application in a dialog or still handling one.
+; none for an application in a dialog or still handling one, nor for the
+; others while one has the whole screen.
 ;
 ; The desktop and the messages are stand-ins: an address's owner is its
 ; high byte less $40; message counts, and keeps what it was given.
@@ -17,7 +18,7 @@
 
         .export _main
         .export mem_owner_of, the_desktop, active_owner, with_view, message
-        .export msg_info
+        .export msg_info, full_owner
         .exportzp r0, ticks
         .import _exit
         .import timer_set, timer_deliver, timer_forget, timers_free
@@ -35,6 +36,7 @@ the_desktop: .word desktop
 desktop:    .res GROUP_SIZE
 front:      .res VIEW_SIZE
 active:     .byte 0             ; the active window's owner
+full_owner: .byte 0             ; the full-screen application
 
         .segment "BSS"
 
@@ -200,7 +202,20 @@ restarted:
         ROUNDS  2
         EXPECT  count, 2
 
-        ; 30: stopped, and the other forgotten: nothing more.
+        ; 30-33: while the second has the whole screen, only it gets them.
+        lda     #OWNER_FIRST_APP + 5
+        sta     full_owner
+        TICKS   50
+        ROUNDS  4
+        EXPECT  count, 1
+        EXPECT  view, $78
+        lda     #0
+        sta     full_owner
+        ROUNDS  2
+        EXPECT  count, 1
+        EXPECT  view, $34
+
+        ; 34: stopped, and the other forgotten: nothing more.
         SET     FIRST * 256 + $34, 0
         ldx     #5
         jsr     timer_forget

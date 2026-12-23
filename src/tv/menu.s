@@ -28,7 +28,7 @@
         .import clear_event, draw_view, put_event, queue_get, redraw
         .import command_enabled
         .import buf_at, buf_fill, buf_code, buf_color, write_row
-        .import row_low, row_high
+        .import row_low, row_high, full_owner
 
 NONE            = $FF           ; no menu open, no item chosen
 BOX_W_MAX       = 24            ; the widest a box may be
@@ -45,6 +45,12 @@ menu_bar_class:
 system_title:   .byte CH_SYSTEM, 0
 about_text:     .byte "About SIXTYFOUR/64", 0
 quit_text:      .byte "Quit", 0
+
+; The system menu while a full-screen application runs, the bar's only one.
+full_menu:
+        .word   system_title
+        .byte   1
+        ITEM    CM_QUIT, 'q', quit_text
 
         .segment "DATA"
 
@@ -122,7 +128,8 @@ redraw_menu_bar:
 
 ; ------------------------------------------------------------------------
 ; Fills menus with the system menu and the active window's menus (or the
-; default list), and lays their titles out on the bar.
+; default list), and lays their titles out on the bar; only full_menu while
+; a full-screen application runs.
 ; ------------------------------------------------------------------------
 collect_menus:
         lda     #<system_menu
@@ -133,7 +140,15 @@ collect_menus:
         sta     menu_count
         sta     title_x
         sta     title_len
+        lda     full_owner
+        beq     @window
+        lda     #<full_menu
+        sta     menus_low
+        lda     #>full_menu
+        sta     menus_high
+        rts
 
+@window:
         jsr     active_list
         lda     r2
         ora     r2+1
@@ -305,7 +320,7 @@ draw_menu_bar:
         tax
         inx
         inx
-        lda     #COLOR_WHITE
+        jsr     chosen_ink
 @white:
         sta     buf_color,y
         iny
@@ -1110,9 +1125,12 @@ draw_box:
 ; ------------------------------------------------------------------------
 ; Draws the box's shadow from the saved cells, reversed in black: a
 ; column to its right from its second row, and a row below from its
-; second column.
+; second column. None on a full-screen application, whose reversed
+; characters may be any shape.
 ; ------------------------------------------------------------------------
 draw_shadow:
+        lda     full_owner
+        bne     shadow_done
         lda     #1
 @column:
         jsr     point_at_box_row        ; X the next row
@@ -1131,6 +1149,7 @@ draw_shadow:
         iny
         cpy     box_w
         bcc     @row
+shadow_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1185,7 +1204,23 @@ item_text_to_buffer:
         rts
 
 ; ------------------------------------------------------------------------
-; Reverses the cells between the box's sides, in white: the highlight.
+; Gives the colour of what is chosen: white, or black when a full-screen
+; application made the paper white. Keeps X and Y.
+;
+; @return A  the colour
+; ------------------------------------------------------------------------
+chosen_ink:
+        lda     VIC_PAPER
+        and     #$0F
+        eor     #COLOR_WHITE
+        beq     @black
+        lda     #COLOR_WHITE
+@black:
+        .assert COLOR_BLACK = 0, error
+        rts
+
+; ------------------------------------------------------------------------
+; Reverses the cells between the box's sides, in chosen_ink: the highlight.
 ; ------------------------------------------------------------------------
 reverse_inside:
         ldx     box_w
@@ -1195,7 +1230,7 @@ reverse_inside:
         lda     buf_code,x
         ora     #REVERSED
         sta     buf_code,x
-        lda     #COLOR_WHITE
+        jsr     chosen_ink
         sta     buf_color,x
         dex
         bne     @cell

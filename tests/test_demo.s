@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/demo desk main app timer dos file library dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp settings
+; links: ../tests/demo desk main fullscreen app timer dos file library dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp settings
 
         .include "hw.inc"
         .include "charset.inc"
@@ -14,6 +14,7 @@
         .include "view.inc"
         .include "controls.inc"
         .include "settings.inc"
+        .include "commands.inc"
 
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method
@@ -22,7 +23,8 @@
         .import settings_boot, settings_read, look_set
         .import desk_pattern, desk_color, desk_border
         .import name_input, options, colours, cancel_button
-        .importzp self
+        .import full_owner, message_box, redraw_menu_bar, enable_command
+        .importzp self, r1
 
         .segment "BSS"
 
@@ -140,6 +142,7 @@ _main:
         jsr     window_checks
         jsr     menu_checks
         jsr     dialog_checks
+        jsr     full_checks
         ; Settings: the defaults where the record is too short, then those
         ; of one longer than known.
         EXPECT_BYTE desk_pattern, $88
@@ -157,6 +160,65 @@ _main:
 
         lda     #0
         tax
+        rts
+
+; ------------------------------------------------------------------------
+; While an application has the whole screen: the bar has the system menu
+; alone, with one item, C=+number brings no window forward, and a message
+; box is cancelled at once. Afterwards all is as before.
+; ------------------------------------------------------------------------
+full_checks:
+        QUEUE   EV_KEY_DOWN, '1', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 4, 3, CH_DTOPLEFT
+        EXPECT_CELL 4, 0, 'E' | REVERSED
+        lda     #CM_QUIT                ; the demo's windows have it off
+        jsr     enable_command
+        lda     #17
+        sta     full_owner
+        QUEUE   EV_KEY_DOWN, '2', MOD_CBM, 0
+        jsr     redraw_menu_bar
+        jsr     run_events
+        EXPECT_CELL 4, 3, CH_DTOPLEFT
+        EXPECT_CELL 1, 0, CH_SYSTEM | REVERSED
+        EXPECT_CELL 4, 0, ' ' | REVERSED
+        ; The menu open (see_quit): Quit on its first row, then its bottom.
+        lda     #<see_quit
+        sta     menu_idle
+        lda     #>see_quit
+        sta     menu_idle + 1
+        QUEUE   EV_KEY_DOWN, KEY_F1, 0, 0
+        jsr     run_events
+        EXPECT_BYTE snapshot, 'Q' | REVERSED
+        EXPECT_BYTE snapshot + 1, CH_BOTTOMLEFT
+        lda     #<no_settings
+        sta     r1
+        lda     #>no_settings
+        sta     r1 + 1
+        lda     #MB_YES_NO
+        jsr     message_box
+        cmp     #CM_CANCEL
+        jsr     expect_equal
+        lda     #0
+        sta     full_owner
+        jsr     redraw_menu_bar
+        QUEUE   EV_KEY_DOWN, '2', MOD_CBM, 0
+        jsr     run_events
+        EXPECT_CELL 4, 3, CH_TOPLEFT
+        rts
+
+; Called by the open menu while it waits: keeps two cells of its box, then
+; closes it.
+see_quit:
+        lda     SCREEN + 2 * 40 + 2
+        sta     snapshot
+        lda     SCREEN + 3 * 40 + 0
+        sta     snapshot + 1
+        lda     #<no_more
+        sta     menu_idle
+        lda     #>no_more
+        sta     menu_idle + 1
+        QUEUE   EV_KEY_DOWN, KEY_STOP, 0, 0
         rts
 
 ; ------------------------------------------------------------------------

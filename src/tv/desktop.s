@@ -12,7 +12,7 @@
         .export program_handle_event
 
         .importzp self, event
-        .import app_handle_event
+        .import app_handle_event, full_owner
         .import fill_view, view_handle_event, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
         .import group_handle_event
@@ -38,6 +38,8 @@ program_handle_event:
         lda     event + EVENT_MODS
         and     #MOD_CBM
         beq     @pass
+        lda     full_owner
+        bne     @pass                   ; the others stay behind it
         lda     event + EVENT_CODE
         sec
         sbc     #'1'                    ; the number less one; below '1' wraps
