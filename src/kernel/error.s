@@ -104,7 +104,7 @@ error_page:
         jsr     wait_key
 
         jsr     screen_clear
-        jmp     video_restore           ; the border's colour too
+        jmp     video_restore           ; the border's and the paper's colours too
 
 ; ------------------------------------------------------------------------
 ; Shows the kernel's text screen (the program's kept), clears it with a
@@ -120,6 +120,8 @@ show_page:
         jsr     video_kernel
         lda     #COLOR_RED
         sta     VIC_BORDER
+        lda     #COLOR_BLUE             ; the text is white
+        sta     VIC_PAPER
         jsr     screen_clear
 
         ldx     #TITLE_LENGTH - 1

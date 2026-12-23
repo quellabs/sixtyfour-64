@@ -17,7 +17,7 @@
         .import window_handle_event, window_set_state, window_init, for_self
         .import view_draw, view_shutdown, group_change_bounds, group_valid
         .import message, msg_info, end_modal, exec_view, insert
-        .import clear_event, desktop_to_self, select_target
+        .import clear_event, desktop_to_self, select_target, full_owner
         .import static_text_class, button_class, frame_class
 
         .segment "RODATA"
@@ -278,9 +278,12 @@ message_box:
 ;
 ; @param A  the dialog, low byte
 ; @param X  its high byte
-; @return A  the command it ended with
+; @return A  the command it ended with; CM_CANCEL at once while a full-screen
+;            application runs, whose characters may be no letters
 ; ------------------------------------------------------------------------
 dialog_run:
+        ldy     full_owner
+        bne     @cancel
         sta     target
         stx     target+1
 
@@ -296,6 +299,9 @@ dialog_run:
         tax
         POP_SELF
         txa
+        rts
+@cancel:
+        lda     #CM_CANCEL
         rts
 
 ; ------------------------------------------------------------------------

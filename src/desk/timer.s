@@ -9,7 +9,8 @@
 ; a window being dragged have loops of their own, so none is sent then.
 ;
 ; An application gets none while it has a dialog open, nor while it still
-; handles one (it may open a dialog from there).
+; handles one (it may open a dialog from there). While a full-screen
+; application runs, only it gets them.
 
         .include "view.inc"
         .include "event.inc"
@@ -20,7 +21,7 @@
 
         .importzp r0, ticks
         .import mem_owner_of
-        .import the_desktop, active_owner
+        .import the_desktop, active_owner, full_owner
         .import with_view, message, msg_info
 
         .segment "BSS"
@@ -112,6 +113,12 @@ timer_deliver:
         stx     slot
         lda     every,x
         beq     @next
+        lda     full_owner              ; that one's alone, when one has the
+        beq     @may                    ; screen
+        eor     slot
+        eor     #OWNER_FIRST_APP
+        bne     @next
+@may:
         lda     slot_bit,x
         and     busy
         bne     @next

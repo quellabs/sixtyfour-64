@@ -41,7 +41,7 @@
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, release_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
-        .import timer_forget, timers_free
+        .import timer_forget, timers_free, full_end, full_owner
         .import first_to_target, desk_open, select_target, desk_shell
 
 NAME_MAX        = 16
@@ -93,6 +93,8 @@ quit_item:  .byte CM_QUIT, 'q', <quit_text, >quit_text ; the system menu's last
 ; ------------------------------------------------------------------------
 app_open:
         sty     argument
+        ldy     full_owner
+        bne     not_now
         sta     r0
         stx     r0 + 1
         jsr     running
@@ -122,12 +124,15 @@ app_open:
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the drive it is on (SYSTEM_DRIVE: the system's)
-; @return C  set when it could not be started
+; @return C  set when it could not be started; nothing is said when that
+;            is because a full-screen application runs
 ; ------------------------------------------------------------------------
 app_start:
         pha
         lda     #0
         sta     argument
+        lda     full_owner
+        bne     no_start
         pla
 start_it:
         jsr     app_load
@@ -159,6 +164,11 @@ say_error:
         stx     r1 + 1
         lda     #MB_OK | MB_ERROR
         jsr     message_box
+not_now:
+        sec
+        rts
+no_start:                               ; app_start's, its A on the stack
+        pla
         sec
         rts
 
@@ -708,6 +718,8 @@ end_app:
 ; ------------------------------------------------------------------------
 remove_app:
         lda     owner
+        jsr     full_end                ; before anything is drawn
+        lda     owner
         cmp     desk_owner
         bne     @not_desk
 
@@ -1049,6 +1061,8 @@ app_brk:
         lda     (r0),y
         bne     @no_room                ; not a BRK
         jsr     make_stopped
+        lda     owner                   ; its characters may not be letters
+        jsr     full_end
 
         ; The error page, interrupts on (the keys come through them).
         cli

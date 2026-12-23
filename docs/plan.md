@@ -557,9 +557,10 @@ shape over text (`pointer_set`), to explain an item in a line of text.
   open menu reads the events itself, so all is looked at again when it
   closes.
 
-### Full-screen applications (designed, not built)
+### Full-screen applications (built 2026-12-23)
 
-(Talked over on 2026-12-23.) A game, say, wants characters of its own,
+(Talked over and built on 2026-12-23: `screen_take`, jump table, API 19,
+`src/desk/fullscreen.s`; *As built* below.) A game, say, wants characters of its own,
 but every window shares the one character set and all of it is in use.
 So an application may take the whole screen but the menu bar.
 
@@ -624,6 +625,32 @@ So an application may take the whole screen but the menu bar.
 - **A call for a box or a dialog** (`message_box`, `error_box`,
   `dialog_run`) made all the same must do no harm: it returns at once,
   as if cancelled.
+
+**As built**, where it differs from the above:
+
+- The bar looks as it does on the desktop, by the design's second way:
+  the seven characters it shows are kept reversed too. With the box's
+  six lines that is 20 kept, 236 the application's. No shadow under the
+  box, as the cells there may be any shape.
+- The header option for the memory is **not built**. The loader already
+  refuses, before `init`, a file that does not fit with its bss, so a
+  game that has its memory there needs no more. To be added when one
+  takes much from the heap.
+- The paper's colour, the pointer's and the sprites taken are put back
+  too. On white paper the menu's chosen item is black.
+- **The first one: `KLONDIKE`** (`apps/klondike.s`, 12 blocks). The paper
+  is white, the cards', and the table is drawn in green: so red, black,
+  green, blue and white show, with one colour a cell. Cards are dragged
+  by an outline of five sprites (user's choice). One card at a time from
+  the stock, as often as wished; Undo for 255 moves. Tests:
+  `tests/test_klondike.s`; in VICE dragging, a game won, the desktop
+  afterwards.
+- With `FONT` not to be read, `screen_take` says so and the application
+  ends.
+- Checked in VICE with `tests/files/takeall.s`, which changes all 236
+  but the reversed box lines: ended by the menu, by itself, by a BRK and
+  hanging, each time all 256 characters, the colours and the sprites were
+  as before, and it started again.
 
 **Weighed and not taken:** a game as a main program in place of the
 desktop (*The kernel on its own*; it stays for games with a disk of
@@ -2249,6 +2276,16 @@ Done after 7h was moved (user's choice, 2026-12-19).
   off only for a byte and its handshake. A byte waits for a raster line
   where the VIC-II takes no cycles: no bad line, and not the pointer
   sprite's lines.
+- **A program could fail to load while the pointer moved** ("could not be
+  started"): two bits came late, now and then, for two reasons. The
+  interrupt moves the sprite while it is being drawn, and the VIC-II goes
+  on at the old lines; `byte_in` now waits 32 lines once the sprite has
+  moved. And the VIC-II compares only 8 bits of the line, so on PAL a
+  sprite in the top six lines is fetched again from line 306 on, into
+  lines 0 to 19 of the next frame; those are refused too then. Found by
+  comparing each byte with the disk, with its raster line. Sprites 1 to 7
+  are not looked at: a program that shows them must not read a file fast
+  meanwhile.
 - **The drive program is shared:** `ext/fast1541.inc` holds the
   constants and `ext/fastdrive.inc` the program, which both the boot
   loader and IEC.KXT include. It now finds the disk's ID itself (a SEEK

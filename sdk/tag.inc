@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 18            ; the jump tables' version this system has
+API_VERSION     = 19            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -17,7 +17,7 @@ API_VERSION     = 18            ; the jump tables' version this system has
                                 ; zero page's addresses; 15: memo_reset
                                 ; and memo_class left the desktop; 16:
                                 ; timer_set; 17: TAG_NEEDS; 18:
-                                ; settings_use)
+                                ; settings_use; 19: screen_take)
 API_OLDEST      = 17            ; the oldest it runs: 17 moved an extension's
                                 ; fields after TAG_NEEDS
 

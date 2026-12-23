@@ -33,6 +33,29 @@ WINDOW_EVENTS   = $FF           ; all: its views choose with their own masks
         WINDOW_OF window_class, xx, yy, ww, hh, title, number, flags, menu, commands
 .endmacro
 
+; Declares a full-screen application's window, for screen_take: all of the
+; screen but the menu bar, no frame (so no window_init), a class of the
+; application's own. Its views, if any, lie on it as in any window.
+;
+; It may change the shape (CHARSET + 8 * code) of every character but those
+; the menu bar and its menu are drawn with, and draw with the others as
+; they are:
+;
+;   space, Q, u, i, t, CH_SYSTEM, CH_CBM, and these seven reversed (+ $80);
+;   CH_HLINE to CH_BOTTOMRIGHT, the box's sides
+;
+; It may also change VIC_BORDER, VIC_PAPER (light blue would hide the menu)
+; and VIC_SPR0_COLOR, the pointer's, and take sprites but 0
+; (sprite_take); all is put back when it ends.
+.macro FULL_WINDOW class
+        GROUP   class, 0, 0, 40, 24, SF_VISIBLE, WINDOW_OPTIONS, WINDOW_EVENTS
+        .word   0
+        .byte   0, 0
+        .byte   0, 0, 0, 0
+        .word   0, 0
+        .byte   0
+.endmacro
+
 ; Declares a window of another class (a dialog's), as WINDOW.
 .macro WINDOW_OF class, xx, yy, ww, hh, title, number, flags, menu, commands
         GROUP   class, xx, yy, ww, hh, SF_VISIBLE | SF_SHADOW, WINDOW_OPTIONS, WINDOW_EVENTS

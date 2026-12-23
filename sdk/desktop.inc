@@ -87,3 +87,6 @@
 
         ; The settings (settings.s), from API_VERSION 18.
         J       settings_use            ; A/X a settings file as read (settings.inc): used from now on
+
+        ; Full-screen applications (fullscreen.s), from API_VERSION 19.
+        J       screen_take             ; A/X a FULL_WINDOW, Y the owner init got: the screen its own; C not (said why)
