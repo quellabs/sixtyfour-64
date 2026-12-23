@@ -645,6 +645,13 @@ So an application may take the whole screen but the menu bar.
   the stock, as often as wished; Undo for 255 moves. Tests:
   `tests/test_klondike.s`; in VICE dragging, a game won, the desktop
   afterwards.
+- **The second: `MINESWEEPER`** (`apps/minesweeper.s`, 8 blocks), user's
+  request. Fields of 2 by 2 characters, three sizes: 9 by 9 with 10
+  mines, 14 by 10 with 22, 19 by 10 with 38, the most that fits. The
+  mines are laid at the first field opened, none at or around it. Flags
+  with the right button, or F for a joystick. Tests:
+  `tests/test_minesweeper.s`; in VICE games won and lost, on PAL and
+  NTSC.
 - With `FONT` not to be read, `screen_take` says so and the application
   ends.
 - Checked in VICE with `tests/files/takeall.s`, which changes all 236
