@@ -83,6 +83,21 @@ function Read-Icon([string]$path) {
     return ,$bytes.ToArray()
 }
 
+# Takes ld65's options out of an o65 file's header (its name, the
+# assembler, the linker, the date: some 75 bytes), which the system only
+# skips. For a file just linked, before the build's own options go in.
+function Remove-LinkerOptions([string]$o65) {
+    $data = [IO.File]::ReadAllBytes($o65)
+    if ($data[7] -band 0x20) {
+        throw "${o65}: a 32-bit o65 file"
+    }
+    $end = 26
+    while ($data[$end] -ne 0) {
+        $end += $data[$end]
+    }
+    [IO.File]::WriteAllBytes($o65, [byte[]]($data[0..25] + $data[$end..($data.Length - 1)]))
+}
+
 # Puts an icon into an o65 file's header, as the first option: its length
 # (counting itself), O65_ICON, the icon. Only for 16-bit files, whose
 # header ends at byte 26.
@@ -444,9 +459,14 @@ function Pack-O65([string]$o65, [switch]$PackRest, [switch]$Always) {
 
 # Links an o65 program, with its icon when there is an .icn of its name
 # beside its source, and a copy of its tag first; packed when asked.
-function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack) {
+# -KeepOptions leaves ld65's options in its header (for the tests, as the
+# loader skips them).
+function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$KeepOptions) {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', (Split-Path $src), '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
+    if (-not $KeepOptions) {
+        Remove-LinkerOptions $out
+    }
     $icon = [IO.Path]::ChangeExtension($src, '.icn')
     if (Test-Path $icon) {
         Add-IconOption $out $icon
@@ -483,6 +503,7 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
 $desktop = Join-Path $build 'desktop.o65'
 Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
     '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
+Remove-LinkerOptions $desktop
 Add-IconOption $desktop (Join-Path $root 'src\desk\main.icn')
 Add-TagOption $desktop
 Pack-O65 $desktop
@@ -496,6 +517,7 @@ foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -Error
     $out = Join-Path $build ($src.BaseName.ToLower() + '.o65')
     Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\desktop.cfg'), '-o', $out, $obj)
+    Remove-LinkerOptions $out
     Add-TagOption $out
     Pack-O65 $out
     $extensions += '-write', $out, ($src.BaseName.ToLower() + ',u')
@@ -555,10 +577,11 @@ Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
 # The unit tests: each tests\test_*.s, linked with the sources its
 # "; links:" line names, under sim65; a test passes when it exits with 0.
 if ($Test) {
-    # The programs the tests load, each as build\<name>.o65.
+    # The programs the tests load, each as build\<name>.o65, with ld65's
+    # options, which the loader must skip.
     foreach ($src in Get-ChildItem (Join-Path $root 'tests\files') -Filter '*.s') {
         $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
-        Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65'))
+        Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65')) -KeepOptions
     }
     # The sample, LIBONE and BIGBSS once more, packed: the sample with its
     # relocation tables plain and packed, the others with them packed.
