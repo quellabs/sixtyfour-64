@@ -20,19 +20,12 @@
 
 COLOR_RED       = 2
 
-PAGE_TOP        = 5             ; the title's row
-PAGE_MARGIN     = 2             ; the text's column
 PAGE_WIDTH      = 40
+TITLE_CELL      = SCREEN + 5 * PAGE_WIDTH + (PAGE_WIDTH - TITLE_LENGTH) / 2
+TEXT_CELL       = SCREEN + 8 * PAGE_WIDTH + 2
 RETURN          = 13
-BLINK           = 17            ; PAL frames per cursor change: a third of
-                                ; a second, as the KERNAL's 20 at 60 Hz
-
-        .segment "BSS"
-
-line:       .res 1              ; the row and column being written
-column:     .res 1
-let_go:     .res 1              ; bit 7 set once nothing was held
-blink_left: .res 1              ; frames before the cursor changes
+BLINK           = 16            ; frames per cursor change, a bit of ticks:
+                                ; about a third of a second, as the KERNAL's
 
         .segment "DATA"
 
@@ -88,11 +81,10 @@ hex_at:
         pla
 @digit:
         and     #$0F
-        cmp     #10
-        bcc     @number
-        adc     #'A' - '0' - 10 - 1     ; C set
-@number:
+        cmp     #10                     ; C set: a letter
+        sed                             ; $0A + $30 + 1 is $41, 'A'
         adc     #'0'
+        cld
         sta     crash_digits,y
         iny
         rts
@@ -124,7 +116,7 @@ border = @border + 1                    ; the colour before the page
 ; red border and writes the title and the text.
 ;
 ; @param A  the text, as error_page takes it
-; @return line  the row after the text
+; @return as print
 ; ------------------------------------------------------------------------
 show_page:
         pha
@@ -138,23 +130,25 @@ show_page:
         sta     VIC_BORDER
         jsr     screen_clear
 
-        ; The title's RETURNs put the text 3 rows down, at PAGE_MARGIN.
-        lda     #PAGE_TOP
-        sta     line
-        lda     #(PAGE_WIDTH - TITLE_LENGTH) / 2
-        sta     column
-        lda     #<title
-        ldx     #>title
-        jsr     print
+        ldx     #TITLE_LENGTH - 1
+@title:
+        lda     title,x
+        sta     TITLE_CELL,x
+        dex
+        bpl     @title
 
+        lda     #<TEXT_CELL
+        sta     r0
+        lda     #>TEXT_CELL
+        sta     r0 + 1
         pla
         tax
         pla
                                         ; on into print
 
 ; ------------------------------------------------------------------------
-; Writes a text from row line, column column on; a RETURN goes on at
-; PAGE_MARGIN on the next row (the font is indexed by ASCII).
+; Writes a text from the cell r0 on; a RETURN goes on a row under that
+; cell (the font is indexed by ASCII).
 ;
 ; @param A  the text, ending in 0, low byte (X high byte)
 ; @return r0  the last row's first cell, Y the column after the text; Z
@@ -164,7 +158,6 @@ print:
         sta     r1
         stx     r1 + 1
 @line:
-        jsr     cell_at
         ldy     #0
 @char:
         lda     (r1),y
@@ -175,86 +168,61 @@ print:
         iny
         bne     @char                   ; always: lines are short
 @return:
-        iny                             ; the text goes on after it
-        inc     line
-        lda     #PAGE_MARGIN
-        sta     column
-        tya
-        clc
+        tya                             ; the text goes on after it
+        sec
         adc     r1
         sta     r1
-        bcc     @line
+        bcc     @row
         inc     r1 + 1
-        bcs     @line
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Points r0 at the cell at row line, column column. Changes X.
-; ------------------------------------------------------------------------
-; Points r0 at the cell at row line, column column. Changes X.
-; ------------------------------------------------------------------------
-        .assert <SCREEN = 0, error, "cell_at takes SCREEN on a page"
-cell_at:
-        lda     #>SCREEN
-        sta     r0 + 1
-        lda     column
-        ldx     line
-        beq     @done
         clc
 @row:
+        lda     r0
         adc     #PAGE_WIDTH
-        bcc     @next
-        inc     r0 + 1
-        clc
-@next:
-        dex
-        bne     @row
-@done:
         sta     r0
+        bcc     @line
+        inc     r0 + 1
+        bcs     @line                   ; always
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Waits for a key or mouse button, a cursor blinking at r0 + Y (a space)
-; every BLINK frames. Reads the state (no event queue): first until
-; nothing is held (the key that led here may still be down), then until
-; something is.
+; Waits for a key or mouse button, a cursor blinking at r0 + Y (a space).
+; Reads the state (no event queue): first until nothing is held (the key
+; that led here may still be down), then until something is.
 ; ------------------------------------------------------------------------
 wait_key:
-        sty     column                  ; the cursor's, from r0
-        lsr     let_go                  ; bit 7 clear: not let go yet
+        sty     cursor
+@let_go:
+        jsr     blink
+        bne     @let_go
+@press:
+        jsr     blink
+        beq     @press
+        rts
+
+; ------------------------------------------------------------------------
+; Shows the cursor or not, by ticks, and tells whether a key or a
+; device's button is held.
+;
+; @return Z  clear when one is
+; ------------------------------------------------------------------------
+blink:
+        .assert BLINK * 8 = REVERSED, error, "the cursor's bit is BLINK's"
         lda     ticks
-        sta     blink_at
-@blink:
-        lda     #BLINK - 1
-        sta     blink_left
-        ldy     column
-        lda     (r0),y
-        eor     #REVERSED
+        asl
+        asl
+        asl
+        and     #REVERSED
+        ora     #' '
+cursor      = * + 1                     ; its column from r0, written above
+        ldy     #0
         sta     (r0),y
-@wait:
-        lda     ticks
-@blink_at:
-        cmp     #0                      ; blink_at, written elsewhere
-        beq     @key
-        sta     blink_at
-        dec     blink_left
-        bmi     @blink
-@key:
-        jsr     key_any                 ; a key, or a device's button
+        jsr     key_any
         bne     @held
         jsr     input_read
         txa
-        bne     @held
-        sec
-        ror     let_go
-        bmi     @wait                   ; always
 @held:
-        bit     let_go
-        bpl     @wait
         rts
-
-blink_at = @blink_at + 1                ; ticks when last looked
 
         .segment "RODATA"
 
@@ -263,5 +231,4 @@ title:
         .byte   .strat(" SIXTYFOUR/64 ", i) | REVERSED
         .endrep
 TITLE_LENGTH = * - title
-        .byte   RETURN, RETURN, RETURN, 0
 press:  .byte   RETURN, "Press any key to continue ", 0

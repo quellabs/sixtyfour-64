@@ -45,8 +45,6 @@ handlers:   jmp     nmi_ignore
 ; main_tag stays 0 (main_run says so).
 ; ------------------------------------------------------------------------
 main_load:
-        lda     #$4C                    ; JMP kxt_load
-        sta     start_load
         lda     #<kxt_load
         sta     start_load + 1
         lda     #>kxt_load
@@ -129,7 +127,7 @@ prepare:
         sty     main_why                ; a library's: why
         bcs     @failed
         ldy     #TAG_BOOT
-        jmp     main_entry
+        bne     main_entry              ; always
 @failed:
         lda     #0
         sta     main_tag_hi
@@ -142,10 +140,11 @@ prepare:
 copy_room:
         jsr     tag_to_r1
         .assert TAG_ROOM_SIZE = TAG_ROOM + 2, error, "copy_room reads TAG_ROOM and its size as one"
+        .assert block_size = r3, error, "copy_room reads copy_down's r2 and size as one"
         ldy     #TAG_ROOM + 3
         ldx     #3
 @field:
-        lda     (r1),y                  ; r2 the room, r3 its size
+        lda     (r1),y                  ; r2 the room, r3 (block_size) its size
         sta     r2,x
         dey
         dex
@@ -154,11 +153,6 @@ copy_room:
         sta     r1
         lda     #>MAIN_ROOM
         sta     r1 + 1
-
-        lda     r3
-        sta     block_size
-        lda     r3 + 1
-        sta     block_size + 1
         jsr     copy_down
                                         ; on into tag_to_r1
 

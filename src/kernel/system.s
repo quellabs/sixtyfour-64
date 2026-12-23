@@ -244,7 +244,8 @@ screen_reset:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Turns the picture on again, or off (border colour only).
+; Turns the picture on again. screen_ready turns it off (border colour
+; only).
 ;
 ; Bit 7 is cleared in both: written, it is bit 8 of the IRQ's raster line
 ; (irq.s's are all below 256); read, it is bit 8 of the beam's line.
@@ -254,11 +255,6 @@ screen_on:
         lda     VIC_CTRL1
         and     #%01111111
         ora     #%00010000
-        bne     store_ctrl1             ; always
-screen_off:
-        lda     VIC_CTRL1
-        and     #%01101111
-store_ctrl1:
         sta     VIC_CTRL1
         rts
 
@@ -268,7 +264,9 @@ store_ctrl1:
 ; border) and makes the text screen ready (video_text).
 ; ------------------------------------------------------------------------
 screen_ready:
-        jsr     screen_off
+        lda     VIC_CTRL1
+        and     #%01101111
+        sta     VIC_CTRL1
         jsr     video_kernel            ; bank 3, text, $C000 and $C800
         lda     #COLOR_LIGHTBLUE
         sta     VIC_BORDER

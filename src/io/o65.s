@@ -41,8 +41,8 @@
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want
 
         .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
-        .import mem_dispose_handle, mem_dispose_block, decrunch
-        .import tabl_bi, tabl_lo, tabl_hi, literal_start1
+        .import mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
+        .import tabl_bi, tabl_lo, tabl_hi, literal_start1, decrunch_table
         .importzp r0, r1, zp_dest_hi
 
 ; The longest sequence build.ps1 lets exomizer copy (its -M): it must be
@@ -112,7 +112,7 @@ part_end    = left              ; where a packed part ends, while unpacked
 address_left: .res 1            ; bytes of the address still to give; then
                                 ; 0 (the table), $FF (the main loop)
 stack_at:   .res 1              ; the stack in read_header, to fail out
-got:        .res 1
+got:        .res 1              ; get_crunched_byte's: X, or Y
 reach:      .res 1              ; the last length entry's bits, as counted
 slack:      .res 1              ; SLACK for a packed file, else 0
 
@@ -131,7 +131,8 @@ magic:  .byte   $36, $34                        ; "64"
 ; Loads a file into memory of an owner, relocated, its tag checked.
 ;
 ; @param A  the reading routine, low byte (X high byte): it gives the
-;           next byte in A, or C set when there is none, and keeps X and Y
+;           next byte in A, or C set when there is none, and keeps X, Y,
+;           r0 and r1
 ; @param Y  the owner of the memory it takes
 ; @return C  set when it cannot, A then an O65_ error and nothing kept;
 ;            else o65_handle, o65_text (the tag) and o65_data are set
@@ -215,23 +216,24 @@ skip_options:
         sta     option                  ; for option_byte
         ldy     #0                      ; where its bytes go, from tag_head
         cmp     #O65_TAG
-        beq     @byte
+        beq     option_next
         ldy     #packed_size - tag_head
         cmp     #O65_PACKED
-        beq     @byte
+        beq     option_next
         ldy     #KEPT                   ; past it: nowhere
-@byte:
+option_next:
         txa
         beq     skip_options
         jsr     next_byte
-        jsr     option_byte
+option_byte:                            ; jsr icon_byte while the system
+        bit     icon_byte               ; starts (o65_icons), else nothing
         cpy     #KEPT
-        bcs     @over
+        bcs     over
         sta     tag_head,y
-@over:
+over:
         dex
         iny
-        bne     @byte                   ; an option too long is refused
+        bne     option_next             ; an option too long is refused
 bad_near:
         jmp     bad                     ; for the branches here
 
@@ -348,7 +350,8 @@ bad:
 ; @return A  the byte; C clear. Keeps X and Y.
 ; ------------------------------------------------------------------------
 next_byte:
-        jsr     read_byte
+read_byte:
+        jsr     $0000                   ; the caller's routine, or mem_byte
         bcs     bad
         rts
 
@@ -392,10 +395,8 @@ check_tag:
 ; longer while it is read, the data's less its bss.
 ; ------------------------------------------------------------------------
 take_room:
-        ldx     #0
-        lda     tag_head                ; the magic, or 0: no O65_TAG
-        beq     @plain
-        lda     tag_head + TAG_KIND
+        ldx     #0                      ; with no O65_TAG, a byte of the
+        lda     tag_head + TAG_KIND     ; marker, below KIND_PACKED
         bpl     @plain
         ldx     #SLACK
 @plain:
@@ -410,23 +411,14 @@ take_room:
         stx     o65_handle + 1
 
         ; The code never moves (BF_STAYS): its address holds from now on.
-        sta     r0
-        stx     r0+1
-        ldy     #MP_ADDRESS + 1
-        lda     (r0),y
-        sta     o65_text + 1
-        tax
-        dey
-        lda     (r0),y
+        ; r1 is its handle, and stays so while it is read.
+        jsr     address_of_r1
         sta     o65_text
+        stx     o65_text + 1
 
         ldy     #O_TLEN
         jsr     read_into
-        lda     o65_handle              ; shrinking, it stays where it is
-        sta     r1
-        lda     o65_handle + 1
-        sta     r1+1
-        lda     head + O_TLEN
+        lda     head + O_TLEN           ; shrinking, it stays where it is
         ldx     head + O_TLEN + 1
         jsr     mem_set_size
 
@@ -451,28 +443,15 @@ take_room:
         stx     o65_data + 1
         ldy     #O_DLEN
         jsr     read_into
-        lda     o65_data
-        sta     r1
-        lda     o65_data + 1
-        sta     r1+1
-        jsr     data_size
-        jsr     mem_cut_block
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Clears the bss, unpacks a packed rest, and checks that no reference is
-; left open.
+; Clears the bss, cuts the block to its size, unpacks a packed rest, and
+; checks that no reference is left open.
 ; ------------------------------------------------------------------------
 read_parts:
-        ; The bss, after the data.
-        lda     o65_data
-        clc
-        adc     head + O_DLEN
-        pha
-        lda     o65_data + 1
-        adc     head + O_DLEN + 1
-        tax
-        pla
+        lda     r0                      ; the bss, where the data ended
+        ldx     r0+1
         ldy     #O_BLEN
         jsr     start_part
 @clear:
@@ -485,6 +464,12 @@ read_parts:
         ; A packed rest (O65_PACKED) goes into a block of its own, and
         ; read_byte reads on from there.
 @rest:
+        lda     o65_data
+        sta     r1
+        lda     o65_data + 1
+        sta     r1+1
+        jsr     data_size
+        jsr     mem_cut_block
         lda     packed_size
         ldx     packed_size + 1
         bne     @packed
@@ -544,14 +529,15 @@ o65_icons:
 @page:
         sta     store_icon + 1
         stx     store_icon + 2
-        lda     #$4C                    ; jmp icon_byte
+        lda     #$20                    ; jsr icon_byte
         .byte   $2C                     ; bit $xxxx: skips the next lda
 o65_no_icons:
-        lda     #$60                    ; rts
+        lda     #$2C                    ; bit icon_byte
         sta     option_byte
         rts
 
-; Stores A when it is byte Y - KEPT of an icon. Keeps X and Y.
+; Gets each byte of an option while the system starts, in A, Y its place +
+; KEPT and option its type: stores an icon's. Keeps A, X and Y.
 icon_byte:
         pha
         lda     option
@@ -618,40 +604,38 @@ get_crunched_byte:
 
         ; Not past the part's end (at it: the end's bits).
 @main:
-        lda     zp_dest_hi
-        cmp     part_end + 1
-        bcc     @read
-        bne     bad_crunch
-        cpy     part_end
-        beq     @read
-        bcc     @read
-        bcs     bad_crunch
+        sty     got
+        lda     part_end
+        cmp     got
+        lda     part_end + 1
+        sbc     zp_dest_hi
+        bcs     @read
+        bcc     bad_crunch
 
         ; Still making the table, unless called from literal_start1.
 @table:
         stx     got
         tsx
+        .assert decrunch_table - decrunch <= 256, lderror, "a call in the decruncher is told by its address's low byte"
         lda     $0102,x
         cmp     #<(literal_start1 + 2)
         bne     @not_yet
-        lda     $0103,x
-        cmp     #>(literal_start1 + 2)
-        bne     @not_yet
 
-        ; No length entry of 8 bits or more, and the last reaching less
-        ; than MAX_SEQUENCE * 2: its bits are the 1s after bit 7.
+        ; No length entry of 8 bits or more (one gives the entry after it
+        ; a high byte; the last has bit 7 set itself), and the last
+        ; reaching less than MAX_SEQUENCE * 2: its bits are the 1s after
+        ; bit 7.
         ldx     #15
         lda     #0
 @entry:
-        ora     tabl_bi,x
+        ora     tabl_hi,x
         dex
         bpl     @entry
-        asl
-        bcs     bad_crunch
-        lda     tabl_hi + 15
+        tax
         bne     bad_crunch
         lda     tabl_bi + 15
         asl
+        bcs     bad_crunch
         sta     reach
         lda     #1
 @bit:
@@ -680,6 +664,7 @@ get_crunched_byte:
 ;
 ; @param A  where to, low byte (X high byte)
 ; @param Y  the field of head with its length
+; @return r0  where it ended
 ; ------------------------------------------------------------------------
 read_into:
         jsr     start_part
@@ -707,6 +692,8 @@ read_into:
         lda     zp_dest_hi
         cmp     part_end + 1
         bne     bad_part
+        sty     r0
+        sta     r0+1
 @done:
         rts
 @byte:
@@ -893,15 +880,6 @@ clear:
 
         .segment "DATA"
 
-; ------------------------------------------------------------------------
-; Reads the next byte through the caller's routine, patched into the JMP
-; (a JMP (vector) would fail with the vector at $xxFF).
-;
-; @return A  the byte; C set when there is none. Keeps X and Y.
-; ------------------------------------------------------------------------
-read_byte:
-        jmp     $0000
-
 ; Reads the next byte of the unpacked rest; unchecked, as the file's own
 ; ends stop the reading.
 mem_byte:
@@ -913,9 +891,3 @@ mem_at:
 @done:
         clc
         rts
-
-; Gets each byte of an option the loader does not know, in A, Y its place + KEPT
-; and option its type; while the system starts, icon_byte.
-option_byte:
-        rts
-        .word   icon_byte

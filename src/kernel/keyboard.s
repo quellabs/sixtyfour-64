@@ -99,7 +99,10 @@ keyboard_scan:
         eor     #$FF
         sta     port1_lines
 
-        ldx     #7
+        ; The last row's bit, %01111111, also picks control port 1's
+        ; paddle lines (bits 6-7 = %01) for the mouse, a frame ahead: the
+        ; SID needs 512 cycles to read them.
+        ldx     #0
 @row:
         lda     column_bit,x            ; port A picks the row by a 0 bit
         eor     #$FF
@@ -108,13 +111,9 @@ keyboard_scan:
         ora     port1_lines
         eor     #$FF
         sta     matrix,x
-        dex
-        bpl     @row
-
-        ; Pick control port 1's paddle lines (bits 6-7 = %01) for the
-        ; mouse, a frame ahead: the SID needs 512 cycles to read them.
-        lda     #%01111111
-        sta     CIA1_PRA
+        inx
+        cpx     #8
+        bne     @row
 
         ; Then modifiers from the SHIFT, CTRL and C= keys in matrix:
         ; CTRL and C= first, as bits 0 and 1, then SHIFT rotated in.
