@@ -3730,6 +3730,25 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       but each handler has to call for it, and one that does not fails
       only beside another application).
 
+  **One interrupt list** (built 2026-12-23): the extensions' interrupt
+  routines and the frame hooks were two tables with a loop each, and are
+  now one list (`src/kernel/frame.s`). 21 bytes of code less, 9 of table
+  more: 2,335 free in the high area.
+  - An extension's interrupt routine is put in with `frame_hook`
+    (`HOOK_BOTH`) as it starts. The kernel's own work in the frame's
+    round, keyboard and buttons (`input_round`, irq.s), is an entry
+    after them, so the order is as it was: the 1351 is read before the
+    keyboard scan, and programs' hooks see the keys just read.
+  - `hooks_kept` is how many entries the system's are; `hooks_forget`
+    goes back to it when the main program ends.
+  - There is room for 17: every extension's (8), the kernel's and 8 for
+    programs, which may use what the extensions leave.
+  - The idle chain (ext.s) stays apart: it is not the interrupt's, and
+    may be entered again while it runs.
+  - Checked in VICE by tracing each entry: both rounds twice a frame,
+    the frame's once, in order; the main program ended and started again
+    leaves each hook in once.
+
   A fourth kernel size pass (2026-12-23): 59 bytes, 2,323 free in the
   high area after it, 1 byte fewer in the zero page and 2 of the
   unpacker's.

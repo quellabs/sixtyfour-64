@@ -27,7 +27,7 @@ down:   .res 1
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; From the interrupt chain, twice a frame: moves the pointer a pixel a
+; From the interrupt, twice a frame: moves the pointer a pixel a
 ; call at first, three once it has been held JOY_FAST calls; in the
 ; frame's round gives the fire button.
 ;

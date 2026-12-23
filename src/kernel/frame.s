@@ -1,23 +1,28 @@
-; Frames: waiting for the next frame, and frame hooks, routines the raster
-; interrupt (irq.s) calls after its own work, in the frame's round (below
-; the text area) or in that and the half-way one. A hook gets the round in
-; A (0 the frame's, 1 the half-way one). It runs in the interrupt: short,
-; nothing that waits, and no zero page the main loop uses.
+; Frames: waiting for the next frame, and the list of routines the raster
+; interrupt (irq.s) calls, in order: the extensions' interrupt routines
+; (ext.s), the kernel's own input_round (irq.s), then the frame hooks of
+; programs. Each is called in the frame's round (below the text area)
+; alone, or in that and the half-way one, and gets the round in A (0 the
+; frame's, 1 the half-way one). It runs in the interrupt: short, nothing
+; that waits, and no zero page the main loop uses.
 
         .include "tag.inc"
 
         .export frame_wait, frame_hook, frame_unhook, hooks_run, hooks_forget
-        .export hook_count              ; for the tests
+        .export hooks_kept
+        .export hook_count, hook_lo, hook_hi, HOOKS_MAX ; for the tests
         .importzp ticks
 
-HOOKS_MAX       = 8
+HOOKS_MAX       = EXT_MAX + 1 + 8       ; every extension's, the kernel's,
+                                        ; and 8 or more for programs
 
         .segment "BSS"
 
-hook_count: .res 1              ; the hooks in use
+hook_count: .res 1              ; the routines in the list
 hook_lo:    .res HOOKS_MAX      ; each one's routine
 hook_hi:    .res HOOKS_MAX
-hook_both:  .res HOOKS_MAX      ; 1: both rounds; 0: the frame's alone
+hook_both:  .res HOOKS_MAX      ; HOOK_BOTH: both rounds; HOOK_FRAME: the
+                                ; frame's alone
 
         .segment "HICODE"
 
@@ -32,7 +37,7 @@ frame_wait:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts in a frame hook.
+; Puts a frame hook at the list's end.
 ;
 ; @param A  the routine, low byte (X high byte)
 ; @param Y  HOOK_FRAME: the frame's round alone; HOOK_BOTH: both rounds
@@ -94,45 +99,43 @@ frame_unhook:
         rts
 
 ; ------------------------------------------------------------------------
-; Calls the hooks of a round, from the interrupt.
+; Calls the routines of a round, from the interrupt. The list is never
+; empty: the kernel's own is in it.
 ;
-; @param A  the round: 0 the frame's (every hook), 1 the half-way one
-;           (the hooks of both rounds)
-; @return C  set (irq.s counts on it)
+; @param A  the round: 0 the frame's (every routine), 1 the half-way one
+;           (those of both rounds)
 ; ------------------------------------------------------------------------
 hooks_run:
         sta     @round + 1
         ldx     #0
 @hook:
-        cpx     hook_count
-        bcs     @done
-        txa                             ; X on the stack round the call
-        pha
-@round:
-        lda     #0                      ; the round, written above
-        beq     @call
         lda     hook_both,x
-        beq     @next
-@call:
+@round:
+        cmp     #0                      ; the round, written above
+        bcc     @next                   ; HOOK_FRAME, half way
+        .assert HOOK_FRAME = 0 && HOOK_BOTH = 1, error, "a hook is called up to the round of its number"
         lda     hook_lo,x
         sta     @jump + 1
         lda     hook_hi,x
         sta     @jump + 2
+        txa
+        pha
         lda     @round + 1
 @jump:
-        jsr     $0000                   ; the hook, written above
-@next:
+        jsr     $0000                   ; the routine, written above
         pla
         tax
+@next:
         inx
-        bne     @hook
-@done:
+        cpx     hook_count
+        bcc     @hook
         rts
 
 ; ------------------------------------------------------------------------
-; Takes every hook out: when the main program ends (mainprog.s).
+; Takes programs' hooks out: when the main program ends (mainprog.s).
 ; ------------------------------------------------------------------------
 hooks_forget:
-        lda     #0
+hooks_kept  = * + 1                     ; those before them, which stay:
+        lda     #0                      ; written at start (irq.s)
         sta     hook_count
         rts

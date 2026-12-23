@@ -1,5 +1,6 @@
 ; Unit test of the frame hooks (src/kernel/frame.s), run under sim65:
-; hooks put in and taken out, and which round calls which.
+; hooks put in and taken out, which round calls which, and the first of
+; the list (the system's own) kept when programs' are forgotten.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -11,7 +12,8 @@
         .export _main
         .import _exit
         .import frame_hook, frame_unhook, hooks_run, hooks_forget
-        .import hook_count
+        .import hook_count, hooks_kept
+        .import HOOKS_MAX:absolute
 
         .segment "BSS"
 
@@ -81,9 +83,9 @@ _main:
         jsr     frame_unhook
         EXPECT  hook_count, 2
 
-        ; 8: there is room for 8, and the ninth is refused.
+        ; 8: there is room for HOOKS_MAX, and one more is refused.
         jsr     hooks_forget
-        ldy     #8
+        ldy     #<HOOKS_MAX
 @fill:
         tya
         pha
@@ -106,6 +108,24 @@ _main:
         ; 9: forgetting takes them all out.
         jsr     hooks_forget
         EXPECT  hook_count, 0
+
+        ; 10-12: but for those kept: hook_b stays, and is called alone.
+        lda     #<hook_b
+        ldx     #>hook_b
+        ldy     #HOOK_BOTH
+        jsr     frame_hook
+        lda     hook_count
+        sta     hooks_kept
+        lda     #<hook_c
+        ldx     #>hook_c
+        ldy     #HOOK_FRAME
+        jsr     frame_hook
+        jsr     hooks_forget
+        lda     #0
+        jsr     hooks_run
+        EXPECT  hook_count, 1
+        EXPECT  calls_b, 4
+        EXPECT  calls_c, 1
 
         lda     #0
         tax

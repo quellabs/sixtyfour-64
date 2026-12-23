@@ -1,13 +1,13 @@
 ; The loaded extensions (docs/plan.md, "KERNAL extensions"): the list of
-; them, starting them, and their interrupt chain.
+; them, starting them, and their idle chain.
 ;
 ; ext_add probes an extension as it comes (a storage one later, for each
 ; drive) and gives it back when its hardware is not there, so it is not
 ; shown; it keeps the higher version of two with the same name.
 ; ext_start_all starts them all by priority, highest first, so an
 ; extension that needs another's entry table has a lower priority than it. One
-; whose start fails is given back; the rest join the interrupt chain
-; (called by the IRQ) and the idle chain (called by the event loop), and
+; whose start fails is given back; the rest join the interrupt's
+; list (frame.s) and the idle chain (called by the event loop), and
 ; a KEXT's entry table is registered for its kind.
 ;
 ; Devices (docs/plan.md, "The RAM disk"): a storage extension takes the
@@ -22,13 +22,12 @@
         .include "tag.inc"
         .include "o65.inc"
 
-        .export ext_add, ext_start_all, ext_interrupt, ext_count, ext_tag
+        .export ext_add, ext_start_all, ext_count, ext_tag
         .export ext_idle, device_ext, drive_message, device_take, device_message
         .export ext_start_over
         .import kext_none
-        .export chain                   ; for the tests
 
-        .import o65_give_back
+        .import o65_give_back, frame_hook
         .importzp o65_handle, o65_text, o65_data
         .import mem_dispose_handle, mem_dispose_block, kext_take
         .importzp r0, r1, r2
@@ -46,7 +45,6 @@ J_ENTRY         .set J_ENTRY + 1
 JUMP_TABLE      = $0400
         .include "kernel.inc"
 
-EXT_MAX         = 8             ; extensions loaded at once
 DRIVE_FIRST     = 8             ; drives are devices 8 to 15 on the bus,
 DRIVES          = 9             ; and 16, on none (the RAM disk)
 
@@ -54,10 +52,9 @@ DRIVES          = 9             ; and 16, on none (the RAM disk)
 
 ext_count:  .res 1              ; slots in use, given back ones included
 ext_tag:    .res 2 * EXT_MAX    ; each one's tag, or 0 once given back
-chain:      .res 2 * EXT_MAX    ; the interrupt routines, in order, each its
-                                ; address less 1 (run_chain); a high
+idle_chain: .res 2 * EXT_MAX    ; the idle routines, in order, each its
+                                ; address less 1 (ext_idle); a high
             .res 2              ; byte of 0 ends the chain
-idle_chain: .res 2 * EXT_MAX + 2 ; the idle routines, as chain
 device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 
         .segment "BOOT"                 ; used only at start: not cleared
@@ -365,18 +362,40 @@ start_one:
 
 
 ; ------------------------------------------------------------------------
-; Adds the slot's interrupt and idle routines, if any, to their chains,
+; Adds the slot's interrupt routine, if any, to the interrupt's list (which
+; has room for each extension's), its idle routine to the idle chain,
 ; and its entry table, if it has one, to the kernel's (kext_take).
 ; ------------------------------------------------------------------------
 join_chains:
         jsr     slot_tag
-        ldy     #TAG_INTERRUPT
-        ldx     #0
-        jsr     join
-        ldy     #TAG_IDLE
-        ldx     #idle_chain - chain
-        jsr     join
-        jsr     slot_tag
+        ldy     #TAG_INTERRUPT + 1
+        lda     (r0),y
+        beq     @idle
+        tax
+        dey
+        lda     (r0),y
+        ldy     #HOOK_BOTH
+        jsr     frame_hook              ; keeps r0
+@idle:
+        ldy     #TAG_IDLE + 1
+        lda     (r0),y
+        beq     @table
+        ldx     #<-2
+@end:
+        inx
+        inx
+        lda     idle_chain + 1,x
+        bne     @end
+        dey
+        lda     (r0),y
+        sec
+        sbc     #1
+        sta     idle_chain,x
+        iny
+        lda     (r0),y
+        sbc     #0
+        sta     idle_chain + 1,x
+@table:
         ldy     #TAG_TABLE + 1
         lda     (r0),y
         beq     @no_table
@@ -390,35 +409,6 @@ join_chains:
         pla
         jmp     kext_take               ; the first of its kind
 @no_table:
-        rts
-
-; ------------------------------------------------------------------------
-; Adds the routine in the tag at r0, if there is one, to a chain.
-;
-; @param Y  the tag's field
-; @param X  the chain's start, from chain
-; ------------------------------------------------------------------------
-join:
-        iny
-        lda     (r0),y
-        beq     @done
-        dex
-        dex
-@end:
-        inx
-        inx
-        lda     chain + 1,x
-        bne     @end
-        dey
-        lda     (r0),y
-        sec
-        sbc     #1
-        sta     chain,x
-        iny
-        lda     (r0),y
-        sbc     #0
-        sta     chain + 1,x
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -542,36 +532,21 @@ ext_start_over:
 
 ; ------------------------------------------------------------------------
 ; The idle chain, from the event loop when idle and from do_io: calls
-; each started extension's idle routine. Changes r0 to r3.
+; each started extension's idle routine. Keeps all it needs on the stack,
+; as one may come here again. Changes r0 to r3.
 ;
 ; @return C  set (do_io counts on it)
 ; ------------------------------------------------------------------------
 ext_idle:
-        ldx     #idle_chain - chain
-        .byte   $2C                     ; bit abs: skips the ldx
-        ; fall through
-
-; ------------------------------------------------------------------------
-; The interrupt chain, from the IRQ: calls each started extension's
-; interrupt routine. Uses no zero page, and keeps all it needs on the
-; stack: the IRQ may come while the idle chain runs.
-;
-; @param A  the round: 0 for the frame's, 1 for the half-way one; each
-;           routine gets it in A
-; @return C  set
-; ------------------------------------------------------------------------
-ext_interrupt:
         ldx     #0
 @link:
-        ldy     chain + 1,x
+        ldy     idle_chain + 1,x
         beq     @done
-        pha                             ; the round
         txa
         pha
         jsr     @call
         pla
         tax
-        pla
         inx
         inx
         bne     @link                   ; always
@@ -583,8 +558,6 @@ ext_interrupt:
 @call:
         tya
         pha
-        lda     chain,x
+        lda     idle_chain,x
         pha
-        tsx
-        lda     $0106,x                 ; the round: under the address, the
-        rts                             ; jsr's own and X
+        rts

@@ -1,7 +1,7 @@
 ; Test of the extensions (src/io/ext.s) with the real 1351.KXT and JOY.KXT,
 ; under sim65, where the chips' registers are plain memory the test sets:
 ; loading them, the higher version kept, starting by priority, the
-; interrupt chain, and the pointer they move. Then storage extensions
+; interrupt's list, and the pointer they move. Then storage extensions
 ; from tests/files taking drives in their starts (device_take), by their
 ; messages (device_message) and priority, and requests routed to them
 ; (src/io/io.s).
@@ -9,7 +9,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/clear_zp ext o65 decrunch memory kext devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
+; links: ../tests/clear_zp ext frame o65 decrunch memory kext devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -22,8 +22,8 @@
         .export _main, pointer_set
         .export timer_deliver           ; none here
         .import _exit, clear_zp
-        .import o65_load, ext_add, ext_start_all, ext_interrupt
-        .import ext_count, ext_tag, chain, ext_idle, device_ext, drive_message
+        .import o65_load, ext_add, ext_start_all, hooks_run
+        .import ext_count, ext_tag, hook_lo, hook_hi, ext_idle, device_ext, drive_message
         .import begin_io, do_io, io_deliver
         .import mem_init, mem_largest
         .import devices_init, input_frame, input_read
@@ -261,7 +261,7 @@ version_checks:
 
 ; ------------------------------------------------------------------------
 ; Starting: both are there (the paddle lines read a mouse), the 1351
-; first in the chain, as its priority is higher.
+; first in the interrupt's list, as its priority is higher.
 ; ------------------------------------------------------------------------
 start_checks:
         jsr     ext_start_all
@@ -270,11 +270,10 @@ start_checks:
         ldx     #2
         jsr     interrupt_of
         inc     check
-        ldx     chain                   ; (each less 1, for an rts)
-        inx                             ; (none starts a page here)
-        cpx     p
+        lda     hook_lo
+        cmp     p
         bne     @fail
-        lda     chain + 1
+        lda     hook_hi
         cmp     p + 1
         bne     @fail
 
@@ -282,11 +281,10 @@ start_checks:
         ldx     #0
         jsr     interrupt_of
         inc     check
-        ldx     chain + 2
-        inx                             ; (none starts a page here)
-        cpx     p
+        lda     hook_lo + 1
+        cmp     p
         bne     @fail
-        lda     chain + 3
+        lda     hook_hi + 1
         cmp     p + 1
         bne     @fail
         rts
@@ -305,7 +303,7 @@ move_checks:
         lda     #MOUSE_THERE + 4
         sta     SID_POT_X
         lda     #1
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_read
         EXPECT_A 2
 
@@ -313,7 +311,7 @@ move_checks:
         lda     #%01110111
         sta     CIA1_PRA
         lda     #1
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_read
         EXPECT_A 1
 
@@ -321,7 +319,7 @@ move_checks:
         lda     #%01111010
         sta     CIA1_PRA
         lda     #1
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_read
         sty     got_y
         EXPECT_A $FF
@@ -332,7 +330,7 @@ move_checks:
         lda     #%01101111
         sta     CIA1_PRA
         lda     #0
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_frame
         jsr     input_read
         txa
@@ -353,7 +351,7 @@ plug_checks:
         sta     SID_POT_X
         sta     SID_POT_Y
         lda     #1
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_read
         EXPECT_A 0
 
@@ -363,7 +361,7 @@ plug_checks:
         lda     #MOUSE_THERE
         sta     SID_POT_Y
         lda     #1
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_read
         EXPECT_A 0
 
@@ -371,7 +369,7 @@ plug_checks:
         lda     #MOUSE_THERE + 34
         sta     SID_POT_X
         lda     #1
-        jsr     ext_interrupt
+        jsr     hooks_run
         jsr     input_read
         EXPECT_A 2
         rts
