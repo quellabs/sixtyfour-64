@@ -535,7 +535,7 @@ desk_menus:
         sta     desk_handler + 1
         lda     r1 + 1
         sta     desk_handler + 2
-        jmp     redraw_menu_bar
+        jmp     build_menu              ; now without the shell
 
 ; ------------------------------------------------------------------------
 ; Moves self to the view a field of self points at.
@@ -865,7 +865,8 @@ active_owner:
 
 ; ------------------------------------------------------------------------
 ; Rebuilds the system menu: About, each running application (choosing
-; one brings it forward), then Quit; and draws the bar. Changes r1.
+; one brings it forward) but the shell, which is the desktop to the user,
+; then Quit; and draws the bar. Changes r1.
 ; ------------------------------------------------------------------------
 build_menu:
         lda     #<(system_menu + MENU_ITEMS + 2 * ITEM_SIZE)
@@ -878,6 +879,11 @@ build_menu:
         ldx     #0
 @slot:
         lda     app_tag_hi,x
+        beq     @next
+        txa
+        clc
+        adc     #OWNER_FIRST_APP
+        cmp     desk_owner
         beq     @next
         jsr     slot_name_to_r1
         txa

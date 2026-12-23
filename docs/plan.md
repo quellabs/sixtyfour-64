@@ -238,7 +238,9 @@ shapes, or too few columns.
 
 - At the left is always the **system menu**, a ≡ shape: About, the
   applications that are running (choosing one brings its frontmost window
-  forward), and Quit for the active window's application.
+  forward), and Quit for the active window's application. The shell is
+  not listed (the user's decision, 2026-12-23): it is an application, but
+  to the user it is the desktop.
 - After it come the menus of the **active window**. A window carries a
   pointer to its menu list; an application gives its windows menus when
   it makes them, and windows of one application may share a list.
