@@ -2170,9 +2170,10 @@ Built:
   boxes; up to 16 shown. A press on a line's box checks or clears it,
   as do SPACE and a double click on the line. It reads the directory
   itself, as LOAD"$" gives it, so it needs no FILEDLG. Save refuses
-  more than 8 checked, as many as the system loads. Since 2026-12-23
-  LISTBOX hides its scroll bar while all its items are in sight (user),
-  here, in the filer and in the file dialog. Tested in VICE:
+  more than 8 checked, as many as the system loads. The
+  scroll bar is grey, with no thumb, when there is nothing to scroll
+  (2026-12-23, the user's idea, after seeing it hidden): SCROLLBAR does
+  so at a highest value of 0, so the notepad's too. Tested in VICE:
   the list, a box clicked, SPACE, the refusal, a save read back.
 - `CALCULATOR` (`apps/calculator.s`): whole numbers from -2^31 to
   2^31 - 1; a keypad of buttons that cannot be selected (so every key

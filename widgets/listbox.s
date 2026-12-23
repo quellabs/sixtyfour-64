@@ -489,8 +489,8 @@ select_item:
 
 ; ------------------------------------------------------------------------
 ; Sets the scroll bar, if any: value the focused item, maximum the last,
-; page the rows shown less one. It is hidden while every item is in
-; sight.
+; page the rows shown less one; the maximum 0, nothing to scroll, while
+; every item is in sight.
 ; ------------------------------------------------------------------------
 set_bar:
         ldy     #LB_BAR + 1
@@ -506,16 +506,16 @@ set_bar:
         sta     bar_set + 1
         stx     bar_set + 2
 
-        lda     count                   ; maximum: the last item, or 0
-        sec
+        lda     #0
+        sta     r1
+        sta     r1 + 1
+        jsr     all_fit
+        bcc     @call
+        lda     count                   ; maximum: the last item (C set)
         sbc     #1
         sta     r1
         lda     count + 1
         sbc     #0
-        sta     r1 + 1
-        bcs     @call
-        lda     #0
-        sta     r1
         sta     r1 + 1
 @call:
         lda     self + 1
@@ -534,13 +534,6 @@ set_bar:
         lda     focused
         ldx     focused + 1
         jsr     bar_set
-        jsr     all_fit
-        lda     #0
-        rol     a
-        tax
-        lda     #SF_VISIBLE
-        ldy     #CLASS_SET_STATE
-        jsr     call_method
         pla
         sta     self
         pla
@@ -564,7 +557,7 @@ all_fit:
 
 ; ------------------------------------------------------------------------
 ; Gives the list its new place and size, its first item back at the top
-; when all of them fit, and sets the bar, there or not.
+; when all of them fit, and sets the bar for it.
 ;
 ; @param r0  the rectangle, in its owner
 ; ------------------------------------------------------------------------
