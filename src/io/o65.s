@@ -37,13 +37,13 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back, get_crunched_byte
+        .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back, get_crunched_byte, table_made
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want
 
         .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
         .import mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
-        .import tabl_bi, tabl_lo, tabl_hi, literal_start1, decrunch_table
-        .importzp r0, r1, zp_dest_hi
+        .import tabl_bi, tabl_lo, tabl_hi
+        .importzp r0, r1
 
 ; The longest sequence build.ps1 lets exomizer copy (its -M): it must be
 ; $MAX_SEQUENCE there, and at most 256 (decrunch.s). A table made for it
@@ -109,11 +109,9 @@ o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 left:       .res 2              ; bytes still to copy or clear
 option      = left              ; the type of an option skipped, while left is free
 part_end    = left              ; where a packed part ends, while unpacked
-address_left: .res 1            ; bytes of the address still to give; then
-                                ; 0 (the table), $FF (the main loop)
+writing:    .res 1              ; not 0 once the decruncher writes, its table made
 stack_at:   .res 1              ; the stack in read_header, to fail out
-got:        .res 1              ; get_crunched_byte's: X, or Y
-reach:      .res 1              ; the last length entry's bits, as counted
+got:        .res 1              ; get_crunched_byte's Y; table_made's bits
 slack:      .res 1              ; SLACK for a packed file, else 0
 
 ; start_part finds a part's segment from its length's field.
@@ -571,75 +569,58 @@ o65_no_icon:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Gives the decruncher its next byte: r0's high byte, then low byte, then
-; the packed bytes via read_byte.
-; A failed read, a bad table or a write past the part's end fails
-; (O65_BAD).
+; Gives the decruncher its next byte. A failed read, or a write past the
+; part's end, fails (O65_BAD).
 ;
-; The main loop starts with the first call from literal_start1 (a stream
-; starts with a literal), the table then whole; from there on the
-; decruncher writes at zp_dest_hi * 256 + Y, and asks for a byte for
-; each literal and whenever its 7 buffered bits run out. So from where
-; it asked last it writes at most SLACK bytes: a sequence (at most 63,
-; by the table) whose last bits came with that byte, then one more from
-; the 7 bits: 3 for the length, so the second entry (at most 32 + 1, as
-; the 16 entries reach 63 at most), 4 for the offset. Anything else
-; takes more bits, or bytes.
+; Its table made (table_made), the decruncher writes at r0's high byte *
+; 256 + Y, and asks for a byte for each literal and whenever its 7
+; buffered bits run out. So from where it asked last it writes at most
+; SLACK bytes: a sequence (at most 63, by the table) whose last bits came
+; with that byte, then one more from the 7 bits: 3 for the length, so the
+; second entry (at most 32 + 1, as the 16 entries reach 63 at most), 4 for
+; the offset. Anything else takes more bits, or bytes.
 ;
 ; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
 ; ------------------------------------------------------------------------
 get_crunched_byte:
         php
-        lda     address_left
-        bmi     @main
-        beq     @table
-        dec     address_left
-        beq     @low
-        lda     r0+1
-        .byte   $2C                     ; BIT abs (of RAM): skips the LDA below
-@low:
-        lda     r0
+        lda     writing
+        beq     @read
+        sty     got                     ; not past the part's end (at it: the
+        lda     part_end                ; end's bits)
+        cmp     got
+        lda     part_end + 1
+        sbc     r0+1
+        bcc     bad_crunch
+@read:
+        jsr     next_byte
         plp
         rts
 
-        ; Not past the part's end (at it: the end's bits).
-@main:
-        sty     got
-        lda     part_end
-        cmp     got
-        lda     part_end + 1
-        sbc     zp_dest_hi
-        bcs     @read
-        bcc     bad_crunch
-
-        ; Still making the table, unless called from literal_start1.
-@table:
-        stx     got
-        tsx
-        .assert decrunch_table - decrunch <= 256, lderror, "a call in the decruncher is told by its address's low byte"
-        lda     $0102,x
-        cmp     #<(literal_start1 + 2)
-        bne     @not_yet
-
-        ; No length entry of 8 bits or more (one gives the entry after it
-        ; a high byte; the last has bit 7 set itself), and the last
-        ; reaching less than MAX_SEQUENCE * 2: its bits are the 1s after
-        ; bit 7.
+; ------------------------------------------------------------------------
+; Checks the decruncher's table, called by it once that is made: no
+; length entry of 8 bits or more (one gives the entry after it a high
+; byte; the last has bit 7 set itself), and the last reaching less than
+; MAX_SEQUENCE * 2, its bits the 1s after bit 7. Else it fails (O65_BAD).
+;
+; @return X  0
+; ------------------------------------------------------------------------
+table_made:
         ldx     #15
         lda     #0
 @entry:
         ora     tabl_hi,x
         dex
         bpl     @entry
-        tax
+        tax                             ; 0
         bne     bad_crunch
         lda     tabl_bi + 15
         asl
         bcs     bad_crunch
-        sta     reach
+        sta     got
         lda     #1
 @bit:
-        asl     reach
+        asl     got
         bcc     @counted
         asl
         bcc     @bit                    ; always: at most 7 bits
@@ -648,13 +629,7 @@ get_crunched_byte:
         bcs     bad_crunch
         cmp     #MAX_SEQUENCE * 2
         bcs     bad_crunch
-        dec     address_left            ; $FF: the main loop
-@not_yet:
-        ldx     got
-
-@read:
-        jsr     next_byte
-        plp
+        dec     writing
         rts
 
 ; ------------------------------------------------------------------------
@@ -682,18 +657,17 @@ read_into:
         lda     r0+1
         adc     left + 1
         sta     part_end + 1
-        lda     #2
-        sta     address_left
+        lda     #0
+        sta     writing
         jsr     decrunch
 
-        ; It must end where the part does, at zp_dest_hi * 256 + Y.
+        ; It must end where the part does, at r0's high byte * 256 + Y.
         cpy     part_end
         bne     bad_part
-        lda     zp_dest_hi
+        lda     r0+1
         cmp     part_end + 1
         bne     bad_part
         sty     r0
-        sta     r0+1
 @done:
         rts
 @byte:

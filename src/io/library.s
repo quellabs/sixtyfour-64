@@ -35,7 +35,7 @@
         .importzp r0, r1, r2
         .import load_file
         .importzp o65_handle, o65_data
-        .import mem_lock, mem_unlock, mem_purgeable, mem_unpurgeable
+        .import mem_lock, mem_unlock, set_flag, clear_flag
         .import mem_dispose_handle, mem_dispose_block
 
 WIDGETS_MAX     = 8             ; known at once, in use or purgeable
@@ -168,10 +168,9 @@ hold_new:
         txa
         pha
         jsr     slot_handle
-        jsr     mem_unpurgeable
-        lda     r1                      ; still the handle
-        ldx     r1 + 1
-        jsr     mem_lock
+        jsr     mem_lock                ; r1 is the handle after it
+        lda     #BF_PURGEABLE
+        jsr     clear_flag
         pla
         pha
         tax
@@ -255,21 +254,21 @@ drop:
         lda     #0
         sta     users,x
         jsr     slot_handle
-        jsr     mem_unlock
-        lda     r1                      ; still the handle
-        ldx     r1 + 1
-        jmp     mem_purgeable
+        jsr     mem_unlock              ; r1 is the handle after it
+        lda     #BF_PURGEABLE
+        jmp     set_flag
 
 ; ------------------------------------------------------------------------
-; Gives the code handle of the widget in slot X. Changes r1.
+; Gives the code handle of the widget in slot X.
 ;
 ; @return A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
 slot_handle:
-        lda     handle_hi,x
-        sta     r1 + 1
         lda     handle_lo,x
-        ldx     r1 + 1
+        pha
+        lda     handle_hi,x
+        tax
+        pla
         rts
 
 ; ------------------------------------------------------------------------
@@ -421,11 +420,10 @@ release_list:
 ; Points r1 at the list of widgets the widget in slot X needs, in its tag.
 ; ------------------------------------------------------------------------
 tag_list:
-        jsr     slot_tag
+        jsr     slot_tag                ; A r0's high byte
+        sta     r1 + 1
         lda     r0
         sta     r1
-        lda     r0 + 1
-        sta     r1 + 1
         ldy     #TAG_WIDGET
         .byte   $2C                     ; bit abs: skips the ldy
         ; fall through

@@ -188,7 +188,9 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
 }
 
 # The kernel's decruncher (src/io/decrunch.s): exomizer's own with its
-# zero page moved to the 8 bytes from UNPACK_ZP on.
+# zero page moved to the 6 bytes from UNPACK_ZP on, but for where it
+# writes, which is r0, set by the loader: so it reads only its bit buffer
+# at its start, not that address. Its table made, it calls table_made.
 $kernelExo = Join-Path $build 'decrunch'
 New-Item -ItemType Directory -Force $kernelExo | Out-Null
 $text = "; Exomizer's exodecrunch.s, its zero page addresses changed by build.ps1.`n" +
@@ -202,6 +204,17 @@ foreach ($name in $places.Keys) {
         throw "exodecrunch.s does not set $name as expected"
     }
     $text = [regex]::Replace($text, $line, "$name = UNPACK_ZP + $($offsets[$name])")
+}
+$changes = @(
+    @('(?m)^zp_dest_lo = zp_bitbuf \+ 1', 'zp_dest_lo = r0'),
+    @('(?m)^zp_dest_hi = zp_bitbuf \+ 2', 'zp_dest_hi = r0 + 1'),
+    @('(?m)^        ldx #3\r?\n        mac_init_zp', "        jsr get_crunched_byte`n        sta zp_bitbuf"),
+    @('(?m)^        ldy zp_dest_lo', "        jsr table_made`n        ldy zp_dest_lo"))
+foreach ($change in $changes) {
+    if ([regex]::Matches($text, $change[0]).Count -ne 1) {
+        throw "exodecrunch.s does not have $($change[0]) as expected"
+    }
+    $text = [regex]::Replace($text, $change[0], $change[1])
 }
 [IO.File]::WriteAllText((Join-Path $kernelExo 'exodecrunch.s'), $text)
 

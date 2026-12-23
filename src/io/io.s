@@ -153,11 +153,11 @@ queue_r0:
         iny
         lda     r0+1
         sta     (r2),y
-        ldy     #2                      ; then it is the last
-        bne     @put
+        bne     @last                   ; always: not in page 0
 @first:
         ldy     #0                      ; the first, and the last
         jsr     @put
+@last:
         ldy     #2
 @put:
         lda     r0
@@ -185,11 +185,8 @@ io_forget:
 ; ------------------------------------------------------------------------
 io_take_reply:
         lda     first + 1
-        bne     @one
         clc
-        rts
-
-@one:
+        beq     @done
         sta     r0+1
         lda     first
         sta     r0
@@ -202,6 +199,7 @@ io_take_reply:
         lda     r0
         ldx     r0+1
         sec
+@done:
         rts
 
 ; ------------------------------------------------------------------------

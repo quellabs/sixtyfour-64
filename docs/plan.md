@@ -3730,6 +3730,20 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       but each handler has to call for it, and one that does not fails
       only beside another application).
 
+  A fourth kernel size pass (2026-12-23): 59 bytes, 2,323 free in the
+  high area after it, 1 byte fewer in the zero page and 2 of the
+  unpacker's.
+  - **The decruncher** writes at the loader's `r0`, with no address of
+    its own to be handed a byte at a time, and calls `table_made` itself
+    once its table is there (`build.ps1` changes both in its copy), where
+    the loader told that by the stack.
+  - The border's colour is kept with the VIC-II's other registers for the
+    error page; the libraries use the allocator's flag routines.
+  - Looked at and not done: `HOOK_FRAME` gone, each hook looking at the
+    round itself (the user's decision: the kernel is not made smaller by
+    giving programs more to do); a shorter `div32` (2 bytes, but
+    slower).
+
   A third kernel size pass (2026-12-23), by the same rule: 331 bytes
   from shorter code, 2,264 free in the high area after it, and 7 bytes
   fewer in the zero page.

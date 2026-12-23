@@ -26,7 +26,7 @@
 D011_MODE       = %01100000     ; ECM, BMM
 D011_WRITE      = %01111111     ; all but bit 8 of the raster, always 0
 D016_MODE       = %00010000     ; MCM
-VIC_KEPT        = 4             ; vic_kept's registers
+VIC_KEPT        = 5             ; vic_kept's registers
 
         .segment "BSS"
 
@@ -37,7 +37,7 @@ sprites_taken: .res 1           ; a bit for each sprite taken
 
 ; The VIC-II's registers video_save keeps, from $D000 ($D011 first: the
 ; last one read).
-vic_kept:   .byte   <VIC_CTRL1, <VIC_MEMPTR, <VIC_CTRL2, <VIC_SPR_ENABLE
+vic_kept:   .byte   <VIC_CTRL1, <VIC_MEMPTR, <VIC_CTRL2, <VIC_SPR_ENABLE, <VIC_BORDER
         .assert * - vic_kept = VIC_KEPT, error, "vic_kept's length"
 
         .segment "HICODE"
@@ -176,8 +176,8 @@ screen_clear:
         rts
 
 ; ------------------------------------------------------------------------
-; Keeps the program's screen (bank, mode, memory, sprites shown) while
-; the error page shows the kernel's. Changes Y.
+; Keeps the program's screen (bank, mode, memory, sprites shown, border)
+; while the error page shows the kernel's. Changes Y.
 ; ------------------------------------------------------------------------
 video_save:
         lda     CIA2_PRA

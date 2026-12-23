@@ -17,7 +17,7 @@
         .export kext_take, kext_find, kext_none, kexts_ended, call_r0
         .importzp r0
 
-KEXT_KINDS      = 8             ; the extensions' kinds are below it
+KEXT_KINDS      = 7             ; the extensions' kinds are below it
         .assert KIND_SERIAL < KEXT_KINDS, error, "a kind too high"
 
         .segment "BSS"
