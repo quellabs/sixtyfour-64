@@ -9,16 +9,16 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 16            ; the jump tables' version this system has
+API_VERSION     = 17            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
                                 ; desktop's draw_part, clip_of; 14: the
                                 ; zero page's addresses; 15: memo_reset
                                 ; and memo_class left the desktop; 16:
-                                ; timer_set)
-API_OLDEST      = 15            ; the oldest it runs: 15 moved the desktop's
-                                ; entries after memo_reset
+                                ; timer_set; 17: TAG_NEEDS)
+API_OLDEST      = 17            ; the oldest it runs: 17 moved an extension's
+                                ; fields after TAG_NEEDS
 
 ; The main program's room (docs/plan.md, "The kernel on its own"): a
 ; fixed place for its entry table, which the kernel copies there from the
@@ -64,14 +64,17 @@ TAG_COMMON      = 5
 
 ; An extension's.
 TAG_PRIORITY    = 5             ; 1: the higher starts first
-TAG_START       = 6             ; 2: start (storage: take its devices), or 0
-TAG_STOP        = 8             ; 2: stop, or 0
-TAG_PROBE       = 10            ; 2: is its hardware there? or 0
-TAG_BEGIN_IO    = 12            ; 2: a request, or 0
-TAG_IDLE        = 14            ; 2: a piece of a request's work, or 0
-TAG_INTERRUPT   = 16            ; 2: called each frame, or 0
-TAG_TABLE       = 18            ; 2: its entry table, for programs (a KEXT's), or 0
-TAG_EXTENSION   = 20            ; its name
+TAG_NEEDS       = 6             ; 1: the kind of KEXT it needs (KIND_), or 0:
+                                ; without one it is not loaded
+TAG_HEAD        = 7             ; what the file's header has of its tag
+TAG_START       = 7             ; 2: start (storage: take its devices), or 0
+TAG_STOP        = 9             ; 2: stop, or 0
+TAG_PROBE       = 11            ; 2: is its hardware there? or 0
+TAG_BEGIN_IO    = 13            ; 2: a request, or 0
+TAG_IDLE        = 15            ; 2: a piece of a request's work, or 0
+TAG_INTERRUPT   = 17            ; 2: called each frame, or 0
+TAG_TABLE       = 19            ; 2: its entry table, for programs (a KEXT's), or 0
+TAG_EXTENSION   = 21            ; its name
 
 ; The main program's.
 TAG_BOOT        = 5             ; 2: called while the boot loader still reads fast
@@ -138,10 +141,11 @@ KIND_NO_ICON    = $40
     .endif
 .endmacro
 
-; An extension's tag; the routines it has not are 0.
-.macro EXTENSION kind, version, priority, start, stop, probe, begin_io, idle, interrupt, table, name
+; An extension's tag; needs is the kind of KEXT it cannot do without (one
+; with an entry table: KIND_MEMORY), or 0; the routines it has not are 0.
+.macro EXTENSION kind, version, priority, needs, start, stop, probe, begin_io, idle, interrupt, table, name
         TAG     kind, version
-        .byte   priority
+        .byte   priority, needs
         .word   start, stop, probe, begin_io, idle, interrupt, table
         .byte   name, 0
 .endmacro

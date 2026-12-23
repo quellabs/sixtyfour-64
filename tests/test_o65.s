@@ -12,7 +12,7 @@
         .include "o65.inc"
         .include "boot.inc"
 
-        .export _main
+        .export _main, ext_has_kind
         .import _exit, clear_zp
         .import o65_load, o65_icons, o65_no_icons
         .importzp o65_handle, o65_text, o65_data
@@ -84,6 +84,11 @@ table_bad_end:
 call:   jmp     $0000
 
         .segment "CODE"
+
+; The extensions there are none of here (ext.s).
+ext_has_kind:
+        sec
+        rts
 
 ; Fails unless A (low) and X (high) are the value of a variable.
 .macro EXPECT_AX_VAR var

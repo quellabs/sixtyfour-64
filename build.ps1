@@ -55,6 +55,8 @@ $O65_PACKED = 0x12
 $KIND_PACKED = 0x80
 $KIND_NO_ICON = 0x40
 $TAG_COMMON = 5
+$TAG_HEAD = 7                   # an extension's: its priority and need too
+$KIND_APPLICATION = 16
 
 # Reads an icon (src/boot.inc): a line "colour <n>", then 24 lines of 24
 # characters, # for a pixel. Gives its colour and its nine characters,
@@ -342,10 +344,11 @@ try {
 
 # Copies the first bytes of an o65 file's tag (the start of its text:
 # "64", the jump table's version, the kind, the version) into its header,
-# as the first option: O65_TAG. So the system tells a file's kind from
-# its first 33 bytes, without reading on to the text. KIND_NO_ICON in the
-# tag's kind goes into the copy only: the tag in memory never has it. A
-# file without a tag is left as it is.
+# as the first option: O65_TAG; an extension's with its priority and the
+# kind of KEXT it needs. So the system tells a file's kind, and whether it
+# can be used, from its first 35 bytes, without reading on to the text.
+# KIND_NO_ICON in the tag's kind goes into the copy only: the tag in memory
+# never has it. A file without a tag is left as it is.
 function Add-TagOption([string]$o65) {
     $data = [IO.File]::ReadAllBytes($o65)
     $text = 26
@@ -356,9 +359,13 @@ function Add-TagOption([string]$o65) {
     if ($data[$text] -ne 0x36 -or $data[$text + 1] -ne 0x34) {
         return
     }
-    $tag = $data[$text..($text + $TAG_COMMON - 1)]
+    $length = $TAG_COMMON
+    if (($data[$text + 3] -band 0x3F) -lt $KIND_APPLICATION) {
+        $length = $TAG_HEAD
+    }
+    $tag = $data[$text..($text + $length - 1)]
     $data[$text + 3] = $data[$text + 3] -band (-bnot $KIND_NO_ICON -band 0xFF)  # TAG_KIND
-    $option = [byte[]](@([byte](2 + $TAG_COMMON), [byte]$O65_TAG) + $tag)
+    $option = [byte[]](@([byte](2 + $length), [byte]$O65_TAG) + $tag)
     $result = [byte[]]($data[0..25] + $option + $data[26..($data.Length - 1)])
     [IO.File]::WriteAllBytes($o65, $result)
 }

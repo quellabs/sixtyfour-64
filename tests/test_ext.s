@@ -22,6 +22,7 @@
         .export _main, pointer_set
         .export timer_deliver           ; none here
         .import _exit, clear_zp
+        .import o65_icons, o65_no_icons
         .import o65_load, ext_add, ext_start_all, hooks_run
         .import ext_count, ext_tag, hook_lo, hook_hi, ext_idle, device_ext, drive_message
         .import begin_io, do_io, io_deliver
@@ -55,6 +56,7 @@ got_y:  .res 1                  ; move_checks'
 left:   .res 2
 save_y: .res 1
 free:   .res 2
+icon:   .res 80                 ; room for an icon (none is in the files)
 got_type:    .res 1             ; what the fake view was sent
 got_command: .res 1
 got_info:    .res 2
@@ -79,6 +81,10 @@ pretable: .incbin "pretable.o65"
 pretable_end:
 absent: .incbin "absent.o65"
 absent_end:
+needy:  .incbin "needy.o65"
+needy_end:
+lender: .incbin "lender.o65"
+lender_end:
 
 ; What the drives said at start: 8 and 9 are 1541s, 10 a 1571, the rest
 ; did not answer.
@@ -198,6 +204,7 @@ _main:
         jsr     drive_checks
         jsr     request_checks
         jsr     reply_checks
+        jsr     need_checks
 
         lda     #0
         tax
@@ -490,6 +497,41 @@ reply_checks:
         rts
 @fail:
         jmp     fail
+
+; ------------------------------------------------------------------------
+; While the system starts, an extension is refused, with nothing of it
+; kept, until one of the kind it needs is there.
+; ------------------------------------------------------------------------
+need_checks:
+        lda     #<icon
+        ldx     #>icon
+        jsr     o65_icons
+        jsr     mem_largest
+        sta     free
+        stx     free + 1
+
+        ; 49-52: no memory KEXT; given up in the header, before its text.
+        ADD     needy, needy_end
+        EXPECT_CS
+        EXPECT_A LOAD_NOT_MET
+        lda     left + 1                ; bytes left unread
+        ora     left
+        bne     @unread
+        jmp     fail
+@unread:
+        jsr     mem_largest
+        EXPECT_AX_VAR free
+        lda     ext_count
+        EXPECT_A 5
+
+        ; 53-55: with one it is taken.
+        ADD     lender, lender_end
+        EXPECT_CC
+        ADD     needy, needy_end
+        EXPECT_CC
+        lda     ext_count
+        EXPECT_A 7
+        jmp     o65_no_icons
 
 ; ------------------------------------------------------------------------
 ; Sends request to a device and waits for it, with no view to reply to.

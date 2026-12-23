@@ -8,7 +8,7 @@ MODEL_AT        = 16            ; "73,CBM DOS V2.6 1541,00,00"
 
         .segment "TAG"
 
-        EXTENSION KIND_STORAGE, 1, 3, start, 0, 0, 0, work, 0, 0, "DISK1581"
+        EXTENSION KIND_STORAGE, 1, 3, 0, start, 0, 0, 0, work, 0, 0, "DISK1581"
 
         .segment "BSS"
 

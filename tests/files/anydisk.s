@@ -7,7 +7,7 @@
 
         .segment "TAG"
 
-        EXTENSION KIND_STORAGE, 1, 1, start, 0, 0, take, work, 0, 0, "ANYDISK"
+        EXTENSION KIND_STORAGE, 1, 1, 0, start, 0, 0, take, work, 0, 0, "ANYDISK"
 
         .segment "BSS"
 

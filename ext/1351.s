@@ -27,7 +27,7 @@ NO_MOUSE        = $FF           ; the paddle lines with nothing on them
 
         .segment "TAG"
 
-        EXTENSION KIND_POINTER, 1, 10, start, 0, 0, 0, 0, interrupt, 0, "1351"
+        EXTENSION KIND_POINTER, 1, 10, 0, start, 0, 0, 0, 0, interrupt, 0, "1351"
 
         .segment "BSS"
 
