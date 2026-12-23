@@ -69,6 +69,12 @@ KEEP_BITS       = %00000111     ; CIA2_PRA: the VIC-II's bank, RS-232's output
 SPRITE_BEFORE   = 3
 SPRITE_LINES    = 25
 
+; The VIC-II compares only the line's low 8 bits with a sprite's, so one
+; above LOW_COPY is fetched a second time from line 256 on, past the last
+; of PAL's 312 lines into the first LOW_COPY_LINES of the next frame.
+LOW_COPY        = 312 - 256
+LOW_COPY_LINES  = 20
+
 ; The file read fast: its state, and what a drive is.
 F_MORE          = 0
 F_ENDED         = 1
@@ -1513,6 +1519,11 @@ read_block:
 ; pointer sprite's lines, nor the few before them); lets DATA go, reads
 ; the four pairs and holds DATA again.
 ;
+; The interrupt may move the sprite while it is drawn: the VIC-II goes on
+; at the old lines, which its register no longer tells. So once it has
+; moved, this first waits for longer than a sprite's 21 lines. Near the
+; top it is fetched in the frame's first lines too (LOW_COPY).
+;
 ; @param X  CIA2_PRA with DATA let go
 ; @param Y  and pulled
 ; @return A  the byte
@@ -1522,12 +1533,20 @@ byte_in:
         bvc     byte_in                 ; CLK held: the drive is busy
 bi_line:
         sei
+        lda     VIC_SPR0_Y
+bi_seen:
+        cmp     #0                      ; where it was, written below
+        bne     bi_moved
         lda     VIC_RASTER
         sec
         sbc     VIC_SPR0_Y
         clc
         adc     #SPRITE_BEFORE
         cmp     #SPRITE_LINES
+        bcc     bi_later
+        lda     VIC_RASTER              ; after the sprite's lines: from the
+bi_low:                                 ; last line to line 0 one refuses
+        cmp     #0                      ; LOW_COPY_LINES near the top, else 0
         bcc     bi_later
         lda     VIC_RASTER
         sec
@@ -1560,6 +1579,22 @@ bi_fix:
 bi_later:
         cli
         jmp     bi_line
+bi_moved:
+        sta     bi_seen + 1
+        cli
+        cmp     #LOW_COPY
+        lda     #0
+        bcs     @low
+        lda     #LOW_COPY_LINES
+@low:
+        sta     bi_low + 1
+        lda     #0
+        sec
+@wait:
+        bit     $00                     ; 256 times 8 cycles: 31 lines or more
+        sbc     #1
+        bne     @wait
+        beq     bi_line                 ; always
 
 ; ------------------------------------------------------------------------
 ; IO_READ on the file read fast: what is left of the block, then the
