@@ -3730,6 +3730,14 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       but each handler has to call for it, and one that does not fails
       only beside another application).
 
+  **Shorter headers** (built 2026-12-23): `build.ps1` takes ld65's own
+  options (name, assembler, linker, date) out of each program's header,
+  as the loader only skipped them: some 73 bytes a file, 6 blocks on
+  the disk. The tests' files keep them, so skipping stays tested.
+  - Considered: a format of our own instead of o65, converted from it by
+    the build. Some 120 to 170 bytes of the loader (an estimate), against
+    a format to describe and tools to write; not done.
+
   **Data goes with its code** (built 2026-12-23): a library thrown away
   left its data block behind, until another library was read into its
   slot: memory lost just when it was short (618 bytes with `FILEDLG`,
