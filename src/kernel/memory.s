@@ -38,6 +38,7 @@
         .export mem_cut_block           ; the o65 loader's, not in the jump table
         .export brk_at                  ; irq.s's too
         .export address_of_r1           ; the o65 loader's too
+        .export set_flag, clear_flag    ; library.s's too
         .export mem_fixed_high          ; the start's end's, not in the jump table
 
         .importzp r0, r1, r2, r3
@@ -803,28 +804,28 @@ mem_owner_of:
         stx     r1 + 1
         jsr     first_block
 @block:
-        ; The block's end, in r2.
         jsr     end_of_r0
-        stx     r2
-        sta     r2 + 1
         bcs     not_found
-        lda     (r0),y                  ; Y H_SIZE + 1
-        dey
-        ora     (r0),y
-        beq     not_found               ; size 0
-        lda     heap_end
-        cmp     r2
-        lda     heap_end + 1
-        sbc     r2 + 1
-        bcc     not_found
+        tay                             ; the block's end in X and Y
+        txa
+        sbc     heap_end                ; C clear: end - heap_end - 1
+        tya
+        sbc     heap_end + 1
+        bcs     not_found               ; past the heap
 
         ; Before the block's end: in this one, as the ones before it ended
         ; at or before the address.
-        lda     r1
-        cmp     r2
-        lda     r1 + 1
-        sbc     r2 + 1
-        bcc     @found
+        txa
+        clc
+        sbc     r1
+        tya
+        sbc     r1 + 1
+        bcs     @found
+        ldy     #H_SIZE + 1
+        lda     (r0),y
+        dey
+        ora     (r0),y
+        beq     not_found               ; size 0
         jsr     next_block
         bcc     @block
         rts                             ; past the last one: C set
@@ -848,19 +849,15 @@ not_found:                              ; owner_wanted's too
 ; @return A  its size, low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_largest:
+        lda     #0
+        tax
+        jsr     set_want                ; a header alone
         jsr     first_none
 @block:
         jsr     coalesce
         bne     @next
 
-        ldy     #H_SIZE
-        lda     (r0),y
-        sec
-        sbc     #HEADER
-        tax
-        iny
-        lda     (r0),y
-        sbc     #0
+        jsr     rest_of_r0              ; what it holds beside its header
         cpx     largest
         tay
         sbc     largest + 1

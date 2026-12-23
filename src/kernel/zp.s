@@ -1,7 +1,7 @@
 ; The kernel's zero page: the virtual registers r0 to r3 (scratch for every
 ; routine), the event being worked on and the frame count. Programs use
 ; them too, so their addresses are fixed, as sdk/sixtyfour.inc gives them.
-; After them come the unpacker's 8 bytes ($10, decrunch.s), the kernel's
+; After them come the unpacker's 6 bytes ($10, decrunch.s; 2 free), the kernel's
 ; own variables (KERNELZP, $18 to $5F), and from $60 on the main
 ; program's (tag.inc's MAIN_ZP).
 ;

@@ -104,12 +104,7 @@ error_page:
         jsr     wait_key
 
         jsr     screen_clear
-@border:
-        lda     #0                      ; border, written elsewhere
-        sta     VIC_BORDER
-        jmp     video_restore
-
-border = @border + 1                    ; the colour before the page
+        jmp     video_restore           ; the border's colour too
 
 ; ------------------------------------------------------------------------
 ; Shows the kernel's text screen (the program's kept), clears it with a
@@ -119,13 +114,10 @@ border = @border + 1                    ; the colour before the page
 ; @return as print
 ; ------------------------------------------------------------------------
 show_page:
-        pha
-        txa
-        pha
-        jsr     video_save
+        sta     r1
+        stx     r1 + 1
+        jsr     video_save              ; (these leave r1)
         jsr     video_kernel
-        lda     VIC_BORDER
-        sta     border
         lda     #COLOR_RED
         sta     VIC_BORDER
         jsr     screen_clear
@@ -141,10 +133,7 @@ show_page:
         sta     r0
         lda     #>TEXT_CELL
         sta     r0 + 1
-        pla
-        tax
-        pla
-                                        ; on into print
+        bne     print_r1                ; always
 
 ; ------------------------------------------------------------------------
 ; Writes a text from the cell r0 on; a RETURN goes on a row under that
@@ -157,7 +146,7 @@ show_page:
 print:
         sta     r1
         stx     r1 + 1
-@line:
+print_r1:
         ldy     #0
 @char:
         lda     (r1),y
@@ -179,9 +168,9 @@ print:
         lda     r0
         adc     #PAGE_WIDTH
         sta     r0
-        bcc     @line
+        bcc     print_r1
         inc     r0 + 1
-        bcs     @line                   ; always
+        bcs     print_r1                 ; always
 @done:
         rts
 
