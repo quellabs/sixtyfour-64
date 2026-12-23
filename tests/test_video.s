@@ -96,7 +96,7 @@ _main:
         EXPECT_A %11111100
 
         ; 9-10: no such mode, no such bank.
-        lda     #VM_COUNT
+        lda     #VM_END
         ldx     #0
         jsr     video_mode
         EXPECT_CS

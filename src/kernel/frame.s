@@ -19,10 +19,6 @@ hook_lo:    .res HOOKS_MAX      ; each one's routine
 hook_hi:    .res HOOKS_MAX
 hook_both:  .res HOOKS_MAX      ; 1: both rounds; 0: the frame's alone
 
-        .segment "DATA"
-
-hook_call:  jmp     $0000
-
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
@@ -119,11 +115,12 @@ hooks_run:
         beq     @next
 @call:
         lda     hook_lo,x
-        sta     hook_call + 1
+        sta     @jump + 1
         lda     hook_hi,x
-        sta     hook_call + 2
+        sta     @jump + 2
         lda     @round + 1
-        jsr     hook_call
+@jump:
+        jsr     $0000                   ; the hook, written above
 @next:
         pla
         tax

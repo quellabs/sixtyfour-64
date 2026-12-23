@@ -20,5 +20,5 @@ DONT_REUSE_OFFSET = 1           ; and -P 7
         .segment "HICODE"
         .include "exodecrunch.s"
 
-        .export tabl_bi, tabl_lo, tabl_hi, literal_start1
+        .export tabl_bi, tabl_lo, tabl_hi, literal_start1, decrunch_table
         .exportzp zp_dest_hi

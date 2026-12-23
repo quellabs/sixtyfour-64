@@ -23,7 +23,8 @@
 ; Needed widgets are taken depth first, before the widget needing them,
 ; and given back after it. A widget that would need itself is refused
 ; (taking), or the two would hold each other for ever. Each level takes
-; some 12 bytes of stack while it is read.
+; some 12 bytes of stack while it is read, and each widget before it in a
+; list 4.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -43,62 +44,66 @@ WIDGETS_MAX     = 8             ; known at once, in use or purgeable
 
 ; Each slot's widget: its code's handle (0: none), its data, its users.
 handle_lo:  .res WIDGETS_MAX
-handle_hi:  .res WIDGETS_MAX
 data_lo:    .res WIDGETS_MAX
 data_hi:    .res WIDGETS_MAX
-users:      .res WIDGETS_MAX
-taking:     .res WIDGETS_MAX    ; 1 while its own widgets are being taken
+handle_hi:  .res WIDGETS_MAX    ; (lib_forget clears it and users as one)
+users:      .res WIDGETS_MAX    ; TAKING while its own widgets are being taken
 
-        .segment "HIBSS"
+TAKING          = $81           ; the first user's 1, and bit 7
 
 name:       .res 2              ; the name looked for
 
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Finds a widget in use (jump table).
-;
-; @param A  its name, ending in 0, low byte (X high byte)
-; @return A  its entry table, low byte (X high byte), and r1 its class
-;            tables; C set when it is not loaded
+; Reads the widget named in name, for lib_use, into a slot: first a purged
+; one, so its data block (never purgeable) is freed at last; then an empty
+; one; then an unused one (given back now). C set when every one is in use.
 ; ------------------------------------------------------------------------
-lib_find:
-        jsr     find
-        bcc     tables
-        ; fall through
+read_new:
+        ldx     #WIDGETS_MAX - 1
+@thrown:
+        lda     handle_hi,x
+        beq     @next
+        jsr     slot_tag
+        bcs     @take
+@next:
+        dex
+        bpl     @thrown
 
-; ------------------------------------------------------------------------
-; Fails: C set.
-; ------------------------------------------------------------------------
-done_failed:
+        ldx     #WIDGETS_MAX - 1
+@empty:
+        lda     handle_hi,x
+        beq     @free
+        dex
+        bpl     @empty
+
+        ldx     #WIDGETS_MAX - 1
+@slot:
+        lda     users,x
+        beq     @take
+        dex
+        bpl     @slot
         sec
         rts
 
-; ------------------------------------------------------------------------
-; Takes a widget into use with the widgets it needs, reading it if need
-; be (jump table).
-;
-; @param A  its name, ending in 0, low byte (X high byte)
-; @return A  its entry table, low byte (X high byte), and r1 its class
-;            tables; C set when it could not be read
-; ------------------------------------------------------------------------
-lib_use:
-        jsr     find
-        bcs     @read
-
-        ; In memory: the first user locks it and takes its widgets. One
-        ; asked for while its own are being taken is a cycle, refused.
-        lda     taking,x
-        bne     done_failed
-        inc     users,x
-        ldy     users,x
-        dey
-        bne     tables
-        beq     hold_new
-
-@read:
-        jsr     free_slot
-        bcs     done
+@take:
+        txa
+        pha
+        jsr     slot_handle
+        jsr     mem_dispose_handle
+        pla
+        pha
+        tay
+        lda     data_hi,y               ; the loader always takes a block
+        tax
+        lda     data_lo,y
+        jsr     mem_dispose_block
+        pla
+        tax
+        lda     #0
+        sta     handle_hi,x
+@free:
         stx     slot
 @look_first:
         ldx     #0                      ; look_first, written elsewhere
@@ -126,35 +131,76 @@ slot        = read_it + 1               ; the slot being read into
         sta     data_lo,x
         lda     o65_data + 1
         sta     data_hi,x
-        lda     #1
-        sta     users,x
-hold_new:
-        jsr     hold
-        ; fall through to its own widgets
+        bne     hold_new                ; always: a block's high byte
 
 ; ------------------------------------------------------------------------
-; Takes the widgets slot X needs and gives its tables; if one cannot be
-; read, the widget is let go again.
+; Takes a widget into use with the widgets it needs, reading it if need
+; be (jump table).
+;
+; @param A  its name, ending in 0, low byte (X high byte)
+; @return A  its entry table, low byte (X high byte), and r1 its class
+;            tables; C set when it could not be read
+; ------------------------------------------------------------------------
+lib_use:
+        jsr     find
+        bcs     read_new
+
+        ; In memory: the first user locks it and takes its widgets. One
+        ; asked for while its own are being taken is a cycle, refused.
+        lda     users,x
+        bmi     refused
+        inc     users,x
+        tay
+        bne     tables
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the widget in slot X its first user: locks its code and makes it
+; unpurgeable, takes the widgets it needs and gives its tables; if one
+; cannot be read, the widget is let go again.
 ;
 ; @param X  its slot
 ; @return as lib_use
 ; ------------------------------------------------------------------------
-needs:
-        inc     taking,x                ; 1: it was 0 (checked, or a new slot)
+hold_new:
+        lda     #TAKING
+        sta     users,x
         txa
         pha
+        jsr     slot_handle
+        jsr     mem_unpurgeable
+        lda     r1                      ; still the handle
+        ldx     r1 + 1
+        jsr     mem_lock
+        pla
+        pha
+        tax
         jsr     tag_list
         ldx     look_first
         jsr     use_list
         pla
         tax
-        dec     taking,x                ; keeps C
-        bcc     @have
+        lda     #1                      ; taken (C kept)
+        sta     users,x
+        bcc     have
         jsr     drop                    ; use_list gave back those it took
+refused:
         sec
         rts
-@have:
+have:
         jsr     slot_tag
+        bcc     tables                  ; always
+
+; ------------------------------------------------------------------------
+; Finds a widget in use (jump table).
+;
+; @param A  its name, ending in 0, low byte (X high byte)
+; @return A  its entry table, low byte (X high byte), and r1 its class
+;            tables; C set when it is not loaded
+; ------------------------------------------------------------------------
+lib_find:
+        jsr     find
+        bcs     done
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -189,18 +235,11 @@ done:
 ; ------------------------------------------------------------------------
 lib_release:
         jsr     find
-        bcs     @done
+        bcs     done
         lda     users,x
-        beq     @done                   ; given back once too often
+        beq     done                    ; given back once too often
         dec     users,x
-        beq     let_go
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Lets the widget in slot X go: purgeable, its widgets given back.
-; ------------------------------------------------------------------------
-let_go:
+        bne     done
         txa
         pha
         jsr     tag_list
@@ -222,21 +261,6 @@ drop:
         jmp     mem_purgeable
 
 ; ------------------------------------------------------------------------
-; Locks slot X's code and makes it unpurgeable. Keeps X.
-; ------------------------------------------------------------------------
-hold:
-        txa
-        pha
-        jsr     slot_handle
-        jsr     mem_unpurgeable
-        lda     r1                      ; still the handle
-        ldx     r1 + 1
-        jsr     mem_lock
-        pla
-        tax
-        rts
-
-; ------------------------------------------------------------------------
 ; Gives the code handle of the widget in slot X. Changes r1.
 ;
 ; @return A  the handle, low byte (X high byte)
@@ -253,12 +277,11 @@ slot_handle:
 ; gives OWNER_LIBRARY memory back with its own.
 ; ------------------------------------------------------------------------
 lib_forget:
-        ldx     #WIDGETS_MAX - 1
+        .assert users = handle_hi + WIDGETS_MAX, error, "lib_forget clears handle_hi and users as one"
+        ldx     #2 * WIDGETS_MAX - 1
         lda     #0
 @slot:
         sta     handle_hi,x
-        sta     users,x
-        sta     taking,x
         dex
         bpl     @slot
         sta     look_first
@@ -309,53 +332,65 @@ use_list:
 why = @why + 1                          ; the last read's O65_ error, or 0
 
 ; ------------------------------------------------------------------------
-; Takes each widget of a list into use, as use_list says.
+; Takes each widget of a list into use, as use_list says: the first, then
+; the rest by calling itself; when one of those fails, the first is given
+; back.
 ;
 ; @param r1  the list
 ; @return as use_list
 ; ------------------------------------------------------------------------
 take_list:
-        lda     r1 + 1                  ; the list's start, under the rest
-        pha
-        lda     r1
-        pha
-@name:
         ldy     #0
         lda     (r1),y
+        clc
         beq     @done
-        lda     r1 + 1                  ; the name, kept round the call
+        lda     r1 + 1                  ; the name, kept round the calls
         pha
+        tax
         lda     r1
         pha
-        ldx     r1 + 1
         jsr     lib_use
         pla
         sta     r1
+        tay
         pla
         sta     r1 + 1
         bcs     @failed
+        pha
+        tya
+        pha
         jsr     next_in_list
-        bcc     @name                   ; always
-@done:
-        pla
-        pla
-        clc
-        rts
+        jsr     take_list
+        bcc     @taken
 
-@failed:
-        ; Give back those from the start up to the one that failed.
-        lda     r1
-        sta     r2
-        lda     r1 + 1
-        sta     r2 + 1
+        ; A/X the name that failed: kept while this one is given back.
+        tay
         pla
         sta     r1
         pla
         sta     r1 + 1
-        jsr     release_before          ; keeps r2
-        lda     r2
-        ldx     r2 + 1
+        tya
+        pha
+        txa
+        pha
+        lda     r1
+        ldx     r1 + 1
+        jsr     lib_release
+        pla
+        tax
+        pla
         sec
+@done:
+        rts
+
+@taken:
+        pla
+        pla
+        rts
+
+@failed:
+        tax                             ; this name, C set
+        tya
         rts
 
 ; ------------------------------------------------------------------------
@@ -364,45 +399,21 @@ take_list:
 ; @param r1  the list
 ; ------------------------------------------------------------------------
 release_list:
-        lda     #0
-        sta     r2 + 1                  ; no end: the whole list
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Gives back each widget of the list at r1, up to the name at r2 (or the
-; list's end).
-; ------------------------------------------------------------------------
-release_before:
-        lda     r1 + 1
-        cmp     r2 + 1
-        bne     @release
-        lda     r1
-        cmp     r2
-        beq     @done
-@release:
         ldy     #0
         lda     (r1),y
         beq     @done
-        lda     r2 + 1
-        pha
-        lda     r2
-        pha
         lda     r1 + 1
         pha
+        tax
         lda     r1
         pha
-        ldx     r1 + 1
         jsr     lib_release
         pla
         sta     r1
         pla
         sta     r1 + 1
-        pla
-        sta     r2
-        pla
-        sta     r2 + 1
         jsr     next_in_list
-        bcc     release_before          ; always
+        bcc     release_list            ; always
 @done:
         rts
 
@@ -416,7 +427,8 @@ tag_list:
         lda     r0 + 1
         sta     r1 + 1
         ldy     #TAG_WIDGET
-        jmp     skip_name
+        .byte   $2C                     ; bit abs: skips the ldy
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Moves r1 past the name it points at.
@@ -435,13 +447,13 @@ next_in_list:
 ; @return C  clear
 ; ------------------------------------------------------------------------
 skip_name:
-        lda     (r1),y
-        php
+        dey
+@char:
         iny
-        plp
-        bne     skip_name
+        lda     (r1),y
+        bne     @char
         tya
-        clc
+        sec                             ; past the 0
         adc     r1
         sta     r1
         bcc     @done
@@ -513,58 +525,4 @@ slot_tag:
         rts
 @none:
         sec
-        rts
-
-; ------------------------------------------------------------------------
-; Finds a slot for a widget to read: first a purged one, so its data
-; block (never purgeable) is freed at last; then an empty one; then an
-; unused one (given back now).
-;
-; @return X  the slot; C set when every one is in use
-; ------------------------------------------------------------------------
-free_slot:
-        ldx     #WIDGETS_MAX - 1
-@thrown:
-        lda     handle_hi,x
-        beq     @next
-        jsr     slot_tag
-        bcs     @take
-@next:
-        dex
-        bpl     @thrown
-
-        ldx     #WIDGETS_MAX - 1
-@empty:
-        lda     handle_hi,x
-        beq     @free
-        dex
-        bpl     @empty
-
-        ldx     #WIDGETS_MAX - 1
-@slot:
-        lda     users,x
-        beq     @take
-        dex
-        bpl     @slot
-        sec
-        rts
-
-@take:
-        txa
-        pha
-        jsr     slot_handle
-        jsr     mem_dispose_handle
-        pla
-        pha
-        tay
-        lda     data_hi,y               ; the loader always takes a block
-        tax
-        lda     data_lo,y
-        jsr     mem_dispose_block
-        pla
-        tax
-        lda     #0
-        sta     handle_hi,x
-@free:
-        clc
         rts

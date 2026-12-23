@@ -149,8 +149,8 @@ irq:
         jmp     brk_at                  ; MAIN_BRK gets where it was; until a
                                         ; main program is there, system_crash
 @raster:
-        lda     #%00000001
-        sta     VIC_IRQ                 ; acknowledge the raster interrupt
+        asl     VIC_IRQ                 ; acknowledge the raster interrupt: the
+                                        ; 6510 first writes back what it read
 this_round:
 phase       = this_round + 1            ; 0 at FRAME_LINE, 1 at MOUSE_LINE
         ldx     #0                      ; phase, written below

@@ -81,12 +81,10 @@ mul32:
         bne     @bit
 
         ; Any bit in the top half: too large.
-        ldx     #3
-        lda     #0
-@top:
-        ora     high,x
-        dex
-        bpl     @top
+        lda     high
+        ora     high + 1
+        ora     high + 2
+        ora     high + 3
         cmp     #1
         rts
 

@@ -24,27 +24,20 @@
         .import column_bit              ; keyboard.s's: a bit for each of 8
 
 D011_MODE       = %01100000     ; ECM, BMM
-D011_KEEP       = %00011111     ; DEN, RSEL, Y scroll (bit 8 of the raster 0)
+D011_WRITE      = %01111111     ; all but bit 8 of the raster, always 0
 D016_MODE       = %00010000     ; MCM
 VIC_KEPT        = 4             ; vic_kept's registers
 
         .segment "BSS"
 
 saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
-
-        .segment "BSS"
-
 sprites_taken: .res 1           ; a bit for each sprite taken
 
         .segment "RODATA"
 
-; Each mode's bits of $D011 and $D016.
-mode_d011:  .byte   $00, $00, $20, $20, $40
-mode_d016:  .byte   $00, $10, $00, $10, $00
-
-; The VIC-II's registers video_save keeps, from $D000 ($D011, last,
-; video_restore puts back on its own).
-vic_kept:   .byte   <VIC_MEMPTR, <VIC_CTRL2, <VIC_SPR_ENABLE, <VIC_CTRL1
+; The VIC-II's registers video_save keeps, from $D000 ($D011 first: the
+; last one read).
+vic_kept:   .byte   <VIC_CTRL1, <VIC_MEMPTR, <VIC_CTRL2, <VIC_SPR_ENABLE
         .assert * - vic_kept = VIC_KEPT, error, "vic_kept's length"
 
         .segment "HICODE"
@@ -66,10 +59,11 @@ video_kernel:
 ;           or VM_EXTENDED (video.inc)
 ; @param X  the VIC-II's bank, 0 to 3 ($0000, $4000, $8000, $C000)
 ; @param Y  where in it the screen and the graphics are: VIDEO_MEMORY
-; @return C  set when the mode or the bank is not one (nothing changed)
+; @return C  set when the mode (VM_END or above) or the bank is not one
+;            (nothing changed)
 ; ------------------------------------------------------------------------
 video_mode:
-        cmp     #VM_COUNT
+        cmp     #VM_END
         bcs     @done
         cpx     #4
         bcs     @done
@@ -88,13 +82,17 @@ video_mode:
                                         ; bank 0 as %11
         sta     CIA2_PRA
         sty     VIC_MEMPTR
-        lda     VIC_CTRL1
-        and     #D011_KEEP
-        ora     mode_d011,x
+        .assert D011_MODE = VM_BITMAP | VM_EXTENDED && D016_MODE = VM_MULTI_TEXT, error, "VM_ modes are the VIC-II's bits"
+        txa                             ; the mode's bits from X, the rest as
+        eor     VIC_CTRL1               ; they are
+        and     #D011_MODE
+        eor     VIC_CTRL1
+        and     #D011_WRITE
         sta     VIC_CTRL1
-        lda     VIC_CTRL2
-        and     #<~D016_MODE
-        ora     mode_d016,x
+        txa
+        eor     VIC_CTRL2
+        and     #D016_MODE
+        eor     VIC_CTRL2
         sta     VIC_CTRL2
         plp
         clc
@@ -191,6 +189,8 @@ video_save:
         sta     saved + 1,x
         dex
         bpl     @register
+        and     #D011_WRITE             ; $D011's
+        sta     saved + 1
         lda     #0
         sta     VIC_SPR_ENABLE
         rts
@@ -208,19 +208,13 @@ video_restore:
         eor     saved
         sta     CIA2_PRA
         plp
-        ldx     #VIC_KEPT - 2           ; all but $D011
+        ldx     #VIC_KEPT - 1
 @register:
         ldy     vic_kept,x
         lda     saved + 1,x
         sta     VIC_SPR0_X,y
         dex
         bpl     @register
-        lda     VIC_CTRL1               ; DEN as it is now, the rest saved
-        eor     saved + VIC_KEPT
-        and     #%00010000
-        eor     saved + VIC_KEPT
-        and     #%01111111              ; bit 8 of the raster 0
-        sta     VIC_CTRL1
         rts
 
 ; ------------------------------------------------------------------------
@@ -229,36 +223,31 @@ video_restore:
 ; @param A  its number, 0 to 7 (0 is shown in front of the others), or
 ;           SPRITE_ANY: the lowest free
 ; @return A  the sprite taken; C set when it (or every one) is taken
+; Changes X and Y.
 ; ------------------------------------------------------------------------
 sprite_take:
-        cmp     #SPRITE_ANY
+        tay
+        tax
+        cpx     #SPRITE_ANY
         bne     @one
-        ldx     #0
-@any:
+        inx                             ; 0
+@one:
+        cpx     #8
+        bcs     @done
         lda     column_bit,x
-        and     sprites_taken
+        bit     sprites_taken
         beq     @take
         inx
-        cpx     #8
-        bcc     @any
-        rts                             ; C set: none free
-@one:
-        cmp     #8
-        bcs     @done
-        tax
-        lda     column_bit,x
-        and     sprites_taken
-        bne     @taken
+        cpy     #SPRITE_ANY             ; any: the next
+        beq     @one
+        sec
+        rts
 @take:
-        lda     column_bit,x
         ora     sprites_taken
         sta     sprites_taken
         txa
         clc
 @done:
-        rts
-@taken:
-        sec
         rts
 
 ; ------------------------------------------------------------------------

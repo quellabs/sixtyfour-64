@@ -18,8 +18,6 @@ NAME_MAX        = 16
 
         .segment "DATA"
 
-start_load: jmp     $0000       ; kxt_load while the system starts, or 0
-
 ; The one request that opens (chunk then its name), reads and closes.
 file_rq:    REQUEST 8, UNIT, IO_OPEN, chunk, 0, 0
 
@@ -30,8 +28,7 @@ chunk:      .res CHUNK          ; what was read; first the name and ",U,R"
 
         .segment "KERNELZP": zeropage
 
-chunk_len:  .res 1
-chunk_at:   .res 1
+chunk_at:   .res 1              ; the next byte's place in chunk
 saved_x:    .res 1
 saved_y:    .res 1
 
@@ -57,19 +54,20 @@ suffix:     .byte ",U,R"
 load_file:
         stx     file_rq + RQ_DEVICE     ; the drive read from
         ldx     start_load + 2
-        beq     @requests
-        jsr     start_load
-        jmp     @text
-@requests:
+        beq     by_requests
+start_load:                             ; (mainprog.s writes the address)
+        jsr     $0000                   ; kxt_load while the system starts, or 0
+        jmp     loaded
+
+by_requests:
         sta     o65_want
         sty     load_owner
-        jsr     make_open_name
         jsr     open_file
         bcs     @done                   ; A 0
         lda     #<file_byte
         ldx     #>file_byte
 @load_owner:
-        ldy     #0                      ; load_owner, written elsewhere
+        ldy     #0                      ; load_owner, written above
         jsr     o65_load
         php
         pha
@@ -79,7 +77,10 @@ load_file:
 @done:
         ldx     #WANT_ANY               ; keeps A and C
         stx     o65_want
-@text:
+
+load_owner  = @load_owner + 1           ; its memory's owner, written above
+
+loaded:
         bcs     @failed
         lda     o65_text
         ldx     o65_text + 1
@@ -88,14 +89,14 @@ load_file:
         ldx     o65_kind
         rts
 
-load_owner = @load_owner + 1            ; its memory's owner, written above
-
 ; ------------------------------------------------------------------------
-; Makes the name to open: the name and ",U,R".
+; Opens a file, its name with ",U,R" put in chunk, fast where the drive
+; can; otherwise the drive's status says whether it opened.
 ;
 ; @param r1  the name, ending in 0
+; @return C  set when it could not (the file is closed again), A then 0
 ; ------------------------------------------------------------------------
-make_open_name:
+open_file:
         ldy     #0
 @char:
         lda     (r1),y
@@ -113,23 +114,12 @@ make_open_name:
         inx
         bne     @suffix
         sty     file_rq + RQ_LENGTH     ; its high byte stays 0
-        rts
-
-; ------------------------------------------------------------------------
-; Opens the file named in chunk, fast where the drive can; otherwise
-; the drive's status says whether it opened.
-;
-; @return C  set when it could not (the file is closed again), A then 0
-; ------------------------------------------------------------------------
-open_file:
-        lda     #0
-        sta     chunk_len
-        sta     chunk_at
-        sta     ended
+        stx     chunk_at                ; 0
         lda     #IO_OPEN
         ldx     #UNIT | UNIT_FAST
         jsr     request                 ; Z set: IO_OK
         bne     @failed
+        sta     file_rq + RQ_ACTUAL     ; nothing in chunk yet (A IO_OK, 0)
         lda     #CHUNK                  ; from now on it reads
         sta     file_rq + RQ_LENGTH
         clc
@@ -181,15 +171,13 @@ file_byte:
         sty     saved_y
 @next:
         ldx     chunk_at
-        cpx     chunk_len
+        cpx     file_rq + RQ_ACTUAL     ; the bytes in chunk
         bcc     @have
-@ended:
-        lda     #0                      ; ended, written elsewhere
-        bne     @out                    ; C set: none
+        lda     file_rq + RQ_ERROR      ; IO_END, or an error, with the last
+        bne     @out                    ; ones: C set, none
 
-        ; The next chunk; ended set at the file's end or on an error.
-        ; r0 to r3 wait on the stack meanwhile.
-        ldx     #0
+        ; The next chunk; r0 to r3 wait on the stack meanwhile.
+        tax
 @save:
         lda     r0,x
         pha
@@ -198,12 +186,7 @@ file_byte:
         bne     @save
 
         lda     #IO_READ
-        jsr     unit_request            ; Z set: IO_OK
-        beq     @read
-        inc     ended                   ; IO_END, or an error
-@read:
-        lda     file_rq + RQ_ACTUAL
-        sta     chunk_len
+        jsr     unit_request
         lda     #0
         sta     chunk_at
 
@@ -222,6 +205,3 @@ file_byte:
         ldx     saved_x
         ldy     saved_y
         rts
-
-ended = @ended + 1                      ; 1 once the file's end was read
-

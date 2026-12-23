@@ -3730,6 +3730,27 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       but each handler has to call for it, and one that does not fails
       only beside another application).
 
+  A third kernel size pass (2026-12-23), by the same rule: 331 bytes
+  from shorter code, 2,264 free in the high area after it, and 7 bytes
+  fewer in the zero page.
+  - **The allocator** (some 105): a block's kind says how it is to lie
+    (on a page, or at an address: `BK_AT_TARGET`), with no alignment kept
+    beside it; the handle worked on is kept once (`master`); cutting a
+    block no longer swaps pointers; a BRK and a lock without room take
+    the address off the stack itself.
+  - **The error page:** the title is copied to its place, a RETURN adds a
+    row's 40 cells, and the cursor blinks by a bit of `ticks` (every 16
+    frames, was 17).
+  - **Libraries:** a list is taken by a routine that calls itself, so
+    giving back those before one that failed needs no second pointer
+    (they go last first now); `TAKING` in `users` replaces an array.
+  - **The loader and file reading:** calls through an address written
+    into them are where they are made, not a `JMP` elsewhere; the bss
+    starts where reading the data ended; the reader's state is in its
+    request. A reading routine given to `o65_load` keeps `r0` and `r1`.
+  - **The screen:** the `VM_` modes are the VIC-II's own bits, so their
+    tables went.
+
   A second kernel size pass (2026-12-22), by the rule above: 539 bytes
   from shorter code, 1,965 free in the high area after it. The zero page
   got no variables (it has 3 fewer).
