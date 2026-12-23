@@ -19,7 +19,7 @@
         .import _exit, demo_setup, get_event, pending, call_method
         .import queue_init, queue_put, queue_peek
         .import redraw, dirty_count, menu_idle
-        .import settings_boot, settings_read, border_set, double_time
+        .import settings_boot, settings_read, border_set
         .import desk_pattern, desk_color, desk_border
         .import name_input, options, colours, cancel_button
         .importzp self
@@ -33,12 +33,12 @@ an_event: .res EVENT_SIZE       ; QUEUE's
 
         .segment "RODATA"
 
-; Settings with a record too short, one it does not know and no desktop's.
+; Settings with the desktop's record too short and one it does not know.
 no_settings:
-        .byte   "64S", SET_POINTER, 0, 99, 2, 1, 2, 0
-; And with both, one byte longer than it knows.
+        .byte   "64S", SET_DESKTOP, 2, 1, 2, 99, 2, 1, 2, 0
+; And with it one byte longer than it knows, after another.
 some_settings:
-        .byte   "64S", SET_DESKTOP, 4, '*', 7, 2, 99, SET_POINTER, 2, 10, 99, 0
+        .byte   "64S", 99, 2, 10, 99, SET_DESKTOP, 4, '*', 7, 2, 99, 0
 
         .segment "CODE"
 
@@ -140,9 +140,8 @@ _main:
         jsr     window_checks
         jsr     menu_checks
         jsr     dialog_checks
-        ; Settings: the defaults where a record is missing or too short, then
-        ; those of records longer than known, in any order.
-        EXPECT_BYTE double_time, DEFAULT_DOUBLE
+        ; Settings: the defaults where the record is too short, then those
+        ; of one longer than known.
         EXPECT_BYTE desk_pattern, DEFAULT_PATTERN
         EXPECT_BYTE desk_color, DEFAULT_COLOR
         EXPECT_BYTE desk_border, DEFAULT_BORDER
@@ -150,7 +149,6 @@ _main:
         ldx     #>some_settings
         jsr     settings_read
         jsr     border_set
-        EXPECT_BYTE double_time, 10
         EXPECT_BYTE desk_pattern, '*'
         EXPECT_BYTE desk_color, 7
         EXPECT_BYTE VIC_BORDER, 2

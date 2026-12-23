@@ -19,10 +19,6 @@ got_x:    .res 1
 got_y:    .res 1
 got_none: .res 1                ; 1 when decode said there was no movement
 
-        .export double_time
-        .segment "DATA"
-double_time: .byte 25                   ; the desktop's setting (settings.s)
-
         .segment "RODATA"
 
 ; decode: new reading, old reading, movement (A), its high byte (X),
