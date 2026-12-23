@@ -31,7 +31,7 @@ CH_SYSTEM       = 23            ; the system menu
 CH_CLOSE        = 24            ; close box
 CH_ZOOM         = 25            ; zoom box
 CH_UNZOOM       = 26
-CH_DESKTOP      = 27            ; the desktop's pattern
+CH_DESKTOP      = 27            ; the desktop's pattern, the user's (settings.inc)
 CH_CBM          = 28            ; the C= logo, for shortcuts shown in menus
 CH_DRIVE_TL     = 29            ; a drive's icon, 2 by 2: top left,
 CH_DRIVE_TR     = 30            ; top right,

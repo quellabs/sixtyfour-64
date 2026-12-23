@@ -25,7 +25,7 @@ WINDOW_MIN_W    = 12
 WINDOW_MIN_H    = 4
 
 WINDOW_OPTIONS  = OF_SELECTABLE | OF_TOP_SELECT | OF_FIRST_CLICK
-WINDOW_EVENTS   = EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST
+WINDOW_EVENTS   = $FF           ; all: its views choose with their own masks
 
 ; Declares a window and its frame, not yet in a group: with a menu list
 ; and a command set of its own, if given.

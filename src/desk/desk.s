@@ -31,7 +31,7 @@
         .import static_text_class, app_start, app_run, app_load, draw_view
         .import redraw_menu_bar, redraw, enable_all_commands
         .import desktop_to_self, pop_self
-        .import settings_boot, border_set
+        .import settings_boot, look_set
 
         .segment "DATA"
 
@@ -40,7 +40,7 @@ menu_bar:   VIEW  menu_bar_class, 0, 0, 40, 1, SF_VISIBLE, OF_PRE_PROCESS, EV_MO
 desktop:    GROUP group_class,   0, 1, 40, 24, SF_VISIBLE, OF_SELECTABLE, $FF
 background: VIEW  background_class, 0, 0, 40, 24, SF_VISIBLE, 0, 0
 about:      WINDOW 9, 8, 22, 6, about_title, 0, WF_MOVE | WF_CLOSE, 0
-about_text: STATIC_TEXT 2, 1, 18, 2, about_lines
+about_text: STATIC_TEXT 2, 2, 18, 2, about_lines
 
         .segment "RODATA"
 
@@ -50,7 +50,7 @@ desk_class:
 
 about_title:    .byte " About ", 0
 about_lines:    .byte "SIXTYFOUR/64", KEY_RETURN
-                .byte "Turbo Vision, C64", 0
+                .byte "Quellabs 2026-2027", 0
 shell_name:     .byte "SHELL", 0
 
         .segment "DATA"
@@ -106,7 +106,7 @@ desk_start:
 
         ; Drawn at once: the splash screen is still in screen memory, and
         ; the shell first reads the system drive's directory.
-        jsr     border_set
+        jsr     look_set
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop

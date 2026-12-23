@@ -15,9 +15,6 @@ extensions:
         .byte   BOOT_EXTENSIONS
 extensions_end:
 
-        .byte   SET_POINTER, SP_SIZE
-        .byte   DEFAULT_DOUBLE
-
         .byte   SET_DESKTOP, SD_SIZE
         .byte   DEFAULT_PATTERN, DEFAULT_COLOR, DEFAULT_BORDER
 

@@ -5,7 +5,8 @@
 ;
 ; Letters, digits and punctuation come from the character ROM's second
 ; set, mapped to their ASCII codes; frame lines, scroll bar parts, marks
-; and the ASCII characters PETSCII lacks are drawn here. The upper half is
+; and the ASCII characters PETSCII lacks are drawn here; the desktop's
+; pattern is the user's, drawn by the desktop (src/desk/settings.s). The upper half is
 ; the lower half reversed, which is how text mode reverses a cell.
 
         .include "sixtyfour.inc"
@@ -76,7 +77,6 @@ own_shapes:
         .byte   CH_CLOSE,        $00,$00,$3C,$3C,$3C,$3C,$00,$00
         .byte   CH_ZOOM,         $18,$3C,$7E,$18,$18,$18,$18,$00
         .byte   CH_UNZOOM,       $18,$3C,$7E,$18,$18,$7E,$3C,$18
-        .byte   CH_DESKTOP,      $88,$00,$22,$00,$88,$00,$22,$00
         .byte   CH_DRIVE_TL,     $FF,$9F,$9F,$9F,$9F,$80,$80,$BF   ; a floppy
         .byte   CH_DRIVE_TR,     $FC,$CA,$C9,$C9,$F9,$01,$01,$FD
         .byte   CH_DRIVE_BL,     $A0,$A0,$A0,$A0,$A0,$A0,$FF,$00
