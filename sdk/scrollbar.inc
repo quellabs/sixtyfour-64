@@ -3,7 +3,8 @@
 ; value goes from 0 to SB_MAX; the arrows move it by one, a click in the
 ; track by SB_PAGE, and the thumb can be dragged. Each change the user
 ; makes is broadcast to its owner as CM_SCROLLBAR_CHANGED, with the bar
-; as the info.
+; as the info. With SB_MAX 0 there is nothing to scroll: it is grey, with
+; no thumb.
 ;
 ; Include it after view.inc. A program that uses it names "SCROLLBAR" in
 ; its tag, and at init puts the class in its bars (WIDGET_CLASS) and

@@ -3,7 +3,8 @@
 ;
 ; An arrow at each end, the track between, and the thumb in the track at
 ; cell value * (track - 1) / highest. Dragging the thumb sets the value
-; the other way round, rounded.
+; the other way round, rounded. With a highest value of 0 there is nothing
+; to scroll: the bar is grey, with no thumb.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -41,7 +42,7 @@ FIELDS      = * - value
 arrows_at:  .res 1              ; its arrows in shapes: 0 vertical, 2 not
 length:     .res 1              ; cells along the bar
 track:      .res 1              ; cells of the track: length - 2
-thumb:      .res 1              ; the thumb's cell in the track
+thumb:      .res 1              ; the thumb's cell in the track, or NO_THUMB
 along:      .res 1              ; the mouse's cell along the bar
 part:       .res 1              ; what was clicked: PART_
 cell:       .res 1              ; the cell dragged to
@@ -51,6 +52,8 @@ PART_DOWN   = 1                 ; the last
 PART_PAGE_UP = 2                ; the track before the thumb
 PART_PAGE_DOWN = 3              ; and after it
 PART_THUMB  = 4
+
+NO_THUMB    = $FF               ; past any cell; bit 7 set in no other
 
         .segment "CODE"
 
@@ -106,11 +109,11 @@ load_fields:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Works out the thumb's cell: value * (track - 1) / highest, rounded; 0
-; when the highest is 0.
+; Works out the thumb's cell: value * (track - 1) / highest, rounded;
+; NO_THUMB when the highest is 0.
 ; ------------------------------------------------------------------------
 place_thumb:
-        lda     #0
+        lda     #NO_THUMB
         sta     thumb
         lda     highest
         ora     highest + 1
@@ -235,10 +238,15 @@ cell_code:
         lda     shapes,y
         tay
         lda     #COLOR_WHITE
-        rts
+        bne     @colour                 ; always
 @track:
         ldy     #CH_TRACK
         lda     #COLOR_LIGHTBLUE
+@colour:
+        bit     thumb
+        bpl     @done
+        lda     #COLOR_GREY             ; nothing to scroll
+@done:
         rts
 
 ; ------------------------------------------------------------------------
