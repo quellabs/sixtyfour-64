@@ -219,7 +219,7 @@ giving the view's memory back.
 ```asm
         lda     #<clock                 ; a view of its own
         ldx     #>clock
-        ldy     #50                     ; a second, on PAL
+        ldy     FRAME_RATE              ; a second: 50 frames, or 60 on NTSC
         jsr     timer_set
 ```
 

@@ -75,7 +75,7 @@ each part of that:
   Vision's `TRect` (`intersect`, `union`, `contains`, `grow`, `move`).
   Rewritten for signed 8-bit coordinates (step 2), as windows may hang
   over the screen's edge, they become much smaller and faster.
-- **Small pieces:** `detect_video_standard` for PAL and NTSC (step 8),
+- **Small pieces:** `detect_video_standard` for PAL and NTSC (built as `find_rate`),
   `disable_basic_rom`, and the virtual registers `r0` to `r3` in zero
   page, the same idea as this plan's calling convention.
 
@@ -652,6 +652,10 @@ So an application may take the whole screen but the menu bar.
   with the right button, or F for a joystick. Tests:
   `tests/test_minesweeper.s`; in VICE games won and lost, on PAL and
   NTSC.
+- **PAL or NTSC** (user's question, from this game's clock): the start
+  measures it once (`find_rate`, `system.s`) and leaves the frames in a
+  second at `FRAME_RATE` (`$04FE`). The game and the double click's half
+  second use it. The mouse is still read at half a PAL frame.
 - With `FONT` not to be read, `screen_take` says so and the application
   ends.
 - Checked in VICE with `tests/files/takeall.s`, which changes all 236

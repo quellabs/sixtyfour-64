@@ -22,7 +22,7 @@ status_rq:  REQUEST 8, STATUS_UNIT, IO_READ, status_text, STATUS_MAX, 0
 command_rq: REQUEST 8, STATUS_UNIT, IO_WRITE, 0, 0, 0
 
 ; In the jump table's page, after its entries (jumptab.s keeps them off).
-status_text     = SYSTEM_DRIVE - STATUS_MAX - 1
+status_text     = FRAME_RATE - STATUS_MAX - 1
 
         .segment "RODATA"
 
