@@ -19,7 +19,7 @@
 
 classes:
         .word   draw_list, list_handle_event, list_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
+        .word   list_change_bounds, view_valid, view_shutdown
 bar_name        = need_1        ; the tag's
 
         .segment "CODE"
@@ -489,7 +489,8 @@ select_item:
 
 ; ------------------------------------------------------------------------
 ; Sets the scroll bar, if any: value the focused item, maximum the last,
-; page the rows shown less one.
+; page the rows shown less one. It is hidden while every item is in
+; sight.
 ; ------------------------------------------------------------------------
 set_bar:
         ldy     #LB_BAR + 1
@@ -533,12 +534,52 @@ set_bar:
         lda     focused
         ldx     focused + 1
         jsr     bar_set
+        jsr     all_fit
+        lda     #0
+        rol     a
+        tax
+        lda     #SF_VISIBLE
+        ldy     #CLASS_SET_STATE
+        jsr     call_method
         pla
         sta     self
         pla
         sta     self + 1
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Tells whether the rows are enough for all the items.
+;
+; @return C  clear when they are
+; ------------------------------------------------------------------------
+all_fit:
+        lda     count + 1
+        cmp     #1
+        bcs     @done
+        lda     count                   ; C clear: count - height - 1
+        sbc     height
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the list its new place and size, its first item back at the top
+; when all of them fit, and sets the bar, there or not.
+;
+; @param r0  the rectangle, in its owner
+; ------------------------------------------------------------------------
+list_change_bounds:
+        jsr     view_change_bounds
+        jsr     load_fields
+        jsr     all_fit
+        bcs     @bar
+        lda     #0
+        sta     top
+        sta     top + 1
+        jsr     store_fields
+@bar:
+        jmp     set_bar
+
 ; ------------------------------------------------------------------------
 ; Redraws the list when it gains or loses the focus, which changes the
 ; focused item's colour.
