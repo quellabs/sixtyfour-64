@@ -600,6 +600,12 @@ So an application may take the whole screen but the menu bar.
 - **Restoring the font:** `FONT` builds it again. It is kept in memory,
   not purgeable, while the application runs (704 bytes), so that ending
   never needs a disk.
+- **Restoring the desktop's pattern:** `FONT` leaves `CH_DESKTOP` empty,
+  as its shape is the user's (*Settings*). So `look_set`
+  (`src/desk/settings.s`) comes after it, as at the start: it draws the
+  character again from `desk_pattern`, its reversed one too, and gives the
+  border its colour back. `desk_pattern` stays in memory, so this needs no
+  disk either.
 - **Sprites:** the pointer keeps sprite 0 and its shape at `$C400`; the
   application takes others (`sprite_take`). Their shapes must be in the
   VIC-II's bank 3, where only the application's own characters are free:
