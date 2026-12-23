@@ -18,12 +18,13 @@
         .import lib_find, lib_use, lib_release
         .import o65_load
         .importzp o65_want
-        .import mem_init
+        .import mem_init, mem_new_block, mem_dispose_block
         .import __HIBSS_RUN__, __HIBSS_SIZE__
         .importzp r0, r1
 
 TEST_HEAP = $8000
 TEST_END  = TEST_HEAP + 8192
+ALL_ROOM  = 8192 - MP_GROUP_SIZE - 2 * HEADER    ; but the master pointers'
 
         .segment "ZEROPAGE"
 
@@ -36,6 +37,7 @@ check:  .res 1
 left:   .res 2                  ; the bytes the reading routine still gives
 loads:  .res 1                  ; the files load_file was asked for
 save_y: .res 1
+before: .res 1                  ; loads, earlier
 
         .segment "RODATA"
 
@@ -141,6 +143,7 @@ _main:
         jsr     plain_checks
         jsr     widget_checks
         jsr     refusal_checks
+        jsr     purge_checks
         lda     #0
         tax
         rts
@@ -218,6 +221,44 @@ refusal_checks:
 
         ; 18: WIDGETONE (in use) still found after all that.
         WITH    lib_find, widgetone_name
+        EXPECT_CC
+        rts
+
+; ------------------------------------------------------------------------
+; Libraries given back leave nothing behind when the room is needed, their
+; data included, and are read again when asked for.
+; ------------------------------------------------------------------------
+purge_checks:
+        ; 19: in use, LIBONE and WIDGETONE keep their room.
+        lda     #<ALL_ROOM
+        ldx     #>ALL_ROOM
+        ldy     #OWNER_MAIN
+        jsr     mem_new_block
+        EXPECT_CS
+
+        ; 20: given back, all the heap can be had.
+        WITH    lib_release, widgetone_name
+        lda     #<ALL_ROOM
+        ldx     #>ALL_ROOM
+        ldy     #OWNER_MAIN
+        jsr     mem_new_block
+        EXPECT_CC
+        jsr     mem_dispose_block
+
+        ; 21-25: both are gone, and read again, 2 files more.
+        WITH    lib_find, libone_name
+        EXPECT_CS
+        lda     loads
+        sta     before
+        WITH    lib_use, widgetone_name
+        EXPECT_CC
+        jsr     entry_call
+        EXPECT_AX $5A17
+        lda     loads
+        sec
+        sbc     before
+        EXPECT_A 2
+        WITH    lib_find, libone_name
         EXPECT_CC
         rts
 

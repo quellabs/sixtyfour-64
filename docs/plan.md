@@ -2719,9 +2719,9 @@ keeps it out for good. Four changes, made before any REU code:
      goes, and a program without data needs none: most data blocks lie
      together with nothing between (672 bytes lost to these gaps with
      NOTEPAD and CALC64 open before, some 70 after).
-   - **Marked:** (built 2026-12-20) `BF_DATA` in the header tells a
-     program's data block from the fixed blocks a program asks for
-     itself; the loader sets it when it cuts the block to size.
+   - **Marked:** (built 2026-12-23) a program's data block has its
+     code's handle in `H_MASTER`, 0 in the fixed blocks a program asks
+     for itself (*Data goes with its code*).
    - **Kept small: large buffers in handles.** Everything in the data
      block is fixed; a buffer in a handle can move, and later go to the
      REU by itself. The rule for applications: the data block holds
@@ -3729,6 +3729,22 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       all, swapped when another application's handler runs (no limit,
       but each handler has to call for it, and one that does not fails
       only beside another application).
+
+  **Data goes with its code** (built 2026-12-23): a library thrown away
+  left its data block behind, until another library was read into its
+  slot: memory lost just when it was short (618 bytes with `FILEDLG`,
+  what it needs and `FONT`). Now the loader takes the block with
+  `mem_new_data`, which puts the code's handle in the block's header
+  (`H_MASTER`), and the allocator gives back every block that names a
+  handle when that is purged or given back (`forget`, memory.s). So the
+  library table, the extensions and `o65_give_back` keep no data block
+  of their own to give back: 38 bytes less, 2,373 free in the high area.
+  - Considered: code and data in one block, which would be simpler
+    still. But data blocks fill the room above the screen (`$C440` on),
+    where most code does not fit, and would then take it from below.
+  - Checked in VICE: five libraries given back, then a block of 26,000
+    bytes asked for: all five went with their data. Unit tests:
+    `test_library` (all the heap can be had again) and `test_memory`.
 
   **One interrupt list** (built 2026-12-23): the extensions' interrupt
   routines and the frame hooks were two tables with a loop each, and are

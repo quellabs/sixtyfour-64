@@ -12,7 +12,8 @@
 H_SIZE          = 0             ; 2: the whole block, header included
 H_FLAGS         = 2             ; 1: its kind, and BF_ bits
 H_OWNER         = 3             ; 1: whose it is
-H_MASTER        = 4             ; 2: a handle's master pointer, else 0
+H_MASTER        = 4             ; 2: a handle's master pointer; a program's
+                                ; data block's: its code's; else 0
 HEADER          = 6
 
 ; Kinds, and flags.
@@ -21,7 +22,6 @@ BK_FIXED        = 1
 BK_HANDLE       = 2
 BK_KIND         = %00000011
 BF_SWAP         = %00001000     ; may wait in expansion memory (mem_swappable)
-BF_DATA         = %00010000     ; a program's data and bss (the loader's)
 BF_STAYS        = %00100000     ; never moved (code, relocated by pages)
 BF_LOCKED       = %01000000     ; not moved, not purged, while locked
 BF_PURGEABLE    = %10000000     ; may be thrown away when room is needed

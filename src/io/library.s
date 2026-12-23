@@ -12,8 +12,8 @@
 ; A widget is read into OWNER_LIBRARY memory the first time it is asked
 ; for: from the asking program's drive (use_list's X), then the system
 ; drive. Its code is locked while it has users, as views point at its
-; classes, and purgeable after; one asked for after being purged is read
-; again.
+; classes, and purgeable after, its data with it; one asked for after
+; being purged is read again.
 ;
 ; So a widget may be reused with its variables as the last user left
 ; them, and a widget it needs may have been reloaded elsewhere. A widget
@@ -22,7 +22,7 @@
 ;
 ; Needed widgets are taken depth first, before the widget needing them,
 ; and given back after it. A widget that would need itself is refused
-; (taking), or the two would hold each other for ever. Each level takes
+; (TAKING), or the two would hold each other for ever. Each level takes
 ; some 12 bytes of stack while it is read, and each widget before it in a
 ; list 4.
 
@@ -34,18 +34,16 @@
 
         .importzp r0, r1, r2
         .import load_file
-        .importzp o65_handle, o65_data
+        .importzp o65_handle
         .import mem_lock, mem_unlock, set_flag, clear_flag
-        .import mem_dispose_handle, mem_dispose_block
+        .import mem_dispose_handle
 
 WIDGETS_MAX     = 8             ; known at once, in use or purgeable
 
         .segment "HIBSS"
 
-; Each slot's widget: its code's handle (0: none), its data, its users.
+; Each slot's widget: its code's handle (0: none), its users.
 handle_lo:  .res WIDGETS_MAX
-data_lo:    .res WIDGETS_MAX
-data_hi:    .res WIDGETS_MAX
 handle_hi:  .res WIDGETS_MAX    ; (lib_forget clears it and users as one)
 users:      .res WIDGETS_MAX    ; TAKING while its own widgets are being taken
 
@@ -56,34 +54,26 @@ name:       .res 2              ; the name looked for
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Reads the widget named in name, for lib_use, into a slot: first a purged
-; one, so its data block (never purgeable) is freed at last; then an empty
-; one; then an unused one (given back now). C set when every one is in use.
+; Reads the widget named in name, for lib_use, into a slot: an empty one
+; or a purged one's, else an unused one's (given back now). C set when
+; every one is in use.
 ; ------------------------------------------------------------------------
 read_new:
         ldx     #WIDGETS_MAX - 1
-@thrown:
-        lda     handle_hi,x
-        beq     @next
-        jsr     slot_tag
-        bcs     @take
-@next:
-        dex
-        bpl     @thrown
-
-        ldx     #WIDGETS_MAX - 1
-@empty:
+@slot:
         lda     handle_hi,x
         beq     @free
+        jsr     slot_tag
+        bcs     @take                   ; purged
         dex
-        bpl     @empty
+        bpl     @slot
 
         ldx     #WIDGETS_MAX - 1
-@slot:
+@unused:
         lda     users,x
         beq     @take
         dex
-        bpl     @slot
+        bpl     @unused
         sec
         rts
 
@@ -92,13 +82,6 @@ read_new:
         pha
         jsr     slot_handle
         jsr     mem_dispose_handle
-        pla
-        pha
-        tay
-        lda     data_hi,y               ; the loader always takes a block
-        tax
-        lda     data_lo,y
-        jsr     mem_dispose_block
         pla
         tax
         lda     #0
@@ -127,10 +110,6 @@ slot        = read_it + 1               ; the slot being read into
         sta     handle_lo,x
         lda     o65_handle + 1
         sta     handle_hi,x
-        lda     o65_data
-        sta     data_lo,x
-        lda     o65_data + 1
-        sta     data_hi,x
         bne     hold_new                ; always: a block's high byte
 
 ; ------------------------------------------------------------------------

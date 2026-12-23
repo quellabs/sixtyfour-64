@@ -28,7 +28,7 @@
         .import kext_none
 
         .import o65_give_back, frame_hook
-        .importzp o65_handle, o65_text, o65_data
+        .importzp o65_handle, o65_text
         .import mem_dispose_handle, mem_dispose_block, kext_take
         .importzp r0, r1, r2
 
@@ -62,7 +62,6 @@ device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 drive_message: .res 2 * DRIVES, 0 ; each drive's start-up message, or 0
 taking:     .res 1              ; the slot being started, or $FF
 handle:     .res 2 * EXT_MAX    ; each one's code handle
-data:       .res 2 * EXT_MAX    ; its data block
 started:    .res EXT_MAX        ; 1 once probed and started
 slot:       .res 1              ; the slot being worked on (times 2)
 best:       .res 1              ; the next to start or try, or $FF
@@ -168,10 +167,6 @@ store:
         sta     handle,x
         lda     o65_handle + 1
         sta     handle + 1,x
-        lda     o65_data
-        sta     data,x
-        lda     o65_data + 1
-        sta     data + 1,x
         txa
         lsr
         tax
@@ -319,13 +314,6 @@ give_back_slot:
         tax
         pla
         jsr     mem_dispose_handle
-        ldx     slot
-        lda     data,x
-        pha
-        lda     data + 1,x
-        tax
-        pla
-        jsr     mem_dispose_block
         ldx     slot
         lda     #0
         sta     ext_tag,x

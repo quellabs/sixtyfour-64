@@ -17,6 +17,7 @@
         .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
         .import mem_grow_down
         .import mem_reserve, mem_set_size, mem_cut_block, mem_fixed_high
+        .import mem_new_data
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -144,6 +145,7 @@ _main:
         jsr     grow_checks
         jsr     group_checks
         jsr     place_checks
+        jsr     data_checks
 
         lda     #0
         tax
@@ -607,7 +609,7 @@ group_checks:
 ; ------------------------------------------------------------------------
 ; Placing once the start is over (mem_fixed_high): fixed blocks from the
 ; heap's top down, handles still low, a new group of master pointers low;
-; a program's data block cut and marked.
+; a program's data block cut.
 ; ------------------------------------------------------------------------
 place_checks:
         jsr     mem_fixed_high
@@ -642,7 +644,7 @@ place_checks:
         jsr     expect_below
 
         ; 61: the first block cut to 50 bytes, as the loader does with a data
-        ; block: where it was, and marked BF_DATA.
+        ; block, where it is.
         lda     b1
         sta     r1
         lda     b1 + 1
@@ -652,16 +654,17 @@ place_checks:
         jsr     mem_cut_block
         lda     b1
         sec
-        sbc     #HEADER - H_FLAGS
+        sbc     #HEADER - H_SIZE
         sta     p
         lda     b1 + 1
         sbc     #0
         sta     p + 1
-        ldy     #0
+        ldy     #1
         lda     (p),y
-        and     #BK_KIND | BF_DATA
-        ldx     #0
-        EXPECT_AX BK_FIXED | BF_DATA
+        tax
+        dey
+        lda     (p),y
+        EXPECT_AX 50 + HEADER
 
         ; 62-63: 40 more handles bring a third group: it goes low, so the room just
         ; below the second block stays free.
@@ -681,6 +684,95 @@ place_checks:
 
         ldy     #2
         jmp     mem_dispose_from
+
+; ------------------------------------------------------------------------
+; Code with a data block of its own (mem_new_data): the block goes when
+; the code is given back or purged, another code's stays.
+; ------------------------------------------------------------------------
+data_checks:
+        ldy     #2
+        jsr     mem_dispose_from
+        jsr     mem_largest
+        sta     was
+        stx     was + 1
+
+        ; Two codes, each with its data, the first's cut as the loader does.
+        jsr     code_with_data
+        sta     p1
+        stx     p1 + 1
+        lda     code
+        sta     h1
+        lda     code + 1
+        sta     h1 + 1
+        lda     p1
+        sta     r1
+        lda     p1 + 1
+        sta     r1 + 1
+        lda     #<200
+        ldx     #>200
+        jsr     mem_cut_block
+        jsr     code_with_data
+        sta     p2
+        stx     p2 + 1
+
+        ; The first given back: its data too, the second's not.
+        WITH    mem_dispose_handle, h1
+        WITH    mem_owner_of, p1
+        ldx     #0
+        EXPECT_AX OWNER_NONE
+        WITH    mem_owner_of, p2
+        ldx     #0
+        EXPECT_AX 2
+
+        ; Not purged while locked; then all the room is had again, so its
+        ; data went with it.
+        WITH    mem_purgeable, code
+        WITH    mem_lock, code
+        lda     was
+        ldx     was + 1
+        ldy     #3
+        jsr     mem_new_block
+        EXPECT_CS
+        WITH    mem_owner_of, p2
+        ldx     #0
+        EXPECT_AX 2
+        WITH    mem_unlock, code
+        lda     was
+        ldx     was + 1
+        ldy     #3
+        jsr     mem_new_block
+        EXPECT_CC
+        DEREF   code
+        lda     p + 1
+        jsr     expect_zero
+
+        ; All given back: as it was.
+        ldy     #2
+        jsr     mem_dispose_from
+        jsr     mem_largest
+        EXPECT_AX_VAR was
+        rts
+
+; ------------------------------------------------------------------------
+; Makes code of 100 bytes and its data of 300, of owner 2.
+;
+; @return A  the data, low byte (X high byte); code the handle
+; ------------------------------------------------------------------------
+code_with_data:
+        lda     #100
+        ldx     #0
+        ldy     #2
+        jsr     mem_new_code
+        sta     code
+        stx     code + 1
+        sta     r1
+        stx     r1 + 1
+        lda     #<300
+        ldx     #>300
+        ldy     #2
+        jsr     mem_new_data
+        EXPECT_CC
+        rts
 
 ; ------------------------------------------------------------------------
 ; Fails unless the last compare found A below the value (C clear).
