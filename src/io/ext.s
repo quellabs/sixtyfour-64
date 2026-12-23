@@ -24,7 +24,7 @@
 
         .export ext_add, ext_start_all, ext_count, ext_tag
         .export ext_idle, device_ext, drive_message, device_take, device_message
-        .export ext_start_over
+        .export ext_start_over, ext_has_kind
         .import kext_none
 
         .import o65_give_back, frame_hook
@@ -173,6 +173,38 @@ store:
         lda     #0
         sta     started,x
         clc
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether an extension of a kind is kept: what TAG_NEEDS asks for,
+; its hardware there if it was probed.
+;
+; @param A  the kind
+; @return C  clear when there is one. Changes A, X, Y and r0.
+; ------------------------------------------------------------------------
+ext_has_kind:
+        sta     @kind + 1
+        ldx     ext_count
+@slot:
+        dex
+        bmi     @none
+        txa
+        asl
+        tay
+        lda     ext_tag + 1,y
+        beq     @slot                   ; given back
+        sta     r0+1
+        lda     ext_tag,y
+        sta     r0
+        ldy     #TAG_KIND
+        lda     (r0),y
+@kind:
+        cmp     #0                      ; the kind, written above
+        bne     @slot
+        clc
+        rts
+@none:
+        sec
         rts
 
 ; ------------------------------------------------------------------------

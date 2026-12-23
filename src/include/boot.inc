@@ -47,7 +47,8 @@ BOOT_KXT_SIZE   = 17
 SYSTEM_START    = 2061
 
 ; The o65 header options the build adds: an icon, and the tag's first
-; TAG_COMMON bytes, always first, so a file's kind shows in its first bytes.
+; bytes (TAG_COMMON, an extension's TAG_HEAD), always first, so a file's
+; kind and what it needs show in its first bytes.
 O65_ICON        = $10
 O65_TAG         = $11
 O65_PACKED      = $12             ; 2: a packed file's size unpacked (o65.s)

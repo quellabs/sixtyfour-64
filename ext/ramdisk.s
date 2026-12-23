@@ -60,7 +60,7 @@ ramdisk_request = take_request
 
         .segment "TAG"
 
-        EXTENSION KIND_STORAGE, 1, 0, start, 0, 0, take_request, 0, 0, 0, "RAMDISK"
+        EXTENSION KIND_STORAGE, 1, 0, KIND_MEMORY, start, 0, 0, take_request, 0, 0, 0, "RAMDISK"
 
         .segment "RODATA"
 

@@ -2,13 +2,16 @@
 ; start. It finds the extensions on the system drive (USR files whose tag,
 ; read from the first header option O65_TAG, is an extension's) and lists
 ; them with a check box each, checked when the file EXTENSIONS names them.
+; One that needs a kind of KEXT that is not running (the RAM disk without
+; expansion memory) is not shown; if the list names it, it stays there.
 ; Save rewrites EXTENSIONS; changes take effect at the next start. A click
 ; on a box, SPACE or a double click toggles it.
 ;
 ; The list is written as EXTENSIONS.TMP first, then the old one is
 ; scratched and the new one renamed: a list cut short would leave a system
 ; that cannot start. Nor is a list saved without a storage extension, as
-; the system could not then read its disk.
+; the system could not then read its disk (one that needs a KEXT does not
+; count). Those that need one are listed last, so it is loaded before.
 
         .include "sixtyfour.inc"
         .include "event.inc"
@@ -39,8 +42,8 @@ COMMAND_MAX     = 40
 LIST_MAX        = EXTENSIONS_MAX * NAME_SIZE ; at most that many checked
 
 ; A file's first bytes, as build.ps1 writes them: the o65 header (26
-; bytes), then option O65_TAG: length, type and the tag's common part.
-HEAD_SIZE       = 26 + 2 + TAG_COMMON
+; bytes), then option O65_TAG: length, type and the tag's first part.
+HEAD_SIZE       = 26 + 2 + TAG_HEAD
 OPTION_AT       = 26
 O65_TAG         = $11
 TAG_AT          = 28
@@ -108,9 +111,14 @@ box:        .byte "[ ] "            ; a line's start (set_mark)
         .segment "BSS"
 
 owner:      .res 1
-count:      .res 1              ; the extensions found (the lines)
+; Each extension found: those shown, the lines, from 0 up to count, the
+; others from hidden up. The kinds of the rest are 0.
+count:      .res 1
+hidden:     .res 1
+slot:       .res 1              ; the one worked on
 file:       .res 1              ; the one looked at
 kinds:      .res FOUND_MAX      ; each extension's KIND_
+needs:      .res FOUND_MAX      ; 1 when it needs a KEXT
 checked:    .res FOUND_MAX      ; 1 when its box is checked
 texts:      .res FOUND_MAX * TEXT_SIZE ; the lines: "[x] " and a name
 items:      .res FOUND_MAX * 2  ; the list's table of them
@@ -125,6 +133,7 @@ list_text:  .res LIST_MAX + 1   ; the list, as read or as written
 list_len:   .res 1
 at:         .res 1              ; where in the list or a name
 item:       .res 1              ; the check box worked on
+last:       .res 1              ; make_list's: 1 for those that need a KEXT
 command:    .res COMMAND_MAX    ; a DOS command, or a name to open
 command_len: .res 1
 
@@ -144,6 +153,8 @@ init:
         sta     write_rq + RQ_DEVICE
         sta     close_rq + RQ_DEVICE
         jsr     find_widgets
+        lda     #FOUND_MAX
+        sta     hidden
         jsr     busy                    ; count starts at 0 (BSS)
         jsr     find_extensions
         jsr     read_list
@@ -469,7 +480,7 @@ text_place:
 
 ; ------------------------------------------------------------------------
 ; Looks at each USR file on the system drive, in the order of their
-; names, for the extensions: count and the lines' names.
+; names, for the extensions: count, hidden and their names.
 ; ------------------------------------------------------------------------
 find_extensions:
         lda     #<dir_name
@@ -499,8 +510,8 @@ find_extensions:
         cmp     found
         bcs     @given
         lda     count
-        cmp     #FOUND_MAX
-        bcs     @given
+        cmp     hidden
+        bcs     @given                  ; no room for another
         jsr     look_at_file
         inc     file
         bne     @file                   ; always: at most 128
@@ -512,11 +523,13 @@ find_extensions:
         rts
 
 ; ------------------------------------------------------------------------
-; Copies the name of file to line count, cut to NAME_MAX.
+; Copies the name of file to extension A, cut to NAME_MAX.
 ;
+; @param A   the extension, for slot
 ; @return r1  the name there
 ; ------------------------------------------------------------------------
 copy_name:
+        sta     slot
         lda     table
         sta     r0
         lda     table + 1
@@ -529,7 +542,7 @@ copy_name:
         iny
         lda     (r0),y
         sta     r2 + 1
-        lda     count
+        lda     slot
         jsr     name_place
         sta     r1
         sty     r1 + 1
@@ -547,9 +560,11 @@ copy_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Looks at file: if an extension, it becomes a line of the list.
+; Looks at file: if an extension, it becomes a line of the list, or one
+; hidden when what it needs is not running.
 ; ------------------------------------------------------------------------
 look_at_file:
+        lda     count
         jsr     copy_name
         lda     #0                      ; the command emptied
         sta     command_len
@@ -575,11 +590,24 @@ look_at_file:
         beq     @done
         cmp     #KIND_APPLICATION
         bcs     @done
-        ldx     count
-        sta     kinds,x
-        lda     #0
-        sta     checked,x
+        lda     file_head + TAG_AT + TAG_NEEDS
+        beq     @shown
+        jsr     kext_find
+        bcc     @shown
+        dec     hidden
+        lda     hidden
+        jsr     copy_name
+        jmp     @keep
+@shown:
         inc     count
+@keep:
+        ldx     slot
+        lda     file_head + TAG_AT + TAG_KIND
+        sta     kinds,x
+        lda     file_head + TAG_AT + TAG_NEEDS
+        beq     @done                   ; needs and checked are 0 (BSS)
+        lda     #1
+        sta     needs,x
 @done:
         rts
 
@@ -666,10 +694,12 @@ check_line:
         inx
         stx     at
 
-        ldx     count
+        ldx     #FOUND_MAX
 @item:
         dex
         bmi     @done
+        lda     kinds,x
+        beq     @item                   ; none there
         stx     item
         jsr     item_matches
         ldx     item
@@ -762,12 +792,12 @@ write_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether a storage extension is checked.
+; Tells whether a storage extension is checked that needs no KEXT.
 ;
 ; @return C  clear when one is
 ; ------------------------------------------------------------------------
 storage_checked:
-        ldx     count
+        ldx     #FOUND_MAX
 @item:
         dex
         bmi     @none
@@ -776,6 +806,8 @@ storage_checked:
         bne     @item
         lda     checked,x
         beq     @item
+        lda     needs,x
+        bne     @item
         clc
         rts
 @none:
@@ -789,7 +821,7 @@ storage_checked:
 ; ------------------------------------------------------------------------
 count_checked:
         lda     #0
-        ldx     count
+        ldx     #FOUND_MAX
 @item:
         dex
         bmi     @counted
@@ -801,19 +833,25 @@ count_checked:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the list: each checked extension's name and a RETURN.
+; Makes the list: each checked extension's name and a RETURN, those that
+; need a KEXT last.
 ; ------------------------------------------------------------------------
 make_list:
         lda     #0
         sta     list_len
+        sta     last
+@round:
+        lda     #0
         sta     item
 @item:
-        lda     item
-        cmp     count
-        bcs     @done
-        tax
+        ldx     item
+        cpx     #FOUND_MAX
+        bcs     @listed
         lda     checked,x
         beq     @next
+        lda     needs,x
+        cmp     last
+        bne     @next
         txa
         jsr     name_place
         sta     r0
@@ -834,8 +872,12 @@ make_list:
         stx     list_len
 @next:
         inc     item
-        bne     @item
-@done:
+        bne     @item                   ; always
+@listed:
+        inc     last
+        lda     last
+        cmp     #2
+        bcc     @round
         rts
 
 ; ------------------------------------------------------------------------

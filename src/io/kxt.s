@@ -1,7 +1,9 @@
 ; Loading the extensions at start (docs/plan.md, "Built in and loaded"):
 ; those named in the boot disk's list (the SEQ file EXTENSIONS, which the
 ; boot loader read). The disk is not searched; a listed file whose tag
-; says it is no extension, or that cannot be loaded, is left out.
+; says it is no extension, or that cannot be loaded, is left out. One that
+; needs a KEXT not loaded (yet) is given up after its first bytes, and
+; tried again after the others.
 ;
 ; Start-up only: in BOOT, which becomes heap after start (system.s). The
 ; KERNAL is banked in only for each call and byte read, BASIC never, so
@@ -74,6 +76,8 @@ saved_a:    .res 1
 saved_x:    .res 1
 saved_y:    .res 1
 current:    .res 1              ; the name being loaded
+to_load:    .res BOOT_KXT_MAX   ; 1 for each name still to be loaded
+added:      .res 1              ; how many this time round
 file_name:  .res NAME_MAX + 1   ; and the name itself, ending in 0
 owner:      .res 1              ; read_named's
 drive:      .res 1              ; kxt_identify's: the drive, less 8
@@ -204,16 +208,42 @@ kxt_load_all:
         sta     device
 
         jsr     find_names
+        lda     #1
+        ldx     #BOOT_KXT_MAX - 1
+@name:
+        sta     to_load,x
+        dex
+        bpl     @name
+
+        ; Each name in turn; then again, while that brought any, those that
+        ; need a kind that was not there.
+@round:
         lda     #0
         sta     current
+        sta     added
 @file:
-        lda     current
-        cmp     name_count
-        bcs     @done
+        ldx     current
+        cpx     name_count
+        bcs     @end
+        lda     to_load,x
+        beq     @next
         jsr     load_file
+        bcs     @left_out
+        inc     added
+@once:
+        ldx     current
+        lda     #0
+        sta     to_load,x
+@next:
         inc     current
-        bne     @file
-@done:
+        bne     @file                   ; always
+@left_out:
+        cmp     #LOAD_NOT_MET
+        bne     @once
+        beq     @next                   ; always
+@end:
+        lda     added
+        bne     @round
         rts
 
 ; ------------------------------------------------------------------------
@@ -533,6 +563,8 @@ name_char:
 
 ; ------------------------------------------------------------------------
 ; Loads the file named current as an extension, or silently skips it.
+;
+; @return C  set when it was left out: A then why
 ; ------------------------------------------------------------------------
 load_file:
         jsr     current_name
@@ -543,7 +575,8 @@ load_file:
         bcs     @done                   ; left out
         jsr     ext_add
         bcs     @done
-        jmp     show_icon
+        jsr     show_icon
+        clc
 @done:
         rts
 

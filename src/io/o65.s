@@ -13,7 +13,8 @@
 ; Header options added by build.ps1: O65_ICON carries an icon, copied at
 ; start for the splash screen (o65_icons) and never kept; O65_TAG copies
 ; the tag's start, so a file of the wrong kind (o65_want) is turned away
-; before any memory is taken.
+; before any memory is taken, and while the system starts an extension
+; that needs a kind of KEXT that is not there.
 ;
 ; A packed file (KIND_PACKED, bit 7, in that copy) has its text and data
 ; each packed by exomizer ("level -f", less the start address) as its
@@ -44,6 +45,7 @@
         .import mem_new_code, mem_new_data, mem_new_block, mem_set_size
         .import mem_cut_block, mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
         .import tabl_bi, tabl_lo, tabl_hi
+        .import ext_has_kind
         .importzp r0, r1
 
 ; The longest sequence build.ps1 lets exomizer copy (its -M): it must be
@@ -85,16 +87,16 @@ SEG_BSS         = 4
 ; Cleared by o65_load too: absolute values do not move, nothing packed.
 delta_low:  .res SEG_BSS + 1    ; what each segment moved by
 delta_high: .res SEG_BSS + 1
-tag_head:   .res TAG_COMMON     ; the O65_TAG option's bytes
+tag_head:   .res TAG_HEAD       ; the O65_TAG option's bytes
 head:       .res O_HEAD
 packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
 KEPT        = * - tag_head      ; what the options fill, from tag_head on
 
         .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
 ; read_header reads the marker into the 6 bytes before head, both written
-; again before they are used: the bss's delta and tag_head (whose first
-; byte it leaves at 0, as the tag's magic is not: no O65_TAG read yet).
-        .assert tag_head + TAG_COMMON = head && head - 6 = delta_high + SEG_BSS, error, "the marker lands before head"
+; again before they are used: tag_head but its first byte, which stays 0,
+; as the tag's magic is not: no O65_TAG read yet.
+        .assert tag_head + TAG_HEAD = head && head - 6 = tag_head + 1, error, "the marker lands before head"
 
         .segment "KERNELZP": zeropage
 
@@ -335,6 +337,7 @@ no_tag:
         .byte   $2C
 bad:
         lda     #O65_BAD
+fail:                                   ; A the error
         ldx     stack_at
         txs
         sec
@@ -535,11 +538,15 @@ o65_no_icons:
         sta     option_byte
         rts
 
-; Gets each byte of an option while the system starts, in A, Y its place +
-; KEPT and option its type: stores an icon's. Keeps A, X and Y.
+; Gets each byte of an option while the system starts, in A, Y its place
+; from tag_head and option its type: stores an icon's (KEPT on), and at
+; the tag's TAG_NEEDS fails (LOAD_NOT_MET) when there is no such KEXT.
+; Keeps A, X and Y; changes r0.
 icon_byte:
         pha
         lda     option
+        cmp     #O65_TAG
+        beq     tag_byte
         cmp     #O65_ICON
         bne     not_icon
         cpy     #KEPT + ICON_SIZE
@@ -548,9 +555,24 @@ icon_byte:
 store_icon:
         sta     $0000,y
         rts
+tag_byte:
+        cpy     #TAG_NEEDS
+        bne     not_icon
+        pla
+        pha
+        beq     not_icon                ; it needs none
+        stx     option                  ; (its type, no longer needed: the
+        jsr     ext_has_kind            ; tag's last byte)
+        lda     #LOAD_NOT_MET
+        bcs     fail_far
+        ldx     option
+        ldy     #TAG_NEEDS
+        .assert TAG_NEEDS = TAG_HEAD - 1, error, "option is free only at the option's last byte"
 not_icon:
         pla
         rts
+fail_far:
+        jmp     fail
 
 ; ------------------------------------------------------------------------
 ; Says whether the last file read has KIND_NO_ICON in its tag's copy.

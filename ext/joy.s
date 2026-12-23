@@ -13,7 +13,7 @@ JOY_FAST        = 24            ; calls it is held before it speeds up
 
         .segment "TAG"
 
-        EXTENSION KIND_POINTER, 1, 0, 0, 0, 0, 0, 0, interrupt, 0, "JOY"
+        EXTENSION KIND_POINTER, 1, 0, 0, 0, 0, 0, 0, 0, interrupt, 0, "JOY"
 
         .segment "BSS"
 

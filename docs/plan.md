@@ -1021,7 +1021,8 @@ the types its DOS gives (PRG, SEQ, USR), and a suffix costs four of a
 name's sixteen characters. So extensions, applications and widgets are
 plain USR files, and the kind is in the file: the build copies the
 start of its tag (below) into the first option of its o65 header
-(`O65_TAG`), so a file's kind is known from its first 33 bytes. The o65
+(`O65_TAG`), so a file's kind is known from its first 33 bytes, and what
+an extension needs from its first 35. The o65
 loader checks it there when asked for a kind (`o65_want`), before it
 takes any memory, and the fast loader can leave a file after its first
 block.
@@ -1154,11 +1155,12 @@ fields, then its name as text, so each kind carries only what it uses.
 | kind | 1 | pointer, storage, memory expansion, clock, printer, serial; application, widget |
 | version | 1 | of two copies of one extension, the higher is kept |
 
-An extension's own fields, 15 bytes:
+An extension's own fields, 16 bytes:
 
 | Field | Size | What |
 |---|---|---|
 | priority | 1 | the higher starts first |
+| needs | 1 | the kind of KEXT it cannot do without, or 0 (*What an extension needs*, below) |
 | `start` | 2 | start; a storage extension takes its devices (`device_take`) |
 | `stop` | 2 | let it go (not called until unloading comes) |
 | `probe` | 2 | is its hardware there? may be 0 |
@@ -1168,12 +1170,39 @@ An extension's own fields, 15 bytes:
 
 An application's are its `init` and `quit` and the names of the widgets
 it needs (6 bytes); a widget's its class tables and the widgets it needs
-(4 bytes). Then the name, ending in 0 (`1351`). So the tag is 20 bytes
+(4 bytes). Then the name, ending in 0 (`1351`). So the tag is 21 bytes
 and the name for an extension, 11 for an application, 9 for a widget.
 The loader checks the magic and that the api is not newer than the
-system's. The build copies the five common bytes into the file's first
-header option (`O65_TAG`), so the kind can be checked from the start of
+system's. The build copies the five common bytes, and an extension's
+priority and need, into the file's first header option (`O65_TAG`), so
+they can be checked from the start of
 the file (above).
+
+### What an extension needs
+
+(Built 2026-12-23, the user's idea: the system knows which extensions
+depend on one another, so it should use that.) An extension's tag names
+the **kind** of KEXT it needs (`TAG_NEEDS`, `KIND_MEMORY` for the RAM
+disk), not a file, so another KEXT for expansion memory will do as well
+as the REU's.
+
+- **At start** (`kxt_load_all`), an extension whose need is not among
+  those loaded is given up inside the file's header (`LOAD_NOT_MET`),
+  before memory is taken: without an REU the RAM disk's 23 blocks are
+  no longer read. It is tried again after the others, as long as a round
+  brought any, so the order of the list does not matter.
+- **The extension manager** does not show one whose need is not running
+  (`kext_find`). If the list names it, it stays in the list when saved,
+  so it is back when the REU is. Those that need a KEXT are written
+  last, so one round is enough. When the REU's own extension is turned
+  off, it must be turned on and the system started again before the RAM
+  disk is shown.
+- **Cost:** nothing resident but 2 bytes of BSS; the code is start-only.
+  API 17: an extension's fields moved up by one, so files built before
+  are refused.
+- Tested: `test_ext` 49 to 55; in VICE with a list naming RAMDISK before
+  REU, with an REU and without one, what was loaded, what the extension
+  manager shows and what it saves.
 
 ### Matching
 
@@ -1198,8 +1227,8 @@ are, so matching works where the hardware can answer:
   bus's (IEC), which takes every drive that answered and is still free.
   A device not on the bus is taken the same way: the RAM disk takes 16.
   A storage extension that took none is given back. What one extension
-  needs of another (the RAM disk the memory KEXT) is a matter of
-  priority: the KEXT's is higher, so it has started.
+  needs of another (the RAM disk the memory KEXT) is in its tag (below);
+  the KEXT's priority is higher, so it has started.
 - **Everything else is probed.** A pointer, memory expansion, clock or
   serial extension's `probe` looks for its own hardware: the REU's
   registers at `$DF00`, a SwiftLink at `$DE00`. The first that finds it,
@@ -1295,7 +1324,8 @@ extension requests.
 (Planned 2026-12-22, not built; the user's decisions: one binary file,
 `SETTINGS`, for the system's settings only; safe defaults when it is
 damaged; applications keep their own settings, and may use the same
-library for them.)
+library for them; 2026-12-23: a program for each part, opened from a
+control panel, not one settings application.)
 
 The extension list `EXTENSIONS` is the only setting the system keeps
 between starts; everything else a user might want to choose is a
@@ -1408,6 +1438,20 @@ A program that changes a setting reads the file, changes its record,
 saves, all at once: two programs that save at nearly the same time can
 lose the slower one's change, never damage the file.
 
+### The programs
+
+(The user's decision, 2026-12-23: split, as Windows' control panel, not
+one settings application.)
+
+- **The control panel** is a window with the parts in it; a double click
+  on one starts its program and nothing more. The parts are a fixed list
+  in it: finding them by their tags would mean opening every file on the
+  disk, slow on a 1541.
+- **Each part is a small application**: Extensions (`EXTMANAGER`), Mouse
+  (record 2) and Desktop (record 3). Only the one open takes memory.
+  Each reads `SETTINGS` with `RECORDS`, puts its own records and saves;
+  the others' it leaves as they are.
+
 ### What changes
 
 - **The build** writes `SETTINGS` in place of `EXTENSIONS`: record 1
@@ -1432,8 +1476,6 @@ lose the slower one's change, never damage the file.
   cannot (extensions load only at start), but the double click's time
   and the desktop's pattern could, if the system had an entry to tell
   them. Otherwise every change waits for the next start.
-- A program to change the other settings (a control panel, as the
-  Mac's) or one per setting, as GEOS's preference managers.
 - The library's name: `RECORDS` cannot be `SETTINGS`, as the file has
   that name and a library is a file too.
 

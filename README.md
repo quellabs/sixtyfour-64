@@ -20,7 +20,7 @@ program instead.
 
 **Status:** steps 1 to 7 and 10 of [the plan](docs/plan.md) are built
 (10's sound and demo skipped for now); step 8 is checked in VICE (1541,
-1571, 1581); the REU (step 9) is not built yet.
+1571, 1581); the REU (step 9) is built.
 
 ## Using it
 
@@ -29,7 +29,7 @@ filer, which lists the drive's files and starts applications (double
 click, or SPACE). Its File menu renames, deletes and copies files; the
 extension manager (`EXTMANAGER`, started from the filer) chooses the
 extensions loaded at the next start (`RAMDISK`, a drive in the REU's
-memory, is off until turned on there). `NOTEPAD` edits SEQ files, `CALCULATOR`
+memory, is off until turned on there, and shown only with an REU). `NOTEPAD` edits SEQ files, `CALCULATOR`
 works with whole numbers.
 
 Click a window to bring it forward, drag its title to move it or its
