@@ -1,7 +1,7 @@
 ; The list box widget, LISTBOX (widgets/listbox.s), as Turbo Vision's
 ; TListBox: a list of texts, one a row, one of them focused, with a
 ; vertical scroll bar (SCROLLBAR, which LISTBOX reads in itself) whose
-; value is the focused item.
+; value is the focused item, hidden while every item is in sight.
 ;
 ; Clicking an item, the cursor keys, HOME and CLR move the focus, and a
 ; letter moves it to the next item starting with that letter; each move is
