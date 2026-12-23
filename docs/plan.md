@@ -530,7 +530,8 @@ applications (a clock) and full-screen ones (falling blocks) alike.
 
 ### The pointer entering and leaving a view (designed, not built)
 
-(The user's idea, 2026-12-23.) A view is told when the pointer comes
+(The user's idea, 2026-12-23; left for later, until something needs it.)
+A view is told when the pointer comes
 over it and when it goes: to light up a button, to change the pointer's
 shape over text (`pointer_set`), to explain an item in a line of text.
 
@@ -1330,12 +1331,11 @@ extension requests.
 (The user's decisions: one binary file, `SETTINGS`, for the system's
 settings only; safe defaults when it is damaged; applications keep their
 own settings, and may use the same library for them; 2026-12-23: a
-program for each part, opened from a control panel, not one settings
-application; and the double click's time and the desktop's look take
-effect at once. **Built 2026-12-23:** the file, its reading at start,
-`RECORDS`, the extension manager on it, and `settings_use`. **Not yet:**
-the control panel, Mouse and Desktop, and record 4, which has only its
-tag.)
+program for each part, started from the filer, without a control panel;
+the desktop's look takes effect at once; and the double click's time is
+fixed, not a setting. **Built 2026-12-23:** the file, its reading at start,
+`RECORDS`, the extension manager on it, `settings_use`, and
+`APPEARANCE`. **Not yet:** record 3, which has only its tag.)
 
 Before it, the extension list `EXTENSIONS` was the only setting the
 system kept between starts; everything else a user might want to choose
@@ -1376,9 +1376,8 @@ by the programs that change a setting.
 | Tag | Name | Data |
 |---|---|---|
 | 1 | extensions | the names of the extensions to load, each ending in 0, at most `BOOT_KXT_MAX` |
-| 2 | pointer | the double click's time in frames |
-| 3 | desktop | the pattern's character, its colour, the screen's border |
-| 4 | an extension's | the extension's name ending in 0, then its own bytes (the 1351's port, the RAM disk's size); one record for each extension that has options |
+| 2 | desktop | the pattern's character, its colour, the screen's border |
+| 3 | an extension's | the extension's name ending in 0, then its own bytes (the 1351's port, the RAM disk's size); one record for each extension that has options |
 
   An extension's options are keyed by its name, not by a tag of its own,
   so no one hands out tags to extensions. More tags are added as
@@ -1405,9 +1404,9 @@ extension among them), never without a disk.
 - **The table hands over two addresses:** `BOOT_KXTS`, record 1's length
   and names, which the loader finds anyway to count the units, and
   `BOOT_SETTINGS`, the whole block. `src/io/kxt.s` walks the names from
-  the first; the kernel knows nothing of records. The desktop takes the
-  pointer's and the desktop's records in its boot (`src/desk/settings.s`).
-  Later each extension may look for its own record 4 in its `start`. All
+  the first; the kernel knows nothing of records. The desktop takes
+  its record in its boot (`src/desk/settings.s`).
+  Later each extension may look for its own record 3 in its `start`. All
   this happens before `$B000` is given to the heap, so no one reads the
   file again, and what each needs it copies into its own variables.
 - **A record that is missing** (in a good file) gives its reader's own
@@ -1420,8 +1419,7 @@ extension among them), never without a disk.
 ### Using a changed setting at once
 
 `settings_use` (jump table, API 18) takes a buffer as `RECORDS` reads
-it, takes the pointer's and the desktop's records from it, and draws the
-desktop again in its new look, the border too. A program calls it after
+it, takes the desktop's record from it, and draws the desktop again in its new look, the border too. A program calls it after
 saving, or before, to show a choice. The extensions' record waits for
 the next start: extensions load only then. The pattern and its colour
 are among the variables programs share (`desk_pattern`, `desk_color`),
@@ -1458,23 +1456,29 @@ lose the slower one's change, never damage the file.
 good file back after every one. Checked in VICE: a start from the
 build's file, from one changed, from a damaged one (the defaults), from
 a `.TMP` alone, and from a 1581 (the KERNAL's path); the extension
-manager saving, the other records kept, record 4 among them;
+manager saving, the other records kept, an extension's among them;
 `settings_use` changing the pattern, its colour and the border on the
 running desktop.
 
 ### The programs
 
-(The user's decision, 2026-12-23: split, as Windows' control panel, not
-one settings application.)
+(The user's decisions, 2026-12-23: a small program for each part; no
+control panel, as its parts would be applications, which the filer
+starts; no Mouse program, as the double click's time is not for users
+to change.)
 
-- **The control panel** is a window with the parts in it; a double click
-  on one starts its program and nothing more. The parts are a fixed list
-  in it: finding them by their tags would mean opening every file on the
-  disk, slow on a 1541.
-- **Each part is a small application**: Extensions (`EXTMANAGER`), Mouse
-  (record 2) and Desktop (record 3). Only the one open takes memory.
-  Each reads `SETTINGS` with `RECORDS`, puts its own records and saves;
+- **Extensions** (`EXTMANAGER`), record 1.
+- **Appearance** (`APPEARANCE`, `apps/appearance.s`), record 2: the
+  pattern (16 to choose from, `patterns`), its colour and the border's,
+  each a row of swatches, the chosen one underlined. A click chooses, or
+  LEFT and RIGHT. The desktop shows a choice at once (`settings_use` on a
+  file of that one record); ended without Save, its `quit` puts the old
+  look back. The name `DESKTOP` is the main program's.
+- Each reads `SETTINGS` with `RECORDS`, puts its own record and saves;
   the others' it leaves as they are.
+- `tests/test_appearance.s`. In VICE: choosing with the pointer, Cancel
+  and the close box putting the old look back, Save kept through a
+  restart, the extensions' record as it was.
 
 ## Memory beyond 64 KiB
 

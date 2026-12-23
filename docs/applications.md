@@ -8,7 +8,8 @@ arithmetic, the kernel's jump table) is in [Writing programs for the
 kernel](programs.md). The examples
 are the applications in `apps/`: `calculator.s` is the shortest whole
 one; `notepad.s` reads and writes files; `extmanager.s` reads the
-directory and tags, shows a list box and writes a list; `filer.s` uses
+directory and tags, shows a list box and writes a list;
+`appearance.s` has a view class of its own and writes a setting; `filer.s` uses
 libraries and widgets and the drive's DOS commands; `shell.s` draws views of its own
 on the desktop.
 
@@ -345,7 +346,7 @@ is `jsr open_window` either way; entries are only added at the end.
 | `send_message` | A type, X command, r1 info | sent to `self` at once |
 | `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
 | `timer_set` (from `API_VERSION` 16) | A/X a view, Y frames (0: stop) | `CM_TIMER` that often; C no application's view |
-| `settings_use` (from `API_VERSION` 18) | A/X a settings file as `REC_READ` gives it | the double click's time, the pattern and the border used from now on |
+| `settings_use` (from `API_VERSION` 18) | A/X a settings file as `REC_READ` gives it | the desktop's pattern, its colour and the border used from now on |
 | **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |

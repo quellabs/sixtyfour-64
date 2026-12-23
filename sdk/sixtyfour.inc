@@ -34,7 +34,8 @@ rel_x           = $0711
 rel_y           = $0712
 cursor_on       = $0713         ; 1 while the blinking cursor is shown
 desk_pattern    = $0714         ; the desktop's pattern, for a view that lies on it,
-desk_color      = $0715         ; and its colour (settings.inc)
+desk_color      = $0715         ; and its colour (settings.inc);
+desk_border     = $0716         ; the screen's border's
 
 ; Each jump table entry's address, under its routine's name: the
 ; kernel's, then the desktop's.

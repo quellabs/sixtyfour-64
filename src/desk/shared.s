@@ -23,4 +23,4 @@ desk_border     = buf_at + 6            ; (settings.s)
         .assert buf_code = $06C0 && buf_color = $06E8, error, "the draw buffer moved"
         .assert buf_at = $0710 && rel_x = $0711 && rel_y = $0712, error, "buf_at moved"
         .assert cursor_on = $0713, error, "cursor_on moved"
-        .assert desk_pattern = $0714 && desk_color = $0715, error, "desk_pattern moved"
+        .assert desk_pattern = $0714 && desk_color = $0715 && desk_border = $0716, error, "desk_pattern moved"
