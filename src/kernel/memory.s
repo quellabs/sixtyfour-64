@@ -35,7 +35,7 @@
         .export mem_grow_fixed, mem_grow_down
         .export copy_down               ; mainprog.s's too
         .exportzp block_size
-        .export mem_cut_block           ; the o65 loader's, not in the jump table
+        .export mem_new_data, mem_cut_block ; the o65 loader's, not in the jump table
         .export brk_at                  ; irq.s's too
         .export address_of_r1           ; the o65 loader's too
         .export set_flag, clear_flag    ; library.s's too
@@ -220,6 +220,21 @@ mem_reserve:
         bne     new_fixed               ; always
 
 ; ------------------------------------------------------------------------
+; Allocates a fixed block that goes with a handle's: it is given back when
+; that is, or is purged. (A program's data and bss, for the o65 loader.)
+;
+; @param A   its size, low byte (X high byte)
+; @param Y   its owner
+; @param r1  the handle
+; @return A  its data, low byte (X high byte); C set when there is no room
+; ------------------------------------------------------------------------
+mem_new_data:
+        sty     owner
+        jsr     want_handle
+        lda     #BK_FIXED
+        bne     new_kind                ; always
+
+; ------------------------------------------------------------------------
 ; Allocates a fixed block (NewPtr).
 ;
 ; @param A  its size, low byte (X high byte)
@@ -231,10 +246,11 @@ mem_new_block:
         jsr     set_want
         lda     #BK_FIXED
 new_fixed:                              ; A its kind, want and owner set
+        ldx     #0
+        stx     master
+        stx     master + 1
+new_kind:                               ; and master
         sta     kind
-        lda     #0
-        sta     master
-        sta     master + 1
         jsr     allocate
         bcs     data_done
         ; fall through
@@ -364,9 +380,8 @@ point_done:
         rts
 
 ; ------------------------------------------------------------------------
-; Cuts a program's data block (data and bss, the o65 loader's) down to a
-; smaller size, where it is, the rest a free block when it can hold a
-; header, and marks it as a program's data block (BF_DATA).
+; Cuts a fixed block down to a smaller size, where it is, the rest a free
+; block when it can hold a header.
 ;
 ; @param A   the size, low byte (X high byte)
 ; @param r1  the block (its data)
@@ -377,9 +392,6 @@ mem_cut_block:
         ldx     r1+1
         jsr     r0_from_data
         jsr     header_of_r0
-        lda     kind
-        ora     #BF_DATA
-        sta     kind
 to_take:
         jmp     take
 
@@ -1237,8 +1249,7 @@ purge_one:
         and     #BF_SWAP
         bne     @out
         jsr     master_of_r0            ; thrown away
-        clc
-        jmp     forget
+        jmp     forget                  ; C clear after it
 
         ; Swappable: out to a place, kept in its master pointer.
 @out:
@@ -1581,7 +1592,8 @@ drop_master:                            ; r1 the handle
 
 ; ------------------------------------------------------------------------
 ; Gives back the block of the handle r1, if any, or its place when it is
-; out; its master pointer stays, at 0. Keeps r1 and r2.
+; out, and a data block that goes with it; its master pointer stays, at
+; 0. Keeps r1 and r2.
 ; ------------------------------------------------------------------------
 free_handle_block:
         jsr     is_out
@@ -1589,13 +1601,14 @@ free_handle_block:
         ldy     #3 * XM_DROP
         jsr     xm_place
 @in:
-        jsr     r0_of_handle
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Makes the master pointer r1 0, and frees its block r0, if it has one.
+; Makes the master pointer r1 0, and frees the blocks that have it in
+; their headers: the handle's own, if there, and one mem_new_data gave.
+; (A free block's may still name it: freed again.) Keeps r1 and r2.
 ;
-; @param C  set when it has none
+; @return C  clear
 ; ------------------------------------------------------------------------
 forget:
         .assert MP_ADDRESS = 0, error, "forget takes MP_ADDRESS from A"
@@ -1604,8 +1617,22 @@ forget:
         sta     (r1),y
         iny
         sta     (r1),y
-        bcs     no_block
-        ; fall through
+        jsr     first_block
+@block:
+        ldy     #H_MASTER
+        lda     (r0),y
+        cmp     r1
+        bne     @next
+        iny
+        lda     (r0),y
+        cmp     r1+1
+        bne     @next
+        jsr     free_block
+@next:
+        jsr     next_block
+        bcc     @block
+        clc
+        rts
 
 ; ------------------------------------------------------------------------
 ; Marks the block r0 free, of no one. Keeps C.

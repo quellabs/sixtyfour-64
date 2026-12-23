@@ -5,7 +5,8 @@
 ; It reads a byte at a time through a routine the caller gives, so it
 ; loads from memory, the KERNAL or a drive. The text (code and constants,
 ; starting with the tag) goes into a code handle; the data and bss go into
-; one fixed block, the bss cleared. Addresses are fixed from the
+; one fixed block, the bss cleared, which goes when the code's does: given
+; back or purged. Addresses are fixed from the
 ; relocation tables as they are read. Only 6502 files with 16-bit sizes,
 ; byte-wise relocation, no zero page and no open references are loaded.
 ;
@@ -40,8 +41,8 @@
         .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back, get_crunched_byte, table_made
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want
 
-        .import mem_new_code, mem_new_block, mem_set_size, mem_cut_block
-        .import mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
+        .import mem_new_code, mem_new_data, mem_new_block, mem_set_size
+        .import mem_cut_block, mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
         .import tabl_bi, tabl_lo, tabl_hi
         .importzp r0, r1
 
@@ -97,10 +98,8 @@ KEPT        = * - tag_head      ; what the options fill, from tag_head on
 
         .segment "KERNELZP": zeropage
 
-; o65_load clears o65_handle to unpacked at once: no handles yet and
-; nothing unpacked.
 o65_handle: .res 2              ; the code handle, or 0
-o65_data:   .res 2              ; the data and bss block, or 0
+o65_data:   .res 2              ; the data and bss block
 unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 o65_text:   .res 2              ; where the text went (the tag)
 owner:      .res 1
@@ -141,8 +140,8 @@ o65_load:
         stx     read_byte + 2
         sty     owner
         lda     #0
-        ldx     #unpacked + 1 - o65_handle
-        jsr     clear
+        sta     o65_handle + 1          ; no handle yet
+        sta     unpacked + 1            ; and nothing unpacked
         ldx     #packed_size + 1 - delta_low
 @clear:
         sta     delta_low,x
@@ -244,7 +243,6 @@ bad_near:
 ; ------------------------------------------------------------------------
 new_block:
         jsr     add_slack
-new_exact:                              ; A/X the size, Y the owner
         jsr     mem_new_block
         bcs     no_room
         rts
@@ -436,7 +434,8 @@ take_room:
         sta     left
         jsr     data_size
         jsr     add_left
-        jsr     new_exact
+        jsr     mem_new_data            ; r1 still the code handle
+        bcs     bad_room
         sta     o65_data
         stx     o65_data + 1
         ldy     #O_DLEN
@@ -510,6 +509,8 @@ relocate_all:
         jmp     check_tag
 bad_crunch:
         jmp     bad                     ; for the branches near it
+bad_room:
+        jmp     no_room
 
         .segment "BOOT"
 
@@ -829,27 +830,11 @@ add_low:
 ; Gives back what the file o65_load loaded (or, when it failed, took).
 ; ------------------------------------------------------------------------
 o65_give_back:
-        ldx     o65_handle + 1
-        beq     @data
         lda     o65_handle
-        jsr     mem_dispose_handle
-@data:
-        ldx     o65_data + 1
+        ldx     o65_handle + 1
         beq     @done
-        lda     o65_data
-        jsr     mem_dispose_block
+        jmp     mem_dispose_handle      ; the data block with it
 @done:
-        lda     #0
-        ldx     #o65_data + 1 - o65_handle
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Stores A in o65_handle and the X bytes after it.
-; ------------------------------------------------------------------------
-clear:
-        sta     o65_handle,x
-        dex
-        bpl     clear
         rts
 
         .segment "DATA"
