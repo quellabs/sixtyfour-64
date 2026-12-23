@@ -152,7 +152,6 @@ left:       .res 1              ; fields without a mine still covered
 flags:      .res 1
 seconds:    .res 3              ; the digits
 digits:     .res 3              ; draw_mines'
-rate:       .res 1              ; the frames in a second
 frames:     .res 1              ; since the last second
 column:     .res 1              ; where the pointer is
 row:        .res 1
@@ -196,23 +195,6 @@ init:
         lda     #COLOR_LIGHTGREY
         sta     VIC_PAPER
 
-        ; The last line's low byte: 55 of PAL's 312, 6 or less on NTSC. With
-        ; no interrupts, which come over it every frame there.
-        php
-        sei
-        ldx     #50
-@next:
-        lda     VIC_RASTER
-@line:
-        cmp     VIC_RASTER
-        beq     @line
-        bmi     @next                   ; not back at the first
-        plp
-        cmp     #10
-        bcs     @rate
-        ldx     #60
-@rate:
-        stx     rate
         jmp     new_board
 
 ; ------------------------------------------------------------------------
@@ -465,10 +447,10 @@ tick:
         adc     event + EVENT_INFO
         bcs     @second
 @more:
-        cmp     rate
+        cmp     FRAME_RATE
         bcc     @done
 @second:
-        sbc     rate                    ; C set
+        sbc     FRAME_RATE                 ; C set
         pha
         ldx     #2
 @digit:
@@ -621,7 +603,7 @@ lay_mines:
         inx
         bne     @field
         inc     state                   ; RUNNING
-        ldy     rate
+        ldy     FRAME_RATE
         jsr     set_timer
         pla
         tax

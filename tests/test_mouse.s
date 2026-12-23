@@ -1,7 +1,7 @@
 ; Unit test of the pointer's arithmetic (src/kernel/pointer.s) and the 1351's
 ; (ext/1351.s), run under sim65:
 ; decoding paddle readings into movements, and keeping the pointer on the
-; screen.
+; screen; a double click within half a second, on PAL and NTSC.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -10,6 +10,10 @@
 
         .export _main
         .import decode, add_x, subtract_y, mouse_x, mouse_y
+        .import double_click, double
+        .importzp ticks
+
+        .include "tag.inc"
 
         .segment "BSS"
 
@@ -20,6 +24,20 @@ got_y:    .res 1
 got_none: .res 1                ; 1 when decode said there was no movement
 
         .segment "RODATA"
+
+; double_click: the frame rate, the frames since the last press, double.
+double_cases:
+        .byte   50, 100, 0
+        .byte   50, 24,  $80            ; just in time
+        .byte   50, 1,   0              ; a third is a first again
+        .byte   50, 25,  0              ; just late
+        .byte   60, 29,  $80
+        .byte   60, 0,   0
+        .byte   60, 30,  0
+        .byte   60, 128, 0
+        .byte   60, 200, 0
+        .byte   60, 5,   $80
+double_end:
 
 ; decode: new reading, old reading, movement (A), its high byte (X),
 ; 1 when there is none. The readings carry the position in bits 1-6.
@@ -51,6 +69,8 @@ _main:
         jsr     x_edge_checks
         bcs     fail
         jsr     y_edge_checks
+        bcs     fail
+        jsr     double_checks
         bcs     fail
         lda     #0
         tax
@@ -99,6 +119,38 @@ decode_checks:
         adc     #5
         tax
         cpx     #decode_end - decode_cases
+        bne     @case
+        clc
+        rts
+@fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Presses in one cell, so many frames apart: each a double click or not.
+;
+; @return C  set at the first that fails (its number in check)
+; ------------------------------------------------------------------------
+double_checks:
+        ldx     #0
+@case:
+        inc     check
+        lda     double_cases,x
+        sta     FRAME_RATE
+        lda     ticks
+        clc
+        adc     double_cases + 1,x
+        sta     ticks
+        lda     #0
+        sta     double
+        jsr     double_click            ; changes only A
+        lda     double
+        cmp     double_cases + 2,x
+        bne     @fail
+        inx
+        inx
+        inx
+        cpx     #double_end - double_cases
         bne     @case
         clc
         rts

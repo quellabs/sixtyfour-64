@@ -108,6 +108,12 @@ a moment and puts the program's back. Sprites are handed out:
 desktop's pointer holds sprite 0. When the main program ends the
 kernel's screen comes back and every sprite is free.
 
+## Time
+
+`ticks` counts frames. The byte at `FRAME_RATE` (`$04FE`, `tag.inc`)
+tells how many there are in a second, as measured at the start: 50 on a
+PAL machine, 60 on an NTSC one.
+
 ## Drives
 
 The **system drive** is the drive the system was booted from: the main

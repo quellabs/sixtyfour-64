@@ -124,7 +124,7 @@ _main:
         ; Each size: where fields are, then games.
 @sizes:
         lda     #50
-        sta     rate
+        sta     FRAME_RATE
         lda     #SIZES - 1
 @size:
         jsr     new_size
@@ -229,7 +229,7 @@ _main:
         ; The seconds.
         jsr     new_game
         lda     #50
-        sta     rate
+        sta     FRAME_RATE
         SEND    EV_BROADCAST, CM_TIMER, 49, 0
         EXPECT  seconds + 2, 0
         SEND    EV_BROADCAST, CM_TIMER, 1, 0

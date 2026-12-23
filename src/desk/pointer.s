@@ -13,7 +13,8 @@
         .include "tag.inc"
 
         .export pointer_init, pointer_frame, pointer_set
-        .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests
+        .export add_x, subtract_y, mouse_x, mouse_y     ; for the tests,
+        .export double_click, double                    ; as these
         .import queue_put, input_read, frame_hook, sprite_take
         .importzp ticks, r1
 
@@ -23,7 +24,6 @@ SPRITE_X0       = 24            ; the screen's top left in sprite coordinates
 SPRITE_Y0       = 50
 AUTO_DELAY      = 20            ; frames before a held button repeats
 AUTO_RATE       = 3             ; frames between repeats
-DOUBLE_TIME     = 25            ; frames within which a second press is a double click
 
         .segment "BSS"
 
@@ -221,15 +221,17 @@ send:
         jmp     queue_put
 
 ; ------------------------------------------------------------------------
-; Marks a press in the last press's cell within DOUBLE_TIME frames as a
-; double click. A third press soon after is a first again. Changes only
+; Marks a press in the last press's cell within half a second as a double
+; click. A third press soon after is a first again. Changes only
 ; A.
 ; ------------------------------------------------------------------------
 double_click:
         lda     ticks
         sec
         sbc     last_down
-        cmp     #DOUBLE_TIME
+        asl     a
+        bcs     @first
+        cmp     FRAME_RATE
         bcs     @first
         lda     column
         cmp     last_column
@@ -239,8 +241,11 @@ double_click:
         bne     @first
         lda     #BUTTON_DOUBLE
         sta     double
-        lda     ticks
-        sbc     #DOUBLE_TIME            ; the next is no double click (CMP set the carry)
+        lda     FRAME_RATE              ; half a second back: the next is no
+        lsr     a                       ; double click
+        eor     #$FF
+        sec
+        adc     ticks
         .byte   $2C                     ; BIT abs (RAM): skips the LDA below
 @first:
         lda     ticks
