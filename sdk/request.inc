@@ -20,7 +20,7 @@
 ; to it, its status an IO_READ from it; it needs no IO_OPEN.
 ;
 ; UNIT_FAST, added to an IO_OPEN's unit, asks for a file to be read fast
-; where the drive allows (one that runs a 1541's DOS): it is read from its
+; where the drive allows (one that runs a 1541's DOS, a 1571 too): it is read from its
 ; start, through IO_READs on the unit, and closed, nothing else asked of
 ; any drive meanwhile (another request stops it: its reads fail). The
 ; drive's status is not to be asked about it; a file that is not there

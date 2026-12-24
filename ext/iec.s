@@ -22,7 +22,7 @@
 ; drive takes only when it is done.
 ;
 ; A file opened with UNIT_FAST (the system's loader does, for programs)
-; is read fast from a drive that runs a 1541's DOS: the boot loader's
+; is read fast from a drive that runs a 1541's DOS (a 1571 too): the boot loader's
 ; drive program (ext/fastdrive.inc) is written into the drive and sends
 ; it two bits at a time, a block a piece (see "Reading fast" below).
 
@@ -632,7 +632,7 @@ is_1541:
 ; ------------------------------------------------------------------------
 ; Reads DOS_TEXT from the drive's memory (M-R) and compares it.
 ;
-; @return C  clear when it is a 1541's
+; @return C  clear when it is a 1541's or a 1571's
 ; ------------------------------------------------------------------------
 ask_version:
         lda     #DOS_TEXT_SIZE
@@ -643,8 +643,13 @@ ask_version:
         ldx     #DOS_TEXT_SIZE - 1
 @compare:
         lda     cmd_buf,x
-        cmp     dos_text,x
+        eor     dos_text,x
+        beq     @same
+        cpx     #DOS_71_AT
         bne     @differ
+        cmp     #DOS_71
+        bne     @differ
+@same:
         dex
         bpl     @compare
         clc
