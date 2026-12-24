@@ -25,6 +25,7 @@
         .include "main.inc"             ; BOOT_NAMES (build.ps1)
         .include "settings.inc"
 
+        .import __PART1_START__
         .import reader_init, read_open, read_byte, read_close, is_fast
         .import fast_block, drives_find, drive_ask
         .import F_BUF, device
@@ -64,7 +65,7 @@ ptr:    .res 2                  ; for the loader and the splash alike
 cptr:   .res 2
 
         .segment "LOADADDR2"
-        .word   BOOT_TABLE
+        .word   __PART1_START__
 
 ; ------------------------------------------------------------------------
 ; The table the system calls (src/include/boot.inc).

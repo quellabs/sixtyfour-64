@@ -13,10 +13,11 @@
 ; bytes, then goes back to the DOS. Asked for "$", it sends the
 ; directory's blocks (the loader takes the extensions' names from them).
 ;
-; The first stage (boot/stage1.s) holds this file and writes the drive
-; program into the drive (from DRIVE, which only it holds); the rest
-; (FASTCODE, FASTDATA, FASTBSS) stays at the end of the loader's memory,
-; for the loader and the system.
+; This is the first part of LOADER, which the first stage (boot/stage1.s)
+; reads with the KERNAL, and then has it write the drive program into the
+; drive and read the second part. That is done with STARTCODE, STARTDATA
+; and DRIVE; the rest (FASTCODE, FASTDATA, FASTBSS) stays at the end of
+; the loader's memory, for the loader and the system.
 ;
 ; A byte goes in one handshake, two bits at a time on CLK and DATA (the
 ; way of Michael Steil's fastboot1541, github.com/mist64/fastboot1541;
@@ -48,11 +49,12 @@
         .include "boot.inc"
         .include "fast1541.inc"
 
-        .export fast_setup, fast_open, fast_byte, fast_block, fast_close
+        .export fast_ask, fast_setup, fast_open, fast_byte, fast_block, fast_close
         .export bus_calls
         .export F_BUF, device
         .importzp ptr
         .import splash_step
+        .import __PART1_SIZE__
 
 ; The KERNAL's serial routines, those of the first stage; the others are
 ; called through bus_calls.
@@ -84,6 +86,11 @@ F_MORE          = 0
 F_ENDED         = 1
 F_FAILED        = 2
 
+; LOADER's first part, in the blocks the drive program passes over; the
+; file's address comes before it.
+PART1_BLOCKS    = 5
+        .assert __PART1_SIZE__ + 2 = PART1_BLOCKS * 254, lderror, "LOADER's first part is not whole blocks"
+
         .segment "FASTBSS"
 
 device:     .res 1              ; the boot drive
@@ -113,16 +120,13 @@ bus_unlisten:   jmp     UNLSN
         .segment "STARTCODE"            ; the first stage's alone
 
 ; ------------------------------------------------------------------------
-; Finds out whether the boot drive runs a 1541's DOS, and if so writes
-; the program into it (only the first stage, which holds it). The
-; KERNAL must be banked in.
+; Makes the drive, which fast_ask found to run a 1541's DOS, ready to
+; send files fast: writes the program into it, told to pass over the first
+; part of the first file it is asked for (LOADER). No file may be open.
 ; ------------------------------------------------------------------------
 fast_setup:
-        lda     #0
-        sta     fast
-        sta     is_71
-        jsr     ask_version
-        bcs     @done
+        lda     #PART1_BLOCKS
+        sta     drive_image + d_skip - D_CODE
 
         ; A 1571 in its own mode, as a C128 leaves it, back in its 1541's.
         lda     is_71
@@ -140,15 +144,18 @@ fast_setup:
         jsr     upload
         lda     #1
         sta     fast
-@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads DOS_TEXT from the drive's memory (M-R).
+; Finds out whether the boot drive runs a 1541's DOS: reads DOS_TEXT from
+; its memory (M-R). A file may be open.
 ;
 ; @return C  clear when it is a 1541's or a 1571's (is_71 set)
 ; ------------------------------------------------------------------------
-ask_version:
+fast_ask:
+        lda     #0
+        sta     fast
+        sta     is_71
         jsr     command
         bcs     @done
         ldx     #0

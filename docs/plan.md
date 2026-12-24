@@ -1210,12 +1210,15 @@ version is kept.
 The boot loader comes in two stages (decided with the user: a character
 screen, an icon parade, the KERNAL for loading, the logo the user's art).
 The first file on the disk is the first stage (`boot/stage1.s`), so
-`LOAD"*",8` and `RUN` start it; it is small (5 blocks), as the KERNAL
+`LOAD"*",8` and `RUN` start it; it is small (2 blocks), as the KERNAL
 loads it slowly. Right after RUN it shows the splash's colours, the name
 and a dot for each step, so something is seen to happen at once (the
-user's wish); it puts the fast loader at the end of `$AC00`-`$BFFF`,
-writes its program into the drive and loads the second stage, `LOADER`
-(`boot/loader.s`), at `$AC00`, under BASIC's ROM. That reads the list
+user's wish). Then it loads the second stage, `LOADER`, one file in two
+parts. The KERNAL reads the first (5 blocks: the fast loader and its drive
+program), and the first stage puts the fast loader at the end of
+`$AC00`-`$BFFF`. A drive that takes the program sends the second part fast;
+from any other the KERNAL reads on. That part (`boot/loader.s`) runs at
+`$AC00`, under BASIC's ROM. That reads the list
 of extensions (which it hands the system through its table, `BOOT_KXTS`,
 so the system reads it no more; it is in `SETTINGS` now) and the directory (the units: the
 blocks of SYSTEM, of the extensions listed, and of the main program and
@@ -4203,8 +4206,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   either, as long as `BOOT` (3.2 KiB at `$A300`) holds it.
 
 - **10i: the boot loader does all the reading** (approved 2026-12-24;
-  the reading and the drives' asking built the same day, `LOADER` in two
-  parts not yet; the user's idea). Each stage gets one job: the first
+  built the same day; the user's idea). Each stage gets one job: the first
   shows at once that something happens, `LOADER` sets the system up and
   reads whatever the start needs, in the way the drive allows, and the
   kernel only asks it for files. No file is added to the disk.
@@ -4285,6 +4287,24 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     1541 9.2 and 10.0 s, 48.6 and 48.8 s; 1581 8.7 and 10.9 s, 88.1 and
     89.5 s. The 1571's main program 49.5 and 49.6 s. The logo is later as
     `LOADER` is longer.
+
+  **As built, `LOADER` in two parts:**
+  - The first stage is 424 bytes. `LOADER`'s first part is 5 blocks
+    (`PART1_BLOCKS`), loaded at `$0A00`, 44 bytes of it free. The drive
+    program is written into the drive with `d_skip` set, for its first file
+    only; the file open through the KERNAL is closed before.
+  - When the drive program does not answer, the first stage reads `LOADER`
+    again, all of it with the KERNAL.
+  - **Checked in VICE:** the starts above again; `LOADER` missing (its
+    message, and BASIC); a drive program that does not answer (made so for
+    the test).
+  - **Times** (PAL, from `LOAD`), in one part and in two:
+
+    | | 1541 | 1571 | 1581 |
+    |---|---|---|---|
+    | First text | 5.7, 2.9 s | 2.7 s in two | 3.3, 1.2 s |
+    | Logo | 10.0, 12.1 s | 10.8, 13.0 s | 10.8, 11.2 s |
+    | Main program | 48.8, 51.4 s | 49.6, 52.1 s | 89.5, 89.8 s |
 
 ## Idea: networking
 
