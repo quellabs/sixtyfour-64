@@ -227,13 +227,18 @@ table_to_r1:
 
 ; ------------------------------------------------------------------------
 ; Reads the segment whose number is in seg_want, of the program whose
-; table is seg_table (library.s), and puts the address of that one's data
+; table is seg_table (library.s; high byte 0: none), and puts the address of that one's data
 ; in its tag.
 ;
 ; @return C  set when it could not be read: A then why, as load_file; else
 ;            o65_handle is its code. Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_segment:
+        lda     seg_table + 1
+        bne     @table
+        sec                             ; the program has no segments: A 0
+        rts
+@table:
         jsr     table_to_r1
         ldy     #SG_DEVICE
         lda     (r1),y

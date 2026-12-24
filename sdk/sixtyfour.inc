@@ -91,3 +91,11 @@ _class_entry    .set 0
         adc     #>(3 * (n))
         sta     jump + 2
 .endmacro
+
+; Calls entry n of a segment of the application's own (docs/applications.md,
+; "Segments"), A, X, Y, the flags and r0 to r3 going to it and coming
+; back.
+.macro SEG_CALL segment, n
+        jsr     seg_call
+        .byte   segment, n
+.endmacro

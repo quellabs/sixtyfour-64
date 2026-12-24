@@ -215,17 +215,21 @@ program's own: a record of the program's file, known by its number, from
 1 (at most 8). Its tag is written with `SEGMENT number, version, entries,
 needs`. Applications and main programs can have them.
 
-- `seg_use` reads the segment if need be and gives its entries;
-  `seg_release` gives it back. The program names itself by its tag. In
-  between, the segment stays in memory and keeps its variables; after
-  the last `seg_release` it may go at any time, and its variables with
-  it.
+- It is used with the libraries' calls: `lib_use` reads it if need be
+  and gives its entries, `lib_find` finds it in memory, `lib_release`
+  gives it back. Its name for them is made with `SEGMENT_NAME number,
+  tag`, the tag the program's own; r1 is then the program's data block,
+  not class tables. From `lib_use` to the last `lib_release` it stays in
+  memory and keeps its variables; after that it may go at any time, and
+  its variables with it.
+- An application on the desktop has easier calls, which it uses instead
+  ([Writing applications](applications.md), "Segments").
 - `jsr app_data` in a segment (the `SEGMENT` macro adds the routine)
   points r0 at the program's data block: its `DATA`, then its `BSS`. What must
   outlast the segment is kept there.
 - Nothing outside a segment may keep an address in it once it is given
   back.
-- Whoever ends a program calls `seg_end` with its owner before giving
+- Whoever ends a program calls `lib_end` with its owner before giving
   its memory back. For the main program the kernel does all of it.
 
 A drive that runs a 1541's DOS goes straight to a segment; on any other
@@ -305,15 +309,12 @@ working, back to `API_OLDEST`: an older file is refused.
 | **Programs and libraries** (also `widget_find`, ...) | | |
 | `load_file` | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
-| `lib_use` | A/X the name: read if need be | the same; C failed |
+| `lib_use` | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
 | `lib_release` | A/X the name | |
 | `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
-| **Segments** | | |
-| `seg_use` | A the number, r1 the program's tag: read if need be | A/X its entries, r1 the program's data block; C failed, Y why: `O65_NO_ROOM`, another `O65_` error, or 0 |
-| `seg_release` | A the number, r1 the program's tag | |
-| `seg_end` | Y an owner | its segments forgotten, the libraries they need given back |
+| `lib_end` | Y an owner | its segments forgotten, the libraries they need given back: before `mem_dispose_owner` |
 | **The error page** | | |
 | `error_page` | A/X a text | shown until a key |
 | `error_halt` | A/X a text | shown, and the machine stopped |

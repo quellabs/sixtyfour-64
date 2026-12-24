@@ -58,6 +58,7 @@ $KIND_NO_ICON = 0x40
 $TAG_COMMON = 5
 $TAG_HEAD = 7                   # an extension's: its priority and need too
 $KIND_APPLICATION = 16
+$KIND_SEGMENT = 20
 $SEGMENTS_MAX = 8               # sdk/segment.inc
 $SEGMENT_BLOCK = 254
 
@@ -488,8 +489,8 @@ function Pack-O65([string]$o65, [switch]$PackRest, [switch]$Always) {
 # beside its source, and a copy of its tag first; packed when asked.
 # -KeepOptions leaves ld65's options in its header (for the tests, as the
 # loader skips them).
-function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$KeepOptions) {
-    Invoke-Tool $ca65 @('-I', $sdk, '-I', (Split-Path $src), '-o', $obj, $src)
+function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$KeepOptions, [string]$Include = (Split-Path $src)) {
+    Invoke-Tool $ca65 @('-I', $sdk, '-I', $Include, '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
     if (-not $KeepOptions) {
         Remove-LinkerOptions $out
@@ -620,6 +621,30 @@ foreach ($src in $apps + $libraries) {
     $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
     $app = Join-Path $build ($src.BaseName.ToLower() + '.app')
     Build-Program $src.FullName $obj $app -Pack
+    # Its segments: the sources in the folder of its name, in their names'
+    # order from segment 1 (1_load.s, 2_save.s), which each one's SEGMENT
+    # says too. They see the application's own includes.
+    $segments = @()
+    foreach ($part in Get-ChildItem (Join-Path $src.DirectoryName $src.BaseName) -Filter '*.s' -ErrorAction SilentlyContinue |
+            Sort-Object Name) {
+        $number = $segments.Count + 1
+        $name = "$($src.BaseName.ToLower())_$number"
+        $segment = Join-Path $build "$name.seg"
+        Build-Program $part.FullName (Join-Path $build "seg_$name.o") $segment -Include $src.DirectoryName
+        $data = [IO.File]::ReadAllBytes($segment)
+        $text = 26
+        while ($data[$text] -ne 0) {
+            $text += $data[$text]
+        }
+        if ($data[$text + 4] -ne $KIND_SEGMENT -or $data[$text + 10] -ne $number) {
+            throw "$($part.FullName) is not SEGMENT $number"
+        }
+        Pack-O65 $segment -PackRest
+        $segments += $segment
+    }
+    if ($segments) {
+        Join-Segments $app $segments $app
+    }
     $write = '-write', $app, ($src.BaseName.ToLower() + ',u')
     if ($src -in $libraries) {
         $shared += $write

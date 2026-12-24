@@ -30,6 +30,7 @@
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
+        .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
         .export desktop_to_self, pop_self, active_owner
 
         .import pointer_set
@@ -42,6 +43,7 @@
         .import use_list, release_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
         .import timer_forget, timers_free, full_end, full_owner
+        .import lib_end, seg_forget
         .import first_to_target, desk_open, select_target, desk_shell
 
 NAME_MAX        = 16
@@ -70,6 +72,7 @@ cannot_text: .byte KEY_RETURN, "could not be started.", 0
 needs_text: .byte KEY_RETURN, "It needs ", 0
 room_text:  .byte KEY_RETURN, "Not enough memory for ", 0
 no_room_text: .byte KEY_RETURN, "There is not enough memory.", 0
+no_file_text: .byte KEY_RETURN, "Its file could not be read.", 0
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
 out_text:   .byte KEY_RETURN, "has been ended.", 0
@@ -748,7 +751,12 @@ remove_app:
 @memory:
         jsr     remove_owned_views
 
-        ; Its widgets released while its tag is there to name them.
+        ; Its segments forgotten, and its widgets released while its tag
+        ; is there to name them.
+        jsr     owner_slot
+        jsr     seg_forget
+        ldy     owner
+        jsr     lib_end
         jsr     tag_name_to_r1
         ldy     #0
         jsr     skip_name
@@ -983,15 +991,18 @@ app_nmi:
         pla
         rti
 @end:
-        sta     owner
+        tay
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Ends the application owner, which may hang, from anywhere: resets the
-; stack, removes modal dialogs and the application, redraws and restarts
-; the event loop.
+; Ends an application, which may hang, from anywhere: resets the stack,
+; removes modal dialogs and the application, redraws and restarts the
+; event loop.
+;
+; @param Y  its owner
 ; ------------------------------------------------------------------------
-break_app:
+app_break:
+        sty     owner
         ldx     #$FF
         txs
         cld
@@ -1051,15 +1062,45 @@ app_brk:
         bcs     @system
         cmp     #OWNER_FIRST_APP
         bcc     @system
-        sta     owner
+        pha
         lda     crash_at
         sta     r0
         lda     crash_at + 1
         sta     r0 + 1
-        jsr     tag_name_to_r1
         ldy     #0
         lda     (r0),y
-        bne     @no_room                ; not a BRK
+        beq     @why                    ; a BRK: STOP_FAULT
+        lda     #STOP_NO_ROOM
+@why:
+        tax
+        pla
+        tay
+        txa
+        .assert STOP_FAULT = 0, error, "a BRK's byte is STOP_FAULT"
+        jmp     app_stop
+
+@system:
+        lda     crash_at
+        ldx     crash_at + 1
+        jmp     system_crash
+
+; ------------------------------------------------------------------------
+; Ends an application that cannot go on, from anywhere, saying why: on
+; the error page for STOP_FAULT, else in a message box.
+;
+; @param A  why: STOP_
+; @param Y  its owner
+; @param crash_at  where it was, for STOP_FAULT
+; ------------------------------------------------------------------------
+app_stop:
+        ldx     #$FF
+        txs
+        cld
+        sty     owner
+        pha
+        jsr     tag_name_to_r1
+        pla
+        bne     @say
         jsr     make_stopped
         lda     owner                   ; its characters may not be letters
         jsr     full_end
@@ -1071,24 +1112,28 @@ app_brk:
         jsr     error_page
         jmp     end_owner
 
-@no_room:
-        jsr     add_name                ; Y 0
+@say:
+        pha
+        ldy     #0
+        jsr     add_name
         lda     #<out_text
         ldx     #>out_text
         jsr     add_text
+        pla
+        lsr                             ; C set: STOP_NO_ROOM
+        .assert STOP_NO_ROOM = 1 && STOP_NO_FILE = 2, error, "app_stop's lsr"
+        lda     #<no_file_text
+        ldx     #>no_file_text
+        bcc     @reason
         lda     #<no_room_text
         ldx     #>no_room_text
+@reason:
         jsr     append
         jsr     take_out                ; first: the box needs room too
         lda     #<cannot
         ldx     #>cannot
         jsr     say_error
         jmp     go_on
-
-@system:
-        lda     crash_at
-        ldx     crash_at + 1
-        jmp     system_crash
 
 ; ------------------------------------------------------------------------
 ; Points r1 at the name in the tag of the application owner. Changes X.

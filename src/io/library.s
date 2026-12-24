@@ -28,10 +28,11 @@
 ; list 4.
 ;
 ; A segment (segment.inc) is a widget too, in all but this: it is its
-; program's alone (slot_owner; 0 for a shared one), its name is its number,
+; program's alone (slot_owner; 0 for a shared one), its name is its number
+; and its program's tag (SEGMENT_NAME), in its own tag the number alone,
 ; it is read from its program's file into memory of its owner, and where a
 ; widget's tag names its class tables, the kernel puts the address of the
-; program's data. seg_end forgets a program's before its memory goes.
+; program's data. lib_end forgets a program's before its memory goes.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -39,7 +40,7 @@
 
         .export lib_find, lib_use, lib_release
         .export use_list, release_list, skip_name
-        .export seg_use, seg_release, seg_end, seg_table
+        .export lib_end, seg_table
 
         .importzp r0, r1, r2
         .import load_file, load_segment, seg_want
@@ -54,7 +55,8 @@ WIDGETS_MAX     = 12            ; known at once, in use or purgeable
 ; Each slot's widget: its code's handle (0: none), its users.
 handle_lo:  .res WIDGETS_MAX
 slot_owner: .res WIDGETS_MAX    ; whose segment it is, or 0: a shared widget
-seg_table:  .res 2              ; seg_use's program's table of segments
+seg_table:  .res 2              ; find's segment's program's table of them
+seg_drive:  .res 1              ; and the drive that is on
 
 ; Cleared when the main program ends (MAINBSS, mainprog.s), which gives
 ; OWNER_LIBRARY memory back with its own: every widget forgotten.
@@ -138,13 +140,19 @@ slot        = read_it + 1               ; the slot being read into
 ; Takes a widget into use with the widgets it needs, reading it if need
 ; be (jump table).
 ;
-; @param A  its name, ending in 0, low byte (X high byte)
+; @param A  its name, ending in 0, or a segment's (SEGMENT_NAME); low byte
+;           (X high byte)
 ; @return A  its entry table, low byte (X high byte), and r1 its class
-;            tables; C set when it could not be read
+;            tables, or the segment's program's data; C set when it could
+;            not be read, Y then why, as use_list gives it
 ; ------------------------------------------------------------------------
 lib_use:
-        ldy     #0                      ; a shared one
-use_owned:                              ; Y the owner of a segment
+        ldy     #0
+        sty     why
+        jsr     use
+        ldy     why
+        rts
+use:
         jsr     find
         bcs     read_new
 
@@ -177,6 +185,10 @@ hold_new:
         tax
         jsr     tag_list
         ldx     look_first
+        lda     want_owner              ; find's, still this one's
+        beq     @shared
+        ldx     seg_drive
+@shared:
         jsr     use_list
         pla
         tax
@@ -199,7 +211,6 @@ have:
 ;            tables; C set when it is not loaded
 ; ------------------------------------------------------------------------
 lib_find:
-        ldy     #0
         jsr     find
         bcs     done
         ; fall through
@@ -235,8 +246,6 @@ done:
 ; @param A  its name, ending in 0, low byte (X high byte)
 ; ------------------------------------------------------------------------
 lib_release:
-        ldy     #0
-release_owned:                          ; Y the owner of a segment
         jsr     find
         bcs     done
         lda     users,x
@@ -339,7 +348,7 @@ take_list:
         tax
         lda     r1
         pha
-        jsr     lib_use
+        jsr     use
         pla
         sta     r1
         tay
@@ -408,83 +417,13 @@ release_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes a segment into use with the widgets it needs, reading it if need
-; be (jump table). It stays, its data as it leaves them, until it is
-; given back as often.
-;
-; @param A   its number
-; @param r1  the tag of its program
-; @return A  its entry table, low byte (X high byte), and r1 the
-;            program's data block; C set when it could not be read, Y
-;            then why: an O65_ error (O65_NO_ROOM: no memory for it), or 0
-; ------------------------------------------------------------------------
-seg_use:
-        jsr     seg_name
-        bcs     seg_done
-        jsr     use_owned
-seg_done:
-        ldy     #0
-        sty     look_first
-        ldy     why
-        rts
-
-; ------------------------------------------------------------------------
-; Gives a segment back (jump table): the last user's makes it purgeable.
-;
-; @param A   its number
-; @param r1  the tag of its program
-; ------------------------------------------------------------------------
-seg_release:
-        jsr     seg_name
-        bcs     seg_done
-        jsr     release_owned
-        jmp     seg_done
-
-; ------------------------------------------------------------------------
-; Finds a program's table of segments (seg_table), and has the widgets
-; they need looked for on the program's drive first.
-;
-; @param A   a segment's number
-; @param r1  the program's tag
-; @return A  the segment's name, low byte (X high byte), Y its owner; C set
-;            when the program has none
-; ------------------------------------------------------------------------
-seg_name:
-        sta     seg_want + 2
-        lda     #0
-        sta     why
-        ldy     #TAG_SEGMENTS + 1
-        lda     (r1),y
-        sec
-        beq     @done
-        sta     seg_table + 1
-        tax
-        dey
-        lda     (r1),y
-        sta     seg_table
-        sta     r1
-        stx     r1 + 1
-        ldy     #SG_DEVICE
-        lda     (r1),y
-        sta     look_first
-        .assert SG_OWNER = SG_DEVICE + 1, error, "seg_name reads the owner after the drive"
-        iny
-        lda     (r1),y
-        tay
-        lda     #<(seg_want + 2)
-        ldx     #>(seg_want + 2)
-        clc
-@done:
-        rts
-
-; ------------------------------------------------------------------------
 ; Forgets an owner's segments, giving back the widgets those in use need
 ; (jump table). For when a program ends, before mem_dispose_owner gives
 ; their memory back.
 ;
 ; @param Y  the owner
 ; ------------------------------------------------------------------------
-seg_end:
+lib_end:
         ldx     #WIDGETS_MAX - 1
 @slot:
         tya
@@ -561,11 +500,54 @@ skip_name:
 ; ------------------------------------------------------------------------
 ; Finds an unpurged widget in memory by its name.
 ;
-; @param A  the name, low byte (X high byte)
-; @param Y  0, or the owner of the segment it names
+; @param A  the name, or a segment's (SEGMENT_NAME); low byte (X high byte)
 ; @return X  its slot, r0 its tag; C set when there is none
 ; ------------------------------------------------------------------------
 find:
+        sta     r1
+        stx     r1 + 1
+        ldy     #0
+        lda     (r1),y
+        cmp     #SEGMENTS_MAX + 1       ; no name starts with so low a code
+        bcs     @shared
+
+        ; A segment: its table, from its program's tag; its name is then its
+        ; number in seg_want, a 0 after it.
+        sta     seg_want + 2
+        iny
+        lda     (r1),y
+        sta     r0
+        iny
+        lda     (r1),y
+        sta     r0 + 1
+        ldy     #TAG_SEGMENTS + 1
+        lda     (r0),y
+        sta     seg_table + 1
+        beq     @none
+        sta     r1 + 1
+        dey
+        lda     (r0),y
+        sta     seg_table
+        sta     r1
+        ldy     #SG_DEVICE
+        lda     (r1),y
+        sta     seg_drive
+        .assert SG_OWNER = SG_DEVICE + 1, error, "find reads the owner after the drive"
+        iny
+        lda     (r1),y
+        tay
+        lda     #<(seg_want + 2)
+        ldx     #>(seg_want + 2)
+        bne     @named                  ; always
+@none:
+        lda     #OWNER_SYSTEM           ; the program has none: no slot's
+        sta     want_owner              ; owner, and load_segment fails
+        sec
+        rts
+@shared:
+        ldy     #0
+        lda     r1
+@named:
         sta     name_lo
         stx     name_hi
         sty     want_owner

@@ -337,6 +337,42 @@ Memory is the kernel's ([Writing programs for the kernel](programs.md),
 given back when the application ends. Give back what is no longer
 needed with `mem_dispose_block` or `mem_dispose_handle`.
 
+## Segments
+
+An application can keep parts of its code out of memory until they are
+called: loading and saving, an import, a dialog seldom opened. Such a
+part is a **segment**: a source of its own, in a folder of the
+application's name (`apps/paint/1_load.s`, `apps/paint/2_print.s` for
+`apps/paint.s`), numbered from 1 in the order of the names. The build
+joins them all to the application's one file.
+
+A segment starts with `SEGMENT number, version, entries, needs` in its
+`TAG`; `entries` is a table of JMPs, as a library's. The application
+calls entry `n` with
+
+    SEG_CALL segment, n
+
+A, X, Y, the flags and r0 to r3 go to the entry as they are and come back
+as it leaves them. The segment is read when it is not in memory (the
+pointer an hourglass meanwhile), and may be thrown away once it has
+returned.
+
+- **The application's variables:** `jsr app_data` in the segment points
+  r0 at them, the `DATA` first and then the `BSS`; read them with
+  `(r0),y`, by offsets both sources include.
+- **The segment's own variables** last one call. `seg_hold` (A the
+  number) keeps it in memory with them until `seg_let_go`.
+- **One segment in use at a time,** in a call or held: calling another
+  meanwhile stops the application, with the error page. The same one may
+  be called again, as from a dialog it has open.
+- **Nothing outside keeps an address in it** once it has returned: class
+  tables, handlers and menus' routines stay in the application.
+- **It always returns.** When there is no room, the application is ended
+  and a message box says so. When its file is not there, a message box
+  asks for the disk; Cancel ends the application. So a call may open a
+  dialog: what is in `$70` to `$FF` may be lost, and a view's `draw`
+  calls no segment.
+
 ## The desktop's jump table
 
 Programs call the system through two jump tables (docs/plan.md, "The
@@ -404,5 +440,9 @@ is `jsr open_window` either way; entries are only added at the end.
 | `app_open` | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |
 | `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
 | `desk_add` | `target` a view | put on the desktop, in front of what is there |
+| **Segments** | | |
+| `seg_call` | `SEG_CALL segment, n` | as the entry gives |
+| `seg_hold` | A the segment's number | kept in memory, with its variables |
+| `seg_let_go` | | the one held no longer |
 | **The pointer** (from `API_VERSION` 8) | | |
 | `pointer_set` | A a `POINTER_` shape (`POINTER_OWN`: r1 its 63 bytes) | shown at once, until changed; changes A and X |

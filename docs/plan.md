@@ -823,8 +823,8 @@ the same wherever its code is:
 
 ## Segments
 
-(The kernel's part built 2026-12-24, *The kernel's part* below; the
-desktop's, `seg_call` and the build's, is not. Planned 2026-12-22; the user's yes to designing it, after
+(Built 2026-12-24, *The kernel's part* and *The desktop's part* below;
+no application has segments yet. Planned 2026-12-22; the user's yes to designing it, after
 GEOS's VLIR applications: a resident core, and modules read into memory
 when called. Revised the same day with the user: a segment is an
 application's own library.)
@@ -1007,10 +1007,11 @@ Where it differs from the design above, this holds.
   program's owner, made by `load_file` for a program whose header has
   `O65_SEGMENTS`, its address put in the program's tag (`TAG_SEGMENTS`).
   A main program's the same. At most 8 segments, all before block 256.
-- **`seg_use` and `seg_release`** take a segment's number and the
-  program's tag; `seg_use` gives the entry table, and why it failed.
-  **`seg_end`** forgets an owner's segments before its memory is given
-  back: the desktop has to call it when an application ends.
+- **The libraries' calls are the segments' too** (the user's idea):
+  `lib_use`, `lib_find` and `lib_release` take a segment's name, its
+  number and its program's tag (`SEGMENT_NAME`), and `lib_use` says why
+  it failed. One call is new, **`lib_end`**: it forgets an owner's
+  segments before its memory is given back.
 - **A segment is an entry in the libraries' table** with an owner, its
   name its number; loading, counting, locking and purging are the
   libraries' code. The table has 12 entries (8 before).
@@ -1028,11 +1029,31 @@ Where it differs from the design above, this holds.
 - **The stamp** is worked out from the parts (`Join-Segments` in
   `build.ps1`), not random: the same program gets the same one.
 - The kernel's reader reads 127 bytes at a time.
-- **Cost:** 670 bytes of the high area, 1,825 free after it (104 of them
-  variables, 63 for the larger pieces read).
+- **Cost:** 690 bytes of the high area, 1,805 free after it.
 - **Tests:** `test_segments`, a stand-in drive with and without places.
   In VICE (PAL), a segment of 3 blocks behind a program of 4: 1.1 s on a
   1541, by its place; 4.9 s on a 1581, reading over the program.
+
+### The desktop's part (built 2026-12-24)
+
+- **`src/desk/seg.s`:** `seg_call` (`SEG_CALL` in the SDK), `seg_hold`
+  and `seg_let_go`, the design's `seg_use` and `seg_release`, with the
+  segment in use counted for each application's slot. The application is
+  told by the return address (`mem_owner_of`, a walk of the heap's
+  blocks at each call).
+- **When a segment is read** the pointer is an hourglass, then the shape
+  it was.
+- **The missing disk's box** has OK and Cancel, as `message_box` has no
+  Retry. While an application has the whole screen no box can open: it
+  is ended, and the box after it says that its file could not be read.
+- **`app_stop`** (`app.s`) ends an application and says why; a BRK, a
+  `mem_lock` without room and a segment's failures all go through it.
+- **An application's segments** are the sources in the folder of its name
+  in `apps`; `build.ps1` checks their numbers and joins them.
+- **Cost:** some 810 bytes of the desktop.
+- **Tests:** `test_seg`, with stand-ins. In VICE, an application with two
+  segments on a 1541 and a 1581; its file missing; a second segment
+  called while one is held; ended with one held.
 
 ### Building
 

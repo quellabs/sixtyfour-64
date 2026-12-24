@@ -16,7 +16,7 @@
 
         .export _main, do_io, dos_status, ext_has_kind, kxt_load
         .import _exit, clear_zp
-        .import load_file, seg_use, seg_release, seg_end, lib_find
+        .import load_file, lib_use, lib_release, lib_end, lib_find
         .import mem_init, mem_new_block, mem_dispose_block, mem_dispose_owner
         .importzp r0, r1
 
@@ -249,12 +249,9 @@ changed_checks:
         lda     #3
         jsr     use
         EXPECT_CS
-        lda     #<no_tag
-        sta     r1
-        lda     #>no_tag
-        sta     r1 + 1
-        lda     #1
-        jsr     seg_use
+        lda     #<no_segment
+        ldx     #>no_segment
+        jsr     lib_use
         EXPECT_CS
 
         ; 32-33: no room: said so.
@@ -283,7 +280,7 @@ end_checks:
         jsr     use
         EXPECT_CC
         ldy     #APP
-        jsr     seg_end
+        jsr     lib_end
         ldy     #APP
         jsr     mem_dispose_owner
         lda     #<ALL_ROOM
@@ -325,8 +322,11 @@ name_checks:
 
         .segment "BSS"
 to_free: .res 2
+name:   .res 3
         .segment "RODATA"
 no_tag: .res    16                      ; a tag with no segments
+no_segment:
+        SEGMENT_NAME 1, no_tag
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
@@ -345,13 +345,22 @@ load_program:
         stx     tag + 1
         rts
 
-; Calls seg_use, or seg_release, with segment A of SEGS.
+; Calls lib_use, or lib_release, with segment A of SEGS.
 use:
-        jsr     tag_to_r1
-        jmp     seg_use
+        jsr     name_it
+        jmp     lib_use
 release:
-        jsr     tag_to_r1
-        jmp     seg_release
+        jsr     name_it
+        jmp     lib_release
+name_it:
+        sta     name
+        lda     tag
+        sta     name + 1
+        lda     tag + 1
+        sta     name + 2
+        lda     #<name
+        ldx     #>name
+        rts
 tag_to_r1:
         ldx     tag
         stx     r1

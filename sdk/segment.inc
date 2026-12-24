@@ -25,3 +25,10 @@ SG_DEVICE       = SG_DATA + 2   ; 1: the drive its file is on
 SG_OWNER        = SG_DEVICE + 1 ; 1: whose the program is
 SG_NAME         = SG_OWNER + 1  ; 17: its file's name, ending in 0
 SG_SIZE         = SG_NAME + 17
+
+; A segment's name for lib_use, lib_find and lib_release: its number, and
+; its program's tag. The program's own; it goes nowhere in a list of names.
+.macro SEGMENT_NAME number, tag
+        .byte   number
+        .word   tag
+.endmacro

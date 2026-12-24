@@ -18,7 +18,7 @@ API_VERSION     = 20            ; the jump tables' version this system has
                                 ; and memo_class left the desktop; 16:
                                 ; timer_set; 17: TAG_NEEDS; 18:
                                 ; settings_use; 19: screen_take; 20:
-                                ; TAG_SEGMENTS, seg_use)
+                                ; TAG_SEGMENTS, segments)
 API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
                                 ; fields after TAG_SEGMENTS
 
