@@ -11,7 +11,8 @@
         .include "hw.inc"
         .include "event.inc"
 
-        .export keyboard_init, keyboard_scan
+        .export keyboard_init, keyboard_scan, input_frame
+        .export held, buttons           ; devices.s's too
         .export port1_lines
         .export column_bit              ; video.s's sprites too
         .export key_down, key_char, key_matrix, key_any
@@ -27,6 +28,8 @@ KEYNUM_CBM      = 7*8 + 5
 matrix:      .res 8             ; this frame's keys, 1 = down; key_matrix
 modifiers:   .res 1             ; gives both: MOD_ bits held now
 port1_lines: .res 1             ; control port 1's lines, 1 = active (the mouse buttons)
+held:        .res 1             ; BUTTON_ bits the devices hold this frame
+buttons:     .res 1             ; and those of the last whole frame
 
         .segment "RODATA"
 
@@ -84,8 +87,9 @@ keyboard_init:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Scans the matrix and modifiers, each frame. Leaves port 1's paddle
-; lines picked for the mouse.
+; Scans the matrix and modifiers, each frame, then takes the devices'
+; buttons (input_frame): the kernel's work in the frame's round, from
+; the interrupt. Leaves port 1's paddle lines picked for the mouse.
 ;
 ; Reads all 8 rows into matrix, 1 for a key that is down. Control port 1
 ; shares port B with the columns: a mouse button held reads as that
@@ -138,6 +142,16 @@ keyboard_scan:
         ora     matrix + KEYNUM_LSHIFT / 8      ; and the left one
         asl     a                       ; either in C
         rol     modifiers
+                                        ; on into input_frame
+
+; ------------------------------------------------------------------------
+; Takes this frame's buttons (devices.s), after the KEXTs gave theirs.
+; ------------------------------------------------------------------------
+input_frame:
+        lda     held
+        sta     buttons
+        lda     #0
+        sta     held
         rts
 
 ; ------------------------------------------------------------------------

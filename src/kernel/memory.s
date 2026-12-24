@@ -13,7 +13,9 @@
 ; block locked longest ago that is swappable or purgeable goes: a
 ; swappable one out to a place the memory KEXT (KIND_MEMORY, its
 ; XM_VERSION 3 or later) gives it in expansion memory, a purgeable one
-; thrown away. A block out keeps its place in its master pointer: its
+; thrown away. The four entries of the KEXT's used here are called where
+; they are needed: until a memory KEXT is taken (mem_xm) each call is of
+; no_block, which only fails. A block out keeps its place in its master pointer: its
 ; address's high byte MP_OUT, the place in the low byte and MP_USED.
 ; mem_lock brings a block back, wherever there is room, its place given
 ; back. Unmarked handles never go out. With no memory KEXT, or the REU full,
@@ -40,11 +42,12 @@
         .export address_of_r1           ; the o65 loader's too
         .export set_flag, clear_flag    ; library.s's too
         .export mem_fixed_high          ; the start's end's, not in the jump table
+        .export mem_xm                  ; kext.s's: the memory KEXT's entry table
 
         .importzp r0, r1, r2, r3
-        .import kexts_ended, kext_find
+        .import kexts_ended
 
-XM_PAGES        = 3             ; the memory KEXT's version with places
+        .assert XM_LOOK = XM_OUT + 1 && XM_IN = XM_OUT + 2 && XM_DROP = XM_OUT + 3, error, "mem_xm takes the four entries in this order"
 
 ; A fixed block that must be at target (mem_reserve), as a handle's that
 ; stays must start a page.
@@ -58,7 +61,6 @@ heap_start: .res 2
 heap_end:   .res 2
 groups:     .res 2              ; the first group of master pointers, or 0
 clock:      .res 1              ; counts locks: the age of a purgeable handle
-fixed_high: .res 1              ; not 0: fixed blocks from the top (mem_fixed_high)
 
 want:       .res 2              ; allocate's arguments: the whole block,
 kind:       .res 1              ; its H_FLAGS, its owner and its master
@@ -78,9 +80,8 @@ may_go:     .res 1              ; purge_one's: what may go (BF_SWAP off
                                 ; once one could not go out)
 target:     .res 2              ; mem_reserve's: the block's address
 old:        .res 2              ; mem_set_size's: the block it had
-entry:      .res 1              ; xm_call's: the entry, A and X
-xm_a:       .res 1              ; (change_flag's too)
-xm_x:       .res 1
+flag:       .res 1              ; change_flag's: the flag to set,
+flip:       .res 1              ; and to flip back
 
         .segment "BOOT"
 
@@ -101,7 +102,7 @@ mem_init:
         sta     groups
         sta     groups + 1
         sta     clock
-        sta     fixed_high
+        sta     fixed_high              ; no kind: fixed blocks first fit
         jmp     mem_grow                ; from nothing to r1
 
 ; ------------------------------------------------------------------------
@@ -110,8 +111,43 @@ mem_init:
 ; taken first fit, so what the start loads lies together at the bottom.
 ; ------------------------------------------------------------------------
 mem_fixed_high:
-        lda     #1
+        lda     #BK_FIXED
         sta     fixed_high
+        rts
+
+; ------------------------------------------------------------------------
+; Takes the memory KEXT's entry table (kext.s, as it is taken for its
+; kind): the calls of XM_OUT, XM_LOOK, XM_IN and XM_DROP go to its
+; entries from now on.
+;
+; @param A  the table, low byte (X high byte)
+; @return C  clear
+; ------------------------------------------------------------------------
+mem_xm:
+        clc
+        adc     #3 * XM_OUT
+        bcc     @out
+        inx
+@out:
+        sta     xm_out + 1
+        stx     xm_out + 2
+        jsr     @next
+        sta     xm_look + 1
+        stx     xm_look + 2
+        jsr     @next
+        sta     xm_in + 1
+        stx     xm_in + 2
+        jsr     @next
+        sta     xm_drop + 1
+        stx     xm_drop + 2
+        clc
+        rts
+@next:                                  ; the entry after it
+        clc
+        adc     #3
+        bcc     @same
+        inx
+@same:
         rts
 
 ; ------------------------------------------------------------------------
@@ -526,9 +562,9 @@ header_of_r0:
 ; ------------------------------------------------------------------------
 send_out:
         jsr     master_of_r0
-        ldy     #3 * XM_OUT
-        jsr     xm_call
-        bcs     @done
+xm_out:
+        jsr     no_block                ; XM_OUT, written by mem_xm
+        bcs     out_done
         ldy     #MP_ADDRESS
         sta     (r1),y
         iny
@@ -539,7 +575,7 @@ send_out:
         txa
         sta     (r1),y
         jmp     free_block              ; keeps C (clear)
-@done:
+out_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -650,8 +686,9 @@ bring_sized:
         lda     master + 1
         sta     r1+1
         bcs     bring_done
-        ldy     #3 * XM_IN              ; its data into the block r0, the
-        jsr     xm_place                ; place given back
+        jsr     place_of_r1             ; its data into the block r0, the
+xm_in:                                  ; place given back
+        jsr     no_block                ; XM_IN, written by mem_xm
         ldy     #MP_USED                ; used now, not the place's byte
         lda     clock
         sta     (r1),y
@@ -666,8 +703,9 @@ bring_done:
 ;            when there is no memory KEXT
 ; ------------------------------------------------------------------------
 look_out:
-        ldy     #3 * XM_LOOK
-        jsr     xm_place
+        jsr     place_of_r1
+xm_look:
+        jsr     no_block                ; XM_LOOK, written by mem_xm
         sty     kind
         rts
 
@@ -683,47 +721,17 @@ is_out:
         rts
 
 ; ------------------------------------------------------------------------
-; Calls an entry of the memory KEXT with the place of the handle r1's
-; block, which is out, in A and X.
+; Gives the place of the handle r1's block, which is out, as the memory
+; KEXT's entries take it.
 ;
-; @param Y  the entry, as xm_call takes it
-; @return as xm_call
+; @return A  the place, low byte (X high byte)
 ; ------------------------------------------------------------------------
-xm_place:
-        sty     entry
+place_of_r1:
         ldy     #MP_USED
         lda     (r1),y
         tax
         ldy     #MP_ADDRESS
         lda     (r1),y
-        .byte   $2C                     ; bit abs (of RAM): skips the sty
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Calls an entry of the memory KEXT, if there is one; the entry gets A,
-; X, r0 to r3 as given.
-;
-; @param Y  the entry (XM_) times 3: where its JMP is in the table
-; @return C  set when there is no memory KEXT; else as the entry returns
-; ------------------------------------------------------------------------
-xm_call:
-        sty     entry
-        sta     xm_a
-        stx     xm_x
-        lda     #KIND_MEMORY
-        jsr     kext_find               ; changes no zero page
-        bcs     @done
-        adc     entry                   ; C clear
-        bcc     @entry
-        inx
-@entry:
-        sta     @jump + 1
-        stx     @jump + 2
-        lda     xm_a
-        ldx     xm_x
-@jump:
-        jmp     $0000                   ; the entry, written above
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1042,12 +1050,10 @@ take:
 ;            the data on a page, or at target, when kind says so
 ; ------------------------------------------------------------------------
 find_fit:
-        lda     fixed_high              ; a plain fixed block once the start
-        beq     @first                  ; is over: from the top
         lda     kind
-        cmp     #BK_FIXED
-        beq     find_high
-@first:
+@high:
+        cmp     #BK_FREE                ; fixed_high, written elsewhere: a plain
+        beq     find_high               ; fixed block once the start is over
         jsr     first_block
 @block:
         jsr     coalesce
@@ -1059,6 +1065,10 @@ find_fit:
         bcc     @block
 @done:
         rts
+
+fixed_high = @high + 1                  ; the kind taken from the top: BK_FIXED
+                                        ; once the start is over (mem_fixed_high),
+                                        ; none (BK_FREE) before
 
 ; ------------------------------------------------------------------------
 ; Finds the last free block that holds want bytes, joining free blocks on
@@ -1526,14 +1536,14 @@ clear_flag:
 ; @param Y  the flag to clear it, 0 to set it
 ; ------------------------------------------------------------------------
 change_flag:
-        sta     xm_a
-        sty     xm_x
+        sta     flag
+        sty     flip
         jsr     r0_of_handle
         bcs     @done
         ldy     #H_FLAGS
-        lda     xm_a                    ; set, then flipped back to clear it
+        lda     flag                    ; set, then flipped back to clear it
         ora     (r0),y
-        eor     xm_x
+        eor     flip
         sta     (r0),y
 @done:
         rts
@@ -1597,10 +1607,10 @@ drop_master:                            ; r1 the handle
 ; ------------------------------------------------------------------------
 free_handle_block:
         jsr     is_out
-        bne     @in
-        ldy     #3 * XM_DROP
-        jsr     xm_place
-@in:
+        bne     forget
+        jsr     place_of_r1
+xm_drop:
+        jsr     no_block                ; XM_DROP, written by mem_xm
         ; fall through
 
 ; ------------------------------------------------------------------------

@@ -15,7 +15,7 @@
         .export _main
         .import _exit
         .import video_mode, video_kernel, video_save, video_restore
-        .import sprite_take, sprite_give, sprites_forget
+        .import sprite_take, sprite_give
         .import sprites_taken
 
         .segment "BSS"
@@ -107,8 +107,8 @@ _main:
 
         ; 11-14: sprite 0 asked for; then any: 1; 0 again refused; given
         ; back, it is taken again.
-        jsr     sprites_forget
-        lda     #0
+        lda     #0                      ; none taken, as when a main program ends
+        sta     sprites_taken
         jsr     sprite_take
         EXPECT_CC
         lda     #SPRITE_ANY

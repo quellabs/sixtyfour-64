@@ -12,8 +12,9 @@
 ; A widget is read into OWNER_LIBRARY memory the first time it is asked
 ; for: from the asking program's drive (use_list's X), then the system
 ; drive. Its code is locked while it has users, as views point at its
-; classes, and purgeable after, its data with it; one asked for after
-; being purged is read again.
+; classes, and purgeable from the last one's leaving on (a locked block
+; is never thrown away, so the mark stays), its data with it; one asked
+; for after being purged is read again.
 ;
 ; So a widget may be reused with its variables as the last user left
 ; them, and a widget it needs may have been reloaded elsewhere. A widget
@@ -30,12 +31,12 @@
         .include "tag.inc"
 
         .export lib_find, lib_use, lib_release
-        .export use_list, release_list, skip_name, lib_forget
+        .export use_list, release_list, skip_name
 
         .importzp r0, r1, r2
         .import load_file
         .importzp o65_handle
-        .import mem_lock, mem_unlock, set_flag, clear_flag
+        .import mem_lock, mem_unlock, set_flag
         .import mem_dispose_handle
 
 WIDGETS_MAX     = 8             ; known at once, in use or purgeable
@@ -44,12 +45,16 @@ WIDGETS_MAX     = 8             ; known at once, in use or purgeable
 
 ; Each slot's widget: its code's handle (0: none), its users.
 handle_lo:  .res WIDGETS_MAX
-handle_hi:  .res WIDGETS_MAX    ; (lib_forget clears it and users as one)
+
+; Cleared when the main program ends (MAINBSS, mainprog.s), which gives
+; OWNER_LIBRARY memory back with its own: every widget forgotten.
+        .segment "MAINBSS"
+
+handle_hi:  .res WIDGETS_MAX
 users:      .res WIDGETS_MAX    ; TAKING while its own widgets are being taken
+look_first: .res 1              ; use_list's drive to look on first, or 0
 
 TAKING          = $81           ; the first user's 1, and bit 7
-
-name:       .res 2              ; the name looked for
 
         .segment "HICODE"
 
@@ -88,8 +93,7 @@ read_new:
         sta     handle_hi,x
 @free:
         stx     slot
-@look_first:
-        ldx     #0                      ; look_first, written elsewhere
+        ldx     look_first
         beq     @system
         cpx     SYSTEM_DRIVE
         beq     @system
@@ -101,7 +105,6 @@ read_new:
         bcc     read_it
         sta     why                     ; load_file's reason
         rts
-look_first = @look_first + 1            ; use_list's drive to look on first, or 0
 
 read_it:
 slot        = read_it + 1               ; the slot being read into
@@ -134,8 +137,8 @@ lib_use:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Gives the widget in slot X its first user: locks its code and makes it
-; unpurgeable, takes the widgets it needs and gives its tables; if one
+; Gives the widget in slot X its first user: locks its code, so it is not
+; thrown away, takes the widgets it needs and gives its tables; if one
 ; cannot be read, the widget is let go again.
 ;
 ; @param X  its slot
@@ -147,9 +150,7 @@ hold_new:
         txa
         pha
         jsr     slot_handle
-        jsr     mem_lock                ; r1 is the handle after it
-        lda     #BF_PURGEABLE
-        jsr     clear_flag
+        jsr     mem_lock
         pla
         pha
         tax
@@ -240,29 +241,13 @@ drop:
 ; ------------------------------------------------------------------------
 ; Gives the code handle of the widget in slot X.
 ;
-; @return A  the handle, low byte (X high byte)
+; @return A  the handle, low byte (X high byte). Changes Y.
 ; ------------------------------------------------------------------------
 slot_handle:
-        lda     handle_lo,x
-        pha
+        ldy     handle_lo,x
         lda     handle_hi,x
         tax
-        pla
-        rts
-
-; ------------------------------------------------------------------------
-; Forgets every widget, when the main program ends (system.s), which
-; gives OWNER_LIBRARY memory back with its own.
-; ------------------------------------------------------------------------
-lib_forget:
-        .assert users = handle_hi + WIDGETS_MAX, error, "lib_forget clears handle_hi and users as one"
-        ldx     #2 * WIDGETS_MAX - 1
-        lda     #0
-@slot:
-        sta     handle_hi,x
-        dex
-        bpl     @slot
-        sta     look_first
+        tya
         rts
 
 ; ------------------------------------------------------------------------
@@ -272,13 +257,16 @@ lib_forget:
 ; @return C  set when it could not be read
 ; ------------------------------------------------------------------------
 read_from:
-        lda     name
+        lda     #0                      ; name, written by find
         sta     r1
-        lda     name + 1
+        lda     #0
         sta     r1 + 1
         lda     #KIND_LIBRARY           ; or a widget
         ldy     #OWNER_LIBRARY
         jmp     load_file
+
+name_lo     = read_from + 1             ; the name looked for
+name_hi     = read_from + 5
 
 ; ------------------------------------------------------------------------
 ; Takes each widget of a list into use (jump table), or none: on failure
@@ -446,8 +434,8 @@ skip_name:
 ; @return X  its slot, r0 its tag; C set when there is none
 ; ------------------------------------------------------------------------
 find:
-        sta     name
-        stx     name + 1
+        sta     name_lo
+        stx     name_hi
 
         ; r2 = name - TAG_WIDGET, so one Y indexes both names.
         sec
@@ -474,6 +462,7 @@ find:
 @next:
         dex
         bpl     @slot
+no_widget:                              ; slot_tag's too
         sec
         rts
 
@@ -485,13 +474,13 @@ find:
 ; ------------------------------------------------------------------------
 slot_tag:
         lda     handle_hi,x
-        beq     @none
+        beq     no_widget
         sta     r0 + 1
         lda     handle_lo,x
         sta     r0
         ldy     #1
         lda     (r0),y
-        beq     @none                   ; purged: its master pointer is 0
+        beq     no_widget               ; purged: its master pointer is 0
         pha
         dey
         lda     (r0),y
@@ -499,7 +488,4 @@ slot_tag:
         pla
         sta     r0 + 1
         clc
-        rts
-@none:
-        sec
         rts

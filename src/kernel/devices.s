@@ -4,20 +4,20 @@
 ; mouse events; the desktop does, from this state.
 ;
 ; All devices' movements add up until input_read takes them; their
-; buttons are ORed together and taken each frame. Everything here runs in
+; buttons are ORed together and taken each frame (input_frame, at the
+; keyboard scan's end: keyboard.s). Everything here runs in
 ; the interrupt, or before it starts, and uses no zero page.
 
-        .export devices_init, input_frame, input_read
+        .export devices_init, input_read
         .export pointer_move, pointer_buttons, pointer_port1
         .import port1_lines
+        .import held, buttons           ; keyboard.s's: input_frame takes them
 
         .segment "BSS"
 
 move_x:     .res 1              ; movement since input_read, signed,
 move_y:     .res 1              ; kept from -128 to 127; down positive
                                 ; (pointer_move takes move_y as move_x + 1)
-held:       .res 1              ; BUTTON_ bits the devices hold this frame
-buttons:    .res 1              ; and those of the last whole frame
 
         .segment "BOOT"
 
@@ -77,16 +77,6 @@ pointer_buttons:
 ; ------------------------------------------------------------------------
 pointer_port1:
         lda     port1_lines
-        rts
-
-; ------------------------------------------------------------------------
-; Takes this frame's buttons, from the interrupt after the KEXTs.
-; ------------------------------------------------------------------------
-input_frame:
-        lda     held
-        sta     buttons
-        lda     #0
-        sta     held
         rts
 
 ; ------------------------------------------------------------------------

@@ -658,7 +658,7 @@ if ($Test) {
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
             '--asm-include-dir', $include, '--asm-include-dir', $sdk,
             '--asm-include-dir', $kernelExo, '--bin-include-dir', $build,
-            '-o', $exe, $testFile.FullName) + $linked)
+            '-o', $exe, $testFile.FullName, (Join-Path $root 'tests\clear_bss.s')) + $linked)
         # At most 200 million cycles: a test that hangs (a modal loop waiting
         # for events it never gets) fails instead of running on.
         & $sim65 -x 200000000 $exe

@@ -16,7 +16,7 @@
 
         .importzp r0, r1, ticks
         .import key_any, input_read, video_save, video_restore, video_kernel
-        .import screen_clear
+        .import screen_clear, screen_paint
 
 COLOR_RED       = 2
 
@@ -118,11 +118,8 @@ show_page:
         stx     r1 + 1
         jsr     video_save              ; (these leave r1)
         jsr     video_kernel
-        lda     #COLOR_RED
-        sta     VIC_BORDER
-        lda     #COLOR_BLUE             ; the text is white
-        sta     VIC_PAPER
-        jsr     screen_clear
+        lda     #COLOR_RED              ; blue paper, the text white
+        jsr     screen_paint
 
         ldx     #TITLE_LENGTH - 1
 @title:

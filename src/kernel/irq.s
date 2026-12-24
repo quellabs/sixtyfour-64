@@ -21,7 +21,7 @@
         .importzp ticks
         .import brk_at
 
-        .import input_frame, keyboard_scan
+        .import keyboard_scan
         .import frame_hook, hooks_run, hook_count, hooks_kept
         .export nmi_ignore, reset
 
@@ -103,12 +103,14 @@ start_irq:
 
 ; ------------------------------------------------------------------------
 ; Turns the raster interrupt on, the others off, with the kernel's own
-; round put after the extensions' (started before): these stay.
+; work in the frame's round (keyboard_scan: the keyboard, then the
+; devices' buttons) put after the extensions' (started before): these
+; stay.
 ; ------------------------------------------------------------------------
 irq_init:
         jsr     irq_off
-        lda     #<input_round
-        ldx     #>input_round
+        lda     #<keyboard_scan
+        ldx     #>keyboard_scan
         ldy     #HOOK_FRAME
         jsr     frame_hook
         lda     hook_count
@@ -139,8 +141,9 @@ irq_init:
 ; The IRQ, at FRAME_LINE and MOUSE_LINE in turn, each setting the other's
 ; line: calls the routines of its round (frame.s), 0 the frame's and 1 the
 ; half-way one. The extensions' come first, while port 1's paddle lines
-; are still picked for the 1351, then the kernel's input_round, then the
-; hooks of programs.
+; are still picked for the 1351, then the kernel's keyboard_scan, then the
+; hooks of programs. The frame's round counts the frame first, so its
+; routines see ticks already moved on.
 ; ------------------------------------------------------------------------
 irq:
         pha
@@ -168,13 +171,13 @@ phase       = this_round + 1            ; 0 at FRAME_LINE, 1 at MOUSE_LINE
         txa
         eor     #1
         sta     phase
+        beq     @half                   ; the half-way round counts no frame
+        inc     ticks
+        bne     @half
+        inc     ticks+1
+@half:
         txa
         jsr     hooks_run
-        lda     phase
-        beq     irq_done                ; the half-way round's end
-        inc     ticks                   ; the frame's round
-        bne     irq_done
-        inc     ticks+1
 irq_done:
         pla
         tay
@@ -182,14 +185,6 @@ irq_done:
         tax
         pla
         rti
-
-; ------------------------------------------------------------------------
-; The kernel's own work in the frame's round: the keyboard and the
-; devices' buttons.
-; ------------------------------------------------------------------------
-input_round:
-        jsr     keyboard_scan
-        jmp     input_frame
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to

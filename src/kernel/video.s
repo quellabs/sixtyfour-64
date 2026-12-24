@@ -6,7 +6,8 @@
 ; 3's, at $C000 to $CFFF, which no program's memory can be.
 ;
 ; Sprites are handed out, so the desktop's pointer and a program's
-; sprites do not fight; all are freed when the main program ends.
+; sprites do not fight; all are freed and turned off when the main
+; program ends (mainprog.s).
 ;
 ; The bank is two bits of CIA 2's port A, shared with the serial bus:
 ; IEC keeps them as it finds them, but a fast read may hold them for the
@@ -16,8 +17,8 @@
         .include "video.inc"
 
         .export video_mode, video_kernel, video_save, video_restore, video_text
-        .export screen_clear
-        .export sprite_take, sprite_give, sprites_forget
+        .export screen_clear, screen_paint
+        .export sprite_take, sprite_give
         .export sprites_taken           ; for the tests
 
         .importzp r0, r1
@@ -31,6 +32,9 @@ VIC_KEPT        = 6             ; vic_kept's registers
         .segment "BSS"
 
 saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
+
+        .segment "MAINBSS"              ; cleared when the main program ends
+
 sprites_taken: .res 1           ; a bit for each sprite taken
 
         .segment "RODATA"
@@ -104,8 +108,9 @@ video_mode:
 ; cleared (sprite pointers kept) so the splash's cells do not show, and
 ; the font at $C800: the character ROM's second set (ASCII for capitals,
 ; digits, punctuation) with its lowercase (screen codes 1 to 26) copied
-; to 97 to 122, plain and reversed. Banks I/O out for a moment,
-; interrupts off. Changes r0 and r1.
+; to 97 to 122, plain and reversed. Then the theme's colours: a light
+; blue border, blue paper. Banks I/O out for a moment, interrupts off.
+; Changes r0 and r1.
 ; ------------------------------------------------------------------------
 video_text:
         ; The VIC-II reads the picture-off bit at line $30 only: a frame
@@ -150,6 +155,20 @@ video_text:
         sta     CHARSET + 225 * 8 - 1,x
         dex
         bne     @lower
+        lda     #COLOR_LIGHTBLUE
+                                        ; on into screen_paint
+
+; ------------------------------------------------------------------------
+; Sets the border's colour and blue paper, and clears the kernel's text
+; screen (screen_clear).
+;
+; @param A  the border's colour
+; @return X  0
+; ------------------------------------------------------------------------
+screen_paint:
+        sta     VIC_BORDER
+        lda     #COLOR_BLUE
+        sta     VIC_PAPER
                                         ; on into screen_clear
 
 ; ------------------------------------------------------------------------
@@ -265,14 +284,5 @@ sprite_give:
         sta     sprites_taken
         pla
         and     VIC_SPR_ENABLE
-        sta     VIC_SPR_ENABLE
-        rts
-
-; ------------------------------------------------------------------------
-; Every sprite free and off, when the main program ends.
-; ------------------------------------------------------------------------
-sprites_forget:
-        lda     #0
-        sta     sprites_taken
         sta     VIC_SPR_ENABLE
         rts

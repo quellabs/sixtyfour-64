@@ -1,12 +1,13 @@
 ; Reading programs (the main program, applications, libraries) from the
 ; drive the caller names, through requests, whatever kind of drive it
-; is. At start they come through the boot loader instead (start_load),
-; from the system drive.
+; is. At start they come through the boot loader instead (start_load,
+; a JMP to kxt_load while the main program is read then), from the
+; system drive.
 
         .include "request.inc"
         .include "o65.inc"
 
-        .export load_file, start_load
+        .export load_file, start_load, load_done
 
         .importzp r0, r1
         .importzp o65_want, o65_text, o65_kind
@@ -53,13 +54,8 @@ suffix:     .byte ",U,R"
 ; ------------------------------------------------------------------------
 load_file:
         stx     file_rq + RQ_DEVICE     ; the drive read from
-        ldx     start_load + 2
-        beq     by_requests
-start_load:                             ; (mainprog.s writes the address)
-        jsr     $0000                   ; kxt_load while the system starts, or 0
-        jmp     loaded
-
-by_requests:
+start_load:                             ; jmp kxt_load while the system starts
+        bit     start_load              ; (mainprog.s writes it), else nothing
         sta     o65_want
         sty     load_owner
         jsr     open_file
@@ -80,7 +76,7 @@ by_requests:
 
 load_owner  = @load_owner + 1           ; its memory's owner, written above
 
-loaded:
+load_done:                              ; kxt_load's end too
         bcs     @failed
         lda     o65_text
         ldx     o65_text + 1

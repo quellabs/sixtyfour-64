@@ -1,6 +1,6 @@
 ; Frames: waiting for the next frame, and the list of routines the raster
 ; interrupt (irq.s) calls, in order: the extensions' interrupt routines
-; (ext.s), the kernel's own input_round (irq.s), then the frame hooks of
+; (ext.s), the kernel's own keyboard_scan (irq.s), then the frame hooks of
 ; programs. Each is called in the frame's round (below the text area)
 ; alone, or in that and the half-way one, and gets the round in A (0 the
 ; frame's, 1 the half-way one). It runs in the interrupt: short, nothing
