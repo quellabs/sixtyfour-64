@@ -90,3 +90,9 @@
 
         ; Full-screen applications (fullscreen.s), from API_VERSION 19.
         J       screen_take             ; A/X a FULL_WINDOW, Y the owner init got: the screen its own; C not (said why)
+
+        ; Segments (seg.s, segment.inc), from API_VERSION 20; each works on
+        ; those of the application it is called from.
+        J       seg_call                ; SEG_CALL: the segment's and the entry's number follow the JSR
+        J       seg_hold                ; A a number: kept in memory, with its data
+        J       seg_let_go              ; the one held no longer

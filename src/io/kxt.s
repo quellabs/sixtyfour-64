@@ -33,7 +33,7 @@
         .importzp o65_want
         .import o65_load, ext_add, mem_new_block, drive_message
         .import o65_icons, o65_no_icons, o65_no_icon
-        .import load_done
+        .import load_done, load_name
         .importzp r0, r1
 
 ; The KERNAL's routines and variables.
@@ -602,6 +602,7 @@ kxt_load:
 @char:
         lda     (r1),y
         sta     file_name,y
+        sta     load_name,y             ; for its segments' table
         beq     @named
         iny
         cpy     #NAME_MAX

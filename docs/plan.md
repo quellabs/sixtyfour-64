@@ -300,7 +300,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.4 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.8 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -823,7 +823,8 @@ the same wherever its code is:
 
 ## Segments
 
-(Planned 2026-12-22, not built; the user's yes to designing it, after
+(Built 2026-12-24, *The kernel's part* and *The desktop's part* below;
+no application has segments yet. Planned 2026-12-22; the user's yes to designing it, after
 GEOS's VLIR applications: a resident core, and modules read into memory
 when called. Revised the same day with the user: a segment is an
 application's own library.)
@@ -997,6 +998,81 @@ the directory.
     what it reads, and places are not kept.
   - **The RAM disk:** a place is the page where the block starts, found
     by following the file's chain of pages in the REU.
+
+### The kernel's part (built 2026-12-24)
+
+Where it differs from the design above, this holds.
+
+- **The table of segments** (`sdk/segment.inc`) is a block of the
+  program's owner, made by `load_file` for a program whose header has
+  `O65_SEGMENTS`, its address put in the program's tag (`TAG_SEGMENTS`).
+  A main program's the same. At most 8 segments, all before block 256.
+- **The libraries' calls are the segments' too** (the user's idea):
+  `lib_use`, `lib_find` and `lib_release` take a segment's name, its
+  number and its program's tag (`SEGMENT_NAME`), and `lib_use` says why
+  it failed. One call is new, **`lib_end`**: it forgets an owner's
+  segments before its memory is given back.
+- **A segment is an entry in the libraries' table** with an owner, its
+  name its number; loading, counting, locking and purging are the
+  libraries' code. The table has 12 entries (8 before).
+- **No `lib_app_data`:** the kernel writes the address of the program's
+  data block into the segment's tag, and the `SEGMENT` macro gives the
+  segment a routine, `app_data`, that puts it in r0. No search of the
+  heap for whose code is calling.
+- **Reading one:** from its own place, or the nearest known before it
+  with blocks passed over; else by the file's name with `UNIT_AT`; else,
+  on a drive that does not know places (1571, 1581, the RAM disk), by
+  name, reading over the blocks before it. So segments work on every
+  drive, slowly on those.
+- **Places learnt:** a close tells one place, not two. The program's
+  tells its first segment's, a segment's its own.
+- **The stamp** is worked out from the parts (`Join-Segments` in
+  `build.ps1`), not random: the same program gets the same one.
+- The kernel's reader reads 127 bytes at a time.
+- **Cost:** 690 bytes of the high area, 1,805 free after it.
+- **Tests:** `test_segments`, a stand-in drive with and without places.
+  In VICE (PAL), a segment of 3 blocks behind a program of 4: 1.1 s on a
+  1541, by its place; 4.9 s on a 1581, reading over the program.
+
+### The desktop's part (built 2026-12-24)
+
+- **`src/desk/seg.s`:** `seg_call` (`SEG_CALL` in the SDK), `seg_hold`
+  and `seg_let_go`, the design's `seg_use` and `seg_release`, with the
+  segment in use counted for each application's slot. The application is
+  told by the return address (`mem_owner_of`, a walk of the heap's
+  blocks at each call).
+- **When a segment is read** the pointer is an hourglass, then the shape
+  it was.
+- **The missing disk's box** has OK and Cancel, as `message_box` has no
+  Retry. While an application has the whole screen no box can open: it
+  is ended, and the box after it says that its file could not be read.
+- **`app_stop`** (`app.s`) ends an application and says why; a BRK, a
+  `mem_lock` without room and a segment's failures all go through it.
+- **An application's segments** are the sources in the folder of its name
+  in `apps`; `build.ps1` checks their numbers and joins them.
+- **Cost:** some 810 bytes of the desktop.
+- **Tests:** `test_seg`, with stand-ins. In VICE, an application with two
+  segments on a 1541 and a 1581; its file missing; a second segment
+  called while one is held; ended with one held.
+
+### CALC64's files as a segment (measured 2026-12-24, not done)
+
+Its code for opening and saving, split off in a trial copy (it was built,
+packed and read, not run as a spreadsheet):
+
+- **Memory:** CALC64 takes 7,764 bytes; without that part 6,520. Less
+  the table of segments and the JMPs through which the segment would
+  reach the 16 routines of the core it calls, some 1,100 bytes gained
+  while it is away. The segment takes 1,306, so with it in memory at
+  least 190 more than now.
+- **Time** (VICE, PAL) to read it: 1.4 s on a 1541, 14.3 s on a 1581,
+  which reads over the 19 blocks before it.
+- **Saving must not need room.** With a sheet that fills the memory there
+  is none for the segment: CALC64 would be ended at Save, and the sheet
+  lost. Returning an error instead would keep it, but not save it.
+
+So saving a document stays in an application's core. Segments are for
+what can fail without loss.
 
 ### Building
 
@@ -2400,7 +2476,7 @@ them on:
 ### Reading by place
 
 (Built 2026-12-22 for drives that run a 1541's DOS; the first part of
-*Segments*, "One file, reached by place". Nothing uses it until then.)
+*Segments*, "One file, reached by place". Segments are read by it.)
 
 - **A place** is 4 bytes: track, sector, a count of the times the disk
   may have been changed, and the number of the upload of the drive
@@ -2443,9 +2519,9 @@ them on:
   read by name: still to be built, `U1` for the drives, the page for the
   RAM disk.
 - **For whoever reads parts:** the place after counts from the last block
-  a byte was asked of. The kernel's reader asks for 64 bytes at a time
-  (`CHUNK`, `src/io/file.s`), which crosses from one block into the
-  next; for segments it has to be 127, two a block.
+  a byte was asked of. So the kernel's reader asks for 127 bytes at a
+  time (`CHUNK`, `src/io/file.s`), two a block, never crossing into the
+  next.
 - **Tests:** `test_ramdisk` (refused). In VICE on a 1541 (PAL, NTSC) and
   a 1541-II, the places told compared with the blocks on the disk image,
   the data with the file's; while the kernel kept places, the disk

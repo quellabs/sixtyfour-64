@@ -45,7 +45,7 @@
         ; widget_find, ...
         J       load_file               ; r1 a name, A a kind, X a drive, Y an owner: A/X its tag; C failed, A why
         J       lib_find                ; A/X a name: A/X its entries, r1 its classes
-        J       lib_use                 ; A/X a name: the same, read if need be; C failed
+        J       lib_use                 ; A/X a name: the same, read if need be; C failed, Y why
         J       lib_release             ; A/X a name
         J       use_list                ; r1 a list of names: each used; C failed, A/X which
         J       release_list            ; r1 a list of names: each released
@@ -94,3 +94,8 @@
         ; start alone: after it both only fail.
         J       device_take             ; A a device: the extension starting serves it; C taken
         J       device_message          ; A a drive: A/X what it said at start; C none
+
+        ; Segments (src/io/library.s, segment.inc), from API_VERSION 20.
+        ; Otherwise they are used as libraries are: lib_use, lib_find and
+        ; lib_release take a segment's name (SEGMENT_NAME).
+        J       lib_end                 ; Y an owner: its segments forgotten, before its memory goes
