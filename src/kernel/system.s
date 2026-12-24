@@ -22,6 +22,7 @@
         .import mem_grow, mem_grow_fixed, mem_grow_down, mem_fixed_high
         .importzp r0, r1, r2
         .import __BSS_RUN__, __BSS_SIZE__, __HIBSS_RUN__, __HIBSS_SIZE__
+        .import __MAINBSS_RUN__, __MAINBSS_SIZE__
         .import __KERNELZP_RUN__, __KERNELZP_SIZE__
         .import __JUMPTAB_RUN__, __JUMPTAB_SIZE__, __BOOTHEAD_RUN__
 
@@ -30,6 +31,7 @@ HEAP_START      = (__JUMPTAB_RUN__ + __JUMPTAB_SIZE__ + $FF) & $FF00
 LOW_START       = $0200         ; the KERNAL's work area: the heap's after boot
         .assert HEAP_START = __JUMPTAB_RUN__ + __JUMPTAB_SIZE__, error, "the system's low block must reach the heap"
         .assert __BSS_RUN__ = __HIBSS_RUN__ + __HIBSS_SIZE__, error, "BSS must follow HIBSS"
+        .assert __MAINBSS_RUN__ = __BSS_RUN__ + __BSS_SIZE__, error, "MAINBSS must follow BSS"
 
         .segment "BSS"
 
@@ -180,7 +182,8 @@ boot_end:
         rts
 
 ; ------------------------------------------------------------------------
-; Clears the kernel's variables: its zero page, then HIBSS and BSS.
+; Clears the kernel's variables: its zero page, then HIBSS, BSS and
+; MAINBSS.
 ; ------------------------------------------------------------------------
 clear_bss:
         lda     #0
@@ -193,8 +196,8 @@ clear_bss:
         sta     r0
         lda     #>__HIBSS_RUN__
         sta     r0+1
-        lda     #<(__HIBSS_SIZE__ + __BSS_SIZE__)
-        ldx     #>(__HIBSS_SIZE__ + __BSS_SIZE__)
+        lda     #<(__HIBSS_SIZE__ + __BSS_SIZE__ + __MAINBSS_SIZE__)
+        ldx     #>(__HIBSS_SIZE__ + __BSS_SIZE__ + __MAINBSS_SIZE__)
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -281,16 +284,12 @@ screen_on:
 
 ; ------------------------------------------------------------------------
 ; Turns the picture off, points the VIC-II at bank 3 (screen $C000,
-; characters $C800), sets the theme's colours (blue paper, light blue
-; border) and makes the text screen ready (video_text).
+; characters $C800) and makes the text screen ready, in the theme's
+; colours: blue paper, a light blue border (video_text).
 ; ------------------------------------------------------------------------
 screen_ready:
         lda     VIC_CTRL1
         and     #%01101111
         sta     VIC_CTRL1
         jsr     video_kernel            ; bank 3, text, $C000 and $C800
-        lda     #COLOR_LIGHTBLUE
-        sta     VIC_BORDER
-        lda     #COLOR_BLUE
-        sta     VIC_PAPER
         jmp     video_text

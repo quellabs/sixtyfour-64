@@ -33,6 +33,7 @@
         .importzp o65_want
         .import o65_load, ext_add, mem_new_block, drive_message
         .import o65_icons, o65_no_icons, o65_no_icon
+        .import load_done
         .importzp r0, r1
 
 ; The KERNAL's routines and variables.
@@ -592,8 +593,7 @@ load_file:
 ; @param r1  its name, ending in 0
 ; @param A   the kind it must be (o65_want)
 ; @param Y   the owner of its memory
-; @return C  set when it could not be read: A then why, as load_file
-;            says (an O65_ error, or 0 when it could not be opened)
+; @return as load_file, whose end it goes on to (load_done)
 ; ------------------------------------------------------------------------
 kxt_load:
         sta     o65_want
@@ -615,7 +615,7 @@ kxt_load:
         jsr     show_icon
         clc
 @done:
-        rts
+        jmp     load_done
 
 ; ------------------------------------------------------------------------
 ; Reads the o65 file file_name, of the kind o65_want asks for (then reset

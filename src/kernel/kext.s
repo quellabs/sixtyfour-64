@@ -16,6 +16,7 @@
 
         .export kext_take, kext_find, kext_none, kexts_ended, call_r0
         .importzp r0
+        .import mem_xm
 
 KEXT_KINDS      = 7             ; the extensions' kinds are below it
         .assert KIND_SERIAL < KEXT_KINDS, error, "a kind too high"
@@ -34,6 +35,9 @@ entries_hi: .res KEXT_KINDS     ; high byte of 0
 ; @param A  the table, low byte (X high byte)
 ; @param Y  the kind
 ; @return C  set when the kind has an entry table already, or is none
+;
+; The memory KEXT's goes to the allocator too, which calls its entries
+; itself (mem_xm).
 ; ------------------------------------------------------------------------
 kext_take:
         cpy     #KEXT_KINDS
@@ -48,6 +52,10 @@ kext_take:
         pla
         bcs     @done
         sta     entries_lo,y
+        cpy     #KIND_MEMORY
+        clc
+        bne     @done
+        jmp     mem_xm                  ; C clear after it
 @done:
         rts
 

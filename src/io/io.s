@@ -7,18 +7,31 @@
         .include "request.inc"
         .include "tag.inc"
 
-        .export begin_io, do_io, io_reply, io_queue, io_take_reply, io_forget, drive_known
+        .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
+        .export io_lo, io_hi            ; ext.s's, filled at the start
 
-        .import device_ext, ext_tag, ext_idle
+        .import ext_idle
         .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
 DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 
+; The replies' queue: empty when first's high byte is 0, as it is made
+; when the main program that made the requests ends (MAINBSS, cleared
+; then: mainprog.s).
+        .segment "MAINBSS"
+
+first:      .res 2              ; the oldest
+
         .segment "BSS"
 
-first:      .res 2              ; the replies' queue: the oldest
 last:       .res 2              ; and the newest
+
+; Each drive's extension's begin_io, as its address less 1 (for an RTS),
+; from the start's end on (ext_start_all); a high byte of 0: no extension
+; took the drive.
+io_lo:      .res DRIVES
+io_hi:      .res DRIVES
 
         .segment "HICODE"
 
@@ -27,7 +40,7 @@ last:       .res 2              ; and the newest
 ; table): the shell's windows are for those.
 ;
 ; @param A  the device
-; @return C  clear when it did; A then its extension's number
+; @return C  clear when it did; X then the drive's place in io_lo and io_hi
 ; ------------------------------------------------------------------------
 drive_known:
         sec
@@ -35,8 +48,8 @@ drive_known:
         cmp     #DRIVES
         bcs     @done
         tax
-        lda     device_ext,x
-        cmp     #$FF                    ; none: C set
+        lda     #0
+        cmp     io_hi,x                 ; none: C set
 @done:
         rts
 
@@ -50,9 +63,6 @@ drive_known:
 begin_io:
         sta     r0
         stx     r0+1
-        pha                             ; the request on the stack
-        txa
-        pha
         lda     #0
         ldy     #RQ_ERROR
         sta     (r0),y
@@ -65,28 +75,17 @@ begin_io:
 
         ldy     #RQ_DEVICE
         lda     (r0),y
-        jsr     drive_known             ; A its extension
+        jsr     drive_known             ; X the drive
         bcs     @no_device
-        asl
-        tax
-        lda     ext_tag,x
-        sta     r1
-        lda     ext_tag + 1,x
-        sta     r1+1
-        ldy     #TAG_BEGIN_IO           ; r0 its begin_io
-        lda     (r1),y
-        sta     r0
-        iny
-        lda     (r1),y
-        sta     r0+1
-        pla
-        tax
-        pla
-        jmp     (r0)
+        lda     io_hi,x                 ; its extension's begin_io, less 1,
+        pha                             ; on the stack: the rts goes there
+        lda     io_lo,x
+        pha
+        lda     r0
+        ldx     r0+1
+        rts
 
 @no_device:
-        pla
-        pla
         lda     #IO_NO_DEVICE                   ; r0 is still the request
         ldy     #RQ_ERROR
         sta     (r0),y
@@ -166,15 +165,6 @@ queue_r0:
         lda     r0+1
         sta     (r1),y
 queue_done:
-        rts
-
-; ------------------------------------------------------------------------
-; Forgets the replies waiting, when the main program that made them ends:
-; the list is empty when first's high byte is 0.
-; ------------------------------------------------------------------------
-io_forget:
-        lda     #0
-        sta     first + 1
         rts
 
 ; ------------------------------------------------------------------------

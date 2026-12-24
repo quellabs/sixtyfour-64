@@ -295,7 +295,7 @@ system puts the screen and its character set in bank 3:
 | `$0200`–`$03FF` | the KERNAL's work area during the start (the copier runs at `$0340`); after it, the heap's first free block |
 | `$0400`–`$04FF` | the kernel's jump table (with the main program's room a fixed block of the system's, its header at `$03FA`) (the old screen at `$0400` is free, as the screen moves to bank 3) |
 | `$0500`–`$07FF` | the main program's room (step 10): the desktop's jump table, its class tables at `$0600`, its draw buffer at `$06C0` |
-| `$0800`–`$C7FF` | the heap (from `$0200` after the start): the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 48 KiB, round the screen and the pointer's sprite (`$C000`–`$C43F`, a fixed block of the system's). During the start, the kernel's start code (`BOOT`, 2.2 KiB) sits at `$A600`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
+| `$0800`–`$C7FF` | the heap (from `$0200` after the start): the main program (`DESKTOP`, 16 KiB), extensions, libraries and applications, 48 KiB, round the screen and the pointer's sprite (`$C000`–`$C43F`, a fixed block of the system's). During the start, the kernel's start code (`BOOT`, 2.7 KiB) sits at `$A500`, and the boot loader above it; both become the heap's at the start's end (2026-12-20; the kernel's first part, its code and data, was at `$0800`–`$11FF` before) |
 | `$C000`–`$C3E7` | screen RAM (sprite pointers at `$C3F8`), in the heap's system block |
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
@@ -3490,8 +3490,8 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - When `run` returns, the main program is started again from the
     disk (one that cannot be read stops on the error page): its
     entries for the kernel go back to the kernel's own, the libraries
-    are forgotten (`lib_forget`) and the replies waiting
-    (`io_forget`), all memory from `OWNER_LIBRARY` on is given back
+    are forgotten and the replies waiting (their variables are in
+    `MAINBSS`, cleared then), all memory from `OWNER_LIBRARY` on is given back
     (`mem_dispose_from`), the screen is set up as at start
     (`screen_reset`), and it is read through requests, booted and run.
     New owners: `OWNER_LIBRARY` (2) for libraries and widgets, which
@@ -3596,7 +3596,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - `sprite_take` (A a sprite, or `SPRITE_ANY` for the lowest free; C
     when taken) and `sprite_give` (free, and off). The desktop's pointer
     takes sprite 0, in front of the others. When the main program ends
-    every sprite is free and off again (`sprites_forget`, mainprog.s).
+    every sprite is free and off again (`main_run`, mainprog.s).
   - The kernel's table: the four are entries 46 to 49; `API_VERSION` 7
     (`API_OLDEST` stays 6). The kernel is 11,413 bytes (466 more).
   - `HELLO` uses all three: it reserves `$8000` to `$87FF`, shows its
@@ -3881,6 +3881,59 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     the frame's once, in order; the main program ended and started again
     leaves each hook in once.
 
+  A fifth kernel size pass (2026-12-24): 131 bytes of the high area
+  (122 of code, 9 of variables), 2,495 free in it after; 2 bytes fewer
+  in the zero page. No zero page was added, and programs see nothing of
+  it. The start code grew by 135 bytes for it, so `BOOT` starts a page
+  lower, at `$A500`; the file on the disk is 13 bytes smaller packed.
+  - **What is settled at the start is written into the code then.**
+    - The allocator calls the memory KEXT's four entries (`XM_OUT`,
+      `XM_LOOK`, `XM_IN`, `XM_DROP`) where it needs them: `kext_take`
+      hands the table to `mem_xm`, which writes each JSR's address;
+      until then each calls a routine that only fails. No `kext_find`,
+      no entry worked out for every call (33 bytes).
+    - A request goes to its extension's `begin_io` by a table of where
+      that is for each drive (`io_lo`, `io_hi`, the address less 1 for
+      an RTS), filled as each extension starts. The extensions' tags and
+      who took which drive are the start's alone now, in `BOOT`
+      (29 bytes). `drive_known` gives C alone.
+    - `load_file` has one instruction for the start: a BIT, made a JMP
+      to `kxt_load` while the main program is read then (8 bytes).
+    - Fixed blocks from the top: the kind taken there is the operand of
+      `find_fit`'s compare, none before the start's end (4 bytes).
+  - **`MAINBSS`:** what the kernel knows of a main program's (the
+    libraries read, the replies waiting, the sprites taken) lies
+    together in a segment of its own, which `main_run` clears in one
+    loop when the main program ends, where each module had a routine
+    for it (23 bytes).
+  - **Shared:** the border's and the paper's colours are set where the
+    screen is cleared (`screen_paint`), for the start and the error
+    page; the keyboard scan goes on into taking the devices' buttons,
+    with no routine calling both; the interrupt counts the frame before
+    the frame's routines run (they see `ticks` moved on already); a
+    library's code stays marked purgeable while it is locked, as a
+    locked block is never thrown away; the loader's failure exit is
+    where the options' loop ends.
+  - Tests: `tests/clear_bss.s` clears `HIBSS` and `MAINBSS` before
+    every test, as the start does. Checked in VICE: the desktop starts,
+    `load_file` is back to requests, the REU's entries and drive 8's
+    `begin_io` are written in.
+  - Looked at and not done: one request for `dos_status` and
+    `dos_command` (the code to set it up is as long as the second
+    request); `video_save` and `video_restore` as one swap (2 bytes);
+    the hooks as one array of records (3 bytes, and the tests name the
+    three); the keyboard's shifted codes by rule (the exceptions take
+    the table's room).
+  - For the user to decide, not done:
+    - **Another unpacker.** Exomizer's takes 382 bytes (its table 156
+      of them) and 62 of checks: a third of what there is left to
+      gain. ZX0 or LZSA2 need no table and some 150 to 190 bytes, at a
+      few percent larger files; the build's packer, the checks against
+      a garbled stream and the loading times would all change.
+    - **Entries no program calls:** `mem_largest`, `mem_reallocate`,
+      `mem_purgeable`, `mem_unpurgeable`, `mem_unswappable` (some 55
+      bytes together; the tests use the first).
+
   A fourth kernel size pass (2026-12-23): 59 bytes, 2,323 free in the
   high area after it, 1 byte fewer in the zero page and 2 of the
   unpacker's.
@@ -4000,7 +4053,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   It bears on the kernel's room less than it did: `kxt.s` and the rest
   of the start code are in `BOOT` now, given to the heap after start
   (see 10g's notes), so whatever 10h adds for the start costs no heap
-  either, as long as `BOOT` (2.5 KiB at `$A600`) holds it.
+  either, as long as `BOOT` (2.7 KiB at `$A500`) holds it.
 
 ## Idea: networking
 

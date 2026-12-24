@@ -112,7 +112,7 @@ option      = left              ; the type of an option skipped, while left is f
 part_end    = left              ; where a packed part ends, while unpacked
 writing:    .res 1              ; not 0 once the decruncher writes, its table made
 stack_at:   .res 1              ; the stack in read_header, to fail out
-got:        .res 1              ; get_crunched_byte's Y; table_made's bits
+got:        .res 1              ; table_made's bits
 slack:      .res 1              ; SLACK for a packed file, else 0
 
 ; start_part finds a part's segment from its length's field.
@@ -183,7 +183,7 @@ read_header:
         cpx     #6
         bcs     @field
         cmp     marker,x
-        bne     bad_near
+        bne     bad
 @field:
         sta     head - 6,x              ; the marker before head
         inx
@@ -193,10 +193,10 @@ read_header:
         ; A 6502 file as ld65 writes it, with no zero page of its own.
         lda     head + O_MODE + 1
         and     #MODE_REFUSED
-        bne     bad_near
+        bne     bad
         lda     head + O_ZLEN
         ora     head + O_ZLEN + 1
-        bne     bad_near
+        bne     bad
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -233,8 +233,19 @@ over:
         dex
         iny
         bne     option_next             ; an option too long is refused
-bad_near:
-        jmp     bad                     ; for the branches here
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Fails: returns from read_header with C set and A an O65_ error, the
+; stack as it was there.
+; ------------------------------------------------------------------------
+bad:
+        lda     #O65_BAD
+fail:                                   ; A the error
+        ldx     stack_at
+        txs
+        sec
+        rts
 
 ; ------------------------------------------------------------------------
 ; Takes a fixed block for a part, with slack.
@@ -315,9 +326,8 @@ check_want:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Fails: returns from read_header with C set and A an O65_ error, the
-; stack as it was there (each entry's BIT abs, of RAM at $01A9 to $06A9,
-; skips the LDA after it).
+; Fails with an error of its own (fail; each entry's BIT abs, of RAM at
+; $02A9 to $06A9, skips the LDA after it).
 ; ------------------------------------------------------------------------
 wrong_kind:
         sta     o65_kind
@@ -334,14 +344,8 @@ too_old:
         .byte   $2C
 no_tag:
         lda     #O65_NO_TAG
-        .byte   $2C
-bad:
-        lda     #O65_BAD
-fail:                                   ; A the error
-        ldx     stack_at
-        txs
-        sec
-        rts
+        bne     fail                    ; always
+        .assert O65_NO_TAG <> 0, error, "no_tag's bne"
 
 ; ------------------------------------------------------------------------
 ; Reads the next byte; a file that ends first fails (O65_BAD).
@@ -609,12 +613,12 @@ get_crunched_byte:
         php
         lda     writing
         beq     @read
-        sty     got                     ; not past the part's end (at it: the
-        lda     part_end                ; end's bits)
-        cmp     got
-        lda     part_end + 1
-        sbc     r0+1
-        bcc     bad_crunch
+        tya                             ; not past the part's end (at it: the
+        clc                             ; end's bits): where it writes, less
+        sbc     part_end                ; the end, less 1
+        lda     r0+1
+        sbc     part_end + 1
+        bcs     bad_crunch
 @read:
         jsr     next_byte
         plp

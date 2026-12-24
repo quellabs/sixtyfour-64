@@ -15,14 +15,16 @@
         .include "tag.inc"
         .include "main.inc"
         .include "o65.inc"
+        .include "hw.inc"
 
         .export main_load, main_run
 
         .import load_file, start_load, kxt_load, skip_name, use_list
-        .import mem_dispose_from, lib_forget, io_forget, screen_reset
+        .import mem_dispose_from, screen_reset
+        .import __MAINBSS_RUN__, __MAINBSS_SIZE__
         .import copy_down
         .importzp block_size
-        .import error_halt, nmi_ignore, system_crash, hooks_forget, sprites_forget
+        .import error_halt, nmi_ignore, system_crash, hooks_forget
         .importzp r0, r1, r2, r3
 
         .segment "RODATA"
@@ -45,13 +47,15 @@ handlers:   jmp     nmi_ignore
 ; main_tag stays 0 (main_run says so).
 ; ------------------------------------------------------------------------
 main_load:
+        lda     #$4C                    ; jmp kxt_load
+        sta     start_load
         lda     #<kxt_load
         sta     start_load + 1
         lda     #>kxt_load
         sta     start_load + 2
         jsr     prepare
-        lda     #0
-        sta     start_load + 2          ; requests from now on
+        lda     #$2C                    ; a bit again: requests from now on
+        sta     start_load
         rts
 
         .segment "HICODE"
@@ -62,6 +66,9 @@ main_load:
 ; its libraries' (from OWNER_LIBRARY on) are given back, they, their
 ; hooks and sprites forgotten, MAIN_NMI and MAIN_BRK pointed back at the
 ; kernel's own, and the main program started again.
+;
+; What the kernel knows of a main program's is in MAINBSS, cleared here:
+; the libraries read, the replies waiting, the sprites taken.
 ; ------------------------------------------------------------------------
 main_run:
         ldx     #$FF
@@ -72,7 +79,13 @@ main_run:
         jsr     main_entry
 
         jsr     hooks_forget            ; first: they may be in its memory
-        jsr     sprites_forget
+        ldx     #<__MAINBSS_SIZE__
+        lda     #0
+@forget:
+        sta     __MAINBSS_RUN__ - 1,x
+        dex
+        bne     @forget
+        sta     VIC_SPR_ENABLE          ; its sprites off
         ldx     #5
 @handler:
         lda     handlers,x
@@ -80,8 +93,6 @@ main_run:
         dex
         bpl     @handler
         .assert MAIN_BRK = MAIN_NMI + 3, error, "the handlers are copied as one"
-        jsr     lib_forget
-        jsr     io_forget
         ldy     #OWNER_LIBRARY
         jsr     mem_dispose_from
         jsr     screen_reset

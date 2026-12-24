@@ -12,7 +12,8 @@
 ;
 ; Devices (docs/plan.md, "The RAM disk"): a storage extension takes the
 ; devices it serves in its start, with device_take, which puts it in
-; device_ext; requests for a device go to its extension (io.s). It may
+; device_ext; once it has started, requests for a device go to its
+; extension's begin_io (io.s keeps where that is, for each drive). It may
 ; read a drive's start-up message first (device_message) to take only
 ; drives it knows; IEC takes every drive that answered and is not taken,
 ; the RAM disk device 16, which is on no bus. A storage extension that
@@ -26,6 +27,7 @@
         .export ext_idle, device_ext, drive_message, device_take, device_message
         .export ext_start_over, ext_has_kind
         .import kext_none
+        .import io_lo, io_hi
 
         .import o65_give_back, frame_hook
         .importzp o65_handle, o65_text
@@ -50,15 +52,15 @@ DRIVES          = 9             ; and 16, on none (the RAM disk)
 
         .segment "BSS"
 
-ext_count:  .res 1              ; slots in use, given back ones included
-ext_tag:    .res 2 * EXT_MAX    ; each one's tag, or 0 once given back
 idle_chain: .res 2 * EXT_MAX    ; the idle routines, in order, each its
                                 ; address less 1 (ext_idle); a high
             .res 2              ; byte of 0 ends the chain
-device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 
         .segment "BOOT"                 ; used only at start: not cleared
 
+ext_count:  .res 1, 0           ; slots in use, given back ones included
+ext_tag:    .res 2 * EXT_MAX, 0 ; each one's tag, or 0 once given back
+device_ext: .res DRIVES         ; each drive's extension (slot), or $FF
 drive_message: .res 2 * DRIVES, 0 ; each drive's start-up message, or 0
 taking:     .res 1              ; the slot being started, or $FF
 handle:     .res 2 * EXT_MAX    ; each one's code handle
@@ -265,6 +267,36 @@ ext_start_all:
         rts
 
 ; ------------------------------------------------------------------------
+; Sends requests for each drive taken to its extension's begin_io from
+; now on (io.s), kept as its address less 1: after each start that went
+; well, so one given back has none. Changes r0.
+; ------------------------------------------------------------------------
+route_drives:
+        ldx     #DRIVES - 1
+@drive:
+        lda     device_ext,x
+        bmi     @free
+        asl
+        tay
+        lda     ext_tag,y
+        sta     r0
+        lda     ext_tag + 1,y
+        sta     r0+1
+        ldy     #TAG_BEGIN_IO
+        lda     (r0),y
+        sec
+        sbc     #1
+        sta     io_lo,x
+        iny
+        lda     (r0),y
+        sbc     #0
+        sta     io_hi,x
+@free:
+        dex
+        bpl     @drive
+        rts
+
+; ------------------------------------------------------------------------
 ; Finds the unstarted extension with the highest priority (first of
 ; equals) and marks it started.
 ;
@@ -387,6 +419,7 @@ start_one:
 ; and its entry table, if it has one, to the kernel's (kext_take).
 ; ------------------------------------------------------------------------
 join_chains:
+        jsr     route_drives
         jsr     slot_tag
         ldy     #TAG_INTERRUPT + 1
         lda     (r0),y
