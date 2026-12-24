@@ -4,7 +4,7 @@
 ; puts the fast loader at the end of the loader's memory, writes its
 ; program into a drive that runs a 1541's DOS, and loads the second
 ; stage, LOADER (boot/loader.s: the splash screen, loading the system),
-; at $B000 with it, or with the KERNAL from any other drive; then starts
+; at $AC00 with it, or with the KERNAL from any other drive; then starts
 ; it.
 ;
 ; Right after RUN the splash shows that the start is under way

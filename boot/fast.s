@@ -103,7 +103,7 @@ timeout:    .res 3
         .segment "FASTCODE"
 
 ; The bus routines called after the first stage too: the KERNAL's, until
-; the system puts its own here (BOOT_BUS), with the KERNAL out for good.
+; LOADER puts its own here (boot/reader.s).
 bus_calls:
 bus_listen:     jmp     LISTEN
 bus_second:     jmp     SECOND

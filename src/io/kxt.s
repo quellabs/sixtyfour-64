@@ -7,14 +7,9 @@
 ;
 ; Start-up only: in BOOT, which becomes heap after start (system.s).
 ;
-; Each file is read fast when the boot loader can (BOOT_OPEN, a 1541),
-; otherwise over the standard serial bus (startbus.s); the splash screen
-; is driven through the loader's table (boot.inc).
-;
-; Then each device from 8 to 15 that answers is asked who it is, one at a
-; time (docs/plan.md, "Matching"): sent "UJ", a reset (on a 1541 "UI" only
-; sets the bus speed), it answers with its start-up message, kept in
-; drive_message.
+; The boot loader reads the files, in the way the drive allows (BOOT_OPEN,
+; boot/reader.s), shows the splash and asks the drives who they are, all
+; through its table (boot.inc).
 
         .include "hw.inc"
         .include "event.inc"
@@ -30,22 +25,15 @@
         .import o65_load, ext_add, mem_new_block, drive_message
         .import o65_icons, o65_no_icons, o65_no_icon
         .import load_done, load_name
-        .import bus_take, bus_answers, bus_open, bus_message, bus_byte
-        .import bus_close, bus_untalk, bus_reset_drive, device
         .importzp r0, r1
 
 NAME_MAX        = 16            ; a name's characters on a 1541
 DRIVE_FIRST     = 8
 DRIVES          = 8
-MESSAGE_MAX     = 40
-TRIES           = 20            ; for the message after UJ, 0.1 s apart
-RESTART         = 30            ; tenths of a second a drive takes to start again
-RESTART_TICK    = RESTART / DRIVE_UNITS ; tenths of a second a unit
 SHOW_FULL       = 5             ; tenths of a second the full bar stays
 
         .segment "BOOT"
 
-disk_error: .res 1              ; 1 when the drive gave an error
 saved_a:    .res 1
 saved_x:    .res 1
 saved_y:    .res 1
@@ -58,26 +46,21 @@ drive:      .res 1              ; kxt_identify's: the drive, less 8
 tries:      .res 1
 present:    .res 1              ; a bit for each drive that answered
 counting:   .res 1              ; 1: the bytes read count blocks for the splash
-is_fast:    .res 1              ; 1: the file is read through BOOT_BYTE
 counted:    .res 1              ; bytes of the block being loaded
-tick_in:    .res 1              ; pauses before the next unit
-ticking:    .res 1              ; 1 while the drives' units go by
-message:    .res MESSAGE_MAX + 1
+message_at: .res 2              ; the message being kept, in the loader
 message_len: .res 1
 
 ; ------------------------------------------------------------------------
-; Reads the next byte of the file, for the o65 loader: through the boot
-; loader's fast reader, or bus_byte (open_file writes which).
+; Reads the next byte of the file, for the o65 loader.
 ;
-; @return A  the byte; C set when there is none (the end, or an error:
-;            disk_error is then 1). Keeps X and Y.
+; @return A  the byte; C set when there is none (the end, or an error).
+;            Keeps X and Y.
 ; ------------------------------------------------------------------------
 next_byte:
-        stx     saved_x
-        sty     saved_y
-reader:
         jsr     BOOT_BYTE
         bcs     @none
+        stx     saved_x
+        sty     saved_y
         sta     saved_a
         jsr     count_byte
         ldx     saved_x
@@ -86,7 +69,6 @@ reader:
         clc
         rts
 @none:
-        sta     disk_error
         rts
 
 ; ------------------------------------------------------------------------
@@ -110,14 +92,11 @@ count_byte:
 ; cannot be loaded are left out. Interrupts must be off.
 ; ------------------------------------------------------------------------
 kxt_load_all:
-        jsr     bus_take
         lda     #0
         sta     counting
         lda     BOOT_ICON_DATA
         ldx     BOOT_ICON_DATA + 1
         jsr     o65_icons
-        lda     SYSTEM_DRIVE
-        sta     device
 
         lda     #1
         ldx     #BOOT_KXT_MAX - 1
@@ -161,166 +140,56 @@ kxt_load_all:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks each device from 8 to 15 who it is, keeping the answers in
-; drive_message: first finds which are there, then resets, waits for and
-; reads each in turn. No bus traffic may happen while a drive restarts:
-; a 1541 holds DATA under ATN until its program runs and misses an
-; earlier ATN, so resetting all drives at once hangs the bus.
+; Asks each drive there is who it is, keeping the answers in drive_message.
 ; ------------------------------------------------------------------------
 kxt_identify:
         lda     #<looking
         ldx     #>looking
         jsr     BOOT_NAME
-        lda     #0
+        jsr     BOOT_DRIVES
         sta     present
-        sta     drive
-@find:
-        jsr     find_drive
-        inc     drive
-        lda     drive
-        cmp     #DRIVES
-        bcc     @find
-        lda     present
-        beq     @done
-
-        lda     #1
-        sta     ticking
         lda     #0
         sta     drive
 @drive:
-        ldx     drive
-        lda     present
-        and     bit_of,x
-        beq     @next
-        jsr     set_device
-        jsr     bus_reset_drive
-        jsr     wait_restart
-        jsr     identify
+        lsr     present
+        bcc     @next
+        lda     drive
+        adc     #DRIVE_FIRST - 1        ; C is set
+        jsr     BOOT_ASK
+        bcs     @next
+        jsr     keep_message
 @next:
         inc     drive
         lda     drive
         cmp     #DRIVES
         bcc     @drive
-@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Waits while a drive restarts, with no bus traffic (see kxt_identify).
-; The drives' units of progress go by during the first wait only.
-; ------------------------------------------------------------------------
-wait_restart:
-        lda     #RESTART
-        sta     tries
-        lda     #RESTART_TICK
-        sta     tick_in
-@wait:
-        jsr     pause
-        lda     ticking
-        beq     @next
-        dec     tick_in
-        bne     @next
-        lda     #RESTART_TICK
-        sta     tick_in
-        jsr     BOOT_TICK
-@next:
-        dec     tries
-        bne     @wait
-        lda     #0
-        sta     ticking
-        rts
-
-; ------------------------------------------------------------------------
-; Marks the device drive + 8 in present if it is there.
-; ------------------------------------------------------------------------
-find_drive:
-        jsr     set_device
-        jsr     bus_answers
-        bcs     @done
-        ldx     drive
-        lda     present
-        ora     bit_of,x
-        sta     present
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the device's start-up message, retrying while it is not ready.
-; ------------------------------------------------------------------------
-identify:
-        lda     #TRIES
-        sta     tries
-@try:
-        jsr     bus_answers
-        bcs     @again
-        jsr     read_message
-        bcs     @again
-        jmp     keep_message
-@again:
-        jsr     pause
-        dec     tries
-        bne     @try
-        rts
-
-; ------------------------------------------------------------------------
-; Sets device to drive + 8.
-; ------------------------------------------------------------------------
-set_device:
-        lda     drive
-        clc
-        adc     #DRIVE_FIRST
-        sta     device
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the device's status line from its command channel into message.
+; Keeps a message in a system block as the drive's.
 ;
-; @return C  set when it does not answer
-; ------------------------------------------------------------------------
-read_message:
-        jsr     bus_message
-        bcs     @done
-        lda     #0
-        sta     message_len
-@byte:
-        jsr     bus_byte
-        bcs     @end
-        cmp     #KEY_RETURN
-        beq     @byte                   ; the last, with EOI
-        ldx     message_len
-        cpx     #MESSAGE_MAX
-        bcs     @byte
-        sta     message,x
-        inc     message_len
-        bne     @byte                   ; always
-@end:
-        pha                             ; 1 after an error
-        jsr     bus_untalk
-        pla
-        lsr
-        bcs     @done
-        lda     #0
-        cmp     message_len             ; C set when there is nothing
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Keeps message, ending in 0, in a system block as the drive's message.
+; @param A  the message, ending in 0, low byte (X high byte)
+; @param Y  its length
 ; ------------------------------------------------------------------------
 keep_message:
-        ldx     message_len
-        lda     #0
-        sta     message,x
-        inx
-        txa
+        sta     message_at
+        stx     message_at + 1
+        sty     message_len
+        iny
+        tya
         ldx     #0
         ldy     #OWNER_SYSTEM
         jsr     mem_new_block
         bcs     @done
         sta     r0
         stx     r0+1
+        lda     message_at
+        sta     r1
+        lda     message_at + 1
+        sta     r1+1
         ldy     message_len
 @copy:
-        lda     message,y
+        lda     (r1),y
         sta     (r0),y
         dey
         bpl     @copy
@@ -462,7 +331,7 @@ kxt_load:
 
 ; ------------------------------------------------------------------------
 ; Reads the o65 file file_name, of the kind o65_want asks for (then reset
-; to WANT_ANY), fast or not, shown on the splash.
+; to WANT_ANY), shown on the splash.
 ;
 ; @param Y  the owner of its memory
 ; @return C  set when it could not be read: A then an O65_ error, or 0
@@ -471,7 +340,9 @@ kxt_load:
 read_named:
         sty     owner
         jsr     show_file
-        jsr     open_file
+        lda     #<file_name
+        ldx     #>file_name
+        jsr     BOOT_OPEN
         bcc     @load
         lda     #0
         bcs     @end                    ; (always)
@@ -483,7 +354,9 @@ read_named:
 @end:
         php
         pha                             ; the loader's error, if any
-        jsr     close_file
+        lda     #0
+        sta     counting
+        jsr     BOOT_CLOSE
         lda     #WANT_ANY
         sta     o65_want
         pla
@@ -502,56 +375,6 @@ show_icon:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens file_name for reading (next_byte): fast when the boot loader can,
-; otherwise over the standard serial bus.
-;
-; @return C  set when it cannot be opened
-; ------------------------------------------------------------------------
-open_file:
-        lda     #0
-        sta     disk_error
-        ldx     #1
-        stx     is_fast
-        lda     #<BOOT_BYTE
-        ldx     #>BOOT_BYTE
-        jsr     set_reader
-        lda     #<file_name
-        ldx     #>file_name
-        jsr     BOOT_OPEN
-        bcc     @done
-        cmp     #0
-        beq     @bus
-        inc     disk_error              ; the drive could not read it
-        rts                             ; C set
-@bus:
-        dec     is_fast
-        lda     #<bus_byte
-        ldx     #>bus_byte
-        jsr     set_reader
-        lda     #<file_name
-        ldx     #>file_name
-        jmp     bus_open
-@done:
-        rts
-
-set_reader:
-        sta     reader + 1
-        stx     reader + 2
-        rts
-
-; ------------------------------------------------------------------------
-; Closes the file, whichever way it was opened, and stops counting blocks.
-; ------------------------------------------------------------------------
-close_file:
-        lda     #0
-        sta     counting
-        lda     is_fast
-        bne     @fast
-        jmp     bus_close
-@fast:
-        jmp     BOOT_CLOSE
-
-; ------------------------------------------------------------------------
 ; Shows file_name on the splash and counts its blocks while it loads.
 ; ------------------------------------------------------------------------
 show_file:
@@ -564,4 +387,3 @@ show_file:
         jmp     BOOT_NAME
 
 looking: .byte  "CHECKING DRIVES", 0
-bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80

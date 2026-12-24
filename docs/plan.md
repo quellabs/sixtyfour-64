@@ -1166,9 +1166,9 @@ below).
 
 The system loads the extensions at start itself (`src/io/kxt.s`): those
 the boot disk's list names (or, later, those in an `EXTENSIONS` folder on
-a drive with folders, CMD, SD2IEC), straight into the o65 loader, with
-the boot loader's fast reader or with serial bus routines of its own
-(`src/io/startbus.s`, given to the heap after the start). So no disk
+a drive with folders, CMD, SD2IEC), straight into the o65 loader, read
+by the boot loader in the way the drive allows (`boot/reader.s`, through
+the loader's table). So no disk
 extension is needed to load the disk extensions, as SIXTYFOUR OS's UEFI
 loader hands over its extensions, and the C64's KERNAL is not used once
 the kernel runs. Matching and `probe` decide what serves what.
@@ -1213,9 +1213,9 @@ The first file on the disk is the first stage (`boot/stage1.s`), so
 `LOAD"*",8` and `RUN` start it; it is small (5 blocks), as the KERNAL
 loads it slowly. Right after RUN it shows the splash's colours, the name
 and a dot for each step, so something is seen to happen at once (the
-user's wish); it puts the fast loader at the end of `$B000`-`$BFFF`,
+user's wish); it puts the fast loader at the end of `$AC00`-`$BFFF`,
 writes its program into the drive and loads the second stage, `LOADER`
-(`boot/loader.s`), at `$B000`, under BASIC's ROM. That reads the list
+(`boot/loader.s`), at `$AC00`, under BASIC's ROM. That reads the list
 of extensions (which it hands the system through its table, `BOOT_KXTS`,
 so the system reads it no more; it is in `SETTINGS` now) and the directory (the units: the
 blocks of SYSTEM, of the extensions listed, and of the main program and
@@ -1234,11 +1234,11 @@ screen in the system's VIC bank:
 - the name of what is loading, and a progress bar of units: a block of
   each file to load (counted from the directory) and the drives' asking.
 
-It loads `SYSTEM` with the KERNAL byte by byte and starts it. The system
-goes on with the splash through the loader's table at `$B000`
+It loads `SYSTEM`, in the way the drive allows, and starts it. The system
+goes on with the splash through the loader's table at `$AC00`
 (`src/include/boot.inc`) while it loads the extensions and asks the drives who
-they are; the heap stays below `$B000` until then. Then it fills the
-bar, clears the table's magic and gives `$B000`-`$BFFF` to the heap
+they are; the heap stays below `$AC00` until then. Then it fills the
+bar, clears the table's magic and gives `$AC00`-`$BFFF` to the heap
 (`mem_grow`). The kernel needs the boot loader (since step 10a's drives,
 the user's decision): it takes the extensions' list and the system
 drive from it, and loaded on its own (`LOAD"SYSTEM"`, `RUN`) it only
@@ -4202,8 +4202,9 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   (see 10g's notes), so whatever 10h adds for the start costs no heap
   either, as long as `BOOT` (3.2 KiB at `$A300`) holds it.
 
-- **10i: the boot loader does all the reading** (approved 2026-12-24, not
-  built yet; the user's idea). Each stage gets one job: the first
+- **10i: the boot loader does all the reading** (approved 2026-12-24;
+  the reading and the drives' asking built the same day, `LOADER` in two
+  parts not yet; the user's idea). Each stage gets one job: the first
   shows at once that something happens, `LOADER` sets the system up and
   reads whatever the start needs, in the way the drive allows, and the
   kernel only asks it for files. No file is added to the disk.
@@ -4254,6 +4255,33 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   **Checks:** starts from a 1541, 1571 and 1581, PAL and NTSC, at different
   moments; a second drive; `SETTINGS`, `SYSTEM` or a listed extension
   missing; `HELLO` with the plain splash; the times above.
+
+  **As built, the reading and the asking:**
+  - `boot/reader.s` opens, reads and closes a file in either way;
+    `boot/drives.s` asks the drives. A file is opened by its name only, no
+    type given. The KERNAL is out of use once `LOADER` runs.
+  - `BOOT` is 2,115 bytes at `$A300`, 189 free. `LOADER` is 3,439 bytes
+    (237 free up to the fast reader). `SYSTEM` is 9,303 bytes, 7,158 packed.
+  - **A fault in the shared bus routines found by it** (`ext/buscode.inc`,
+    in `IEC.KXT` as well): their waits used CIA 1's timer B as a one-shot
+    timer and took its start bit, cleared, for the end. A timer that runs
+    out just as it is started again stops the new one at once. A wait of
+    1,024 cycles for each byte, with bytes about as far apart, met that now
+    and then: a byte taken for the last one, or a command cut short. The
+    timer now goes on counting, and a bit of its count tells the end.
+  - Receiving a byte could wait without an end, interrupts off, for a bit
+    that was missed (a start from a 1581, NTSC, hung so). Each wait has an
+    end now, some 3 ms, and the first is a shorter loop.
+  - **Checked in VICE:** starts from a 1541, 1570, 1571 and 1581 (PAL), 1541
+    and 1581 (NTSC); a 1581 as second drive; `SETTINGS` and a listed
+    extension missing (the desktop), `SYSTEM` missing (its message);
+    `HELLO` with the plain splash. An application with segments and a
+    library, through `IEC.KXT`: six moments on a 1541, three on a 1581 PAL
+    and three NTSC.
+  - **Times** (PAL, from `LOAD`), before and after, logo and main program:
+    1541 9.2 and 10.0 s, 48.6 and 48.8 s; 1581 8.7 and 10.9 s, 88.1 and
+    89.5 s. The 1571's main program 49.5 and 49.6 s. The logo is later as
+    `LOADER` is longer.
 
 ## Idea: networking
 

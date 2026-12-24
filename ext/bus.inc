@@ -1,6 +1,6 @@
 ; The serial bus's lines, times and commands, for ext/buscode.inc and what
-; is built on it: IEC.KXT (ext/iec.s) and the kernel's start
-; (src/io/kxt.s). Needs sdk/hw.inc.
+; is built on it: IEC.KXT (ext/iec.s) and the boot loader
+; (boot/reader.s). Needs sdk/hw.inc.
 
 ; Port A of CIA 2.
 ATN_OUT         = %00001000
@@ -13,8 +13,8 @@ DATA_IN         = %10000000
 TIMER_B_LOW     = $DC06
 TIMER_B_HIGH    = $DC07
 TIMER_B_CONTROL = $DC0F
-ONE_SHOT        = %00011001     ; start, one shot, load the latch
-TIMER_RUNNING   = %00000001     ; in TIMER_B_CONTROL, until a one-shot runs out
+COUNT_ON        = %00010001     ; start, going on at 0, load the latch
+TIMER_RUNNING   = %10000000     ; in TIMER_B_HIGH, until the wait is over
 EOI_WAIT        = 1             ; 256 cycles: the 200 microseconds of EOI
 ONE_MS          = 4             ; 1024 cycles
 

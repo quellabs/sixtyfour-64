@@ -1,14 +1,14 @@
 ; The boot loader's table (docs/plan.md, "The boot loader"): what
-; boot/loader.s leaves at $B000 for the system while it starts, so the
+; boot/loader.s leaves at $AC00 for the system while it starts, so the
 ; splash goes on showing what is loaded. The system finds it by its
 ; magic, keeps the heap below BOOT_TABLE until done, then clears the
 ; magic and gives the loader's memory to the heap.
 ;
-; Each routine may be called with the KERNAL banked out (BASIC out, I/O in),
-; BOOT_OPEN and BOOT_CLOSE once BOOT_BUS's JMPs are the system's own, and uses only zero page $FB to $FE; BOOT_FRAME, which comes in
+; Each routine may be called with the KERNAL banked out (BASIC out, I/O in)
+; and uses only zero page $FB to $FE and $90; BOOT_FRAME, which comes in
 ; the interrupt between the others, none.
 
-BOOT_TABLE      = $B000
+BOOT_TABLE      = $AC00
 BOOT_END        = $C000         ; the end of the loader's memory
 BOOT_MAGIC      = BOOT_TABLE    ; 2: "64"
 BOOT_NAME       = BOOT_TABLE + 2  ; jmp: shows the text at A/X (ending in 0),
@@ -18,10 +18,9 @@ BOOT_ICON       = BOOT_TABLE + 8  ; jmp: draws the icon in the next place
 BOOT_FINISH     = BOOT_TABLE + 11 ; jmp: the progress bar full
 BOOT_ICON_DATA  = BOOT_TABLE + 14 ; 2: where the icon is (ICON_SIZE bytes)
 BOOT_OPEN       = BOOT_TABLE + 16 ; jmp: starts reading the file named at A/X
-                                  ; (ending in 0) fast, C clear; C set when
-                                  ; it cannot: A 0 when not a 1541 or 1571 (read
-                                  ; it over the standard bus), 1 when the
-                                  ; drive could not read it
+                                  ; (ending in 0) from the boot drive; C set
+                                  ; when it cannot. One that is not there may
+                                  ; show only at its first byte (an error)
 BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when none,
                                   ; A then 0 at the end, 1 after an error.
                                   ; Keeps X and Y.
@@ -33,7 +32,7 @@ BOOT_DEVICE     = BOOT_TABLE + 27 ; 2: where the boot drive's number is
 BOOT_LOW        = BOOT_TABLE + 29 ; 2: the lowest address the splash uses
                                   ; (BOOT_TABLE when none): the heap ends
                                   ; there, or at BOOT if lower, until the
-                                  ; boot is done. Not below $B000, where
+                                  ; boot is done. Not below BOOT_TABLE, where
                                   ; BOOT is copied
 BOOT_FRAME      = BOOT_TABLE + 31 ; jmp: once a frame in the interrupt while
                                   ; the boot goes on, for a splash that
@@ -41,10 +40,12 @@ BOOT_FRAME      = BOOT_TABLE + 31 ; jmp: once a frame in the interrupt while
 BOOT_SETTINGS   = BOOT_TABLE + 34 ; 2: where the settings are (settings.inc),
                                   ; checked: SETTINGS as it was read, or the
                                   ; build's own
-BOOT_BUS        = BOOT_TABLE + 36 ; 2: where the four JMPs are that the fast
-                                  ; reader calls the bus with, as the KERNAL's
-                                  ; LISTEN, SECOND, CIOUT and UNLSN: to these
-                                  ; until the system writes its own in
+BOOT_DRIVES     = BOOT_TABLE + 36 ; jmp: which drives are there, in A: device 8
+                                  ; in bit 0, 15 in bit 7
+BOOT_ASK        = BOOT_TABLE + 39 ; jmp: resets drive A, waits and reads its
+                                  ; start-up message: at A/X, ending in 0, Y
+                                  ; its length; C set when it gave none. After
+                                  ; BOOT_DRIVES
 BOOT_FRAME_LINE = 251             ; the raster line it comes at
 BOOT_KXT_MAX    = 8               ; names used
 

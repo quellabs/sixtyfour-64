@@ -1,11 +1,12 @@
 ; The boot loader (docs/plan.md, "The boot loader"): its second stage,
-; LOADER, which the first (boot/stage1.s) loads at $B000, under BASIC's
+; LOADER, which the first (boot/stage1.s) loads at $AC00, under BASIC's
 ; ROM, out of the way of the system, and starts at main. It is the
 ; mechanism, the same in every build: it reads the directory for the
 ; units and the settings (SETTINGS) for the extensions' names, loads the
-; system and starts it: fast from a 1541 (boot/fast.s), otherwise with
-; the KERNAL, byte by byte. The system then loads its extensions,
-; calling the loader's table at $B000 (src/include/boot.inc).
+; system and starts it. The system then loads its extensions,
+; and asks the drives who they are (boot/drives.s),
+; calling the loader's table at BOOT_TABLE (src/include/boot.inc). All of
+; it is read with boot/reader.s, in the way the drive allows.
 ;
 ; What is shown meanwhile is the splash's, which the build chooses
 ; (boot/<splash>/splash.s, docs/plan.md "The kernel on its own"): the
@@ -24,12 +25,13 @@
         .include "main.inc"             ; BOOT_NAMES (build.ps1)
         .include "settings.inc"
 
-        .import fast_open, fast_byte, fast_block, fast_close
-        .import F_BUF, device, bus_calls
+        .import reader_init, read_open, read_byte, read_close, is_fast
+        .import fast_block, drives_find, drive_ask
+        .import F_BUF, device
         .import splash_screen, splash_name, splash_progress, splash_icon
         .import splash_system, splash_finish, splash_icon_data, SPLASH_LOW
         .import splash_frame, splash_error
-        .export main
+        .export main, tick
         .exportzp ptr, cptr
 
 ; The machine.
@@ -41,20 +43,8 @@ CIA1_ICR        = $DC0D
 CINV            = $0314         ; the KERNAL's IRQ goes on through it
 IRQ_RETURN      = $EA81         ; the KERNAL's: Y, X, A back, RTI
 
-; The KERNAL's routines and variables.
-SETLFS          = $FFBA
-SETNAM          = $FFBD
-OPEN            = $FFC0
-CLOSE           = $FFC3
-CHKIN           = $FFC6
-CLRCHN          = $FFCC
-CHRIN           = $FFCF
-STATUS          = $90
-STATUS_EOF      = $40
-LAST_DEVICE     = $BA
-BLNSW           = $CC           ; not 0: the cursor does not blink
+BLNSW           = $CC           ; the KERNAL's: not 0, no cursor blinks
 
-CHANNEL         = 2
 QUOTE           = $22
 RETURN          = 13
 NAME_MAX        = 16
@@ -87,15 +77,16 @@ table_tick:     jmp     tick
 table_icon:     jmp     splash_icon
 table_finish:   jmp     splash_finish
 table_data:     .word   splash_icon_data
-table_open:     jmp     fast_open
-table_byte:     jmp     fast_byte
-table_close:    jmp     fast_close
+table_open:     jmp     read_open
+table_byte:     jmp     read_byte
+table_close:    jmp     read_close
 table_kxts:     .word   default_settings + DEFAULT_KXTS
 table_device:   .word   device
 table_low:      .word   SPLASH_LOW
 table_frame:    jmp     splash_frame
 table_settings: .word   default_settings
-table_bus:      .word   bus_calls
+table_drives:   jmp     drives_find
+table_ask:      jmp     drive_ask
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -110,17 +101,16 @@ table_bus:      .word   bus_calls
         .assert table_low = BOOT_LOW, error, "BOOT_LOW moved"
         .assert table_frame = BOOT_FRAME, error, "BOOT_FRAME moved"
         .assert table_settings = BOOT_SETTINGS, error, "BOOT_SETTINGS moved"
-        .assert table_bus = BOOT_BUS, error, "BOOT_BUS moved"
+        .assert table_drives = BOOT_DRIVES, error, "BOOT_DRIVES moved"
+        .assert table_ask = BOOT_ASK, error, "BOOT_ASK moved"
 
         .segment "BSS"
 
 total:      .res 2              ; the units of the whole start
 acc:        .res 2              ; tick's: units not yet a pixel, times BAR_PIXELS
 pixels:     .res 1              ; the progress, 0 to BAR_PIXELS
-ended:      .res 1              ; get_byte's: 1 after the last byte
-failed:     .res 1              ; and 1 after an error
+failed:     .res 1              ; next_byte's: 1 after an error
 counted:    .res 1              ; bytes of the block being loaded
-is_fast:    .res 1              ; 1 while the file is read fast
 dest:       .res 2              ; load_blocks': where the next block goes
 blocks:     .res 2              ; a directory line's
 quotes:     .res 1
@@ -131,7 +121,6 @@ at:         .res 1              ; and where its next entry is in F_BUF
 names_end:  .res 1              ; is_in_list's: past the list's last byte
 got:        .res 1              ; try_settings': the bytes read
 kxts_at:    .res 1              ; and where the extensions' record is, or 0
-opening:    .res 2              ; open_named's
 
         .segment "FASTBSS"              ; the room beside the fast loader
 
@@ -153,6 +142,7 @@ main:
         sta     acc + 1
         sta     pixels
 
+        jsr     reader_init
         jsr     splash_screen
         jsr     frames_on
         jsr     read_settings
@@ -244,7 +234,7 @@ tick:
 ; Counts the units (the blocks of SYSTEM, SHELL and each extension listed,
 ; and the drives'): from the
 ; directory's own blocks, fast from a 1541, otherwise from the listing
-; the KERNAL gives.
+; LOAD"$" gives.
 ; ------------------------------------------------------------------------
 count_units:
         lda     #DRIVE_UNITS
@@ -253,8 +243,10 @@ count_units:
         sta     total + 1
         lda     #<dollar
         ldx     #>dollar
-        jsr     fast_open
-        bcs     count_listing
+        jsr     open_named
+        bcs     @end
+        lda     is_fast
+        beq     count_listing
 
         ; Block by block, 8 entries of 32 bytes in each (the last 30).
 @block:
@@ -284,7 +276,7 @@ count_units:
         bcs     @entry
         bcc     @block
 @end:
-        jmp     fast_close
+        jmp     read_close
 
 ; ------------------------------------------------------------------------
 ; Takes a directory entry's name and blocks.
@@ -327,26 +319,19 @@ read_entry:
 ; the last), the blocks, the text.
 ; ------------------------------------------------------------------------
 count_listing:
-        lda     #1
-        ldx     #<dollar
-        ldy     #>dollar
-        jsr     SETNAM
-        lda     #0
-        jsr     open_file
-        bcs     @close
-        jsr     get_byte
-        jsr     get_byte
+        jsr     next_byte
+        jsr     next_byte
 @line:
-        jsr     get_byte
+        jsr     next_byte
         bcs     @close
         sta     blocks
-        jsr     get_byte
+        jsr     next_byte
         bcs     @close
         ora     blocks
         beq     @close
-        jsr     get_byte
+        jsr     next_byte
         sta     blocks
-        jsr     get_byte
+        jsr     next_byte
         sta     blocks + 1
         bcs     @close
         jsr     read_name
@@ -354,7 +339,7 @@ count_listing:
         jsr     note_file
         jmp     @line
 @close:
-        jmp     close_file
+        jmp     read_close
 
 ; ------------------------------------------------------------------------
 ; Counts the file read (name, blocks) when the start loads it: SYSTEM,
@@ -392,7 +377,7 @@ read_name:
         sta     quotes
         sta     name_len
 @byte:
-        jsr     get_byte
+        jsr     next_byte
         bcs     @done
         cmp     #0
         beq     @end
@@ -500,7 +485,7 @@ try_settings:
         inc     got
         bne     @byte                   ; always
 @end:
-        jsr     close_system
+        jsr     read_close
         lda     failed
         bne     @bad
 
@@ -531,7 +516,7 @@ try_settings:
         sec
         rts
 @close:
-        jsr     close_system
+        jsr     read_close
         sec
         rts
 @good:
@@ -598,11 +583,11 @@ load_system:
 @end:
         lda     failed
         bne     @failed
-        jsr     close_system
+        jsr     read_close
         clc
         rts
 @failed:
-        jsr     close_system
+        jsr     read_close
         sec
         rts
 
@@ -649,17 +634,16 @@ load_blocks:
         jmp     @block
 
 @end:
-        jsr     fast_close
+        jsr     read_close
         clc
         rts
 @failed:
-        jsr     fast_close
+        jsr     read_close
         sec
         rts
 
 ; ------------------------------------------------------------------------
-; Opens SYSTEM, or a file: fast when the drive allows, otherwise with the
-; KERNAL.
+; Opens SYSTEM, or a file.
 ;
 ; @param A  its name (open_named), low byte (X high byte)
 ; @return C  set when it cannot be opened
@@ -668,90 +652,9 @@ open_system:
         lda     #<system_name
         ldx     #>system_name
 open_named:
-        sta     opening
-        stx     opening + 1
         ldy     #0
         sty     failed
-        sty     is_fast
-        jsr     fast_open
-        bcc     @fast
-        cmp     #1                      ; 1: the drive found none, nor would
-        bcs     @done                   ; the KERNAL
-        lda     opening
-        sta     ptr
-        lda     opening + 1
-        sta     ptr + 1
-        ldy     #$FF
-@length:
-        iny
-        lda     (ptr),y
-        bne     @length
-        tya
-        ldx     opening
-        ldy     opening + 1
-        jsr     SETNAM
-        lda     #CHANNEL
-        jmp     open_file
-@fast:
-        inc     is_fast
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Closes SYSTEM or the settings, as it was opened.
-; ------------------------------------------------------------------------
-close_system:
-        lda     is_fast
-        beq     close_file
-        jmp     fast_close
-
-; ------------------------------------------------------------------------
-; Reads the next byte of SYSTEM or the settings, as it was opened.
-;
-; @return A  the byte; C set when there is none (the end, or an error:
-;            failed 1)
-; ------------------------------------------------------------------------
-next_byte:
-        lda     is_fast
-        beq     get_byte
-        jsr     fast_byte
-        bcc     @done
-        cmp     #0
-        beq     @none                   ; A 0: the end
-        sta     failed
-@none:
-        sec
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Opens CHANNEL on the device with the name set, and reads from it.
-;
-; @param A  the secondary address
-; @return C  set when it cannot be opened
-; ------------------------------------------------------------------------
-open_file:
-        tay
-        lda     #0
-        sta     ended
-        sta     failed
-        lda     #CHANNEL
-        ldx     device
-        jsr     SETLFS
-        jsr     OPEN
-        bcs     @done
-        ldx     #CHANNEL
-        jsr     CHKIN
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Closes CHANNEL and sets input back to the keyboard.
-; ------------------------------------------------------------------------
-close_file:
-        jsr     CLRCHN
-        lda     #CHANNEL
-        jmp     CLOSE
+        jmp     read_open
 
 ; ------------------------------------------------------------------------
 ; Reads the next byte of the open file.
@@ -759,29 +662,11 @@ close_file:
 ; @return A  the byte; C set when there is none (the end, or an error:
 ;            failed 1)
 ; ------------------------------------------------------------------------
-get_byte:
-        lda     ended
-        bne     @none
-        jsr     CHRIN
-        pha
-        lda     STATUS
-        and     #STATUS_EOF
-        beq     @status
-        inc     ended
-@status:
-        lda     STATUS
-        and     #<~STATUS_EOF
-        bne     @error
-        pla
-        clc
-        rts
-@error:
-        pla
-        lda     #1
+next_byte:
+        jsr     read_byte
+        bcc     @done
         sta     failed
-        sta     ended
-@none:
-        sec
+@done:
         rts
 
         .segment "RODATA"
