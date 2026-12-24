@@ -8,7 +8,7 @@ dialogs with buttons, input lines, check boxes and lists. Written in
 
 Several applications run at once, loaded anywhere in memory; hardware
 support comes as loadable KERNAL extensions (the 1351 mouse, a
-joystick, the serial bus). It is the C64 member of the SIXTYFOUR family,
+joystick, the serial bus, an REU, a RAM disk). It is the C64 member of the SIXTYFOUR family,
 next to [SIXTYFOUR OS](https://github.com/quellabs/sixtyfour-pc) for
 PCs, whose Turbo Vision is the reference for how views and events
 behave.
@@ -16,11 +16,18 @@ behave.
 Under the desktop lies a kernel of its own (memory, loading, frames,
 input, the screen, drives, libraries), with a jump table at `$0400`.
 The desktop is the kernel's main program; a game can be the main
-program instead.
+program instead. The C64's own KERNAL only starts the boot loader and
+helps it load the system; from then on neither it nor BASIC is used, and
+all of the RAM is the system's.
+
+A program may be larger than the memory it takes: parts of its code, its
+segments, are read from its file when they are called, and make way when
+the room is needed.
 
 **Status:** steps 1 to 7 and 10 of [the plan](docs/plan.md) are built
-(10's sound and demo skipped for now); step 8 is checked in VICE (1541,
-1571, 1581); the REU (step 9) is built.
+(10's sound and demo skipped for now), and so is the REU (step 9). It is
+checked in VICE, on PAL and NTSC, with a 1541, 1571 and 1581; not on a
+real C64 yet (step 8).
 
 ## Using it
 
@@ -30,10 +37,15 @@ click, or SPACE). Its File menu renames, deletes and copies files; the
 extension manager (`EXTMANAGER`, started from the filer) chooses the
 extensions loaded at the next start (`RAMDISK`, a drive in the REU's
 memory, is off until turned on there, and needs `REU` on). `APPEARANCE`
-chooses the desktop's pattern, its colour and the border's. `NOTEPAD` edits SEQ files, `CALCULATOR`
-works with whole numbers. `KLONDIKE` is the patience, on the whole
-screen: drag the cards, or double-click one to send it where it fits. `MINESWEEPER`
-opens a field with the left button and flags it with the right one or F.
+chooses the desktop's pattern, its colour and the border's.
+
+`CALC64` is a spreadsheet of 26 columns and 255 rows, with decimal
+numbers and formulas (`=SUM(A1:A9)*2`; also `MAX`, `MIN`, `COUNT` and
+`AVG`); with an REU a sheet may be larger than the C64's memory.
+`NOTEPAD` edits SEQ files, `CALCULATOR` works with whole numbers.
+`KLONDIKE` is the patience, on the whole screen: drag the cards, or
+double-click one to send it where it fits. `MINESWEEPER` opens a field
+with the left button and flags it with the right one or F.
 
 Click a window to bring it forward, drag its title to move it or its
 bottom right corner to size it. The menu bar shows the system menu (≡)
@@ -47,6 +59,19 @@ application at once.
 | C=+1 to C=+9 | bring that window forward |
 | ← / SHIFT+← | the next or previous control in a dialog |
 | RETURN / RUN/STOP | a dialog's default button, or cancel |
+
+## How it starts
+
+`LOAD"*",8` and `RUN` start it. The files on the disk load in this order:
+
+1. `SIXTYFOUR/64`, the boot loader's small first stage.
+2. `LOADER`, its second stage: it shows the splash screen, reads the
+   settings and loads `SYSTEM`.
+3. `SYSTEM`, the kernel: it unpacks itself, moves its parts into place,
+   most of it to the RAM under the KERNAL ROM, and takes over the machine.
+4. The extensions the settings name, such as `IEC`, loaded by the kernel.
+5. `DESKTOP`, the main program, or another in its place. The kernel then
+   asks the drives who they are, and runs it.
 
 ## Writing programs
 
@@ -92,9 +117,9 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/desk/` | the rest of `DESKTOP`: its jump table, the desk, applications, the pointer |
 | `src/include/` | the system's own include files |
 | `sdk/` | what programs build against |
-| `ext/` | the extensions: `1351`, `JOY`, `IEC` |
-| `libraries/`, `widgets/` | shared libraries: `DIRECTORY`, `EVENTS`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER` |
+| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`; the serial bus's routines, which the kernel's start shares |
+| `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `EVENTS`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |
