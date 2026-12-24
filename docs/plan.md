@@ -988,7 +988,7 @@ the directory.
     last block's link with it, for the place after. Following links costs a read per
     block in the drive (the interleave puts a block about half a turn
     from the one before it) but nothing on the bus.
-  - **IEC.KXT on other drives** (1571, 1581, CMD drives, an SD2IEC with
+  - **IEC.KXT on other drives** (1581, CMD drives, an SD2IEC with
     disk images): the standard protocol, the blocks read by `U1` into a
     buffer channel; following links reads only each block's first two
     bytes (`B-P`). The place is a track and sector there too.
@@ -1021,7 +1021,7 @@ Where it differs from the design above, this holds.
   heap for whose code is calling.
 - **Reading one:** from its own place, or the nearest known before it
   with blocks passed over; else by the file's name with `UNIT_AT`; else,
-  on a drive that does not know places (1571, 1581, the RAM disk), by
+  on a drive that does not know places (1581, the RAM disk), by
   name, reading over the blocks before it. So segments work on every
   drive, slowly on those.
 - **Places learnt:** a close tells one place, not two. The program's
@@ -1246,7 +1246,8 @@ says so on the error page and stops.
 
 Loading through the KERNAL's serial routines is slow: about 400 bytes a
 second, a minute for the system and the extensions on a 1541. So a drive
-that runs a 1541's DOS (asked with M-R) gets a small program
+that runs a 1541's DOS (asked with M-R: a 1541, 1541-II or 1571)
+gets a small program
 (`boot/fast.s`, written in with M-W, started with M-E for each file)
 that finds the file and sends it a byte per handshake, two bits at a time
 on CLK and DATA, as Michael Steil's fastboot1541 does; the C64 waits for
@@ -1262,6 +1263,19 @@ a simpler packer of our own saved 14% against exomizer's 36%):
 `pack/unpack.s` puts the unpacking in front, so the file still starts on
 its own. Unpacking takes about 2.7 seconds; loading 27 fewer blocks
 saves about 5.
+
+A 1571 runs the 1541's program as it is, in its 1541 mode, which it is in
+after a reset. A C128 gone to its C64 mode leaves it in its own, with its
+processor twice as fast, so the first stage sends it `U0>M0` first.
+`IEC.KXT` does not: the kernel resets every drive as it starts. Measured
+2026-12-24 in VICE, from `LOAD` to the main program: 49.5 s, against
+112.7 s over the standard bus (a 1541: 48.6 s). Checked too on NTSC, from
+the 1571's own mode, and with files saved between fast loads. A 1570
+(`1570` in its ROM) is still read the usual way.
+
+The routines that recognise the drive and write the program into it are
+the first stage's alone (`STARTCODE`); 211 bytes of the loader's
+resident part are free.
 
 ### The extension file
 

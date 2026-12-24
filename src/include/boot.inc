@@ -19,7 +19,7 @@ BOOT_FINISH     = BOOT_TABLE + 11 ; jmp: the progress bar full
 BOOT_ICON_DATA  = BOOT_TABLE + 14 ; 2: where the icon is (ICON_SIZE bytes)
 BOOT_OPEN       = BOOT_TABLE + 16 ; jmp: starts reading the file named at A/X
                                   ; (ending in 0) fast, C clear; C set when
-                                  ; it cannot: A 0 when not a 1541 (read
+                                  ; it cannot: A 0 when not a 1541 or 1571 (read
                                   ; it over the standard bus), 1 when the
                                   ; drive could not read it
 BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when none,

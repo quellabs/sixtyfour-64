@@ -1,5 +1,5 @@
 ; The fast loader (docs/plan.md, "The boot loader"): reads files from a
-; drive that runs a 1541's DOS (1541, 1541-II) several times faster than
+; drive that runs a 1541's DOS (1541, 1541-II, 1571) several times faster than
 ; the KERNAL can. Other drives are read over the standard serial bus.
 ;
 ; A small program is written into the drive's memory at $0500 (M-W) and
@@ -88,6 +88,7 @@ F_FAILED        = 2
 
 device:     .res 1              ; the boot drive
 fast:       .res 1              ; 1 when the drive holds the program
+is_71:      .res 1              ; not 0 when it is a 1571
 f_ready:    .res 1              ; CIA2_PRA with DATA let go
 f_busy:     .res 1              ; and pulled
 f_count:    .res 1              ; the bytes in F_BUF
@@ -109,6 +110,8 @@ bus_second:     jmp     SECOND
 bus_send:       jmp     CIOUT
 bus_unlisten:   jmp     UNLSN
 
+        .segment "STARTCODE"            ; the first stage's alone
+
 ; ------------------------------------------------------------------------
 ; Finds out whether the boot drive runs a 1541's DOS, and if so writes
 ; the program into it (only the first stage, which holds it). The
@@ -117,8 +120,23 @@ bus_unlisten:   jmp     UNLSN
 fast_setup:
         lda     #0
         sta     fast
+        sta     is_71
         jsr     ask_version
         bcs     @done
+
+        ; A 1571 in its own mode, as a C128 leaves it, back in its 1541's.
+        lda     is_71
+        beq     @upload
+        jsr     command
+        ldx     #0
+@mode:
+        lda     mode_1541,x
+        jsr     bus_send
+        inx
+        cpx     #MODE_1541_SIZE
+        bne     @mode
+        jsr     bus_unlisten
+@upload:
         jsr     upload
         lda     #1
         sta     fast
@@ -128,7 +146,7 @@ fast_setup:
 ; ------------------------------------------------------------------------
 ; Reads DOS_TEXT from the drive's memory (M-R).
 ;
-; @return C  clear when it is a 1541's
+; @return C  clear when it is a 1541's or a 1571's (is_71 set)
 ; ------------------------------------------------------------------------
 ask_version:
         jsr     command
@@ -149,8 +167,14 @@ ask_version:
         ldx     #0
 @byte:
         jsr     ACPTR
-        cmp     dos_text,x
+        eor     dos_text,x
+        beq     @same
+        cpx     #DOS_71_AT
         bne     @other
+        cmp     #DOS_71
+        bne     @other
+        sta     is_71
+@same:
         inx
         cpx     #DOS_TEXT_SIZE
         bne     @byte
@@ -214,6 +238,8 @@ upload:
         sbc     #>DRIVE_SIZE
         bcc     @chunk
         rts
+
+        .segment "FASTCODE"
 
 ; ------------------------------------------------------------------------
 ; Starts an M-W command: the drive listens on its command channel, and
@@ -567,12 +593,18 @@ fix:
 
         .segment "FASTDATA"
 
-memory_read:
-        .byte   "M-R", <DOS_TEXT, >DOS_TEXT, DOS_TEXT_SIZE
-MEMORY_READ_SIZE = * - memory_read
 memory_execute:
         .byte   "M-E", <D_CODE, >D_CODE
 MEMORY_EXECUTE_SIZE = * - memory_execute
+
+        .segment "STARTDATA"
+
+memory_read:
+        .byte   "M-R", <DOS_TEXT, >DOS_TEXT, DOS_TEXT_SIZE
+MEMORY_READ_SIZE = * - memory_read
+mode_1541:
+        .byte   "U0>M0"
+MODE_1541_SIZE = * - mode_1541
 dos_text:
         .byte   "154", '1' | $80
 

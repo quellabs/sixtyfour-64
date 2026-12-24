@@ -44,6 +44,12 @@ FIRST_PAIR      = 13
 DOS_TEXT        = $E5C4
 DOS_TEXT_SIZE   = 4
 
+; A 1571's ("1571") differs in one character: it runs the same program, as
+; long as it is in its 1541 mode, as after a reset (in its own mode its
+; processor runs at twice the speed).
+DOS_71_AT       = 2             ; the character
+DOS_71          = '4' ^ '7'     ; and its difference
+
 ; ------------------------------------------------------------------------
 ; Waits n cycles (at least 2).
 ; ------------------------------------------------------------------------
