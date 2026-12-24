@@ -207,6 +207,30 @@ decruncher (the routine the system itself is unpacked with at start),
 into a block it gives back once the file is loaded. A program does
 nothing for it; the tag in memory never has the bit.
 
+## Segments
+
+A **segment** is a part of a program's code that is read when it is
+wanted and thrown away when the room is needed. It is a library of one
+program's own: a record of the program's file, known by its number, from
+1 (at most 8). Its tag is written with `SEGMENT number, version, entries,
+needs`. Applications and main programs can have them.
+
+- `seg_use` reads the segment if need be and gives its entries;
+  `seg_release` gives it back. The program names itself by its tag. In
+  between, the segment stays in memory and keeps its variables; after
+  the last `seg_release` it may go at any time, and its variables with
+  it.
+- `jsr app_data` in a segment (the `SEGMENT` macro adds the routine)
+  points r0 at the program's data block: its `DATA`, then its `BSS`. What must
+  outlast the segment is kept there.
+- Nothing outside a segment may keep an address in it once it is given
+  back.
+- Whoever ends a program calls `seg_end` with its owner before giving
+  its memory back. For the main program the kernel does all of it.
+
+A drive that runs a 1541's DOS goes straight to a segment; on any other
+the file is read up to it, which takes as long as loading that much.
+
 ## Arithmetic
 
 `mul8` multiplies two bytes (A, X) into A/X. `mul32` and `div32` work on
@@ -246,8 +270,7 @@ them (docs/plan.md, "The kernel on its own"):
 `sixtyfour.inc` names each entry's address after its routine, so a call
 is `jsr open_window` either way. Entries are only added at the end of a
 table, raising `API_VERSION`; a file built for an older table keeps
-working, back to `API_OLDEST` (15, when the text editor left
-the desktop's table for NOTEPAD): an older file is refused.
+working, back to `API_OLDEST`: an older file is refused.
 
 **The kernel's** (`$0400`):
 
@@ -287,6 +310,10 @@ the desktop's table for NOTEPAD): an older file is refused.
 | `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
+| **Segments** | | |
+| `seg_use` | A the number, r1 the program's tag: read if need be | A/X its entries, r1 the program's data block; C failed, Y why: `O65_NO_ROOM`, another `O65_` error, or 0 |
+| `seg_release` | A the number, r1 the program's tag | |
+| `seg_end` | Y an owner | its segments forgotten, the libraries they need given back |
 | **The error page** | | |
 | `error_page` | A/X a text | shown until a key |
 | `error_halt` | A/X a text | shown, and the machine stopped |

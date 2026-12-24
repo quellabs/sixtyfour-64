@@ -94,3 +94,8 @@
         ; start alone: after it both only fail.
         J       device_take             ; A a device: the extension starting serves it; C taken
         J       device_message          ; A a drive: A/X what it said at start; C none
+
+        ; Segments (src/io/library.s, segment.inc), from API_VERSION 20.
+        J       seg_use                 ; A a number, r1 its program's tag: A/X its entries, r1 the program's data; C failed, Y why
+        J       seg_release             ; A a number, r1 its program's tag
+        J       seg_end                 ; Y an owner: its segments given back, before its memory

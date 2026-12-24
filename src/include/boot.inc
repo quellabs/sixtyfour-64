@@ -53,6 +53,8 @@ SYSTEM_START    = 2061
 O65_ICON        = $10
 O65_TAG         = $11
 O65_PACKED      = $12             ; 2: a packed file's size unpacked (o65.s)
+O65_SEGMENTS    = $13             ; SG_OPTION: a program's segments, or which one
+                                ; this is (segment.inc)
 
 ; An icon: its colour, then nine 8x8 characters, three rows of three
 ; (24x24 pixels), each from the top. The build makes it from an .icn file.

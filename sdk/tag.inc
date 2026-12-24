@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 19            ; the jump tables' version this system has
+API_VERSION     = 20            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -17,9 +17,10 @@ API_VERSION     = 19            ; the jump tables' version this system has
                                 ; zero page's addresses; 15: memo_reset
                                 ; and memo_class left the desktop; 16:
                                 ; timer_set; 17: TAG_NEEDS; 18:
-                                ; settings_use; 19: screen_take)
-API_OLDEST      = 17            ; the oldest it runs: 17 moved an extension's
-                                ; fields after TAG_NEEDS
+                                ; settings_use; 19: screen_take; 20:
+                                ; TAG_SEGMENTS, seg_use)
+API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
+                                ; fields after TAG_SEGMENTS
 
 ; The main program's room (docs/plan.md, "The kernel on its own"): a
 ; fixed place for its entry table, which the kernel copies there from the
@@ -83,23 +84,31 @@ TAG_INTERRUPT   = 17            ; 2: called each frame, or 0
 TAG_TABLE       = 19            ; 2: its entry table, for programs (a KEXT's), or 0
 TAG_EXTENSION   = 21            ; its name
 
+; A program's: the main program's and an application's.
+TAG_SEGMENTS    = 5             ; 2: its segments' table (segment.inc), or 0: the
+                                ; kernel's to write
+
 ; The main program's.
-TAG_BOOT        = 5             ; 2: called while the boot loader still reads fast
-TAG_RUN         = 7             ; 2: called once everything is started
-TAG_ROOM        = 9             ; 2: what goes into its room at MAIN_ROOM
-TAG_ROOM_SIZE   = 11            ; 2: how many bytes of it, at most MAIN_ROOM_SIZE
-TAG_PROGRAM     = 13            ; its name, then the libraries it needs
+TAG_BOOT        = 7             ; 2: called while the boot loader still reads fast
+TAG_RUN         = 9             ; 2: called once everything is started
+TAG_ROOM        = 11            ; 2: what goes into its room at MAIN_ROOM
+TAG_ROOM_SIZE   = 13            ; 2: how many bytes of it, at most MAIN_ROOM_SIZE
+TAG_PROGRAM     = 15            ; its name, then the libraries it needs
 
 ; An application's.
-TAG_INIT        = 5             ; 2: make its windows and menus
-TAG_QUIT        = 7             ; 2: close them
-TAG_APPLICATION = 9             ; its name, then the widgets it needs
+TAG_INIT        = 7             ; 2: make its windows and menus
+TAG_QUIT        = 9             ; 2: close them
+TAG_APPLICATION = 11            ; its name, then the widgets it needs
 
 ; A library's; a widget is a library with class tables, a plain one has 0.
 TAG_CLASSES     = 5             ; 2: its class tables, 12 bytes each, or 0
 TAG_ENTRIES     = 7             ; 2: its entry table: a JMP each, or 0
 TAG_LIBRARY     = 9             ; its name, then the libraries it needs
 TAG_WIDGET      = TAG_LIBRARY
+
+; A segment's: a library's, its name its number and a 0.
+TAG_DATA        = TAG_CLASSES   ; 2: its program's data block, the kernel's to
+                                ; write
 
 ; Kinds: the extensions' first, then the others.
 KIND_POINTER    = 1
@@ -112,6 +121,7 @@ KIND_APPLICATION = 16
 KIND_WIDGET     = 17            ; a library with view classes
 KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken
 KIND_PROGRAM    = 19            ; a main program (the desktop, a game)
+KIND_SEGMENT    = 20            ; a part of a program's file, for it alone
 
 ; Entry tables: KEXTs (kernel extensions) of a kind that programs call
 ; directly. One has its entry table in its tag (TAG_TABLE), which the
@@ -179,7 +189,7 @@ need_4: .byte   w4, 0
 ; A main program's tag, with the libraries it needs.
 .macro PROGRAM version, boot, run, room, room_size, name, w1, w2, w3, w4
         TAG     KIND_PROGRAM, version
-        .word   boot, run, room, room_size
+        .word   0, boot, run, room, room_size
         .byte   name, 0
         NEEDS   w1, w2, w3, w4
 .endmacro
@@ -187,7 +197,7 @@ need_4: .byte   w4, 0
 ; An application's tag, with the libraries it needs.
 .macro APPLICATION version, init, quit, name, w1, w2, w3, w4
         TAG     KIND_APPLICATION, version
-        .word   init, quit
+        .word   0, init, quit
         .byte   name, 0
         NEEDS   w1, w2, w3, w4
 .endmacro
@@ -206,4 +216,24 @@ need_4: .byte   w4, 0
         .word   0, entries
         .byte   name, 0
         NEEDS   w1, w2, w3, w4
+.endmacro
+
+; A segment's tag (segment.inc), with its number and the libraries it
+; needs, and its routine app_data, which points r0 at the data block of
+; its program: that one's DATA, then its BSS. Changes A.
+.macro SEGMENT number, version, entries, w1, w2, w3, w4
+        TAG     KIND_SEGMENT, version
+segment_data:
+        .word   0, entries
+        .byte   number, 0
+        NEEDS   w1, w2, w3, w4
+        .pushseg
+        .segment "CODE"
+app_data:
+        lda     segment_data
+        sta     r0
+        lda     segment_data + 1
+        sta     r0 + 1
+        rts
+        .popseg
 .endmacro

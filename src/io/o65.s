@@ -14,7 +14,9 @@
 ; start for the splash screen (o65_icons) and never kept; O65_TAG copies
 ; the tag's start, so a file of the wrong kind (o65_want) is turned away
 ; before any memory is taken, and while the system starts an extension
-; that needs a kind of KEXT that is not there.
+; that needs a kind of KEXT that is not there. O65_SEGMENTS (segment.inc)
+; is kept for file.s; a segment asked for must have the stamp and the
+; number wanted (seg_want), so another file's is turned away as early.
 ;
 ; A packed file (KIND_PACKED, bit 7, in that copy) has its text and data
 ; each packed by exomizer ("level -f", less the start address) as its
@@ -38,9 +40,11 @@
         .include "tag.inc"
         .include "o65.inc"
         .include "boot.inc"
+        .include "segment.inc"
 
         .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back, get_crunched_byte, table_made
-        .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want
+        .export o65_segments, seg_want
+        .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want, o65_owner
 
         .import mem_new_code, mem_new_data, mem_new_block, mem_set_size
         .import mem_cut_block, mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
@@ -90,6 +94,7 @@ delta_high: .res SEG_BSS + 1
 tag_head:   .res TAG_HEAD       ; the O65_TAG option's bytes
 head:       .res O_HEAD
 packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
+o65_segments: .res SG_OPTION    ; O65_SEGMENTS's bytes, or 0
 KEPT        = * - tag_head      ; what the options fill, from tag_head on
 
         .assert packed_size = head + O_PACKED, error, "packed_size must follow head"
@@ -98,13 +103,20 @@ KEPT        = * - tag_head      ; what the options fill, from tag_head on
 ; as the tag's magic is not: no O65_TAG read yet.
         .assert tag_head + TAG_HEAD = head && head - 6 = tag_head + 1, error, "the marker lands before head"
 
+        .segment "HIBSS"
+
+; The segment wanted: its stamp and number, as its O65_SEGMENTS has them,
+; and a 0: from the number on, its name for library.s.
+seg_want:   .res 4
+
         .segment "KERNELZP": zeropage
 
 o65_handle: .res 2              ; the code handle, or 0
 o65_data:   .res 2              ; the data and bss block
 unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 o65_text:   .res 2              ; where the text went (the tag)
-owner:      .res 1
+o65_owner:  .res 1
+owner       = o65_owner
 o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 left:       .res 2              ; bytes still to copy or clear
@@ -144,7 +156,7 @@ o65_load:
         lda     #0
         sta     o65_handle + 1          ; no handle yet
         sta     unpacked + 1            ; and nothing unpacked
-        ldx     #packed_size + 1 - delta_low
+        ldx     #o65_segments + SG_OPTION - 1 - delta_low
 @clear:
         sta     delta_low,x
         dex
@@ -201,8 +213,8 @@ read_header:
 
 ; ------------------------------------------------------------------------
 ; Reads the header's options (length counting itself, type, bytes) up to
-; a length of 0, O65_TAG's bytes into tag_head and O65_PACKED's into
-; packed_size, then checks the tag's copy against o65_want.
+; a length of 0, O65_TAG's bytes into tag_head, O65_PACKED's into
+; packed_size and O65_SEGMENTS's into o65_segments, then checks the tag's copy against o65_want.
 ; ------------------------------------------------------------------------
 skip_options:
         jsr     next_byte
@@ -218,6 +230,9 @@ skip_options:
         beq     option_next
         ldy     #packed_size - tag_head
         cmp     #O65_PACKED
+        beq     option_next
+        ldy     #o65_segments - tag_head
+        cmp     #O65_SEGMENTS
         beq     option_next
         ldy     #KEPT                   ; past it: nowhere
 option_next:
@@ -299,7 +314,8 @@ data_size:
 
 ; ------------------------------------------------------------------------
 ; Checks that the file is the kind o65_want asks for, by the tag's copy;
-; when not, it fails with O65_NO_TAG or O65_WRONG_KIND.
+; when not, it fails with O65_NO_TAG or O65_WRONG_KIND. A segment must be
+; the one of seg_want too (O65_BAD).
 ; ------------------------------------------------------------------------
 check_want:
         ldx     o65_want
@@ -318,12 +334,22 @@ check_want:
         bcs     wrong_kind
 @exact:
         cmp     o65_want
-        beq     take_room
+        beq     @kind
         cpx     #KIND_LIBRARY
         bne     wrong_kind
         cmp     #KIND_WIDGET
-        beq     take_room
-        ; fall through
+        bne     wrong_kind
+@kind:
+        cpx     #KIND_SEGMENT
+        bne     take_room
+        ldx     #SG_BLOCKS
+@same:
+        lda     o65_segments,x
+        cmp     seg_want,x
+        bne     bad
+        dex
+        bpl     @same
+        bmi     take_room               ; always
 
 ; ------------------------------------------------------------------------
 ; Fails with an error of its own (fail; each entry's BIT abs, of RAM at

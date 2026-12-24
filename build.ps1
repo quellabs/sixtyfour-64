@@ -52,11 +52,14 @@ function Find-Tool([string]$exe, [string[]]$candidates) {
 $O65_ICON = 0x10
 $O65_TAG = 0x11
 $O65_PACKED = 0x12
+$O65_SEGMENTS = 0x13
 $KIND_PACKED = 0x80
 $KIND_NO_ICON = 0x40
 $TAG_COMMON = 5
 $TAG_HEAD = 7                   # an extension's: its priority and need too
 $KIND_APPLICATION = 16
+$SEGMENTS_MAX = 8               # sdk/segment.inc
+$SEGMENT_BLOCK = 254
 
 # Reads an icon (src/boot.inc): a line "colour <n>", then 24 lines of 24
 # characters, # for a pixel. Gives its colour and its nine characters,
@@ -501,6 +504,70 @@ function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, 
     }
 }
 
+# Joins a program's file and its segments', all built and packed, to one
+# (sdk/segment.inc): each starts a block of the file. The program's header
+# gets the option O65_SEGMENTS with a stamp and each segment's first block,
+# a segment's the stamp and its number. The stamp is worked out from the
+# parts, so the same program always has the same one; its high byte is
+# never 0.
+function Join-Segments([string]$program, [string[]]$segments, [string]$out) {
+    if ($segments.Count -gt $SEGMENTS_MAX) {
+        throw "${program}: more than $SEGMENTS_MAX segments"
+    }
+    $parts = @()
+    foreach ($file in @($program) + $segments) {
+        $data = [IO.File]::ReadAllBytes($file)
+        $end = 26
+        $rest = $false
+        while ($data[$end] -ne 0) {
+            $rest = $rest -or $data[$end + 1] -eq $O65_PACKED
+            $end += $data[$end]
+        }
+        # The loader does not read the count of exports a file with its
+        # tables plain ends in: left out, or it could be all there is of a
+        # block, and the place after the file one too early.
+        $length = $data.Length
+        if (-not $rest) {
+            $length -= 2
+            if ($data[$length] -ne 0 -or $data[$length + 1] -ne 0) {
+                throw "${file}: it exports names"
+            }
+        }
+        $parts += @{ Head = [byte[]]$data[0..($end - 1)]; Body = [byte[]]$data[$end..($length - 1)] }
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $all = [byte[]]@()
+    foreach ($part in $parts) {
+        $all += $part.Head + $part.Body
+    }
+    $hash = $sha.ComputeHash($all)
+    $stamp = @($hash[0], ($hash[1] -bor 1))
+
+    # Each part's length with its option, in whole blocks.
+    $sizes = @($parts | ForEach-Object { $_.Head.Length + $_.Body.Length + 5 })
+    $sizes[0] += $SEGMENTS_MAX - 1
+    $firsts = [byte[]]::new($SEGMENTS_MAX)
+    $block = 0
+    for ($n = 1; $n -lt $parts.Count; $n++) {
+        $block += [Math]::Ceiling($sizes[$n - 1] / $SEGMENT_BLOCK)
+        if ($block -gt 255) {
+            throw "${program}: segment $n starts past block 255"
+        }
+        $firsts[$n - 1] = [byte]$block
+    }
+    $file = New-Object System.Collections.Generic.List[byte]
+    for ($n = 0; $n -lt $parts.Count; $n++) {
+        while ($file.Count % $SEGMENT_BLOCK) {
+            $file.Add(0)
+        }
+        $which = $(if ($n) { [byte[]]@($n) } else { $firsts })
+        $file.AddRange($parts[$n].Head)
+        $file.AddRange([byte[]](@((4 + $which.Length), $O65_SEGMENTS) + $stamp + $which))
+        $file.AddRange($parts[$n].Body)
+    }
+    [IO.File]::WriteAllBytes($out, $file.ToArray())
+}
+
 # The extensions, each as build\<name>.kxt, on the disk as a USR file
 # named <name>, with no suffix: the system tells them by their tag.
 $extensions = @()
@@ -601,6 +668,13 @@ if ($Test) {
         Copy-Item (Join-Path $build ($copy[0] + '.o65')) $out
         Pack-O65 $out -PackRest:$copy[2] -Always
     }
+    # A program with two segments, for test_segments: its tables packed,
+    # its first segment's plain.
+    foreach ($copy in @(@('segcore', $true), @('segone', $false), @('segtwo', $true))) {
+        Pack-O65 (Join-Path $build ($copy[0] + '.o65')) -PackRest:$copy[1] -Always
+    }
+    Join-Segments (Join-Path $build 'segcore.o65') @((Join-Path $build 'segone.o65'),
+        (Join-Path $build 'segtwo.o65')) (Join-Path $build 'segs.o65')
     # The sample packed with its tables, spoilt for the loader to refuse
     # (build\spoilt_*.o65): a part's length in the header made shorter
     # than its stream unpacks (by 150, past the room left after a part;
