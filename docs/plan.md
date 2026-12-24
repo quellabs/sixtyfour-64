@@ -1055,6 +1055,25 @@ Where it differs from the design above, this holds.
   segments on a 1541 and a 1581; its file missing; a second segment
   called while one is held; ended with one held.
 
+### CALC64's files as a segment (measured 2026-12-24, not done)
+
+Its code for opening and saving, split off in a trial copy (it was built,
+packed and read, not run as a spreadsheet):
+
+- **Memory:** CALC64 takes 7,764 bytes; without that part 6,520. Less
+  the table of segments and the JMPs through which the segment would
+  reach the 16 routines of the core it calls, some 1,100 bytes gained
+  while it is away. The segment takes 1,306, so with it in memory at
+  least 190 more than now.
+- **Time** (VICE, PAL) to read it: 1.4 s on a 1541, 14.3 s on a 1581,
+  which reads over the 19 blocks before it.
+- **Saving must not need room.** With a sheet that fills the memory there
+  is none for the segment: CALC64 would be ended at Save, and the sheet
+  lost. Returning an error instead would keep it, but not save it.
+
+So saving a document stays in an application's core. Segments are for
+what can fail without loss.
+
 ### Building
 
 - An application with segments names its sources by segment in

@@ -373,6 +373,10 @@ returned.
   dialog: what is in `$70` to `$FF` may be lost, and a view's `draw`
   calls no segment.
 
+Keep saving a document out of segments: when the document fills the
+memory there is no room to read one, and the application would be ended
+with the work unsaved.
+
 ## The desktop's jump table
 
 Programs call the system through two jump tables (docs/plan.md, "The
