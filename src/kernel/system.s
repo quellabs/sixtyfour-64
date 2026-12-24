@@ -72,7 +72,8 @@ system_start:
         bne     @no_loader
 
         jsr     find_drive
-        jsr     find_rate
+        lda     BOOT_RATE
+        sta     FRAME_RATE
         jsr     heap_init
         jsr     irq_boot                ; the splash goes on moving
         jsr     kxt_load_all
@@ -125,26 +126,6 @@ find_drive:
         ldy     #0
         lda     (r0),y
         sta     SYSTEM_DRIVE
-        rts
-
-; ------------------------------------------------------------------------
-; Puts the frames in a second in FRAME_RATE, by the raster's last line: 311
-; on a PAL machine, 261 or 262 on an NTSC one. Takes up to a frame, with
-; interrupts off: one that came over the last line each time would hide it.
-; ------------------------------------------------------------------------
-find_rate:
-        ldx     #50
-@next:
-        lda     VIC_RASTER              ; the line's low byte
-@same:
-        cmp     VIC_RASTER
-        beq     @same
-        bmi     @next                   ; a line on, or 255 to 256: go on
-        cmp     #<290                   ; back at 0, from the last line
-        bcs     @pal
-        ldx     #60
-@pal:
-        stx     FRAME_RATE
         rts
 
 ; ------------------------------------------------------------------------

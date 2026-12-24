@@ -87,6 +87,7 @@ table_frame:    jmp     splash_frame
 table_settings: .word   default_settings
 table_drives:   jmp     drives_find
 table_ask:      jmp     drive_ask
+table_rate:     .byte   0               ; find_rate's
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -103,6 +104,7 @@ table_ask:      jmp     drive_ask
         .assert table_settings = BOOT_SETTINGS, error, "BOOT_SETTINGS moved"
         .assert table_drives = BOOT_DRIVES, error, "BOOT_DRIVES moved"
         .assert table_ask = BOOT_ASK, error, "BOOT_ASK moved"
+        .assert table_rate = BOOT_RATE, error, "BOOT_RATE moved"
 
         .segment "BSS"
 
@@ -143,6 +145,7 @@ main:
         sta     pixels
 
         jsr     reader_init
+        jsr     find_rate
         jsr     splash_screen
         jsr     frames_on
         jsr     read_settings
@@ -161,6 +164,29 @@ main:
         jsr     splash_error
 @stop:
         jmp     @stop
+
+; ------------------------------------------------------------------------
+; Puts the frames in a second in the table (BOOT_RATE), by the raster's
+; last line: 311 on a PAL machine, 261 or 262 on an NTSC one. Takes up to a
+; frame, with interrupts off: one that came over the last line each time
+; would hide it.
+; ------------------------------------------------------------------------
+find_rate:
+        sei
+        ldx     #50
+@next:
+        lda     VIC_RASTER              ; the line's low byte
+@same:
+        cmp     VIC_RASTER
+        beq     @same
+        bmi     @next                   ; a line on, or 255 to 256: go on
+        cmp     #<290                   ; back at 0, from the last line
+        bcs     @pal
+        ldx     #60
+@pal:
+        stx     table_rate
+        cli
+        rts
 
 ; ------------------------------------------------------------------------
 ; Calls the splash once a frame from here on (splash_frame): a raster

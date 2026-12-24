@@ -42,7 +42,7 @@ MAIN_BRK        = MAIN_ROOM + 3
 SYSTEM_DRIVE    = $04FF
 
 ; The frames in a second: 50 on a PAL machine, 60 on an NTSC one, as
-; measured at the start (system.s). What counts frames (ticks, CM_TIMER)
+; the boot loader measured it. What counts frames (ticks, CM_TIMER)
 ; keeps time with it.
 FRAME_RATE      = $04FE
         .assert FRAME_RATE = SYSTEM_DRIVE - 1, error

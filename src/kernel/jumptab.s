@@ -24,7 +24,7 @@ table:
         .assert * <= status_text, lderror, "the kernel's jump table is full"
 
         .res    FRAME_RATE - JUMP_TABLE - (* - table)
-        .byte   0                       ; FRAME_RATE, measured (system.s)
+        .byte   0                       ; FRAME_RATE, the boot loader's (system.s)
         .byte   0                       ; SYSTEM_DRIVE, the boot loader's (system.s)
         jmp     nmi_ignore              ; MAIN_NMI
         jmp     system_crash            ; MAIN_BRK

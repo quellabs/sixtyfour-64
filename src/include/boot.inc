@@ -46,6 +46,8 @@ BOOT_ASK        = BOOT_TABLE + 39 ; jmp: resets drive A, waits and reads its
                                   ; start-up message: at A/X, ending in 0, Y
                                   ; its length; C set when it gave none. After
                                   ; BOOT_DRIVES
+BOOT_RATE       = BOOT_TABLE + 42 ; the frames in a second: 50 on a PAL
+                                  ; machine, 60 on an NTSC one
 BOOT_FRAME_LINE = 251             ; the raster line it comes at
 BOOT_KXT_MAX    = 8               ; names used
 

@@ -4278,6 +4278,9 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     `HELLO` with the plain splash. An application with segments and a
     library, through `IEC.KXT`: six moments on a 1541, three on a 1581 PAL
     and three NTSC.
+  - **PAL or NTSC** is measured by `LOADER` too (the user's request): the
+    frames in a second, 50 or 60, are in its table (`BOOT_RATE`), and the
+    kernel copies them to `FRAME_RATE`.
   - **Times** (PAL, from `LOAD`), before and after, logo and main program:
     1541 9.2 and 10.0 s, 48.6 and 48.8 s; 1581 8.7 and 10.9 s, 88.1 and
     89.5 s. The 1571's main program 49.5 and 49.6 s. The logo is later as
