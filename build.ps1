@@ -291,7 +291,7 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
     Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', $kernelExo,
-        '-I', $build, '-o', $obj, $src.FullName)
+        '-I', (Join-Path $root 'ext'), '-I', $build, '-o', $obj, $src.FullName)
     if (@('tv', 'desk') -contains $src.Directory.Name) {
         $deskObjects += $obj
     } else {

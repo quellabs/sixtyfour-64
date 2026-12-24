@@ -5,20 +5,16 @@
 ; needs a KEXT not loaded (yet) is given up after its first bytes, and
 ; tried again after the others.
 ;
-; Start-up only: in BOOT, which becomes heap after start (system.s). The
-; KERNAL is banked in only for each call and byte read, BASIC never, so
-; BOOT stays visible. The KERNAL's zero page from $90 and $0200 to $03FF
-; are left as it had them; interrupts are off while it is used.
+; Start-up only: in BOOT, which becomes heap after start (system.s).
 ;
 ; Each file is read fast when the boot loader can (BOOT_OPEN, a 1541),
-; otherwise through the KERNAL; the splash screen is driven through the
-; loader's table (boot.inc).
+; otherwise over the standard serial bus (startbus.s); the splash screen
+; is driven through the loader's table (boot.inc).
 ;
 ; Then each device from 8 to 15 that answers is asked who it is, one at a
 ; time (docs/plan.md, "Matching"): sent "UJ", a reset (on a 1541 "UI" only
 ; sets the bus speed), it answers with its start-up message, kept in
-; drive_message. Presence is tested with LISTEN alone: the KERNAL's CHKIN
-; waits for ever for a device that is absent or still starting.
+; drive_message.
 
         .include "hw.inc"
         .include "event.inc"
@@ -34,27 +30,11 @@
         .import o65_load, ext_add, mem_new_block, drive_message
         .import o65_icons, o65_no_icons, o65_no_icon
         .import load_done, load_name
+        .import bus_take, bus_answers, bus_open, bus_message, bus_byte
+        .import bus_close, bus_untalk, bus_reset_drive, device
         .importzp r0, r1
 
-; The KERNAL's routines and variables.
-LISTEN          = $FFB1
-SECOND          = $FF93
-UNLSN           = $FFAE
-CIOUT           = $FFA8
-SETLFS          = $FFBA
-SETNAM          = $FFBD
-OPEN            = $FFC0
-CLOSE           = $FFC3
-CHKIN           = $FFC6
-CLRCHN          = $FFCC
-CHRIN           = $FFCF
-STATUS          = $90           ; the last serial operation's status
-STATUS_EOF      = $40           ; the byte just read was the last
-BANK_KERNAL     = $36           ; RAM, I/O, KERNAL (BASIC out)
-
-CHANNEL         = 2             ; the logical file the loader uses
 NAME_MAX        = 16            ; a name's characters on a 1541
-COMMANDS        = 15            ; the logical file and channel of a drive's commands
 DRIVE_FIRST     = 8
 DRIVES          = 8
 MESSAGE_MAX     = 40
@@ -62,14 +42,9 @@ TRIES           = 20            ; for the message after UJ, 0.1 s apart
 RESTART         = 30            ; tenths of a second a drive takes to start again
 RESTART_TICK    = RESTART / DRIVE_UNITS ; tenths of a second a unit
 SHOW_FULL       = 5             ; tenths of a second the full bar stays
-SA_COMMANDS     = $6F
 
-        .segment "BOOT"                 ; read with the KERNAL in: not under it
+        .segment "BOOT"
 
-device:     .res 1
-open_name:  .res NAME_MAX + 2   ; a name and ",U" for OPEN
-open_len:   .res 1
-ended:      .res 1              ; 1 once the last byte was read
 disk_error: .res 1              ; 1 when the drive gave an error
 saved_a:    .res 1
 saved_x:    .res 1
@@ -90,76 +65,17 @@ ticking:    .res 1              ; 1 while the drives' units go by
 message:    .res MESSAGE_MAX + 1
 message_len: .res 1
 
-        .segment "BOOT"
-
 ; ------------------------------------------------------------------------
-; Banks the KERNAL in, keeping A; kernal_out banks it out, keeping A and
-; C. In between, only the KERNAL, the boot loader and BOOT may be used.
-; ------------------------------------------------------------------------
-kernal_in:
-        pha
-        lda     #BANK_KERNAL
-        sta     CPU_PORT
-        pla
-        rts
-kernal_out:
-        php
-        pha
-        lda     #BANK_IO
-        sta     CPU_PORT
-        pla
-        plp
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the next byte from CHANNEL, for the o65 loader and the directory.
+; Reads the next byte of the file, for the o65 loader: through the boot
+; loader's fast reader, or bus_byte (open_file writes which).
 ;
 ; @return A  the byte; C set when there is none (the end, or an error:
 ;            disk_error is then 1). Keeps X and Y.
 ; ------------------------------------------------------------------------
-kernal_byte:
-        lda     ended
-        bne     @none
+next_byte:
         stx     saved_x
         sty     saved_y
-        jsr     kernal_in
-        jsr     CHRIN
-        jsr     kernal_out
-        sta     saved_a
-        jsr     count_byte
-
-        ; End of file is fine (this byte still counts); anything else is
-        ; an error.
-        lda     STATUS                  ; zero page: no banking needed
-        and     #STATUS_EOF
-        beq     @more
-        inc     ended
-@more:
-        ldx     saved_x
-        ldy     saved_y
-        lda     STATUS
-        and     #<~STATUS_EOF
-        bne     @error
-        lda     saved_a
-        clc
-        rts
-@error:
-        lda     #1
-        sta     disk_error
-        sta     ended
-@none:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the next byte through the boot loader's fast loader.
-;
-; @return A  the byte; C set when there is none (the end, or an error:
-;            disk_error is then 1). Keeps X and Y.
-; ------------------------------------------------------------------------
-fast_byte:
-        stx     saved_x
-        sty     saved_y
+reader:
         jsr     BOOT_BYTE
         bcs     @none
         sta     saved_a
@@ -170,11 +86,7 @@ fast_byte:
         clc
         rts
 @none:
-        cmp     #0
-        beq     @end
         sta     disk_error
-@end:
-        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -198,6 +110,7 @@ count_byte:
 ; cannot be loaded are left out. Interrupts must be off.
 ; ------------------------------------------------------------------------
 kxt_load_all:
+        jsr     bus_take
         lda     #0
         sta     counting
         lda     BOOT_ICON_DATA
@@ -280,7 +193,7 @@ kxt_identify:
         and     bit_of,x
         beq     @next
         jsr     set_device
-        jsr     send_uj
+        jsr     bus_reset_drive
         jsr     wait_restart
         jsr     identify
 @next:
@@ -321,7 +234,7 @@ wait_restart:
 ; ------------------------------------------------------------------------
 find_drive:
         jsr     set_device
-        jsr     answers
+        jsr     bus_answers
         bcs     @done
         ldx     drive
         lda     present
@@ -331,26 +244,13 @@ find_drive:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends "UJ" on the command channel with the bus routines alone: CLOSE
-; would wait for ever for the drive, which is already restarting.
-; ------------------------------------------------------------------------
-send_uj:
-        jsr     listen_commands
-        lda     #'U'
-        jsr     CIOUT
-        lda     #'J'
-        jsr     CIOUT
-        jsr     UNLSN
-        jmp     kernal_out
-
-; ------------------------------------------------------------------------
 ; Reads the device's start-up message, retrying while it is not ready.
 ; ------------------------------------------------------------------------
 identify:
         lda     #TRIES
         sta     tries
 @try:
-        jsr     answers
+        jsr     bus_answers
         bcs     @again
         jsr     read_message
         bcs     @again
@@ -372,94 +272,36 @@ set_device:
         rts
 
 ; ------------------------------------------------------------------------
-; Asks whether the device is there: LISTEN, then UNLISTEN; an absent one
-; leaves bit 7 of the status set.
-;
-; @return C  set when it is not there
-; ------------------------------------------------------------------------
-answers:
-        lda     #0
-        sta     STATUS
-        jsr     listen_commands
-        jsr     UNLSN
-        jsr     kernal_out
-        lda     STATUS
-        asl
-        rts
-
-; ------------------------------------------------------------------------
-; Banks the KERNAL in and has the device listen on its command channel.
-; ------------------------------------------------------------------------
-listen_commands:
-        jsr     kernal_in
-        lda     device
-        jsr     LISTEN
-        lda     #SA_COMMANDS
-        jmp     SECOND
-
-; ------------------------------------------------------------------------
 ; Reads the device's status line from its command channel into message.
 ;
 ; @return C  set when it does not answer
 ; ------------------------------------------------------------------------
 read_message:
-        jsr     kernal_in
+        jsr     bus_message
+        bcs     @done
         lda     #0
-        jsr     SETNAM
-        lda     #COMMANDS
-        ldx     device
-        ldy     #COMMANDS
-        jsr     SETLFS
-        jsr     OPEN
-        ldx     #COMMANDS
-        jsr     CHKIN
-        jsr     kernal_out
-        bcs     @failed
-        lda     #0
-        sta     ended
-        sta     disk_error
         sta     message_len
 @byte:
-        jsr     kernal_byte
+        jsr     bus_byte
         bcs     @end
         cmp     #KEY_RETURN
-        beq     @end
+        beq     @byte                   ; the last, with EOI
         ldx     message_len
         cpx     #MESSAGE_MAX
         bcs     @byte
         sta     message,x
         inc     message_len
-        bne     @byte
+        bne     @byte                   ; always
 @end:
-        jsr     close_commands
-        lda     disk_error
-        bne     @no_answer
-        lda     message_len
-        beq     @no_answer
-        clc
-        rts
-@failed:
-        jsr     close_commands
-@no_answer:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Closes the command channel, or CHANNEL (close_channel), and sets input
-; back to the keyboard.
-; ------------------------------------------------------------------------
-close_commands:
-        lda     #COMMANDS
-        bne     close_file_number       ; (always)
-close_channel:
-        lda     #CHANNEL
-close_file_number:
-        jsr     kernal_in
-        pha
-        jsr     CLRCHN
+        pha                             ; 1 after an error
+        jsr     bus_untalk
         pla
-        jsr     CLOSE
-        jmp     kernal_out
+        lsr
+        bcs     @done
+        lda     #0
+        cmp     message_len             ; C set when there is nothing
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Keeps message, ending in 0, in a system block as the drive's message.
@@ -620,7 +462,7 @@ kxt_load:
 
 ; ------------------------------------------------------------------------
 ; Reads the o65 file file_name, of the kind o65_want asks for (then reset
-; to WANT_ANY), fast or through the KERNAL, shown on the splash.
+; to WANT_ANY), fast or not, shown on the splash.
 ;
 ; @param Y  the owner of its memory
 ; @return C  set when it could not be read: A then an O65_ error, or 0
@@ -635,15 +477,8 @@ read_named:
         bcs     @end                    ; (always)
 @load:
         ldy     owner
-        lda     is_fast
-        bne     @fast
-        lda     #<kernal_byte
-        ldx     #>kernal_byte
-        bne     @read                   ; always
-@fast:
-        lda     #<fast_byte
-        ldx     #>fast_byte
-@read:
+        lda     #<next_byte
+        ldx     #>next_byte
         jsr     o65_load
 @end:
         php
@@ -667,45 +502,42 @@ show_icon:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens file_name for reading: fast when the boot loader can, otherwise
-; through the KERNAL on CHANNEL.
+; Opens file_name for reading (next_byte): fast when the boot loader can,
+; otherwise over the standard serial bus.
 ;
 ; @return C  set when it cannot be opened
 ; ------------------------------------------------------------------------
 open_file:
         lda     #0
-        sta     is_fast
-        sta     ended
         sta     disk_error
-        jsr     kernal_in
+        ldx     #1
+        stx     is_fast
+        lda     #<BOOT_BYTE
+        ldx     #>BOOT_BYTE
+        jsr     set_reader
         lda     #<file_name
         ldx     #>file_name
         jsr     BOOT_OPEN
-        bcc     @fast
+        bcc     @done
         cmp     #0
-        beq     @kernal
+        beq     @bus
         inc     disk_error              ; the drive could not read it
-        jmp     kernal_out              ; C set
-@fast:
-        inc     is_fast
-        jmp     kernal_out              ; C clear
+        rts                             ; C set
+@bus:
+        dec     is_fast
+        lda     #<bus_byte
+        ldx     #>bus_byte
+        jsr     set_reader
+        lda     #<file_name
+        ldx     #>file_name
+        jmp     bus_open
+@done:
+        rts
 
-@kernal:
-        jsr     make_open_name
-        lda     open_len
-        ldx     #<open_name
-        ldy     #>open_name
-        jsr     SETNAM
-        lda     #CHANNEL
-        tay
-        ldx     device
-        jsr     SETLFS
-        jsr     OPEN
-        bcs     @out
-        ldx     #CHANNEL
-        jsr     CHKIN
-@out:
-        jmp     kernal_out
+set_reader:
+        sta     reader + 1
+        stx     reader + 2
+        rts
 
 ; ------------------------------------------------------------------------
 ; Closes the file, whichever way it was opened, and stops counting blocks.
@@ -715,11 +547,9 @@ close_file:
         sta     counting
         lda     is_fast
         bne     @fast
-        jmp     close_channel
+        jmp     bus_close
 @fast:
-        jsr     kernal_in
-        jsr     BOOT_CLOSE              ; it may send UNLISTEN
-        jmp     kernal_out
+        jmp     BOOT_CLOSE
 
 ; ------------------------------------------------------------------------
 ; Shows file_name on the splash and counts its blocks while it loads.
@@ -732,27 +562,6 @@ show_file:
         lda     #<file_name
         ldx     #>file_name
         jmp     BOOT_NAME
-
-; ------------------------------------------------------------------------
-; Writes file_name and ",U" (a USR file) into open_name.
-; ------------------------------------------------------------------------
-make_open_name:
-        ldy     #0
-@char:
-        lda     file_name,y
-        beq     @type
-        sta     open_name,y
-        iny
-        bne     @char
-@type:
-        lda     #','
-        sta     open_name,y
-        iny
-        lda     #'U'
-        sta     open_name,y
-        iny
-        sty     open_len
-        rts
 
 looking: .byte  "CHECKING DRIVES", 0
 bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80

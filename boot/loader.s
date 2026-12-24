@@ -25,7 +25,7 @@
         .include "settings.inc"
 
         .import fast_open, fast_byte, fast_block, fast_close
-        .import F_BUF, device
+        .import F_BUF, device, bus_calls
         .import splash_screen, splash_name, splash_progress, splash_icon
         .import splash_system, splash_finish, splash_icon_data, SPLASH_LOW
         .import splash_frame, splash_error
@@ -95,6 +95,7 @@ table_device:   .word   device
 table_low:      .word   SPLASH_LOW
 table_frame:    jmp     splash_frame
 table_settings: .word   default_settings
+table_bus:      .word   bus_calls
 
         .assert table_name = BOOT_NAME, error, "BOOT_NAME moved"
         .assert table_tick = BOOT_TICK, error, "BOOT_TICK moved"
@@ -109,6 +110,7 @@ table_settings: .word   default_settings
         .assert table_low = BOOT_LOW, error, "BOOT_LOW moved"
         .assert table_frame = BOOT_FRAME, error, "BOOT_FRAME moved"
         .assert table_settings = BOOT_SETTINGS, error, "BOOT_SETTINGS moved"
+        .assert table_bus = BOOT_BUS, error, "BOOT_BUS moved"
 
         .segment "BSS"
 
@@ -196,8 +198,8 @@ frames_on:
         rts
 
 ; ------------------------------------------------------------------------
-; The interrupt while the KERNAL is in (the loader's, and the system's
-; KERNAL calls): the splash's frame.
+; The interrupt while the KERNAL is in, until the system runs: the
+; splash's frame.
 ; ------------------------------------------------------------------------
 frame_irq:
         lda     #%00000001

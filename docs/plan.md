@@ -1164,16 +1164,14 @@ had its input and printer drivers chosen once and remembered. The list
 is one record of the system's settings file, `SETTINGS` (*Settings*,
 below).
 
-The system loads the extensions at start with the C64's own KERNAL
-(`src/io/kxt.s`): those the boot disk's list names (or, later, those in an
-`EXTENSIONS` folder on a drive with folders, CMD, SD2IEC), through the
-KERNAL's `OPEN` and
-`CHRIN` straight into the o65 loader. So no disk extension is needed to
-load the disk extensions, as SIXTYFOUR OS's UEFI loader hands over its
-extensions. The KERNAL is banked in only for each call and each byte;
-every interrupt source is off meanwhile, as the KERNAL's serial routines
-turn interrupts on, and the picture is off, as the old screen at `$0400`
-holds the system by then. Matching and `probe` decide what serves what.
+The system loads the extensions at start itself (`src/io/kxt.s`): those
+the boot disk's list names (or, later, those in an `EXTENSIONS` folder on
+a drive with folders, CMD, SD2IEC), straight into the o65 loader, with
+the boot loader's fast reader or with serial bus routines of its own
+(`src/io/startbus.s`, given to the heap after the start). So no disk
+extension is needed to load the disk extensions, as SIXTYFOUR OS's UEFI
+loader hands over its extensions, and the C64's KERNAL is not used once
+the kernel runs. Matching and `probe` decide what serves what.
 An extension that cannot be loaded (not on the disk, not an extension,
 no room) is left out, and the system starts without it: that is no
 error (the user's decision), so nothing is shown. The error page is kept
@@ -1255,7 +1253,7 @@ on CLK and DATA, as Michael Steil's fastboot1541 does; the C64 waits for
 a moment without a bad line, so the splash stays on. The drive reads the
 next block while it sends one. The system and the extensions then load
 in about 20 seconds instead of 60; other drives (1581, SD2IEC) are read
-with the KERNAL. Read through the DOS's job queue, a block still often
+over the standard serial bus. Read through the DOS's job queue, a block still often
 waits a turn of the disk; a reader of its own in the drive would gain
 more.
 
@@ -3852,9 +3850,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   The kernel's variables under the ROM (2026-12-20): `HIBSS` and `BSS`
   follow the data at `$E000`, and the heap runs to `$C7FF`, going round
   the screen and the pointer's sprite, a fixed block of the system's
-  (`mem_grow_fixed`). Nothing reads them with the KERNAL in: only
-  `kxt.s` banks it in, and its variables are in `BOOT`, below `$C000`;
-  the IRQ then goes through the boot loader's own handler. Free after
+  (`mem_grow_fixed`). The KERNAL is never banked in over them. Free after
   boot: 26,815 bytes (954 more).
 
   The kernel's code shortened further (2026-12-20): `o65.s` by 201
@@ -4112,8 +4108,9 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   186 bytes to 181; `test_o65` loads the sample packed both ways.
   Checked in VICE: the desktop starts, with its font.
 
-- **10h: loading without the C64's KERNAL** (planned 2026-12-20, not
-  built). Today the kernel still uses the C64's KERNAL ROM at start:
+- **10h: loading without the C64's KERNAL** (planned 2026-12-20, built
+  2026-12-24, *As built* below). Before it the kernel used the C64's
+  KERNAL ROM at start:
   `kxt.s` loads the extensions, the main program and its start-up
   libraries through the boot loader's table (`BOOT_OPEN`, `BOOT_BYTE`:
   fast on a 1541, else the ROM's `OPEN` and `CHRIN`), and asks each
@@ -4122,14 +4119,74 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   kernel must not depend on the C64's KERNAL. The serial bus routines
   become the kernel's own (from start, before `IEC.KXT` is loaded), and
   the KERNAL ROM is banked out for good once the boot loader hands
-  over. What this takes (which bus code the kernel keeps, what
-  `IEC.KXT` still adds, how the boot loader's fast reader fits) is
-  still to be worked out.
+  over.
+
+  **The design** (approved 2026-12-24):
+  - **One source for the bus, `ext/bus.inc`:** `IEC.KXT`'s routines from
+    `address` to `data_high` (some 560 bytes), moved out of `iec.s`
+    unchanged. `IEC.KXT` includes it, and so does the kernel's start.
+  - **The kernel keeps none of it.** Its copy is in `BOOT`, the heap's
+    once started; from then on the bus is `IEC.KXT`'s, as now. So a
+    system on the RAM disk alone still needs no bus code in memory.
+  - **`kxt.s` on top of it:** opening a file is LISTEN, `$F0` and the
+    channel, the name, UNLISTEN, then TALK; a byte is `receive_byte`,
+    waited for (up to 10 s, where the ROM waits for ever); closing is
+    UNTALK, LISTEN, `$E0` and the channel, UNLISTEN. A drive's message is
+    read from channel 15 by TALK alone. `kernal_in`, `kernal_out` and
+    `kernal_byte` go.
+  - **The boot loader's fast reader** calls four of the ROM's routines
+    after the hand-over too (LISTEN, SECOND, CIOUT, UNLSN: a file's name
+    to the drive, and stopping part way). They become four JMPs in the
+    loader's table, to the ROM at first; the kernel writes its own
+    routines' addresses in as it starts. These keep what the ROM's
+    promise: X and Y kept by CIOUT, a byte held back so that the last
+    goes with EOI, no device in bit 7 of `STATUS`.
+  - **The boot loader itself keeps using the ROM** up to the hand-over:
+    BASIC and the ROM start it, and its slow path (any drive but a 1541)
+    loads `LOADER`, `SETTINGS` and `SYSTEM` with it.
+  - **Not chosen:** loading `IEC.KXT` first and the rest through it. The
+    kernel would still need a way to load that one, and could not start
+    without it.
+  - **Room:** `BOOT` has 128 bytes free, so it starts lower, at `$A300`
+    or so: the heap is that much smaller during the start only. No high
+    area, no heap after the start; `SYSTEM` a block or two longer.
+  - **What is lost:** a C64 with a faster KERNAL in its place (JiffyDOS)
+    loads the extensions and the desktop at the standard speed from a
+    drive that is not read fast.
+  - **Order:** `ext/bus.inc` first, `iec.kxt` byte for byte the same;
+    then the kernel's start; then the table's four JMPs.
+  - **Checks:** the KERNAL's bank never set once `system_start` runs (a
+    VICE checkpoint on writes to `$01`); starts from a 1541, 1571 and
+    1581, PAL and NTSC, with a second drive, with a listed extension
+    missing; the start's time on a 1541 and a 1581 against today's.
+
+  **As built:**
+  - `ext/bus.inc` has the bus's lines, times and commands,
+    `ext/buscode.inc` the routines; `src/io/startbus.s` is what the start
+    adds to them. The table's new field is `BOOT_BUS`: where the fast
+    reader's four JMPs are (in its resident part, as the first stage
+    calls them too).
+  - A drive is there when it still holds DATA a millisecond after ATN is
+    let go: under ATN every device answers.
+  - **A fault in `IEC.KXT` found by it:** a device not called takes a
+    byte sent under ATN and lets DATA go again some 45 cycles later.
+    `send_byte` could miss that and waited 10 seconds. It now waits a
+    millisecond, as the KERNAL does; a drive that was called holds DATA.
+  - `BOOT` is at `$A300`, 24 bytes free. `SYSTEM` is some 430 bytes longer
+    on the disk; the high area is as it was; `iec.kxt` 16 bytes longer.
+  - **Checked in VICE:** `$01` never has the KERNAL's bit set from
+    `system_start` to the main program; six starts at different moments;
+    a 1541, 1571 and 1581, PAL, and NTSC with a 1541 and a 1581; a 1581
+    as second drive; a listed extension missing. After the start,
+    applications loaded with `IEC.KXT` from a 1541 and a 1581.
+  - **The whole start,** before and after: 1541 51.2 and 51.6 s, 1571
+    113.7 and 115.9 s, 1581 90.3 and 91.6 s (PAL, from switching on in
+    VICE, its own wait before loading included).
 
   It bears on the kernel's room less than it did: `kxt.s` and the rest
   of the start code are in `BOOT` now, given to the heap after start
   (see 10g's notes), so whatever 10h adds for the start costs no heap
-  either, as long as `BOOT` (2.7 KiB at `$A500`) holds it.
+  either, as long as `BOOT` (3.2 KiB at `$A300`) holds it.
 
 ## Idea: networking
 
