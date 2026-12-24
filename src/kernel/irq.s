@@ -39,9 +39,7 @@ next_line: .byte MOUSE_LINE, FRAME_LINE
 
 ; ------------------------------------------------------------------------
 ; Turns every source of interrupts off: the CIAs' (the KERNAL's 60 Hz
-; timer among them) and the VIC-II's. The KERNAL's serial routines CLI
-; while the extensions load, so there must be none to take; its serial
-; timing reads the CIA's flags, which are set all the same.
+; timer among them) and the VIC-II's.
 ; ------------------------------------------------------------------------
 irq_off:
         sei

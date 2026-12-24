@@ -1,6 +1,6 @@
 ; The fast loader (docs/plan.md, "The boot loader"): reads files from a
 ; drive that runs a 1541's DOS (1541, 1541-II) several times faster than
-; the KERNAL can. Other drives are read with the KERNAL, as before.
+; the KERNAL can. Other drives are read over the standard serial bus.
 ;
 ; A small program is written into the drive's memory at $0500 (M-W) and
 ; started for each file (M-E), with the file's name written into it. It
@@ -36,7 +36,7 @@
 ; Before each block the drive asks whether to go on: it lets CLK go, and
 ; the C64 either lets DATA go (send it: the drive holds CLK again, the C64
 ; DATA, and the block's bytes follow as above) or pulls ATN (stop: the
-; drive goes back to its DOS, and the KERNAL's UNLISTEN, under that ATN,
+; drive goes back to its DOS, and the bus's UNLISTEN, under that ATN,
 ; leaves the bus as it was). So a file can be left part way, as the
 ; system does with one that is not an extension, once it has read its
 ; tag. ATN is used for nothing else, so other devices on the bus notice
@@ -49,11 +49,13 @@
         .include "fast1541.inc"
 
         .export fast_setup, fast_open, fast_byte, fast_block, fast_close
+        .export bus_calls
         .export F_BUF, device
         .importzp ptr
         .import splash_step
 
-; The KERNAL's serial routines.
+; The KERNAL's serial routines, those of the first stage; the others are
+; called through bus_calls.
 LISTEN          = $FFB1
 SECOND          = $FF93
 CIOUT           = $FFA8
@@ -99,6 +101,14 @@ timeout:    .res 3
 
         .segment "FASTCODE"
 
+; The bus routines called after the first stage too: the KERNAL's, until
+; the system puts its own here (BOOT_BUS), with the KERNAL out for good.
+bus_calls:
+bus_listen:     jmp     LISTEN
+bus_second:     jmp     SECOND
+bus_send:       jmp     CIOUT
+bus_unlisten:   jmp     UNLSN
+
 ; ------------------------------------------------------------------------
 ; Finds out whether the boot drive runs a 1541's DOS, and if so writes
 ; the program into it (only the first stage, which holds it). The
@@ -126,11 +136,11 @@ ask_version:
         ldx     #0
 @send:
         lda     memory_read,x
-        jsr     CIOUT
+        jsr     bus_send
         inx
         cpx     #MEMORY_READ_SIZE
         bne     @send
-        jsr     UNLSN
+        jsr     bus_unlisten
 
         lda     device
         jsr     TALK
@@ -179,11 +189,11 @@ upload:
         ldy     #0
 @byte:
         lda     (ptr),y
-        jsr     CIOUT
+        jsr     bus_send
         iny
         cpy     #CHUNK
         bne     @byte
-        jsr     UNLSN
+        jsr     bus_unlisten
 
         lda     ptr
         clc
@@ -220,19 +230,19 @@ memory_write:
         pha
         jsr     command
         lda     #'M'
-        jsr     CIOUT
+        jsr     bus_send
         lda     #'-'
-        jsr     CIOUT
+        jsr     bus_send
         lda     #'W'
-        jsr     CIOUT
+        jsr     bus_send
         pla
         tay
         pla
-        jsr     CIOUT
+        jsr     bus_send
         tya
-        jsr     CIOUT
+        jsr     bus_send
         pla
-        jmp     CIOUT
+        jmp     bus_send
 
 ; ------------------------------------------------------------------------
 ; Makes the drive listen on its command channel.
@@ -243,16 +253,15 @@ command:
         lda     #0
         sta     STATUS
         lda     device
-        jsr     LISTEN
+        jsr     bus_listen
         lda     #SA_COMMANDS
-        jsr     SECOND
+        jsr     bus_second
         lda     STATUS
         asl                             ; bit 7: no device
         rts
 
 ; ------------------------------------------------------------------------
-; Starts reading a file fast and reads its first block (table). The
-; KERNAL must be banked in.
+; Starts reading a file fast and reads its first block (table).
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @return C  set when the file cannot be read fast: the drive is not a
@@ -294,12 +303,12 @@ fast_open:
         rts
 @unread:
         ; The drive could not read it (no such file): the program stays
-        ; in the drive, and the KERNAL would not find it either.
+        ; in the drive, and it would not be found another way.
         lda     #1
         sec
         rts
 @lost:
-        lda     #0                      ; the KERNAL reads it, and may
+        lda     #0                      ; it is read another way, and may
         sta     fast                    ; use the program's buffers
 @no:
         lda     #0
@@ -320,20 +329,20 @@ start_drive:
         ldy     #0
 @name:
         lda     f_name,y
-        jsr     CIOUT
+        jsr     bus_send
         iny
         cpy     #NAME_SIZE
         bne     @name
-        jsr     UNLSN
+        jsr     bus_unlisten
         jsr     command
         ldx     #0
 @execute:
         lda     memory_execute,x
-        jsr     CIOUT
+        jsr     bus_send
         inx
         cpx     #MEMORY_EXECUTE_SIZE
         bne     @execute
-        jsr     UNLSN
+        jsr     bus_unlisten
 
         ; The lines as they are, with DATA let go or pulled; and what the
         ; bits besides DATA and CLK add to a byte read (byte_in).
@@ -445,8 +454,7 @@ fast_block:
 ; ------------------------------------------------------------------------
 ; Ends reading a file fast (table), read to the end or not: part way, the
 ; drive is told to stop when it asks about the next block (ATN), and the
-; KERNAL's UNLISTEN sends it back to listening. Keeps nothing. The KERNAL
-; must be banked in.
+; bus's UNLISTEN sends it back to listening. Keeps nothing.
 ; ------------------------------------------------------------------------
 fast_close:
         lda     f_state
@@ -456,7 +464,7 @@ fast_close:
         lda     f_busy
         ora     #ATN_OUT
         sta     CIA2_PRA
-        jsr     UNLSN
+        jsr     bus_unlisten
 @done:
         rts
 

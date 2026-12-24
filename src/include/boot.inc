@@ -4,8 +4,8 @@
 ; magic, keeps the heap below BOOT_TABLE until done, then clears the
 ; magic and gives the loader's memory to the heap.
 ;
-; Each routine may be called with the KERNAL banked in or out (BASIC out,
-; I/O in) and uses only zero page $FB to $FE; BOOT_FRAME, which comes in
+; Each routine may be called with the KERNAL banked out (BASIC out, I/O in),
+; BOOT_OPEN and BOOT_CLOSE once BOOT_BUS's JMPs are the system's own, and uses only zero page $FB to $FE; BOOT_FRAME, which comes in
 ; the interrupt between the others, none.
 
 BOOT_TABLE      = $B000
@@ -19,9 +19,9 @@ BOOT_FINISH     = BOOT_TABLE + 11 ; jmp: the progress bar full
 BOOT_ICON_DATA  = BOOT_TABLE + 14 ; 2: where the icon is (ICON_SIZE bytes)
 BOOT_OPEN       = BOOT_TABLE + 16 ; jmp: starts reading the file named at A/X
                                   ; (ending in 0) fast, C clear; C set when
-                                  ; it cannot: A 0 when not a 1541 (use the
-                                  ; KERNAL), 1 when the drive could not read
-                                  ; it. The KERNAL must be banked in.
+                                  ; it cannot: A 0 when not a 1541 (read
+                                  ; it over the standard bus), 1 when the
+                                  ; drive could not read it
 BOOT_BYTE       = BOOT_TABLE + 19 ; jmp: its next byte in A; C set when none,
                                   ; A then 0 at the end, 1 after an error.
                                   ; Keeps X and Y.
@@ -41,6 +41,10 @@ BOOT_FRAME      = BOOT_TABLE + 31 ; jmp: once a frame in the interrupt while
 BOOT_SETTINGS   = BOOT_TABLE + 34 ; 2: where the settings are (settings.inc),
                                   ; checked: SETTINGS as it was read, or the
                                   ; build's own
+BOOT_BUS        = BOOT_TABLE + 36 ; 2: where the four JMPs are that the fast
+                                  ; reader calls the bus with, as the KERNAL's
+                                  ; LISTEN, SECOND, CIOUT and UNLSN: to these
+                                  ; until the system writes its own in
 BOOT_FRAME_LINE = 251             ; the raster line it comes at
 BOOT_KXT_MAX    = 8               ; names used
 

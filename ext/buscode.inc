@@ -271,12 +271,23 @@ send_byte:
         dex
         bne     @bit
 
-        ; The listener pulls DATA when it has the byte, and holds it.
+        ; The listener pulls DATA when it has the byte, within a
+        ; millisecond, and holds it. Under ATN a device that is not the
+        ; one called lets it go again after some 45 cycles, which a poll
+        ; can miss: not seen in time, no one was called who is there.
         plp
-        lda     #DATA_IN
-        ldx     #0
-        jsr     wait_line
-        bcs     @timeout
+        lda     #ONE_MS
+        jsr     start_timer
+@taken:
+        lda     CIA2_PRA
+        bpl     @ok                     ; DATA pulled
+        jsr     expired
+        beq     @taken
+        lda     CIA2_PRA                ; an interrupt may have taken the
+        bpl     @ok                     ; millisecond: a listener holds it
+        lda     #IO_TIMEOUT
+        rts
+@ok:
         lda     #IO_OK
         rts
 
