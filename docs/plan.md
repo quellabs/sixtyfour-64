@@ -4122,9 +4122,46 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   kernel must not depend on the C64's KERNAL. The serial bus routines
   become the kernel's own (from start, before `IEC.KXT` is loaded), and
   the KERNAL ROM is banked out for good once the boot loader hands
-  over. What this takes (which bus code the kernel keeps, what
-  `IEC.KXT` still adds, how the boot loader's fast reader fits) is
-  still to be worked out.
+  over.
+
+  **The design** (approved 2026-12-24):
+  - **One source for the bus, `ext/bus.inc`:** `IEC.KXT`'s routines from
+    `address` to `data_high` (some 560 bytes), moved out of `iec.s`
+    unchanged. `IEC.KXT` includes it, and so does the kernel's start.
+  - **The kernel keeps none of it.** Its copy is in `BOOT`, the heap's
+    once started; from then on the bus is `IEC.KXT`'s, as now. So a
+    system on the RAM disk alone still needs no bus code in memory.
+  - **`kxt.s` on top of it:** opening a file is LISTEN, `$F0` and the
+    channel, the name, UNLISTEN, then TALK; a byte is `receive_byte`,
+    waited for (up to 10 s, where the ROM waits for ever); closing is
+    UNTALK, LISTEN, `$E0` and the channel, UNLISTEN. A drive's message is
+    read from channel 15 by TALK alone. `kernal_in`, `kernal_out` and
+    `kernal_byte` go.
+  - **The boot loader's fast reader** calls four of the ROM's routines
+    after the hand-over too (LISTEN, SECOND, CIOUT, UNLSN: a file's name
+    to the drive, and stopping part way). They become four JMPs in the
+    loader's table, to the ROM at first; the kernel writes its own
+    routines' addresses in as it starts. These keep what the ROM's
+    promise: X and Y kept by CIOUT, a byte held back so that the last
+    goes with EOI, no device in bit 7 of `STATUS`.
+  - **The boot loader itself keeps using the ROM** up to the hand-over:
+    BASIC and the ROM start it, and its slow path (any drive but a 1541)
+    loads `LOADER`, `SETTINGS` and `SYSTEM` with it.
+  - **Not chosen:** loading `IEC.KXT` first and the rest through it. The
+    kernel would still need a way to load that one, and could not start
+    without it.
+  - **Room:** `BOOT` has 128 bytes free, so it starts lower, at `$A300`
+    or so: the heap is that much smaller during the start only. No high
+    area, no heap after the start; `SYSTEM` a block or two longer.
+  - **What is lost:** a C64 with a faster KERNAL in its place (JiffyDOS)
+    loads the extensions and the desktop at the standard speed from a
+    drive that is not read fast.
+  - **Order:** `ext/bus.inc` first, `iec.kxt` byte for byte the same;
+    then the kernel's start; then the table's four JMPs.
+  - **Checks:** the KERNAL's bank never set once `system_start` runs (a
+    VICE checkpoint on writes to `$01`); starts from a 1541, 1571 and
+    1581, PAL and NTSC, with a second drive, with a listed extension
+    missing; the start's time on a 1541 and a 1581 against today's.
 
   It bears on the kernel's room less than it did: `kxt.s` and the rest
   of the start code are in `BOOT` now, given to the heap after start
