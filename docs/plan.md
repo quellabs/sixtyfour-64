@@ -4202,6 +4202,59 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   (see 10g's notes), so whatever 10h adds for the start costs no heap
   either, as long as `BOOT` (3.2 KiB at `$A300`) holds it.
 
+- **10i: the boot loader does all the reading** (approved 2026-12-24, not
+  built yet; the user's idea). Each stage gets one job: the first
+  shows at once that something happens, `LOADER` sets the system up and
+  reads whatever the start needs, in the way the drive allows, and the
+  kernel only asks it for files. No file is added to the disk.
+
+  **All reading in `LOADER`:**
+  - `src/io/startbus.s` moves to `boot/`, with the shared routines
+    (`ext/buscode.inc`). `BOOT_OPEN`, `BOOT_BYTE` and `BOOT_CLOSE` then
+    read from any drive: fast, or over the standard bus. `BOOT_OPEN` no
+    longer answers "not this way", and `BOOT_BUS` goes.
+  - `LOADER` reads `SETTINGS`, the directory and `SYSTEM` the same way, so
+    its own reading through the C64's KERNAL goes. That KERNAL is then
+    used by the first stage alone (and its interrupt, until the kernel's).
+  - Asking the drives moves too. Two new entries: `BOOT_DRIVES` (a bit for
+    each device from 8 to 15 that is there) and `BOOT_ASK` (resets one,
+    waits, gives its message in the loader's memory). The kernel keeps
+    what needs its heap: a block for each message, `drive_message`.
+  - A drive with a fast reader of its own (the 1581) then needs work in
+    `LOADER` and `IEC.KXT` only, not in the kernel.
+
+  **`LOADER` in two parts, one file:**
+  - The first part, padded to whole blocks, has the fast reader, its drive
+    program and what recognises the drive (some 1,250 bytes); the second
+    the rest: the bus routines, the splash, the mechanism.
+  - The first stage shows the text, opens `LOADER` with the KERNAL and
+    reads the first part. If the drive takes the fast reader, it closes
+    the file and has it sent from the second part on (`d_skip`, which the
+    drive program has already); otherwise it reads on.
+  - The first stage is then at most two blocks (508 bytes), now seven.
+
+  **Room:** the kernel's start gets some 1,100 bytes shorter, `LOADER`
+  some 970 longer, of which 450 fit in what is free there. So the boundary
+  between them moves down, `BOOT_TABLE` from `$B000` to `$AC00`; `BOOT`
+  still starts at `$A300` or so. All of it is the heap's after the start,
+  as now: nothing changes in the kernel's high area.
+
+  **Expected** (PAL, from `LOAD`; to be measured before it is merged):
+
+  | | 1541, 1571 | 1581 |
+  |---|---|---|
+  | First text | 5.5 to 2.7 s | 3.2 to 1.0 s |
+  | Logo | 9.2 to some 11.5 s | 8.7 to some 10 s |
+  | Desktop | 1 to 2 s later | about the same |
+
+  **Order:** the reading first, with the files as they are; then the
+  drives' asking; then `LOADER` in two parts, so that each can be checked,
+  and the last left out if its times disappoint.
+
+  **Checks:** starts from a 1541, 1571 and 1581, PAL and NTSC, at different
+  moments; a second drive; `SETTINGS`, `SYSTEM` or a listed extension
+  missing; `HELLO` with the plain splash; the times above.
+
 ## Idea: networking
 
 **An idea, not decided** (talked over on 2026-12-20). Nothing here is
