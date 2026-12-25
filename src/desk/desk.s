@@ -22,7 +22,7 @@
         .export desk_open, select_target, desk_shell, background
 
         .importzp self, target, event
-        .import desk_chime
+        .import desk_chime, clip_start
         .import queue_flush, pointer_init, font_take, font_build
         .import view_shutdown, program_handle_event, group_set_state
         .import group_change_bounds, group_valid, group_class
@@ -96,6 +96,7 @@ desk_start:
         jsr     draw_view
         jsr     redraw_menu_bar
         jsr     redraw                  ; painted now, not by the loop
+        jsr     clip_start
         jsr     desk_chime
         bit     no_shell
         bmi     desk_shell

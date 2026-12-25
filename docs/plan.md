@@ -1,10 +1,11 @@
 # Plan: SIXTYFOUR/64, a Turbo Vision OS for the real C64
 
 Status: steps 1 to 7 (the skeleton through the shell and its
-applications), the boot loader, the libraries (with packed programs)
-and step 10a (the kernel and the desktop apart) built; a spreadsheet
-(`docs/spreadsheet.md`), step 8 (real hardware), step 9 (the REU) and
-the rest of step 10 (the kernel on its own) are plan.
+applications), the boot loader, the libraries (with packed programs),
+the REU and the RAM disk of step 9 and the split of step 10 (the kernel
+and the desktop apart) built; the spreadsheet (`docs/spreadsheet.md`) and
+the clipboard under way; step 8 (real hardware) and swapping applications
+(step 9) are plan. Each part says what of it is built.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -1921,7 +1922,8 @@ sees half an effect, and interrupts stay on.
 
 ## The clipboard
 
-Designed 2026-12-25 with the user, not built. Cut, copy and paste within
+Designed 2026-12-25 with the user; the clipboard itself is built, no
+program uses it yet (*Building it*). Cut, copy and paste within
 an application and between them: `NOTEPAD` first, then `CALC64`, then the
 input lines of dialogs.
 
@@ -1978,6 +1980,10 @@ where it lies, so neither side needs a buffer of its own:
   when a block has no room to come back. The REU is used in another way
   (below).
 
+**What is in it** a program reads from `clip_type`, a byte at a fixed place
+beside the desktop's other shared ones: the type, 0 when it is empty. So
+greying Paste needs no call, and does not fetch it from the REU.
+
 ### In the REU
 
 The clipboard is a very good candidate for the REU (the user, 2026-12-25):
@@ -1987,8 +1993,8 @@ the C64's between a Copy and a Paste. The entries stay as they are, so
 programs notice nothing:
 
 - **`clip_done`** copies the block to the REU through the memory extension
-  (`XM_ALLOC`, `XM_STASH`), as the desktop's, and gives the C64's back. The
-  header stays with the desktop, for greying Paste.
+  (`XM_ALLOC`, `XM_STASH`), as the desktop's, and gives the C64's back. Only
+  its type stays behind, for greying Paste.
 - **`clip_open`** takes a block in the C64 and fetches it back; with no room
   it gives C, Paste says so, and the clipboard is still whole in the REU.
   `clip_close` gives the block back.
@@ -2018,7 +2024,9 @@ which gets another name; its C=+C goes on copying files.)
 systems have it, is taken: on a C64 SHIFT makes DOWN into UP and RIGHT into
 LEFT. So C=+RIGHT selects to the right and C=+SHIFT+RIGHT to the left. The
 menu bar sees every key with C= first and passes on those without an item.
-To be tried in VICE before the rest is built on it.
+Tried in VICE on 2026-12-25, the keys held down in the scan: all four, with
+either SHIFT, come through the menu bar to `NOTEPAD`'s memo as they are
+(`KEY_RIGHT`, `KEY_LEFT`, `KEY_DOWN`, `KEY_UP` with `MOD_CBM`), and repeat.
 
 ### NOTEPAD
 
@@ -2065,8 +2073,13 @@ C= and a letter chooses a button first, where one has it.
 
 1. The clipboard (`src/desk/clip.s`) and its entries. Tests: replaced only
    when done, no room, the own part, a program that ended or crashed; with
-   the REU (a stand-in, as `test_ramdisk`'s) and without.
-2. `NOTEPAD`: selecting, then the Edit menu. The keys tried first.
+   the REU (a stand-in, as `test_ramdisk`'s) and without. **Built
+   2026-12-25** (API 22, `sdk/clipboard.inc`, `tests/test_clip.s`): 469 bytes
+   of the desktop's. The name is the active window's application's. In VICE,
+   with an REU and without, `tests/files/cliptry.s` copied 2,300 bytes, was
+   quit, and read them back when started again; with the REU nothing of them
+   was in the heap meanwhile.
+2. `NOTEPAD`: selecting, then the Edit menu.
 3. `CALC64`: selecting, text in and out, then the own part with references
    moved.
 4. The input lines.

@@ -36,6 +36,8 @@ cursor_on       = $0713         ; 1 while the blinking cursor is shown
 desk_pattern    = $0714         ; 8: the shape of the desktop's pattern, CH_DESKTOP,
 desk_color      = $071C         ; its colour, for a view that lies on the desktop,
 desk_border     = $071D         ; and the screen's border's (settings.inc)
+clip_type       = $071E         ; what is in the clipboard: CLIP_, 0 when it is
+                                ; empty (clipboard.inc)
 
 ; Each jump table entry's address, under its routine's name: the
 ; kernel's, then the desktop's.

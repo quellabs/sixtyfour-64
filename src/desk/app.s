@@ -31,7 +31,7 @@
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
         .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
-        .export desktop_to_self, pop_self, active_owner
+        .export desktop_to_self, pop_self, active_owner, slot_name_to_r1
 
         .import pointer_set
         .importzp r0, r1, r2, self, target, event, vector
@@ -43,7 +43,7 @@
         .import use_list, release_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
         .import timer_forget, timers_free, full_end, full_owner
-        .import lib_end, seg_forget
+        .import lib_end, seg_forget, clip_forget
         .import first_to_target, desk_open, select_target, desk_shell
 
 NAME_MAX        = 16
@@ -750,6 +750,7 @@ remove_app:
 
 @memory:
         jsr     remove_owned_views
+        jsr     clip_forget
 
         ; Its segments forgotten, and its widgets released while its tag
         ; is there to name them.

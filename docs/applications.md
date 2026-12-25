@@ -338,6 +338,35 @@ Memory is the kernel's ([Writing programs for the kernel](programs.md),
 given back when the application ends. Give back what is no longer
 needed with `mem_dispose_block` or `mem_dispose_handle`.
 
+## The clipboard
+
+The desktop keeps one clipboard for all applications; what is in it stays
+when the application it came from ends. It holds a header and then the
+data (`sdk/clipboard.inc`): the text (`CL_LENGTH` bytes from `CL_DATA` on),
+for everyone, ASCII with lines ended by RETURN and cells of a row parted by
+a TAB (9); then the source's own part (`CL_OWN` bytes, 0 for none), for the
+program named in `CL_FROM` alone.
+
+To copy, ask for a new one, write the data in it, and hand it over:
+
+        lda     #0                      ; r0 the own part's bytes
+        sta     r0
+        sta     r0 + 1
+        lda     length                  ; A/X the text's
+        ldx     length + 1
+        ldy     #CLIP_TEXT
+        jsr     clip_new                ; A/X its header, filled in
+        bcs     no_room                 ; the old one is still there
+        ...                             ; the text from CL_DATA on
+        jsr     clip_done
+
+To paste, `clip_open` gives the header (C set: empty, or no room for it
+now), and `clip_close` ends the reading. Read only; copy what is to be
+kept. Both calls of a pair belong in one event, with no dialog between.
+
+`clip_type` is a byte to read at any time: what is in the clipboard
+(`CLIP_TEXT`), or 0 when it is empty. Paste only a type you know.
+
 ## Segments
 
 An application can keep parts of its code out of memory until they are
@@ -459,6 +488,11 @@ is `jsr open_window` either way; entries are only added at the end.
 | `app_open` | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |
 | `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
 | `desk_add` | `target` a view | put on the desktop, in front of what is there |
+| **The clipboard** (from `API_VERSION` 22) | | |
+| `clip_new` | A/X the text's bytes, r0 the own part's, Y the type | A/X a new one's header, to write the data after; C no room |
+| `clip_done` | | the new one takes the old one's place |
+| `clip_open` | | A/X the header, to read from; C empty, or no room |
+| `clip_close` | | read: it may move again |
 | **Segments** | | |
 | `seg_call` | `SEG_CALL segment, n` | as the entry gives |
 | `seg_hold` | A the segment's number | kept in memory, with its variables |

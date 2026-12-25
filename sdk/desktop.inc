@@ -96,3 +96,10 @@
         J       seg_call                ; SEG_CALL: the segment's and the entry's number follow the JSR
         J       seg_hold                ; A a number: kept in memory, with its data
         J       seg_let_go              ; the one held no longer
+
+        ; The clipboard (clip.s, clipboard.inc), from API_VERSION 22; both
+        ; calls of a pair within one event.
+        J       clip_new                ; A/X the text's bytes, r0 the own part's, Y a CLIP_: A/X a new one's header; C no room
+        J       clip_done               ; the new one takes the old one's place
+        J       clip_open               ; A/X the header, to read from; C empty, or no room
+        J       clip_close              ; read
