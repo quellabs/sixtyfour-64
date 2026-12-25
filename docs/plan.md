@@ -1723,7 +1723,8 @@ shows, whether swapping is on or not.
 
 ## Sound
 
-Designed 2026-12-25, not built. **Effects only** for now (user's choice):
+Designed 2026-12-25; the extension is built (step 1 below), the desktop's
+part is not. **Effects only** for now (user's choice):
 short sounds a program starts and forgets. Songs come later (below).
 
 Sound is a kernel extension of kind `KIND_SOUND` (*The kernel on its
@@ -1767,7 +1768,8 @@ the program's source, at most 64 bytes.
 
 - **The note** is a number, not a SID frequency: the extension has the 12
   notes of the top octave for PAL and for NTSC and halves them for the
-  others. Two are special: `NOTE_REST` is silence, `NOTE_HOLD` goes on
+  others: C0 to B6. With `NOTE_TIED` added it only changes the pitch,
+  striking nothing. Two are special: `NOTE_REST` is silence, `NOTE_HOLD` goes on
   with the pitch as it is, without striking a new note, for another slide
   or waveform.
 - **The waveform** is each step's own: a shot is a burst of noise, then a
@@ -1852,15 +1854,28 @@ sees half an effect, and interrupts stay on.
    the disk and in the list of extensions, after the pointing devices.
    There is no probe to do: every C64 has a SID. Tests on the numbers it
    writes: notes on PAL and NTSC, slides and their ends, the voice chosen,
-   an owner that ends.
+   an owner that ends. **Built 2026-12-25** (`tests/test_sound.s`): 779
+   bytes of code and 235 of variables, 5 blocks on the disk. The kernel
+   had only its count of kinds to change, and `error_halt` now turns the
+   sound off, as nothing would end a note there.
 2. The desktop: `SND_FOCUS` from its event loop, and a beep for message
-   boxes.
+   boxes. **Built 2026-12-25:** a chord as the desktop appears (user's
+   request; `src/desk/sound.s`), C3, G3 and E4 over the three voices,
+   dying away in three seconds, each a single step, so reading the shell
+   from the disk meanwhile does not disturb it.
 3. Effects in `MINESWEEPER`, `KLONDIKE` and `CHESS`, tuned by ear.
 
-**To measure:** the frame's time with three voices playing; whether an
-effect stutters while a file is read, as `IEC` turns interrupts off for
-moments; whether a note struck right after another on the same voice
-starts late (the SID's envelope does so in some cases).
+**Measured** in VICE (2026-12-25), its sound recorded, on PAL and NTSC:
+
+- The pitches are right (440, 659 and 880 Hz) and effects last as long on
+  both.
+- Three voices, each with a slide and a sweep, take some 530 cycles a
+  frame, under 3%.
+- While `FILEDLG` was read from a 1541, of 14 steps of half a second one
+  lasted 80 ms longer on PAL, 100 on NTSC; the others were right. Other
+  drives were not tried.
+- A note struck while another dies away starts some 30 ms late: the SID's
+  envelope counter has to come round. `NOTE_TIED` is there for quick steps.
 
 **Open:** where the user sets the volume, or turns sound off, and whether
 `SETTINGS` keeps it.

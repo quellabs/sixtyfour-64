@@ -18,8 +18,8 @@
         .importzp r0
         .import mem_xm
 
-KEXT_KINDS      = 7             ; the extensions' kinds are below it
-        .assert KIND_SERIAL < KEXT_KINDS, error, "a kind too high"
+KEXT_KINDS      = 8             ; the extensions' kinds are below it
+        .assert KIND_SOUND < KEXT_KINDS, error, "a kind too high"
 
         .segment "BSS"
 

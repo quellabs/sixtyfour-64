@@ -118,6 +118,7 @@ KIND_MEMORY     = 3
 KIND_CLOCK      = 4
 KIND_PRINTER    = 5
 KIND_SERIAL     = 6
+KIND_SOUND      = 7             ; its entries: sound.inc
 KIND_APPLICATION = 16
 KIND_WIDGET     = 17            ; a library with view classes
 KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken

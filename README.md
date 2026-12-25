@@ -8,9 +8,9 @@ dialogs with buttons, input lines, check boxes and lists. Written in
 
 Several applications run at once, loaded anywhere in memory; hardware
 support comes as loadable KERNAL extensions (the 1351 mouse, a
-joystick, the serial bus, an REU, a RAM disk). It is the C64 member of the SIXTYFOUR family,
-next to [SIXTYFOUR OS](https://github.com/quellabs/sixtyfour-pc) for
-PCs, whose Turbo Vision is the reference for how views and events
+joystick, the serial bus, an REU, a RAM disk, sound effects). It is the
+C64 member of the SIXTYFOUR family, next to
+[SIXTYFOUR OS](https://github.com/quellabs/sixtyfour-pc) for PCs, whose Turbo Vision is the reference for how views and events
 behave.
 
 Under the desktop lies a kernel of its own (memory, loading, frames,
@@ -25,7 +25,8 @@ segments, are read from its file when they are called, and make way when
 the room is needed.
 
 **Status:** steps 1 to 7 and 10 of [the plan](docs/plan.md) are built
-(10's sound and demo skipped for now), and so is the REU (step 9). It is
+(10's demo skipped for now), and so are the REU (step 9) and the
+extension for sound effects, which no application uses yet. It is
 checked in VICE, on PAL and NTSC, with a 1541, 1571 and 1581; not on a
 real C64 yet (step 8).
 
@@ -119,7 +120,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/desk/` | the rest of `DESKTOP`: its jump table, the desk, applications, the pointer |
 | `src/include/` | the system's own include files |
 | `sdk/` | what programs build against |
-| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`; the serial bus's routines, which the boot loader shares |
+| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SID`; the serial bus's routines, which the boot loader shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
 | `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |

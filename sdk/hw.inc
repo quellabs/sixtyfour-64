@@ -26,7 +26,16 @@ VIC_BORDER      = $D020
 VIC_PAPER       = $D021
 VIC_SPR0_COLOR  = $D027
 
-; SID: the paddle lines, which the 1351 mouse drives.
+; SID: three voices of SID_VOICE registers each, then the filter's and the
+; volume (ext/sid.s); the paddle lines, which the 1351 mouse drives.
+SID             = $D400
+SID_FREQ        = SID           ; 2: a voice's pitch,
+SID_PULSE       = SID + 2       ; 2: pulse width (12 bits),
+SID_CONTROL     = SID + 4       ; 1: waveform, and bit 0 the gate,
+SID_AD          = SID + 5       ; 1: attack and decay,
+SID_SR          = SID + 6       ; 1: sustain and release
+SID_VOICE       = 7
+SID_VOLUME      = $D418         ; bits 0 to 3; the filter's kind above
 SID_POT_X       = $D419
 SID_POT_Y       = $D41A
 

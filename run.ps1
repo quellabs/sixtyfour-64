@@ -1,8 +1,8 @@
 # Builds SIXTYFOUR/64 and starts it in VICE (x64sc), with a 1351 mouse in
-# control port 1. In VICE, ALT+M (or the mouse menu) grabs the PC's mouse
-# for the 1351 and lets it go again. -Main names the main program, as
-# build.ps1 takes it (DESKTOP when not given); -NoBuild starts the disk as
-# it is.
+# control port 1 and the sound on, whatever VICE's saved settings say. In
+# VICE, ALT+M (or the mouse menu) grabs the PC's mouse for the 1351 and
+# lets it go again. -Main names the main program, as build.ps1 takes it
+# (DESKTOP when not given); -NoBuild starts the disk as it is.
 
 param(
     [switch]$NoBuild,
@@ -22,5 +22,5 @@ if (-not $viceBin) {
 }
 $x64sc = Join-Path $viceBin 'x64sc.exe'
 
-& $x64sc -controlport1device 3 -autostart-warp `
+& $x64sc -controlport1device 3 -sound -autostart-warp `
     -autostart (Join-Path $root 'build\sixtyfour64.d64')
