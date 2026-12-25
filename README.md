@@ -45,7 +45,9 @@ numbers and formulas (`=SUM(A1:A9)*2`; also `MAX`, `MIN`, `COUNT` and
 `NOTEPAD` edits SEQ files, `CALCULATOR` works with whole numbers.
 `KLONDIKE` is the patience, on the whole screen: drag the cards, or
 double-click one to send it where it fits. `MINESWEEPER` opens a field
-with the left button and flags it with the right one or F.
+with the left button and flags it with the right one or F. `CHESS` is for
+one player against the computer, or for two: click a piece and the board
+shows where it can go.
 
 Click a window to bring it forward, drag its title to move it or its
 bottom right corner to size it. The menu bar shows the system menu (≡)
@@ -119,7 +121,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`; the serial bus's routines, which the kernel's start shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `EVENTS`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`; an application's segments in a folder of its name |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |

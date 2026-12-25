@@ -10,7 +10,8 @@ are the applications in `apps/`: `calculator.s` is the shortest whole
 one; `notepad.s` reads and writes files; `extmanager.s` reads the
 directory and tags, shows a list box and writes a list;
 `appearance.s` has a view class of its own and writes a setting; `klondike.s` is a full-screen
-game with characters and sprites of its own, and `minesweeper.s` a shorter one, with a timer; `filer.s` uses
+game with characters and sprites of its own, and `minesweeper.s` a shorter one, with a timer;
+`chess.s` is another, which thinks a slice at a time so that events go on; `filer.s` uses
 libraries and widgets and the drive's DOS commands; `shell.s` draws views of its own
 on the desktop.
 
