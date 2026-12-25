@@ -9,7 +9,7 @@
 SCREEN_COLUMNS  = 40            ; draw.s's
 
         .export buf_code, buf_color, buf_at, rel_x, rel_y, cursor_on
-        .export desk_pattern, desk_color, desk_border
+        .export desk_pattern, desk_color, desk_border, clip_type
 
 buf_code        = MAIN_ROOM + $01C0     ; the draw buffer: screen codes,
 buf_color       = buf_code + SCREEN_COLUMNS ; and their colours
@@ -20,8 +20,10 @@ cursor_on       = buf_at + 3            ; 1 while the blinking cursor is shown
 desk_pattern    = buf_at + 4            ; SET_DESKTOP's record (settings.s): the shape
 desk_color      = desk_pattern + SD_COLOR  ; of the desktop's character, its colour
 desk_border     = desk_pattern + SD_BORDER ; and the border's
+clip_type       = desk_border + 1       ; what the clipboard has (clip.s): CLIP_
 
         .assert buf_code = $06C0 && buf_color = $06E8, error, "the draw buffer moved"
         .assert buf_at = $0710 && rel_x = $0711 && rel_y = $0712, error, "buf_at moved"
         .assert cursor_on = $0713, error, "cursor_on moved"
         .assert desk_pattern = $0714 && desk_color = $071C && desk_border = $071D, error, "desk_pattern moved"
+        .assert clip_type = $071E, error, "clip_type moved"
