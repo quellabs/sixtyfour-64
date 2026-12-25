@@ -1723,8 +1723,8 @@ shows, whether swapping is on or not.
 
 ## Sound
 
-Designed 2026-12-25; the extension is built (step 1 below), the desktop's
-part is not. **Effects only** for now (user's choice):
+Designed 2026-12-25; the extension and the desktop's part are built
+(steps 1 and 2 below), no application uses it yet. **Effects only** for now (user's choice):
 short sounds a program starts and forgets. Songs come later (below).
 
 Sound is a kernel extension of kind `KIND_SOUND` (*The kernel on its
@@ -1748,12 +1748,18 @@ rule). Clicking another application's window stops what plays at once.
   change nothing. With no application's window active, no application has
   the sound.
 - **The main program is always heard:** a game that runs instead of the
-  desktop, and the desktop itself, for a message box's beep.
+  desktop, and the desktop itself, for the chord it starts with. Message
+  boxes make no sound (user's decision).
 
 The desktop's event loop compares `active_owner` with the last one it
-told the extension, and calls `SND_FOCUS` when it changed. That one place
-covers a click, the keys, the menus and a window that closes. The kernel
-knows nothing of it.
+told the extension, and calls `SND_FOCUS` when it changed
+(`sound_follow`). That one place covers a click, the keys, the menus and a
+window that closes. A window that is selected tells it at once besides
+(`sound_gained`, from `window_set_state`), so an application may play
+something as it opens its window, before the loop comes round. The moment
+between two windows, when none is selected, is left to the loop: else a
+click on another window of the same application would stop its sound. The
+kernel knows nothing of it.
 
 ### An effect
 
@@ -1827,7 +1833,7 @@ An effect takes one of the SID's three:
    not at all.
 
 As only one application is heard, priorities matter within one program,
-and between it and the desktop's beep.
+and between it and the desktop's own sounds.
 
 The extension's interrupt routine, in the frame's round alone, moves each
 playing voice on: counts the step's frames, adds the slide, starts the
@@ -1858,9 +1864,10 @@ sees half an effect, and interrupts stay on.
    bytes of code and 235 of variables, 5 blocks on the disk. The kernel
    had only its count of kinds to change, and `error_halt` now turns the
    sound off, as nothing would end a note there.
-2. The desktop: `SND_FOCUS` from its event loop, and a beep for message
-   boxes. **Built 2026-12-25:** a chord as the desktop appears (user's
-   request; `src/desk/sound.s`), C3, G3 and E4 over the three voices,
+2. The desktop (`src/desk/sound.s`). **Built 2026-12-25:** the sound
+   follows the active window (`tests/test_desksound.s`; in VICE with two
+   applications of two windows each: another one chosen, a menu, windows
+   closed, one ended). A chord as the desktop appears (user's request), C3, G3 and E4 over the three voices,
    dying away in three seconds, each a single step, so reading the shell
    from the disk meanwhile does not disturb it.
 3. Effects in `MINESWEEPER`, `KLONDIKE` and `CHESS`, tuned by ear.

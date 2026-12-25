@@ -28,6 +28,7 @@
         .import view_origin, origin_x, origin_y, outline, invert_outline
         .import owner_to_self, mouse_rel, rel_x, rel_y, text_length
         .import field_to_r1
+        .import sound_gained            ; sound.s
 
         .segment "RODATA"
 
@@ -88,7 +89,8 @@ window_init:
 ; ------------------------------------------------------------------------
 ; A window's state (TWindow::setState): being selected makes it active
 ; and loads its command set; being deselected saves the set in force
-; into it. The menu bar shows the active window's menus.
+; into it. The menu bar shows the active window's menus, and its
+; application has the sound.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -106,6 +108,7 @@ window_set_state:
         tax
         lda     #SF_ACTIVE
         jsr     group_set_state
+        jsr     sound_gained            ; nothing when deselected
         jmp     redraw_menu_bar
 
 ; ------------------------------------------------------------------------

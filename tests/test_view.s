@@ -13,7 +13,7 @@
         .include "commands.inc"
 
         .export _main, pointer_set
-        .export timer_deliver           ; none here
+        .export timer_deliver, sound_follow ; none here
         .import _exit
         .importzp self, target, event
         .import call_method, view_draw, view_handle_event
@@ -412,4 +412,5 @@ pointer_set:
         rts
 
 timer_deliver:
+sound_follow:
         rts

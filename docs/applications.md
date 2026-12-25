@@ -378,6 +378,20 @@ Keep saving a document out of segments: when the document fills the
 memory there is no room to read one, and the application would be ended
 with the work unsaved.
 
+## Sound
+
+An application plays short effects with the kernel's extension for sound,
+as any program does ([Writing programs for the kernel](programs.md),
+"Sound"). Only the application whose window is active is heard:
+
+- When another application's window is chosen, what plays stops at once,
+  and does not go on when the first one's window is chosen again.
+- What an application starts while it is not active is not played
+  (`SND_PLAY` gives C set). It need not check whether it is active.
+- Another window of its own, its dialogs and the menus change nothing.
+- From `init` it is heard once it has opened a window.
+- When it ends, its effects stop; `quit` has nothing to do for them.
+
 ## The desktop's jump table
 
 Programs call the system through two jump tables (docs/plan.md, "The
