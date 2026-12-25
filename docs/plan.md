@@ -652,6 +652,20 @@ So an application may take the whole screen but the menu bar.
   with the right button, or F for a joystick. Tests:
   `tests/test_minesweeper.s`; in VICE games won and lost, on PAL and
   NTSC.
+- **The third: `CHESS`** (`apps/chess.s`, 19 blocks; the rules and the
+  search in `chesseng.inc`, the shapes in `chess.inc`: half silhouettes,
+  from which it makes the 104 characters of the pieces), user's request.
+  Squares of 2 by 2 characters, clear of the menu bar (user's choice). A
+  piece pressed shows where it can go: green dots, red for what it can
+  take; then a click or a drag. All the rules, the draws too. Either side
+  can be the computer's, at four levels, 1 to 4 half-moves deep and
+  further for captures. It thinks in slices of 4 frames, so the menu goes
+  on working. In VICE, against itself: medium 2 seconds a move over a
+  whole game, 5 at most; in the opening, hard about 12, expert about 30,
+  46 at most. Its settings and Undo are lines beside the board. Tests:
+  `tests/test_chess.s`, with the moves of four positions counted against
+  the known numbers; in VICE clicks, dragging, promotion, a game to mate
+  and the desktop afterwards, on PAL.
 - **PAL or NTSC** (user's question, from this game's clock): the start
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half
@@ -662,6 +676,37 @@ So an application may take the whole screen but the menu bar.
   but the reversed box lines: ended by the menu, by itself, by a BRK and
   hanging, each time all 256 characters, the colours and the sprites were
   as before, and it started again.
+
+**Later: menus of its own** (talked over 2026-12-25; not built). With Quit
+alone the bar turned out very limiting (user). An application need not keep
+the whole alphabet for more, only the characters its own menus use:
+
+| Menus | Kept | Its own |
+|---|---|---|
+| Quit alone, as now | 20 | 236 |
+| `KLONDIKE`: Game (New game, Undo) | 41 | 215 |
+| `MINESWEEPER`: Game (New game, Easy, Medium, Hard) | 47 | 209 |
+| A large one: 4 menus, 15 items, separators | 81 | 175 |
+
+Counted with Quit, `CH_SYSTEM`, `CH_CBM` and the box's lines, the letters
+plain and reversed. `KLONDIKE` redefines 132, `MINESWEEPER` 105. The letters
+kept can be used for the application's own text too.
+
+- `FULL_WINDOW` takes a menu list, if wanted, as `WINDOW` does; without
+  one the bar is as now. (`active_list` must then not fall back on the
+  desktop's default menus.)
+- The system menu keeps Quit alone; the application's menus come after it,
+  with their C= shortcuts. `collect_menus` (`src/tv/menu.s`) now stops after
+  the system menu; the rest of the menu code can stay.
+- The separator's ends, `CH_TEELEFT` and `CH_TEERIGHT`, are kept too when a
+  menu has one.
+- `KLONDIKE`'s pictures lie over `G`, `U` and `a`: three of the seven move
+  to other codes. `MINESWEEPER`'s characters are clear of its menu.
+- A letter redefined by mistake shows as garbage in the menu: the games'
+  unit tests are to check for that.
+- If one runs short: the chosen item shown by its colour alone, not
+  reversed, keeps 28 instead of 41 for `KLONDIKE`, 59 instead of 81 for the
+  large one, but looks different from the desktop's menus.
 
 **Weighed and not taken:** a game as a main program in place of the
 desktop (*The kernel on its own*; it stays for games with a disk of
