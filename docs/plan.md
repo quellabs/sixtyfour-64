@@ -1896,6 +1896,175 @@ sees half an effect, and interrupts stay on.
 **Open:** where the user sets the volume, or turns sound off, and whether
 `SETTINGS` keeps it.
 
+## The clipboard
+
+Designed 2026-12-25 with the user, not built. Cut, copy and paste within
+an application and between them: `NOTEPAD` first, then `CALC64`, then the
+input lines of dialogs.
+
+**The desktop keeps one clipboard,** a block of its own. Copy puts a copy
+of the data in at once, Paste takes a copy out, the next Copy replaces
+what was there. As the block is the desktop's (`OWNER_MAIN`), it outlives
+the application it came from. It is gone at the next start.
+
+**No application is ever called for its data.** Turbo Vision and the
+Macintosh copy at once too; Windows can ask the source when something is
+pasted, which needs the source still there, and its code called.
+
+### What is in it
+
+A header, then the data:
+
+| Field | Bytes | |
+|---|---|---|
+| `CL_TYPE` | 1 | `CLIP_TEXT` (1), the only one for now; 0 when empty |
+| `CL_LENGTH` | 2 | the text's bytes |
+| `CL_OWN` | 2 | the bytes after the text that are the source's own, 0 for none |
+| `CL_FROM` | 17 | the program it came from: its tag's name, ending in 0 |
+| `CL_DATA` | | the text, then the source's own part |
+
+- **The text** is for everyone: ASCII, lines ended by RETURN, cells of a
+  row parted by a TAB (9).
+- **The own part** is for the program named in `CL_FROM`; the others leave
+  it alone. `CALC64` needs it for its formulas (below).
+- **The type** costs a byte and leaves room for a picture, say. A program
+  pastes only the types it knows.
+- **The name** the desktop fills in itself.
+
+### The entries
+
+Four at the end of the desktop's jump table. The data is written and read
+where it lies, so neither side needs a buffer of its own:
+
+| Entry | Takes | Gives |
+|---|---|---|
+| `clip_new` | A/X the text's bytes, r0 the own part's, Y the type | A/X a new clipboard's header, filled in and locked, to write the data after; C no room |
+| `clip_done` | | the new one takes the old one's place |
+| `clip_open` | | A/X the header, locked; C when it is empty |
+| `clip_close` | | the clipboard let go again |
+
+- **The old contents stay until `clip_done`.** With no room for a new one
+  Copy says so, and the old one is still there. The price: for a moment
+  both are in memory.
+- The program knows the size first: `CALC64` goes over its cells twice, to
+  count and to write.
+- A program does both calls within one event, so nobody else comes between
+  them. The desktop lets go of what an application that crashed left
+  locked, and drops a new one that was never done.
+- **The block moves, but is not swappable:** `mem_lock` ends the program
+  when a block has no room to come back. The REU is used in another way
+  (below).
+
+### In the REU
+
+The clipboard is a very good candidate for the REU (the user, 2026-12-25):
+it can be large, lies unused nearly all the time, and is read and written
+whole, at moments the user chooses. With an REU it need take no memory of
+the C64's between a Copy and a Paste. The entries stay as they are, so
+programs notice nothing:
+
+- **`clip_done`** copies the block to the REU through the memory extension
+  (`XM_ALLOC`, `XM_STASH`), as the desktop's, and gives the C64's back. The
+  header stays with the desktop, for greying Paste.
+- **`clip_open`** takes a block in the C64 and fetches it back; with no room
+  it gives C, Paste says so, and the clipboard is still whole in the REU.
+  `clip_close` gives the block back.
+- **Copying again** needs room for the new one only, as the old one is not
+  in the C64.
+- **Without an REU,** or with a full one, it stays in the C64 as above.
+
+The REU is lent in units of 4 KiB, so a small clipboard takes a whole one:
+of the 32 in the smallest REU that is no loss. A program still needs room
+in the C64 for all of it at once while it copies or pastes; doing that in
+pieces, for more than fits there, is for when something needs it.
+
+### The commands and the keys
+
+An **Edit** menu in each program that has it: Cut (C=+X), Copy (C=+C),
+Paste (C=+V), with system commands (`CM_CUT`, `CM_COPY`, `CM_PASTE`), so
+that input lines can take them too. (`FILER` has a `CM_COPY` of its own,
+which gets another name; its C=+C goes on copying files.)
+
+- Cut and Copy are grey while nothing is selected, Paste while the
+  clipboard is empty or holds a type the program does not know.
+- The set of commands is one for all, so a view that edits sets the three
+  when it gets the focus and when its selection changes, as Turbo Vision's
+  editor does.
+
+**Selecting with the keys** is **C= with a cursor key.** SHIFT, as other
+systems have it, is taken: on a C64 SHIFT makes DOWN into UP and RIGHT into
+LEFT. So C=+RIGHT selects to the right and C=+SHIFT+RIGHT to the left. The
+menu bar sees every key with C= first and passes on those without an item.
+To be tried in VICE before the rest is built on it.
+
+### NOTEPAD
+
+The memo gets an anchor (`M_ANCHOR`): the text between it and the cursor
+is selected, none when they are the same.
+
+- **Mouse:** a press puts anchor and cursor there, dragging moves the
+  cursor, at the edge the text scrolls. The cursor keys alone, or a click,
+  end the selection.
+- Selected text is drawn reversed. Its cursor does not blink meanwhile.
+- Typing, RETURN and Paste replace the selection; DEL deletes it.
+- **A paste that does not fit** (3,072 characters) is refused whole, with a
+  message, and the selection stays.
+- A TAB is kept in the text and shown as one blank, so cells pasted here
+  and copied again still go back into columns.
+
+### CALC64
+
+The sheet gets an anchor cell: the cells between it and the cell cursor are
+selected, one when they are the same. So Copy always has something.
+
+- **The text** has the cells as they are: numbers whole, not cut to the
+  column, and formulas' **values**, as that is what a text wants.
+- **The own part** has what a paste into `CALC64` needs: the block's first
+  cell and size, whether it was cut, and the cells as in a file, formulas
+  as they were typed. It is what is pasted when `CL_FROM` is `CALC64`.
+- **A formula copied** has its references moved by as many rows and columns
+  as it moved itself: `=A1+B1` a row down is `=A2+B2`. One that ends up off
+  the sheet becomes an error. After a **cut** they stay as they were.
+  `$` (`=$A$1+1`, spreadsheet.md) is to be built with it.
+- **Text from elsewhere** is put in as if typed: a line a row, a TAB the
+  next column. A piece of more than 30 characters (`EDIT_MAX`), or a block
+  past the sheet's edge, refuses the whole paste.
+- A paste replaces the cells it covers, the empty ones too, and works out
+  the sheet once, at its end.
+
+### Input lines
+
+Paste puts the text's first line in at the cursor, as far as it fits; Copy
+and Cut take the whole line, as an input line has no selection. In a dialog
+C= and a letter chooses a button first, where one has it.
+
+### Building it
+
+1. The clipboard (`src/desk/clip.s`) and its entries. Tests: replaced only
+   when done, no room, the own part, a program that ended or crashed; with
+   the REU (a stand-in, as `test_ramdisk`'s) and without.
+2. `NOTEPAD`: selecting, then the Edit menu. The keys tried first.
+3. `CALC64`: selecting, text in and out, then the own part with references
+   moved.
+4. The input lines.
+
+### Left out, and later
+
+- **Linking, later** (the user's idea, a simple OLE): what is pasted
+  follows its source, after the Macintosh's *Publish and Subscribe*. A
+  program publishes a block under a name, the desktop keeps its text, and
+  when the program hands over a new one the subscribers get an event and
+  fetch it. Only data and events pass; no program calls another's code. It
+  waits for a program that needs it: a chart of a sheet's numbers, or one
+  sheet using another's. In `NOTEPAD` it has no use: nothing in a plain text
+  says where a linked part ends.
+- **Embedding, left out:** a sheet inside a text, edited in place. The text
+  would need the sheet's code in memory to draw it, and files of another
+  kind than plain text to keep it in, and there are two programs that would
+  use it.
+- **Several clipboards,** a window showing what is in it, and keeping it on
+  disk: not until asked for.
+
 ## The kernel on its own
 
 (Planned 2026-12-19, not built; the user's idea: the kernel as a base
@@ -3674,6 +3843,7 @@ would gain:
 2. **A clipboard.** Copy and paste between applications (Notepad, the
    spreadsheet), large, and kept after the application that copied
    has quit. Without an REU, a small one in a block of the system's.
+   Now designed (*The clipboard*), with the REU and without.
 3. **Swapping applications** (above), which needs moving code first.
 4. **Fast fills and scrolling.** The REU fills memory with one value
    (its address held fixed) and copies blocks, faster than the 6510:
