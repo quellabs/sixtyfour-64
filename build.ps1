@@ -291,7 +291,7 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
     Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', $kernelExo,
-        '-I', (Join-Path $root 'ext'), '-I', $build, '-o', $obj, $src.FullName)
+        '-I', $build, '-o', $obj, $src.FullName)
     if (@('tv', 'desk') -contains $src.Directory.Name) {
         $deskObjects += $obj
     } else {
@@ -307,11 +307,11 @@ Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\system.cfg'),
     '-o', $prg) + $objects)
 
 # The system packed with exomizer (pack/unpack.s): it unpacks itself at
-# its start, below the packed bytes, which end at $B000.
+# its start, below the packed bytes, which end at BOOT_TABLE.
 $packed = Join-Path $build 'system.packed.prg'
 $exo = Join-Path $build 'system.exo'
 Invoke-Tool $exomizer @('level', '-f', '-q', $prg, '-o', $exo)
-if (0x0801 + (Get-Item $prg).Length - 2 -gt 0xB000 - (Get-Item $exo).Length) {
+if (0x0801 + (Get-Item $prg).Length - 2 -gt 0xAC00 - (Get-Item $exo).Length) {
     throw "the system is too large to unpack below its packed bytes"
 }
 Invoke-Tool $ca65 @('-I', $include, '-I', $sdk, '--bin-include-dir', $build,

@@ -1,6 +1,6 @@
 ; The serial bus's routines, a device called and a byte sent or received
-; (ext/iec.s tells how the bus works), for IEC.KXT and for the kernel's
-; start, before that one is loaded (src/io/kxt.s). Included in the segment
+; (ext/iec.s tells how the bus works), for IEC.KXT and for the boot
+; loader, before that one is loaded (boot/reader.s). Included in the segment
 ; they are to be in; bus.inc and sdk/request.inc come before, and these
 ; variables are the includer's:
 ;
@@ -294,7 +294,7 @@ send_byte:
 ; ------------------------------------------------------------------------
 ; Receives a byte from the talking device, as listener, if it is ready to
 ; send (CLK let go); else returns at once. Interrupts are off within the
-; byte only.
+; byte only. Changes X and Y.
 ;
 ; @return C  clear with the byte in A and byte (eoi 1 when it is the
 ;            last); else A is NOT_READY, or IO_TIMEOUT when the device
@@ -318,11 +318,13 @@ receive_byte:
         lda     #EOI_WAIT
         jsr     start_timer
         jsr     data_high
+        ; A short loop, as a bad line may add some 43 cycles to it: were
+        ; CLK let go again before it is seen pulled, a bit would be lost.
 @start:
-        jsr     bus
-        bpl     @bits
-        jsr     expired
-        beq     @start
+        bit     CIA2_PRA
+        bvc     @bits                   ; CLK pulled
+        lda     TIMER_B_HIGH            ; TIMER_RUNNING
+        bmi     @start
         lda     eoi
         bne     @timeout
 
@@ -336,22 +338,30 @@ receive_byte:
         jmp     @ready_for_data
 
 @bits:
+        ; Each bit is there while CLK is let go. A wait for either has an
+        ; end, some 3 milliseconds: interrupts are off.
         ldx     #8
+@bit:
+        ldy     #0
 @high:
         lda     CIA2_PRA
-        cmp     CIA2_PRA
-        bne     @high
         asl                             ; DATA into C, CLK into N
-        bpl     @high
-        ror     byte
-@low:
-        lda     CIA2_PRA
-        cmp     CIA2_PRA
-        bne     @low
-        asl
-        bmi     @low
-        dex
+        bmi     @valid
+        dey
         bne     @high
+        beq     @timeout
+@valid:
+        ror     byte
+        ldy     #0
+@low:
+        bit     CIA2_PRA
+        bvc     @pulled
+        dey
+        bne     @low
+        beq     @timeout
+@pulled:
+        dex
+        bne     @bit
 
         ; Got it: DATA pulled.
         jsr     data_low
@@ -419,28 +429,31 @@ bus:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts CIA 1's timer B for a number of 256-cycle steps.
+; Starts CIA 1's timer B for a number of 256-cycle steps. It counts down
+; from there with bit 15 set, and on, so that bit tells when they have gone
+; by (for the next 32768 cycles). It is not a one-shot timer, stopped when
+; it runs out: one that does so just as it is started again stops the new
+; one at once, and bytes some 1 ms apart, each with a wait of 1 ms, made
+; that happen now and then.
 ;
 ; @param A  the steps
 ; ------------------------------------------------------------------------
 start_timer:
+        ora     #TIMER_RUNNING
         sta     TIMER_B_HIGH
         lda     #0
         sta     TIMER_B_LOW
-        lda     #ONE_SHOT
+        lda     #COUNT_ON
         sta     TIMER_B_CONTROL
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the timer ran out: a one-shot timer stops then, clearing
-; its start bit. Not by its flag in CIA1_ICR: a read in the very cycle it
-; runs out gives 0 and clears the flag, so a loop polling it could wait
-; for ever (as it did once, loading a program).
+; Tells whether the timer's steps have gone by.
 ;
-; @return Z  clear when it has
+; @return A  0 (Z set) until then
 ; ------------------------------------------------------------------------
 expired:
-        lda     TIMER_B_CONTROL
+        lda     TIMER_B_HIGH
         and     #TIMER_RUNNING
         eor     #TIMER_RUNNING
         rts

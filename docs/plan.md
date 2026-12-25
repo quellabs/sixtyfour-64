@@ -1166,9 +1166,9 @@ below).
 
 The system loads the extensions at start itself (`src/io/kxt.s`): those
 the boot disk's list names (or, later, those in an `EXTENSIONS` folder on
-a drive with folders, CMD, SD2IEC), straight into the o65 loader, with
-the boot loader's fast reader or with serial bus routines of its own
-(`src/io/startbus.s`, given to the heap after the start). So no disk
+a drive with folders, CMD, SD2IEC), straight into the o65 loader, read
+by the boot loader in the way the drive allows (`boot/reader.s`, through
+the loader's table). So no disk
 extension is needed to load the disk extensions, as SIXTYFOUR OS's UEFI
 loader hands over its extensions, and the C64's KERNAL is not used once
 the kernel runs. Matching and `probe` decide what serves what.
@@ -1210,12 +1210,15 @@ version is kept.
 The boot loader comes in two stages (decided with the user: a character
 screen, an icon parade, the KERNAL for loading, the logo the user's art).
 The first file on the disk is the first stage (`boot/stage1.s`), so
-`LOAD"*",8` and `RUN` start it; it is small (5 blocks), as the KERNAL
+`LOAD"*",8` and `RUN` start it; it is small (2 blocks), as the KERNAL
 loads it slowly. Right after RUN it shows the splash's colours, the name
 and a dot for each step, so something is seen to happen at once (the
-user's wish); it puts the fast loader at the end of `$B000`-`$BFFF`,
-writes its program into the drive and loads the second stage, `LOADER`
-(`boot/loader.s`), at `$B000`, under BASIC's ROM. That reads the list
+user's wish). Then it loads the second stage, `LOADER`, one file in two
+parts. The KERNAL reads the first (5 blocks: the fast loader and its drive
+program), and the first stage puts the fast loader at the end of
+`$AC00`-`$BFFF`. A drive that takes the program sends the second part fast;
+from any other the KERNAL reads on. That part (`boot/loader.s`) runs at
+`$AC00`, under BASIC's ROM. That reads the list
 of extensions (which it hands the system through its table, `BOOT_KXTS`,
 so the system reads it no more; it is in `SETTINGS` now) and the directory (the units: the
 blocks of SYSTEM, of the extensions listed, and of the main program and
@@ -1234,11 +1237,11 @@ screen in the system's VIC bank:
 - the name of what is loading, and a progress bar of units: a block of
   each file to load (counted from the directory) and the drives' asking.
 
-It loads `SYSTEM` with the KERNAL byte by byte and starts it. The system
-goes on with the splash through the loader's table at `$B000`
+It loads `SYSTEM`, in the way the drive allows, and starts it. The system
+goes on with the splash through the loader's table at `$AC00`
 (`src/include/boot.inc`) while it loads the extensions and asks the drives who
-they are; the heap stays below `$B000` until then. Then it fills the
-bar, clears the table's magic and gives `$B000`-`$BFFF` to the heap
+they are; the heap stays below `$AC00` until then. Then it fills the
+bar, clears the table's magic and gives `$AC00`-`$BFFF` to the heap
 (`mem_grow`). The kernel needs the boot loader (since step 10a's drives,
 the user's decision): it takes the extensions' list and the system
 drive from it, and loaded on its own (`LOAD"SYSTEM"`, `RUN`) it only
@@ -2387,7 +2390,9 @@ Done after 7h was moved (user's choice, 2026-12-19).
   meanwhile.
 - **The drive program is shared:** `ext/fast1541.inc` holds the
   constants and `ext/fastdrive.inc` the program, which both the boot
-  loader and IEC.KXT include. It now finds the disk's ID itself (a SEEK
+  loader and IEC.KXT include. What must fit its timing on the C64's side
+  is in `fast1541.inc` too, as macros: the bad line check and reading a
+  byte's four pairs. It now finds the disk's ID itself (a SEEK
   job on the directory's track): after the system resets the drives,
   the DOS no longer knows it, and every block read failed with job error
   `$0B`.
@@ -4201,6 +4206,107 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   of the start code are in `BOOT` now, given to the heap after start
   (see 10g's notes), so whatever 10h adds for the start costs no heap
   either, as long as `BOOT` (3.2 KiB at `$A300`) holds it.
+
+- **10i: the boot loader does all the reading** (approved 2026-12-24;
+  built the same day; the user's idea). Each stage gets one job: the first
+  shows at once that something happens, `LOADER` sets the system up and
+  reads whatever the start needs, in the way the drive allows, and the
+  kernel only asks it for files. No file is added to the disk.
+
+  **All reading in `LOADER`:**
+  - `src/io/startbus.s` moves to `boot/`, with the shared routines
+    (`ext/buscode.inc`). `BOOT_OPEN`, `BOOT_BYTE` and `BOOT_CLOSE` then
+    read from any drive: fast, or over the standard bus. `BOOT_OPEN` no
+    longer answers "not this way", and `BOOT_BUS` goes.
+  - `LOADER` reads `SETTINGS`, the directory and `SYSTEM` the same way, so
+    its own reading through the C64's KERNAL goes. That KERNAL is then
+    used by the first stage alone (and its interrupt, until the kernel's).
+  - Asking the drives moves too. Two new entries: `BOOT_DRIVES` (a bit for
+    each device from 8 to 15 that is there) and `BOOT_ASK` (resets one,
+    waits, gives its message in the loader's memory). The kernel keeps
+    what needs its heap: a block for each message, `drive_message`.
+  - A drive with a fast reader of its own (the 1581) then needs work in
+    `LOADER` and `IEC.KXT` only, not in the kernel.
+
+  **`LOADER` in two parts, one file:**
+  - The first part, padded to whole blocks, has the fast reader, its drive
+    program and what recognises the drive (some 1,250 bytes); the second
+    the rest: the bus routines, the splash, the mechanism.
+  - The first stage shows the text, opens `LOADER` with the KERNAL and
+    reads the first part. If the drive takes the fast reader, it closes
+    the file and has it sent from the second part on (`d_skip`, which the
+    drive program has already); otherwise it reads on.
+  - The first stage is then at most two blocks (508 bytes), now seven.
+
+  **Room:** the kernel's start gets some 1,100 bytes shorter, `LOADER`
+  some 970 longer, of which 450 fit in what is free there. So the boundary
+  between them moves down, `BOOT_TABLE` from `$B000` to `$AC00`; `BOOT`
+  still starts at `$A300` or so. All of it is the heap's after the start,
+  as now: nothing changes in the kernel's high area.
+
+  **Expected** (PAL, from `LOAD`; to be measured before it is merged):
+
+  | | 1541, 1571 | 1581 |
+  |---|---|---|
+  | First text | 5.5 to 2.7 s | 3.2 to 1.0 s |
+  | Logo | 9.2 to some 11.5 s | 8.7 to some 10 s |
+  | Desktop | 1 to 2 s later | about the same |
+
+  **Order:** the reading first, with the files as they are; then the
+  drives' asking; then `LOADER` in two parts, so that each can be checked,
+  and the last left out if its times disappoint.
+
+  **Checks:** starts from a 1541, 1571 and 1581, PAL and NTSC, at different
+  moments; a second drive; `SETTINGS`, `SYSTEM` or a listed extension
+  missing; `HELLO` with the plain splash; the times above.
+
+  **As built, the reading and the asking:**
+  - `boot/reader.s` opens, reads and closes a file in either way;
+    `boot/drives.s` asks the drives. A file is opened by its name only, no
+    type given. The KERNAL is out of use once `LOADER` runs.
+  - `BOOT` is 2,115 bytes at `$A300`, 189 free. `LOADER` is 3,439 bytes
+    (237 free up to the fast reader). `SYSTEM` is 9,303 bytes, 7,158 packed.
+  - **A fault in the shared bus routines found by it** (`ext/buscode.inc`,
+    in `IEC.KXT` as well): their waits used CIA 1's timer B as a one-shot
+    timer and took its start bit, cleared, for the end. A timer that runs
+    out just as it is started again stops the new one at once. A wait of
+    1,024 cycles for each byte, with bytes about as far apart, met that now
+    and then: a byte taken for the last one, or a command cut short. The
+    timer now goes on counting, and a bit of its count tells the end.
+  - Receiving a byte could wait without an end, interrupts off, for a bit
+    that was missed (a start from a 1581, NTSC, hung so). Each wait has an
+    end now, some 3 ms, and the first is a shorter loop.
+  - **Checked in VICE:** starts from a 1541, 1570, 1571 and 1581 (PAL), 1541
+    and 1581 (NTSC); a 1581 as second drive; `SETTINGS` and a listed
+    extension missing (the desktop), `SYSTEM` missing (its message);
+    `HELLO` with the plain splash. An application with segments and a
+    library, through `IEC.KXT`: six moments on a 1541, three on a 1581 PAL
+    and three NTSC.
+  - **PAL or NTSC** is measured by `LOADER` too (the user's request): the
+    frames in a second, 50 or 60, are in its table (`BOOT_RATE`), and the
+    kernel copies them to `FRAME_RATE`.
+  - **Times** (PAL, from `LOAD`), before and after, logo and main program:
+    1541 9.2 and 10.0 s, 48.6 and 48.8 s; 1581 8.7 and 10.9 s, 88.1 and
+    89.5 s. The 1571's main program 49.5 and 49.6 s. The logo is later as
+    `LOADER` is longer.
+
+  **As built, `LOADER` in two parts:**
+  - The first stage is 424 bytes. `LOADER`'s first part is 5 blocks
+    (`PART1_BLOCKS`), loaded at `$0A00`, 44 bytes of it free. The drive
+    program is written into the drive with `d_skip` set, for its first file
+    only; the file open through the KERNAL is closed before.
+  - When the drive program does not answer, the first stage reads `LOADER`
+    again, all of it with the KERNAL.
+  - **Checked in VICE:** the starts above again; `LOADER` missing (its
+    message, and BASIC); a drive program that does not answer (made so for
+    the test).
+  - **Times** (PAL, from `LOAD`), in one part and in two:
+
+    | | 1541 | 1571 | 1581 |
+    |---|---|---|---|
+    | First text | 5.7, 2.9 s | 2.7 s in two | 3.3, 1.2 s |
+    | Logo | 10.0, 12.1 s | 10.8, 13.0 s | 10.8, 11.2 s |
+    | Main program | 48.8, 51.4 s | 49.6, 52.1 s | 89.5, 89.8 s |
 
 ## Idea: networking
 

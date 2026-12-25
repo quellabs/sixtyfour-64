@@ -1,7 +1,8 @@
 ; The fast loader, as boot/fast.s tells it (docs/plan.md, "The boot
 ; loader"): the 1541's memory and ports, what the program in
-; ext/fastdrive.inc uses, and the C64's side's timing. Shared by the boot
-; loader and the serial bus extension (ext/iec.s).
+; ext/fastdrive.inc uses, and what must fit its timing on the C64's side:
+; the macros that read a byte. Shared by the boot loader and the serial
+; bus extension (ext/iec.s). Needs sdk/hw.inc and ext/bus.inc.
 
 ; The drive.
 D_CODE          = $0500         ; buffers 2 and 3
@@ -50,6 +51,14 @@ DOS_TEXT_SIZE   = 4
 DOS_71_AT       = 2             ; the character
 DOS_71          = '4' ^ '7'     ; and its difference
 
+; The C64.
+KEEP_BITS       = %00000111     ; CIA2_PRA: the VIC-II's bank, RS-232's output
+
+; The states of the file being read.
+F_MORE          = 0             ; the drive sends blocks
+F_ENDED         = 1
+F_FAILED        = 2
+
 ; ------------------------------------------------------------------------
 ; Waits n cycles (at least 2).
 ; ------------------------------------------------------------------------
@@ -64,4 +73,86 @@ DOS_71          = '4' ^ '7'     ; and its difference
         nop
         .endrepeat
     .endif
+.endmacro
+
+; ------------------------------------------------------------------------
+; Works out the lines' values for READ_PAIRS from what CIA2_PRA has now,
+; and what the bits besides DATA and CLK add to a byte it reads.
+;
+; @param ready  gets CIA2_PRA with DATA let go
+; @param busy   and pulled (in A too)
+; @param fix    the eor # after READ_PAIRS, which gets what they add
+; @param temp   a byte to use
+; ------------------------------------------------------------------------
+.macro KEEP_LINES ready, busy, fix, temp
+        lda     CIA2_PRA
+        and     #KEEP_BITS
+        sta     ready
+        sta     temp
+        lsr
+        lsr
+        eor     temp
+        sta     fix + 1
+        lda     ready
+        ora     #DATA_OUT
+        sta     busy
+.endmacro
+
+; ------------------------------------------------------------------------
+; Puts the scroll into CHECK_LINE.
+;
+; @param scroll  CHECK_LINE's label
+; ------------------------------------------------------------------------
+.macro KEEP_SCROLL scroll
+        lda     VIC_CTRL1
+        and     #%00000111
+        sec
+        adc     #0
+        sta     scroll + 1
+.endmacro
+
+; ------------------------------------------------------------------------
+; Tells whether a bad line may come in this raster line or the two after:
+; one is a line whose low 3 bits are the scroll's, so this one's less the
+; scroll + 1 must not be 5 to 7.
+;
+; @param scroll  a label to give the sbc # that KEEP_SCROLL writes
+; @return C  set when one may
+; ------------------------------------------------------------------------
+.macro CHECK_LINE scroll
+        lda     VIC_RASTER
+        sec
+scroll:
+        sbc     #0
+        and     #%00000111
+        cmp     #5
+.endmacro
+
+; ------------------------------------------------------------------------
+; Lets DATA go, reads a byte's four pairs and holds DATA again, in step
+; with the drive program's d_send. Interrupts must be off, the drive ready
+; (CLK let go) and no cycles taken by the VIC-II. An eor # with KEEP_LINES'
+; fix must follow, to undo the other bits read.
+;
+; @param X  CIA2_PRA with DATA let go
+; @param Y  and pulled
+; @return A  the byte, before the eor
+; ------------------------------------------------------------------------
+.macro READ_PAIRS
+        stx     CIA2_PRA                ; ready
+        DELAY   FIRST_PAIR
+        lda     CIA2_PRA                ; bits 0 and 1 in 6 and 7
+        lsr
+        lsr
+        DELAY   4
+        eor     CIA2_PRA                ; bits 2 and 3
+        lsr
+        lsr
+        DELAY   4
+        eor     CIA2_PRA                ; bits 4 and 5
+        lsr
+        lsr
+        DELAY   4
+        eor     CIA2_PRA                ; bits 6 and 7
+        sty     CIA2_PRA                ; not ready
 .endmacro

@@ -13,10 +13,11 @@
 ; bytes, then goes back to the DOS. Asked for "$", it sends the
 ; directory's blocks (the loader takes the extensions' names from them).
 ;
-; The first stage (boot/stage1.s) holds this file and writes the drive
-; program into the drive (from DRIVE, which only it holds); the rest
-; (FASTCODE, FASTDATA, FASTBSS) stays at the end of the loader's memory,
-; for the loader and the system.
+; This is the first part of LOADER, which the first stage (boot/stage1.s)
+; reads with the KERNAL, and then has it write the drive program into the
+; drive and read the second part. That is done with STARTCODE, STARTDATA
+; and DRIVE; the rest (FASTCODE, FASTDATA, FASTBSS) stays at the end of
+; the loader's memory, for the loader and the system.
 ;
 ; A byte goes in one handshake, two bits at a time on CLK and DATA (the
 ; way of Michael Steil's fastboot1541, github.com/mist64/fastboot1541;
@@ -46,43 +47,37 @@
 ; that to know the program runs.
 
         .include "boot.inc"
+        .include "hw.inc"
+        .include "bus.inc"
         .include "fast1541.inc"
 
-        .export fast_setup, fast_open, fast_byte, fast_block, fast_close
+        .export fast_ask, fast_setup, fast_open, fast_byte, fast_block, fast_close
         .export bus_calls
         .export F_BUF, device
         .importzp ptr
         .import splash_step
+        .import __PART1_SIZE__
 
 ; The KERNAL's serial routines, those of the first stage; the others are
 ; called through bus_calls.
-LISTEN          = $FFB1
-SECOND          = $FF93
-CIOUT           = $FFA8
-UNLSN           = $FFAE
-TALK            = $FFB4
-TKSA            = $FF96
-ACPTR           = $FFA5
-UNTLK           = $FFAB
+ROM_LISTEN      = $FFB1
+ROM_SECOND      = $FF93
+ROM_CIOUT       = $FFA8
+ROM_UNLSN       = $FFAE
+ROM_TALK        = $FFB4
+ROM_TKSA        = $FF96
+ROM_ACPTR       = $FFA5
+ROM_UNTLK       = $FFAB
 STATUS          = $90
 SA_COMMANDS     = $6F
-
-; The C64's side of the bus (CIA 2, port A).
-CIA2_PRA        = $DD00
-KEEP_BITS       = %00000111     ; the VIC-II's bank and RS-232's output
-DATA_OUT        = %00100000     ; 1: DATA pulled
-ATN_OUT         = %00001000     ; 1: ATN pulled
-                                ; bit 7 reads DATA, bit 6 CLK: 1 when released
-VIC_CTRL1       = $D011         ; bits 0 to 2: the scroll
-RASTER          = $D012
 
 ; The block being read, at the end of the loader's memory (cfg/boot.cfg).
 F_BUF           = BOOT_END - $100
 
-; The states of the file being read.
-F_MORE          = 0
-F_ENDED         = 1
-F_FAILED        = 2
+; LOADER's first part, in the blocks the drive program passes over; the
+; file's address comes before it.
+PART1_BLOCKS    = 5
+        .assert __PART1_SIZE__ + 2 = PART1_BLOCKS * 254, lderror, "LOADER's first part is not whole blocks"
 
         .segment "FASTBSS"
 
@@ -103,26 +98,23 @@ timeout:    .res 3
         .segment "FASTCODE"
 
 ; The bus routines called after the first stage too: the KERNAL's, until
-; the system puts its own here (BOOT_BUS), with the KERNAL out for good.
+; LOADER puts its own here (boot/reader.s).
 bus_calls:
-bus_listen:     jmp     LISTEN
-bus_second:     jmp     SECOND
-bus_send:       jmp     CIOUT
-bus_unlisten:   jmp     UNLSN
+bus_listen:     jmp     ROM_LISTEN
+bus_second:     jmp     ROM_SECOND
+bus_send:       jmp     ROM_CIOUT
+bus_unlisten:   jmp     ROM_UNLSN
 
         .segment "STARTCODE"            ; the first stage's alone
 
 ; ------------------------------------------------------------------------
-; Finds out whether the boot drive runs a 1541's DOS, and if so writes
-; the program into it (only the first stage, which holds it). The
-; KERNAL must be banked in.
+; Makes the drive, which fast_ask found to run a 1541's DOS, ready to
+; send files fast: writes the program into it, told to pass over the first
+; part of the first file it is asked for (LOADER). No file may be open.
 ; ------------------------------------------------------------------------
 fast_setup:
-        lda     #0
-        sta     fast
-        sta     is_71
-        jsr     ask_version
-        bcs     @done
+        lda     #PART1_BLOCKS
+        sta     drive_image + d_skip - D_CODE
 
         ; A 1571 in its own mode, as a C128 leaves it, back in its 1541's.
         lda     is_71
@@ -140,15 +132,18 @@ fast_setup:
         jsr     upload
         lda     #1
         sta     fast
-@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads DOS_TEXT from the drive's memory (M-R).
+; Finds out whether the boot drive runs a 1541's DOS: reads DOS_TEXT from
+; its memory (M-R). A file may be open.
 ;
 ; @return C  clear when it is a 1541's or a 1571's (is_71 set)
 ; ------------------------------------------------------------------------
-ask_version:
+fast_ask:
+        lda     #0
+        sta     fast
+        sta     is_71
         jsr     command
         bcs     @done
         ldx     #0
@@ -161,12 +156,12 @@ ask_version:
         jsr     bus_unlisten
 
         lda     device
-        jsr     TALK
+        jsr     ROM_TALK
         lda     #SA_COMMANDS
-        jsr     TKSA
+        jsr     ROM_TKSA
         ldx     #0
 @byte:
-        jsr     ACPTR
+        jsr     ROM_ACPTR
         eor     dos_text,x
         beq     @same
         cpx     #DOS_71_AT
@@ -178,11 +173,11 @@ ask_version:
         inx
         cpx     #DOS_TEXT_SIZE
         bne     @byte
-        jsr     UNTLK
+        jsr     ROM_UNTLK
         clc
         rts
 @other:
-        jsr     UNTLK
+        jsr     ROM_UNTLK
         sec
 @done:
         rts
@@ -372,25 +367,11 @@ start_drive:
 
         ; The lines as they are, with DATA let go or pulled; and what the
         ; bits besides DATA and CLK add to a byte read (byte_in).
-        lda     CIA2_PRA
-        and     #KEEP_BITS
-        sta     f_ready
-        sta     @fix
-        lsr
-        lsr
-        eor     @fix
-        sta     fix + 1
-        lda     f_ready
-        ora     #DATA_OUT
-        sta     f_busy
+        KEEP_LINES f_ready, f_busy, fix, @fix
         sta     CIA2_PRA
 
         ; The scroll, for byte_in's bad lines.
-        lda     VIC_CTRL1
-        and     #%00000111
-        sec
-        adc     #0
-        sta     scroll + 1
+        KEEP_SCROLL scroll
 
         ; Then the drive holds CLK once its program runs.
         lda     #0
@@ -560,33 +541,11 @@ byte_in:
         bit     CIA2_PRA
         bvc     byte_in                 ; CLK held: the drive is busy
 
-        ; A bad line is one whose low 3 bits are the scroll's; neither this
-        ; line nor the two after may be one (m 5 to 7, from scroll + 1).
 wait_line:
-        lda     RASTER
-        sec
-scroll:
-        sbc     #0
-        and     #%00000111
-        cmp     #5
+        CHECK_LINE scroll
         bcs     wait_line
 
-        stx     CIA2_PRA                ; ready
-        DELAY   FIRST_PAIR
-        lda     CIA2_PRA                ; bits 0 and 1 in 6 and 7
-        lsr
-        lsr
-        DELAY   4
-        eor     CIA2_PRA                ; bits 2 and 3
-        lsr
-        lsr
-        DELAY   4
-        eor     CIA2_PRA                ; bits 4 and 5
-        lsr
-        lsr
-        DELAY   4
-        eor     CIA2_PRA                ; bits 6 and 7
-        sty     CIA2_PRA                ; not ready
+        READ_PAIRS
 fix:
         eor     #0                      ; the other bits read, undone
         rts
@@ -610,5 +569,5 @@ dos_text:
 
         .segment "DRIVE"
 
-; The drive program (ext/fast1541.inc, shared with IEC.KXT).
+; The drive program (ext/fastdrive.inc, shared with IEC.KXT).
         .include "fastdrive.inc"
