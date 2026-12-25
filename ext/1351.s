@@ -5,7 +5,7 @@
 ; The 1351 in proportional mode puts its position, modulo 64, on the SID's
 ; paddle lines; the difference between two readings is the movement. The
 ; buttons are port 1's fire (left) and up (right) lines, which the
-; system's keyboard scan reads (pointer_port1).
+; system's keyboard scan reads (input_port1).
 ;
 ; The system's IRQ picks port 1's paddle lines and calls the interrupt
 ; routine twice a frame, so a fast mouse does not seem to move backwards.
@@ -27,7 +27,7 @@ NO_MOUSE        = $FF           ; the paddle lines with nothing on them
 
         .segment "TAG"
 
-        EXTENSION KIND_POINTER, 1, 10, 0, start, 0, 0, 0, 0, interrupt, 0, "1351"
+        EXTENSION KIND_INPUT, 1, 10, 0, start, 0, 0, 0, 0, interrupt, 0, "1351"
 
         .segment "BSS"
 
@@ -105,7 +105,7 @@ interrupt:
         beq     @no_x
         sty     old_x
         ldy     #0
-        jsr     pointer_move
+        jsr     input_move
 @no_x:
         lda     SID_POT_Y
         ldy     old_y
@@ -119,7 +119,7 @@ interrupt:
         adc     #1
         tay
         lda     #0
-        jsr     pointer_move
+        jsr     input_move
 @no_y:
         lda     round
         bne     @done
@@ -131,7 +131,7 @@ interrupt:
 ; Gives the buttons: fire is the left one, up the right one.
 ; ------------------------------------------------------------------------
 buttons:
-        jsr     pointer_port1
+        jsr     input_port1
         tay
         ldx     #0
         and     #%00010000
@@ -146,7 +146,7 @@ buttons:
         tax
 @give:
         txa
-        jmp     pointer_buttons
+        jmp     input_buttons
 
 ; ------------------------------------------------------------------------
 ; Turns one paddle reading into a movement, as quellabs/c64 did: the

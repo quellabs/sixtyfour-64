@@ -5,7 +5,7 @@
 
         .segment "TAG"
 
-        .byte   $36, $34, API_OLDEST - 1, KIND_POINTER, 1, 0
+        .byte   $36, $34, API_OLDEST - 1, KIND_INPUT, 1, 0
         .word   0, 0, 0, 0, 0, 0, 0
         .byte   "OLD", 0
 

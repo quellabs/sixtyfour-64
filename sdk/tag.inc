@@ -112,7 +112,7 @@ TAG_DATA        = TAG_CLASSES   ; 2: its program's data block, the kernel's to
                                 ; write
 
 ; Kinds: the extensions' first, then the others.
-KIND_POINTER    = 1
+KIND_INPUT      = 1
 KIND_STORAGE    = 2
 KIND_MEMORY     = 3
 KIND_CLOCK      = 4

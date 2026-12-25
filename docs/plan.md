@@ -1336,7 +1336,7 @@ fields, then its name as text, so each kind carries only what it uses.
 |---|---|---|
 | magic | 2 | `64` |
 | api | 1 | the version of the system's table it was built for |
-| kind | 1 | pointer, storage, memory expansion, clock, printer, serial; application, widget |
+| kind | 1 | input, storage, memory expansion, clock, printer, serial; application, widget |
 | version | 1 | of two copies of one extension, the higher is kept |
 
 An extension's own fields, 16 bytes:
@@ -1494,7 +1494,7 @@ extension requests.
 - **Extensions never move and are never swapped out:** they run in the
   interrupt, which cannot wait for them to come back.
 - **Interrupts:** the system's IRQ handler calls each extension's
-  `interrupt` that has one, in a chain (the pointer extension reads the
+  `interrupt` that has one, in a chain (the input extension reads the
   mouse each frame); the NMI goes to a serial extension first, then to
   RUN/STOP+RESTORE.
 - **Device independence:** applications reach files and devices through
@@ -2338,7 +2338,7 @@ Made on 2026-12-18:
   keyboard (our own scan, built from quellabs/c64's, with C= and SHIFT,
   several keys, key-up and auto-repeat).
 - Until step 7 the system is loaded whole by the starting program and
-  needs no disk routines of its own; the pointer extensions are linked into
+  needs no disk routines of its own; the input extensions are linked into
   it at fixed addresses, but called through their tags as later.
 - The character set: 128 shapes (ASCII letters and digits, punctuation,
   single and double frame lines, scroll bar parts, check and radio marks,
@@ -2422,11 +2422,11 @@ is tested, each needing only the ones before it.
   `CHRIN`) while it is banked in for each call, the system's table,
   probing, starting by priority, the higher version of two copies kept,
   the interrupt chain.
-- The pointer extensions taken out of the system into files: `1351.KXT`
+- The input extensions taken out of the system into files: `1351.KXT`
   (`ext/1351.s`) and `JOY.KXT` (`ext/joy.s`). The pointer itself stays
   in the system (`src/kernel/pointer.s`): the extensions report movement and
-  buttons through the jump table (`pointer_move`, `pointer_buttons`,
-  `pointer_port1`) from their interrupt routines, which get the round
+  buttons through the jump table (`input_move`, `input_buttons`,
+  `input_port1`) from their interrupt routines, which get the round
   in A (0 for the frame's, 1 for the half-way one) and use no zero page.
 - Visible: the demo as before, its pointer coming from a file, which
   proves the loader on a real boot.
@@ -4001,7 +4001,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     in the kernel, so a game can type too) and `key_matrix` (the 8
     rows, then the `MOD_` bits, for one who reads it all each frame).
     `devices.s` (the pointer's half that stayed): the KEXTs report
-    through `pointer_move` and `pointer_buttons` as before, the
+    through `input_move` and `input_buttons` as before, the
     movement adds up (kept to -128..127) until `input_read`, the
     buttons are taken each frame (`input_frame`). The error page waits
     on that state (nothing held, then something). `queue.s` and

@@ -1,6 +1,6 @@
-; A joystick in control port 2 as the pointer (docs/plan.md, "KERNAL
-; extensions"): once part of the system (src/mouse.s), now the file JOY. Its
-; fire button is the left button.
+; A joystick in control port 2 (docs/plan.md, "KERNAL extensions"): it
+; reports movement, which the desktop makes the pointer's and a game its
+; own. Its fire button is the left button.
 ;
 ; A joystick cannot be detected: it has no probe and is always taken. Its
 ; priority is below the 1351's.
@@ -13,7 +13,7 @@ JOY_FAST        = 24            ; calls it is held before it speeds up
 
         .segment "TAG"
 
-        EXTENSION KIND_POINTER, 1, 0, 0, 0, 0, 0, 0, 0, interrupt, 0, "JOY"
+        EXTENSION KIND_INPUT, 1, 0, 0, 0, 0, 0, 0, 0, interrupt, 0, "JOY"
 
         .segment "BSS"
 
@@ -41,7 +41,7 @@ interrupt:
         ; one in rows 0-4 of its column read as a line of port 2, as 2
         ; and 0 make fire. Port B tells row 7's keys apart from port 1's
         ; lines; while one is held, port 2 is not read.
-        jsr     pointer_port1
+        jsr     input_port1
         ora     CIA1_PRB
         cmp     #$FF
         beq     @read
@@ -60,10 +60,10 @@ interrupt:
         and     #%00010000
         beq     @fire
         lda     #0
-        jmp     pointer_buttons
+        jmp     input_buttons
 @fire:
         lda     #BUTTON_LEFT
-        jmp     pointer_buttons
+        jmp     input_buttons
 @done:
         rts
 
@@ -118,7 +118,7 @@ move:
 @move:
         lda     across
         ldy     down
-        jmp     pointer_move
+        jmp     input_move
 
 ; ------------------------------------------------------------------------
 ; The step, negative.

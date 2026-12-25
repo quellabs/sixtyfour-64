@@ -9,7 +9,7 @@
 ; the interrupt, or before it starts, and uses no zero page.
 
         .export devices_init, input_read
-        .export pointer_move, pointer_buttons, pointer_port1
+        .export input_move, input_buttons, input_port1
         .import port1_lines
         .import held, buttons           ; keyboard.s's: input_frame takes them
 
@@ -17,7 +17,7 @@
 
 move_x:     .res 1              ; movement since input_read, signed,
 move_y:     .res 1              ; kept from -128 to 127; down positive
-                                ; (pointer_move takes move_y as move_x + 1)
+                                ; (input_move takes move_y as move_x + 1)
 
         .segment "BOOT"
 
@@ -41,7 +41,7 @@ devices_init:
 ; @param A  across, signed: right is positive
 ; @param Y  down, signed: down is positive
 ; ------------------------------------------------------------------------
-pointer_move:
+input_move:
         ldx     #0
         jsr     @add                    ; across into move_x
         tya
@@ -64,7 +64,7 @@ pointer_move:
 ;
 ; @param A  the BUTTON_ bits it holds
 ; ------------------------------------------------------------------------
-pointer_buttons:
+input_buttons:
         ora     held
         sta     held
         rts
@@ -75,7 +75,7 @@ pointer_buttons:
 ;
 ; @return A  the lines, 1 = active: fire is bit 4, up bit 0
 ; ------------------------------------------------------------------------
-pointer_port1:
+input_port1:
         lda     port1_lines
         rts
 

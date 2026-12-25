@@ -24,11 +24,11 @@
         J       mem_dispose_owner       ; Y an owner: all its blocks and handles
         J       mem_owner_of            ; A/X an address: A its block's owner; C none
 
-        ; The pointing devices (src/kernel/devices.s), for pointer extensions'
+        ; The pointing devices (src/kernel/devices.s), for input extensions'
         ; interrupt routines: they use no zero page and report their device.
-        J       pointer_move            ; A across, Y down, signed
-        J       pointer_buttons         ; A the BUTTON_ bits a device holds
-        J       pointer_port1           ; A control port 1's lines, 1 = active
+        J       input_move              ; A across, Y down, signed
+        J       input_buttons           ; A the BUTTON_ bits a device holds
+        J       input_port1             ; A control port 1's lines, 1 = active
 
         ; Requests and drives (src/io/io.s, dos.s, ext.s; request.inc).
         J       begin_io                ; A/X the request

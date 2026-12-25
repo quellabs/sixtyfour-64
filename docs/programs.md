@@ -345,10 +345,10 @@ working, back to `API_OLDEST`: an older file is refused.
 | `mem_largest` | | A/X the largest free block |
 | `mem_dispose_owner` | Y an owner | all its blocks and handles given back |
 | `mem_owner_of` | A/X an address | A its block's owner; C in none |
-| **Pointing devices** (for pointer extensions: they report, the kernel keeps it) | | |
-| `pointer_move` | A across, Y down, signed | added to the movement `input_read` gives |
-| `pointer_buttons` | A the `BUTTON_` bits a device holds | |
-| `pointer_port1` | | A control port 1's lines |
+| **Pointing devices** (for input extensions: they report, the kernel keeps it) | | |
+| `input_move` | A across, Y down, signed | added to the movement `input_read` gives |
+| `input_buttons` | A the `BUTTON_` bits a device holds | |
+| `input_port1` | | A control port 1's lines |
 | **Requests and drives** | | |
 | `begin_io` | A/X the request | |
 | `do_io` | A/X the request | A its result |
