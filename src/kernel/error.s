@@ -60,7 +60,9 @@ system_crash:
 ; ------------------------------------------------------------------------
 error_halt:
         sei
-        jsr     show_page               ; Z set (print's end)
+        jsr     show_page
+        lda     #0                      ; no sound goes on for ever
+        sta     SID_VOLUME
 @stop:
         beq     @stop
 

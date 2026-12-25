@@ -117,6 +117,63 @@ kernel's screen comes back and every sprite is free.
 tells how many there are in a second, as measured at the start: 50 on a
 PAL machine, 60 on an NTSC one.
 
+## Sound
+
+A kernel extension of kind `KIND_SOUND` (`SID`) plays short effects. A
+program finds its entries by the kind; when there is none, it goes on
+without sound:
+
+```
+        .include "sound.inc"
+
+        .segment "DATA"
+sound:  jmp     no_sound                ; its address written below
+
+        .segment "CODE"
+        lda     #KIND_SOUND
+        jsr     kext_find
+        bcs     @none
+        sta     r2
+        stx     r2 + 1
+        LIB_ENTRY sound, SND_PLAY
+@none:
+        ; ...
+        lda     #<explosion
+        ldx     #>explosion
+        jsr     sound                   ; returns at once
+        ; ...
+no_sound:
+        rts
+
+        .segment "RODATA"
+explosion:
+        EFFECT  40, $09, $00, 0, 0      ; priority, attack and decay,
+                                        ; sustain and release, pulse, sweep
+        STEP    40, WAVE_NOISE, NOTE_C4, -12
+        EFFECT_END
+```
+
+An effect has 1 to 14 steps: how many frames (fiftieths of a second, on
+NTSC too), a waveform, a note, and what is added to the pitch each frame.
+A step strikes its note; `NOTE_TIED` added to it only changes the pitch,
+which is better for steps of a few frames: a note struck while another
+sounds is heard some 30 ms late, which is the SID's doing.
+
+- **The effect is copied,** so its memory may be used again after the call.
+- **There are three voices.** When all play, a new effect takes the place of
+  the one with the lowest priority, or is not played (C set) when they all
+  have a higher one.
+- **Every effect ends by itself.** `SND_STOP` ends the program's own at once;
+  when the program ends, the kernel does it.
+- **Only the main program and the active window's application are heard,**
+  so on the desktop an application's sound stops when another window is
+  chosen. The desktop does not name the application yet, so for now only
+  the main program is heard.
+- The entries change `r0` and `r1`, and are for the main loop, not for a
+  frame hook.
+
+`sdk/sound.inc` has them all.
+
 ## Drives
 
 The **system drive** is the drive the system was booted from: the main
