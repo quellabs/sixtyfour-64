@@ -95,18 +95,13 @@ keyboard_init:
 ; Reads all 8 rows into matrix, 1 for a key that is down. Control port 1
 ; shares port B with the columns: a mouse button held reads as that
 ; column down in every row. So its lines are read first with no row
-; picked, and left out of every row.
+; picked, and left out of every row. A button that goes down between that
+; and the last row would still read as keys there, SPACE for the left one:
+; the lines are read again at the end, and when they changed, so is all.
 ; ------------------------------------------------------------------------
 keyboard_scan:
-        lda     #$FF
-        sta     CIA1_PRA
-        lda     CIA1_PRB
-        eor     #$FF
+        jsr     read_port1
         sta     port1_lines
-
-        ; The last row's bit, %01111111, also picks control port 1's
-        ; paddle lines (bits 6-7 = %01) for the mouse, a frame ahead: the
-        ; SID needs 512 cycles to read them.
         ldx     #0
 @row:
         lda     column_bit,x            ; port A picks the row by a 0 bit
@@ -119,6 +114,15 @@ keyboard_scan:
         inx
         cpx     #8
         bne     @row
+        jsr     read_port1
+        cmp     port1_lines
+        bne     keyboard_scan
+
+        ; The last row's bit also picks control port 1's paddle lines (bits
+        ; 6-7 = %01) for the mouse, a frame ahead: the SID needs 512 cycles
+        ; to read them.
+        lda     #%01111111
+        sta     CIA1_PRA
 
         ; Then modifiers from the SHIFT, CTRL and C= keys in matrix:
         ; CTRL and C= first, as bits 0 and 1, then SHIFT rotated in.
@@ -153,6 +157,19 @@ input_frame:
         sta     buttons
         lda     #0
         sta     held
+        rts
+
+; ------------------------------------------------------------------------
+; Reads control port 1's lines, with no row of the keyboard picked. Keeps
+; X and Y.
+;
+; @return A  the lines, 1 = active
+; ------------------------------------------------------------------------
+read_port1:
+        lda     #$FF
+        sta     CIA1_PRA
+        lda     CIA1_PRB
+        eor     #$FF
         rts
 
 ; ------------------------------------------------------------------------
