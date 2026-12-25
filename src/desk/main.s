@@ -40,7 +40,7 @@ SHARED          = MAIN_ROOM + $01C0     ; shared.s's draw buffer
 
         .segment "TAG"
 
-        PROGRAM 1, desk_boot, desk_start, room, room_end - room, "DESKTOP", "EVENTS"
+        PROGRAM 1, desk_boot, desk_start, room, room_end - room, "DESKTOP"
 
         .segment "ROOM"
 

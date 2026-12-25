@@ -300,7 +300,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.8 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.2 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -1268,7 +1268,7 @@ of extensions (which it hands the system through its table, `BOOT_KXTS`,
 so the system reads it no more; it is in `SETTINGS` now) and the directory (the units: the
 blocks of SYSTEM, of the extensions listed, and of the main program and
 what its boot reads, whose names the build writes into the loader,
-`BOOT_NAMES` in `build/main.inc`: DESKTOP, EVENTS, FONT and SHELL in the
+`BOOT_NAMES` in `build/main.inc`: DESKTOP, FONT and SHELL in the
 desktop's build), and shows the splash
 screen in the system's VIC bank:
 
@@ -1758,9 +1758,8 @@ of the programs that run on it.
   starts the shell. A game is the main program of its own build. The
   kernel keeps what every program needs: memory, loading, libraries,
   requests, extensions, interrupts, the input's state, the error
-  page; it knows nothing of the desktop. (The pointer and the event
-  queue leave it in 10c: *Input, not a pointer* and *Events, a
-  library*.)
+  page; it knows nothing of the desktop. (The pointer leaves it in
+  10c: *Input, not a pointer*.)
 - **Two jump tables, at fixed addresses** (the user's choice of the
   three ways weighed, 2026-12-19):
   - **the kernel's**, at `$0400`, with the kernel's entries only;
@@ -1803,17 +1802,15 @@ of the programs that run on it.
   - **frame hooks**: routines the kernel calls from its interrupt, at
     its own lines, with no line of their own. `frame_hook` (a routine,
     and the round: the whole one, or both) adds one; `frame_unhook`
-    takes it out. `EVENTS` hooks into the whole round after the
-    keyboard scan, so it sees the state just read; the desktop's
-    pointer into both, so it moves as smoothly as now; a game may hook
+    takes it out. The desktop's pointer hooks into both, so it moves as smoothly as now; a game may hook
     its own (a timer, its logic once a frame). It is the chain the
     extensions have, opened to libraries and the main program; a main
     program's hooks (and its libraries') go when it ends;
   - hooks run in the interrupt with the kernel's rules: short, and
     nothing that waits.
   For keys held, as a game wants them, `key_down` (A a key) reads the
-  keyboard's matrix as it was last scanned. Events are a library's
-  (*Events, a library*).
+  keyboard's matrix as it was last scanned. For events: *Events, the
+  kernel's*.
 - **No raster splits** (the user's decision, 2026-12-19). A program
   gets no raster line of its own: no splits (a status line in another
   mode, a scrolling playfield under a still one, colour bars), no
@@ -1853,46 +1850,30 @@ of the programs that run on it.
   game uses the mouse or the joystick as plain input, or draws a pointer
   of its own, in its own mode and in pixels. A game's build has no
   pointer code at all.
-- **Events, a library** (the user's decision, 2026-12-19). A game
-  need not have an event loop: many read the joystick and the keys
-  held once a frame and nothing more. So the kernel keeps only the
-  input's state, and the event queue leaves it for a library,
-  `EVENTS`, which any main program may take:
-  - **the kernel** scans the keyboard each frame and keeps its matrix
-    (`key_down`) and the modifier keys, and the devices' movement and
-    buttons (`input_read`). A key is turned into its character (with
-    SHIFT, C= and CTRL, as the queue's key events carry it now) by a
-    plain call, `key_char`, which needs no queue: a game asking for a
-    name for its high score has it too.
-  - **`EVENTS`** holds the queue (the ring of 63 events, `queue_get`,
-    `queue_peek`) and what makes events of the state: keys going down
-    and up, key repeat, the mouse's moves, presses and double clicks.
-    It hooks a routine of its own into the frame (`frame_hook`), so
-    that it looks at the state every frame and no key pressed and let
-    go while the program is busy drawing is lost; `queue_flush`
-    empties it.
-    `queue_put` is one of its entries too, so that other sources add
-    events without changing it: a game's timer, a sound extension
-    saying a tune ended, the desktop's own commands.
-  - **calling the views' methods is not `EVENTS`'s:** `get_event` with
-    its idle work, the modal loop and the routing to the views'
-    `handle_event` stay in `DESKTOP` (Turbo Vision); a game reads the
-    queue in its own loop.
-  - **the desktop** names `EVENTS` among the libraries it needs (its
-    tag's list), so the kernel reads it at start and the desktop's
-    event loop and applications work as now; its pointer (in
-    `DESKTOP`) is moved from the same state. A game with menus, a
-    mouse or typing names it too; a game with only a frame loop leaves
-    it out, and has neither the ring in memory nor its work in the
-    interrupt. When the main program ends, `EVENTS` goes with its
-    other libraries (`OWNER_LIBRARY`, 10b), so the next starts with
-    no events left over.
-  - `queue_get` leaves the kernel's jump table for `EVENTS`'s entries
-    (`API_OLDEST` raised); the applications are not affected, as they
-    take their events from the desktop. The error page, "shown until
-    a key", reads `key_down` instead of the queue. The kernel loses the
-    256-byte ring and the code that builds events; `EVENTS` is about
-    as large, and read only by programs that want it.
+- **Events, the kernel's** (the user's decision, 2026-12-25). A game
+  need not have an event loop: many read the joystick and the keys held
+  once a frame and nothing more. So the queue was a library, `EVENTS`,
+  from step 10c on, which a game could leave out. Taken back: events
+  are only one of the things a game may not need, and the library cost
+  the desktop some 730 bytes of the heap, while the kernel's own room at
+  `$E000`, outside the heap, had 1.8 KiB nobody could use.
+  - **the kernel** (`src/kernel/events.s`) keeps the input's state
+    (`key_down`, `key_matrix`, `input_read`) and, after each frame's
+    scan, puts keys going down and up and a held key's repeat into the
+    ring of 63 events: no start or stop, no frame hook. `queue_get`,
+    `queue_peek`, `queue_put` (from the main loop or a frame hook) and
+    `queue_flush` are in its jump table. A program that reads the state
+    leaves the queue be. When a main program ends its events are
+    forgotten; keys pressed while the next is read are kept, and the
+    desktop flushes them as it starts.
+  - **calling the views' methods is `DESKTOP`'s:** `get_event` with its
+    idle work, the modal loop and the routing to the views'
+    `handle_event`. So are the mouse events, made by its pointer.
+  - **A kernel configured by its build** (the user's idea, not built;
+    what to do with it is still to be decided): switches that leave
+    parts out of a game's own build. The room gained is at `$E000`, so
+    it is worth something only if the build also gives it to the
+    program.
 - **Sprites:** the kernel hands them out (`sprite_take`), so the
   desktop's pointer and a program's sprites do not fight. Eight at
   most: a multiplexer needs raster lines (*No raster splits*).
@@ -3649,7 +3630,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   `mem_reserve`, `sprite_take`; the pointer moved into `DESKTOP`, the
   kernel keeping only the devices' input (`input_read`); the event
   queue moved into the `EVENTS` library, which the desktop takes
-  (*Events, a library*). The pointer and `EVENTS` both run from frame
+  (back in the kernel since 2026-12-25: *Events, the kernel's*). The pointer and `EVENTS` both run from frame
   hooks, so they come together.
 
   Built 2026-12-19, part 1 (frames):
@@ -3848,7 +3829,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   the build moves the bit into the header's copy of the tag only (the
   tag in memory never has it, as `KIND_PACKED`), the loader leaves it
   out when it checks the kind, and the kernel skips `BOOT_ICON` for it
-  (`o65_no_icon`). EVENTS has it. Checked in VICE: JOY and EVENTS
+  (`o65_no_icon`). FONT has it. Checked in VICE: JOY and EVENTS
   hidden in turn, both still loaded. DESKTOP and SHELL got icons of their
   own instead of the default chip: two overlapping windows
   (`src/desk/main.icn`, which the build adds to DESKTOP's header) and a
@@ -4363,11 +4344,11 @@ it is built.
 
 - The network card is a KERNAL extension (`.KXT`) like IEC.KXT, of a new
   kind (`KIND_NETWORK`, say), matched and started the same way.
-- The protocols and the sockets are a library, like EVENTS or DIRECTORY,
+- The protocols and the sockets are a library, like DIRECTORY,
   loaded only by programs that use the network.
 - The calls are asynchronous, as requests already are: `begin_io`
   returns at once, the work goes on in pieces from `ext_idle`, and the
-  reply comes as `CM_IO_DONE` (or `io_take_reply` without EVENTS).
+  reply comes as `CM_IO_DONE` (or `io_take_reply` without the desktop).
 - The REU ideas of step 9 could hold larger buffers and caches.
 
 **The hardware, both emulated by VICE 3.8:**

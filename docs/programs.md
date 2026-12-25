@@ -82,14 +82,17 @@ a key gives with the modifiers held (`key_char`), and how far the
 pointing devices moved and which buttons they hold (`input_read`). A
 game reads that state in its loop.
 
-Events are the `EVENTS` library's (`sdk/events.inc`): its queue, filled
-from a frame hook with keys going down and up and a held key's repeat.
-A main program that wants events names `EVENTS` in its tag, points JMPs
-of its own at the entries it calls (`LIB_ENTRY`), and calls `EV_START`
-once; `EV_GET` then gives the oldest event, and `EV_PUT` adds one, from
-the main loop or a frame hook. The desktop does this (`src/desk/evlink.s`)
-and adds the mouse events itself, from its pointer: applications get
-their events from the desktop as before.
+It also makes events of the keyboard's (`sdk/event.inc`): each frame it
+puts keys going down and up, and a held key's repeat, into a queue of 63
+events. `queue_get` gives the oldest, `queue_peek` the type of the next,
+`queue_flush` forgets them all, and `queue_put` adds one of the
+program's own, from its main loop or a frame hook. A program that reads
+the state alone can leave the queue be: once it is full, new events are
+lost. When a main program ends its events are forgotten; one that does
+not want keys pressed while it was read calls `queue_flush` as it
+starts. The desktop takes its
+events from there and adds the mouse's itself, from its pointer;
+applications get their events from the desktop (`get_event`).
 
 ## The screen and sprites
 
@@ -327,7 +330,7 @@ working, back to `API_OLDEST`: an older file is refused.
 | `frame_wait` | | returns at the next frame |
 | `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (at least 8 fit) |
 | `frame_unhook` | A/X a routine | |
-| **Input** (from `API_VERSION` 6; events are the `EVENTS` library's) | | |
+| **Input** (from `API_VERSION` 6) | | |
 | `key_down` | A a key (row * 8 + column) | Z clear when it is down |
 | `key_char` | A a key, X the `MOD_` bits | A its code; Z `KEY_NONE` |
 | `key_matrix` | | A/X the 8 rows (1 = down), then the `MOD_` bits |
@@ -339,3 +342,8 @@ working, back to `API_OLDEST`: an older file is refused.
 | `sprite_give` | A a sprite | free, and off |
 | **Memory** (from `API_VERSION` 9) | | |
 | `mem_set_size` | A/X new size, r1 the handle | what it holds kept (as much as fits); grown where it is if the blocks after it are free, else moved, unless locked; C no room, the handle as it was |
+| **Events** | | |
+| `queue_get` | | the oldest event, in `event`; C none |
+| `queue_peek` | | A the next event's type; C none |
+| `queue_put` | A/X an event's 4 bytes | put after the others, from a frame hook too; C full (uses no zero page) |
+| `queue_flush` | | the events waiting forgotten |

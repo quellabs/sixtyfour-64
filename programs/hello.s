@@ -1,7 +1,7 @@
 ; HELLO: the smallest main program (docs/plan.md, "The kernel on its own",
 ; steps 10b and 10c), built to check a main program that is not the
-; desktop: ./build.ps1 -Main HELLO. It uses the kernel alone, and no
-; event queue (it does not take EVENTS).
+; desktop: ./build.ps1 -Main HELLO. It uses the kernel alone, and
+; reads the input's state, not its events.
 ;
 ; It takes $8000 to $87FF (mem_reserve) and shows a screen of its own
 ; there (video_mode): bank 2, the screen at $8400, the ROM's characters

@@ -14,8 +14,8 @@ PCs, whose Turbo Vision is the reference for how views and events
 behave.
 
 Under the desktop lies a kernel of its own (memory, loading, frames,
-input, the screen, drives, libraries), with a jump table at `$0400`.
-The desktop is the kernel's main program; a game can be the main
+input and events, the screen, drives, libraries), with a jump table at
+`$0400`. The desktop is the kernel's main program; a game can be the main
 program instead. The C64's own KERNAL only starts the boot loader and
 helps it load the system; from then on neither it nor BASIC is used, and
 all of the RAM is the system's.
@@ -119,8 +119,8 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/desk/` | the rest of `DESKTOP`: its jump table, the desk, applications, the pointer |
 | `src/include/` | the system's own include files |
 | `sdk/` | what programs build against |
-| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`; the serial bus's routines, which the kernel's start shares |
-| `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `EVENTS`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
+| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`; the serial bus's routines, which the boot loader shares |
+| `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
 | `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |

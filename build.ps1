@@ -249,12 +249,11 @@ if ($Main -ne 'DESKTOP' -and -not (Test-Path (Join-Path $root "programs\$Main.s"
 # The files the start reads besides SYSTEM and the extensions (which the
 # boot loader takes from the file SETTINGS on the disk), for its
 # progress bar: the main program, and what it reads in its boot. They
-# are the build's to know: DESKTOP's library EVENTS, and FONT and SHELL,
-# which its boot reads (src/desk/desk.s); another main program's are
-# its own name only.
+# are the build's to know: DESKTOP's boot reads FONT and SHELL
+# (src/desk/desk.s); another main program's are its own name only.
 $BootFiles = @($Main)
 if ($Main -eq 'DESKTOP') {
-    $BootFiles += @('EVENTS', 'FONT', 'SHELL')
+    $BootFiles += @('FONT', 'SHELL')
 }
 $bootNames = ($BootFiles | ForEach-Object { "`"$_`", 0" }) -join ', '
 # The extensions in ext, but those in $optional: they are on the disk but

@@ -1,39 +1,26 @@
-; Unit test of the key events the EVENTS library (libraries/events.s)
-; makes of the keyboard's state, run under sim65: a key going down and
-; up, a modifier on its own, SHIFT, and a held key's repeat. The state is
-; a matrix of the test's own (matrix_from); key_char is the kernel's,
-; reached through its jump table entry, which the test writes at $0400.
+; Unit test of the key events events.s makes of the keyboard's state, run
+; under sim65: a key going down and up, a modifier on its own, SHIFT, and
+; a held key's repeat. The test writes keyboard.s's matrix itself.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/events keyboard zp
+; links: events keyboard zp
 
         .include "event.inc"
 
         .export _main
         .import _exit
-        .import queue_init, queue_get, key_frame, matrix_from
-        .import key_char
+        .import queue_flush, queue_get, key_frame
+        .import matrix, modifiers
         .importzp event
 
 KEY_A           = 1 * 8 + 2     ; row 1, column 2 (keyboard.s's table)
 KEY_LSHIFT      = 1 * 8 + 7
 
-; The address of key_char's entry in the kernel's jump table.
-_n      .set 0
-.macro J name
-    .if .xmatch(name, key_char)
-        KEY_CHAR_AT = $0400 + 3 * _n
-    .endif
-    _n  .set _n + 1
-.endmacro
-        .include "kernel.inc"
-
         .segment "BSS"
 
 check:  .res 1                  ; the number of the check running
-matrix: .res 9                  ; 8 rows, then the MOD_ bits
 frames: .res 1
 
         .segment "CODE"
@@ -55,16 +42,7 @@ frames: .res 1
 _main:
         lda     #0
         sta     check
-        lda     #$4C                    ; JMP key_char
-        sta     KEY_CHAR_AT
-        lda     #<key_char
-        sta     KEY_CHAR_AT + 1
-        lda     #>key_char
-        sta     KEY_CHAR_AT + 2
-        jsr     queue_init
-        lda     #<matrix
-        ldx     #>matrix
-        jsr     matrix_from
+        jsr     queue_flush
 
         ; 1-4: A goes down: EV_KEY_DOWN, 'a', its key, no modifiers.
         lda     #%00000100
@@ -93,7 +71,7 @@ _main:
         lda     #%10000000
         sta     matrix + 1
         lda     #MOD_SHIFT
-        sta     matrix + 8
+        sta     modifiers
         jsr     key_frame
         inc     check
         jsr     queue_get

@@ -14,7 +14,7 @@
 
         .export system_start, screen_reset
 
-        .import video_text, keyboard_init, devices_init, irq_init
+        .import video_text, keyboard_init, events_init, devices_init, irq_init
         .import mem_init, error_halt, reset, video_kernel
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import ext_start_over
@@ -83,6 +83,7 @@ system_start:
 
         jsr     screen_ready
         jsr     keyboard_init
+        jsr     events_init
         jsr     devices_init
         jsr     ext_start_all
         jsr     ext_start_over
