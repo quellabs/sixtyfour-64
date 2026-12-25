@@ -1721,6 +1721,150 @@ between an application's memory and the REU, so an application can keep
 large data there (a long text, a big list) and bring in only the part it
 shows, whether swapping is on or not.
 
+## Sound
+
+Designed 2026-12-25, not built. **Effects only** for now (user's choice):
+short sounds a program starts and forgets. Songs come later (below).
+
+Sound is a kernel extension of kind `KIND_SOUND` (*The kernel on its
+own*, decision 4), the first one the file `SID` (`ext/sid.s`). A program
+finds it with `kext_find` and calls its entries directly, as it does
+`REU`'s. Without one there is no sound: programs check C and go on.
+
+**An extension never calls a program's code** (user's rule). Programs call
+the extension and give it data; it never takes a routine's address.
+
+### Who is heard
+
+**The active window's application has the sound, nobody else** (user's
+rule). Clicking another application's window stops what plays at once.
+
+- An effect cut off is not taken up again when its application comes
+  back; the next one it starts is heard.
+- An application that is not active starts nothing: its effects are
+  dropped, not kept for later.
+- Another window of the same application, its dialogs, and the menus
+  change nothing. With no application's window active, no application has
+  the sound.
+- **The main program is always heard:** a game that runs instead of the
+  desktop, and the desktop itself, for a message box's beep.
+
+The desktop's event loop compares `active_owner` with the last one it
+told the extension, and calls `SND_FOCUS` when it changed. That one place
+covers a click, the keys, the menus and a window that closes. The kernel
+knows nothing of it.
+
+### An effect
+
+A description, not a recording: the SID makes the sound. It is data in
+the program's source, at most 64 bytes.
+
+| Part | Bytes | |
+|---|---|---|
+| Header | 5 | priority; attack and decay; sustain and release; pulse width (its high 8 of 12 bits); its sweep |
+| Steps | 4 each, at most 14 | frames (1 to 255); waveform; note; slide |
+| End | 1 | 0 |
+
+- **The note** is a number, not a SID frequency: the extension has the 12
+  notes of the top octave for PAL and for NTSC and halves them for the
+  others. Two are special: `NOTE_REST` is silence, `NOTE_HOLD` goes on
+  with the pitch as it is, without striking a new note, for another slide
+  or waveform.
+- **The waveform** is each step's own: a shot is a burst of noise, then a
+  tone.
+- **The slide** is added to the pitch each frame: -128 to 127, in units of
+  8 of the SID's frequency. The pitch stops at the lowest and the highest.
+- **The sweep** is added to the pulse width each frame, -128 to 127, which
+  keeps a pulse from sounding flat. It stops at the narrowest and the
+  widest.
+- **Frames** are fiftieths of a second everywhere: with `FRAME_RATE` 60
+  the extension passes over every sixth frame.
+
+`sdk/sound.inc` has macros for it:
+
+```
+explosion:                              ; 10 bytes
+        EFFECT  40, $09, $00, 0, 0
+        STEP    40, WAVE_NOISE, NOTE_C4, -12    ; sliding down
+        EFFECT_END
+
+chime:                                  ; 14 bytes
+        EFFECT  20, $09, $00, 0, 0
+        STEP    5, WAVE_TRIANGLE, NOTE_E5, 0    ; two notes, one after
+        STEP    15, WAVE_TRIANGLE, NOTE_A5, 0   ; the other
+        EFFECT_END
+```
+
+**It is copied when it starts,** into a buffer of 64 bytes the extension
+has for each voice. The interrupt reads the effect, and a block of the
+heap may have moved or gone by then. So a program may also make an effect
+in memory and use that memory again after the call.
+
+### The entries
+
+| Entry | | |
+|---|---|---|
+| 0 | `KEXT_ENDED` | the kernel's: the effects of owners that ended stop |
+| 1 | `SND_PLAY` | A/X an effect; C when it is not played. Returns at once |
+| 2 | `SND_STOP` | the caller's effects stop |
+| 3 | `SND_FOCUS` | A the owner that has the sound, 0 for none; the others' effects stop. The desktop's only |
+| 4 | `SND_VOLUME` | A the volume of everything, 0 to 15 |
+
+Whose effect it is, `SND_PLAY` and `SND_STOP` tell by the return address
+(`mem_owner_of`), as segments and timers do, so they change `r0` and `r1`.
+Both are for the main loop, not for a frame hook.
+
+### The voices
+
+An effect takes one of the SID's three:
+
+1. a free one;
+2. else the one whose effect has the lowest priority, if that is not
+   higher than the new one's: of equals the new one wins;
+3. else none, and C is set. An effect never waits: late is worse than
+   not at all.
+
+As only one application is heard, priorities matter within one program,
+and between it and the desktop's beep.
+
+The extension's interrupt routine, in the frame's round alone, moves each
+playing voice on: counts the step's frames, adds the slide, starts the
+next step. At the end it lets the note go, so the release is heard, and
+the voice is free. It is short and uses no zero page. `SND_PLAY` fills the
+buffer first and marks the voice as started last, so the interrupt never
+sees half an effect, and interrupts stay on.
+
+### Left out
+
+- **Repeating sounds** (user's decision): every effect ends by itself. So
+  none needs stopping apart from the others, nor its pitch changed while
+  it plays.
+- **Recorded sound** (samples): thousands of interrupts a second, which
+  cost most of the processor's time and disturb the disk.
+- **Filter, ring modulation, sync:** not until an effect asks for them.
+- **Songs**, for later. The rule above holds for them too: no player of a
+  program's is handed to the extension. So a song it plays is data, as an
+  effect is, and the player is the extension's own.
+
+### Building it
+
+1. `KIND_SOUND` in `tag.inc`, `sdk/sound.inc`, `ext/sid.s`, and `SID` on
+   the disk and in the list of extensions, after the pointing devices.
+   There is no probe to do: every C64 has a SID. Tests on the numbers it
+   writes: notes on PAL and NTSC, slides and their ends, the voice chosen,
+   an owner that ends.
+2. The desktop: `SND_FOCUS` from its event loop, and a beep for message
+   boxes.
+3. Effects in `MINESWEEPER`, `KLONDIKE` and `CHESS`, tuned by ear.
+
+**To measure:** the frame's time with three voices playing; whether an
+effect stutters while a file is read, as `IEC` turns interrupts off for
+moments; whether a note struck right after another on the same voice
+starts late (the SID's envelope does so in some cases).
+
+**Open:** where the user sets the volume, or turns sound off, and whether
+`SETTINGS` keeps it.
+
 ## The kernel on its own
 
 (Planned 2026-12-19, not built; the user's idea: the kernel as a base
@@ -1880,8 +2024,9 @@ of the programs that run on it.
 - **Sound** is the extensions' (`KIND_SOUND`): a SID, two SIDs, or a
   later sound cartridge, matched as drives are, with its player called
   each frame by the interrupt chain extensions already have. Programs
-  play music and effects through the extension's own entries, found
-  by its kind (decision 4); the kernel itself makes no sound.
+  play effects, and later music, through the extension's own entries,
+  found by its kind (decision 4); the kernel itself makes no sound. The
+  design is in *Sound*.
 - **Drawing stays out of the kernel.** The kernel owns the hardware
   (modes, banks, frame hooks, sprites, sound devices); what is drawn
   with it (tiles, isometric rooms, a text window, a scroller) is
@@ -1941,7 +2086,7 @@ one, fits.
    loaded at start from `EXTENSIONS` and matched to the hardware (a SID,
    two SIDs, a sound cartridge) as drives are. Programs reach it
    through its own entry table, named in its tag, not through requests.
-   They ask the kernel for the sound extension by its kind (`ext_find`,
+   They ask the kernel for the sound extension by its kind (`kext_find`,
    A the kind: A/X its entries), not by its name: which one took the
    hardware depends on the machine.
 5. **The demo** (a frame loop, a sprite moved by the joystick, a
@@ -3730,8 +3875,9 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     sprite moving with the devices' movement; the desktop's pointer
     holds sprite 0 and moves as before.
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
-  `ext_find` (by kind), and a SID extension (decision 4). Skipped for
-  now (the user, 2026-12-19).
+  finding it by kind, and a SID extension (decision 4). Skipped then
+  (the user, 2026-12-19). The table and `kext_find` came with the REU;
+  the extension is designed in *Sound* (2026-12-25), not built.
 - **10e: the boot loader in two.** The mechanism and the splash apart
   (*The kernel on its own*); the build takes a splash per product,
   today's for the desktop; the table's field for room a splash takes
