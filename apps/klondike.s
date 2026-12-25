@@ -22,6 +22,7 @@
 ; (show_part), each cell written once, so nothing flickers.
 
         .include "sixtyfour.inc"
+        .include "sound.inc"
         .include "hw.inc"
         .include "event.inc"
         .include "commands.inc"
@@ -195,6 +196,25 @@ won_text:   .byte WON_X
             REVERSE " You won! Click for a new game. "
             .byte 0
 
+; The sounds: a card home on a foundation, the deck shuffled, the game won.
+s_home:     EFFECT  20, $09, $00, 0, 0
+            STEP    16, WAVE_TRIANGLE, NOTE_C5, 0
+            EFFECT_END
+s_shuffle:  EFFECT  30, $00, $F0, 0, 0
+            .repeat 7
+            STEP    1, WAVE_NOISE, NOTE_E6, 0
+            STEP    2, WAVE_NOISE, NOTE_REST, 0
+            .endrepeat
+            EFFECT_END
+s_won:      EFFECT  50, $0A, $00, $40, 12
+            STEP    6, WAVE_PULSE, NOTE_G4, 0
+            STEP    6, WAVE_PULSE, NOTE_C5, 0
+            STEP    6, WAVE_PULSE, NOTE_E5, 0
+            STEP    12, WAVE_PULSE, NOTE_G5, 0
+            STEP    6, WAVE_PULSE, NOTE_E5, 0
+            STEP    40, WAVE_PULSE, NOTE_G5, 0
+            EFFECT_END
+
 ; What show_all shows: part_x and those after it.
 whole:      .byte 0, 0, COLUMNS, ROWS
 
@@ -287,6 +307,7 @@ init:
         ldx     #>window
         jsr     screen_take
         bcs     quit
+        jsr     sound_find
         jsr     make_characters
         jsr     make_outline
         jsr     stir
@@ -304,6 +325,12 @@ init:
 ; ------------------------------------------------------------------------
 quit:
         rts
+
+; ------------------------------------------------------------------------
+; The sounds, when there is a KEXT for them: sound_find and play_effect
+; (sound.inc).
+; ------------------------------------------------------------------------
+        SOUND_PLAYER
 
 ; ------------------------------------------------------------------------
 ; Puts the cards' shapes in the character set.
@@ -684,6 +711,15 @@ move_to:
         bne     @done
         dec     undos                   ; 255: the oldest is forgotten
 @done:
+        ; Only a card home on a foundation is heard.
+        lda     to
+        cmp     #FOUNDATIONS
+        bcc     @silent
+        cmp     #TABLEAU
+        bcs     @silent
+        PLAY_EFFECT s_home
+@silent:
+        lda     #1                      ; Z clear
         rts
 
 ; ------------------------------------------------------------------------
@@ -691,7 +727,7 @@ move_to:
 ; ------------------------------------------------------------------------
 undo:
         lda     undos
-        beq     nothing
+        beq     undone
         dec     undos
         dec     undo_at
         ldy     undo_at
@@ -744,6 +780,7 @@ transfer:
         iny                             ; or DEY, written above
         dec     left
         bne     @card
+undone:                                 ; also undo's way out
         rts
 
 ; ------------------------------------------------------------------------
@@ -801,6 +838,7 @@ to_changed:
 take_new:
         ldy     #0
         jsr     set_timer
+        PLAY_EFFECT s_shuffle
         jsr     stir
         jsr     deal
         beq     to_changed              ; always: the deck is out
@@ -897,6 +935,7 @@ changed:
         ldy     #FINISH_FRAMES
         bne     set_timer               ; always
 @won:
+        PLAY_EFFECT s_won
         lda     #WON
         sta     state
         ldy     #FLY_FRAMES

@@ -1870,7 +1870,16 @@ sees half an effect, and interrupts stay on.
    closed, one ended). A chord as the desktop appears (user's request), C3, G3 and E4 over the three voices,
    dying away in three seconds, each a single step, so reading the shell
    from the disk meanwhile does not disturb it.
-3. Effects in `MINESWEEPER`, `KLONDIKE` and `CHESS`, tuned by ear.
+3. Effects in `MINESWEEPER`, `KLONDIKE` and `CHESS`, with `SOUND_PLAYER`
+   (`sdk/sound.inc`) for finding the extension and playing one. **Built
+   2026-12-25**, still to be tuned by ear. `MINESWEEPER`: a field, a piece
+   of the board, a flag put and taken away, a mine (two voices), won.
+   `KLONDIKE`: a card home on a foundation (the same for every card), the
+   shuffle, won; the stock, moves on the table and Undo are silent
+   (user's decisions). `CHESS`: a
+   move, a capture, and after it check, won, lost to the computer, a draw.
+   The games' tests check which effects each action gives
+   (`tests/sounds.inc`).
 
 **Measured** in VICE (2026-12-25), its sound recorded, on PAL and NTSC:
 
@@ -3899,7 +3908,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
 - **10d: sound.** `KIND_SOUND`, an extension's entry table in its tag,
   finding it by kind, and a SID extension (decision 4). Skipped then
   (the user, 2026-12-19). The table and `kext_find` came with the REU;
-  the extension is designed in *Sound* (2026-12-25), not built.
+  the extension came later (*Sound*, 2026-12-25).
 - **10e: the boot loader in two.** The mechanism and the splash apart
   (*The kernel on its own*); the build takes a splash per product,
   today's for the desktop; the table's field for room a splash takes

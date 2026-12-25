@@ -18,6 +18,7 @@
 ; on board; what is drawn is shown, the game's position.
 
         .include "sixtyfour.inc"
+        .include "sound.inc"
         .include "hw.inc"
         .include "event.inc"
         .include "commands.inc"
@@ -166,6 +167,40 @@ areas:      .byte 0, 1, COLUMNS, ROWS, ' ' | REVERSED, COLOR_GREEN
 AREA_SIZE       = 6
 AREAS_SIZE      = * - areas
 
+; The sounds: a piece put down, one taken; then, after the move's own, a
+; check, a game won, one lost to the computer, a draw.
+s_move:     EFFECT  10, $05, $00, 0, 0
+            STEP    1, WAVE_NOISE, NOTE_C5, 0
+            STEP    5, WAVE_TRIANGLE, NOTE_G3 | NOTE_TIED, -20
+            EFFECT_END
+s_take:     EFFECT  15, $07, $00, 0, 0
+            STEP    3, WAVE_NOISE, NOTE_C6, -60
+            STEP    9, WAVE_TRIANGLE, NOTE_E3 | NOTE_TIED, -20
+            EFFECT_END
+s_check:    EFFECT  30, $08, $00, $40, 10
+            STEP    6, WAVE_PULSE, NOTE_REST, 0
+            STEP    6, WAVE_PULSE, NOTE_E5, 0
+            STEP    14, WAVE_PULSE, NOTE_A5, 0
+            EFFECT_END
+s_won:      EFFECT  50, $0A, $00, $40, 12
+            STEP    8, WAVE_PULSE, NOTE_REST, 0
+            STEP    6, WAVE_PULSE, NOTE_C5, 0
+            STEP    6, WAVE_PULSE, NOTE_E5, 0
+            STEP    6, WAVE_PULSE, NOTE_G5, 0
+            STEP    40, WAVE_PULSE, NOTE_C6, 0
+            EFFECT_END
+s_lost:     EFFECT  50, $0A, $00, $60, 6
+            STEP    8, WAVE_PULSE, NOTE_REST, 0
+            STEP    10, WAVE_PULSE, NOTE_G4, 0
+            STEP    10, WAVE_PULSE, NOTE_DS4, 0
+            STEP    45, WAVE_PULSE, NOTE_C4, -1
+            EFFECT_END
+s_draw:     EFFECT  50, $09, $00, $60, 6
+            STEP    8, WAVE_PULSE, NOTE_REST, 0
+            STEP    12, WAVE_PULSE, NOTE_G4, 0
+            STEP    25, WAVE_PULSE, NOTE_G4, 0
+            EFFECT_END
+
 hatch:      .byte $88, $11, $22, $44, $88, $11, $22, $44
 
 ; The pointer while it carries a piece: a small arrow, the piece at its
@@ -235,6 +270,7 @@ init:
         jsr     screen_take
         bcs     quit
 
+        jsr     sound_find
         jsr     make_coords
         jsr     make_shapes
         lda     #COLOR_GREEN
@@ -570,11 +606,17 @@ choose:
 @back:
         tya
         jsr     replay
-        beq     turn                    ; always
+        jmp     turn
 
 start_game:
         jsr     new_game
         jmp     turn
+
+; ------------------------------------------------------------------------
+; The sounds, when there is a KEXT for them: sound_find and play_effect
+; (sound.inc).
+; ------------------------------------------------------------------------
+        SOUND_PLAYER
 
 ; Gives A and X 0 when white is to move in the game, 1 when black is, and
 ; C clear.
@@ -588,7 +630,7 @@ side_number:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes a move of the game.
+; Makes a move of the game, with its sound, and that of what it leads to.
 ;
 ; @param A  from, with what a pawn becomes (play)
 ; @param X  to
@@ -604,8 +646,58 @@ play:
         asl     a
         adc     ticks                   ; the moment, by chance
         sta     seed
+
+        ; Something taken? A piece there, or a pawn that changes its column,
+        ; which it also does in passing.
+        lda     shown,x
+        bne     @take
+        lda     from
+        and     #SQUARE_BITS
+        tay
+        lda     shown,y
+        and     #7
+        cmp     #PAWN
+        bne     @move
+        tya
+        eor     to
+        and     #7
+        bne     @take
+@move:
+        PLAY_EFFECT s_move
+        jmp     @commit
+@take:
+        PLAY_EFFECT s_take
+@commit:
         jsr     commit
-        ; fall through
+        jsr     turn
+
+        ; What it led to.
+        lda     status
+        cmp     #W_MATED
+        beq     @mated
+        bcs     @draw                   ; the others after it
+        lda     p_check                 ; the computer in check too
+        beq     @done
+        PLAY_EFFECT s_check
+@done:
+        rts
+@draw:
+        PLAY_EFFECT s_draw
+        rts
+@mated:
+        jsr     whose_turn
+        lda     computer,x
+        bne     @won                    ; it is mated itself
+        txa
+        eor     #1
+        tax
+        lda     computer,x
+        beq     @won                    ; two players
+        PLAY_EFFECT s_lost
+        rts
+@won:
+        PLAY_EFFECT s_won
+        rts
 
 ; ------------------------------------------------------------------------
 ; Begins a turn, on ply 0: finds the legal moves, whether the game is over,

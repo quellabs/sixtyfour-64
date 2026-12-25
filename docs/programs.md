@@ -126,24 +126,12 @@ without sound:
 ```
         .include "sound.inc"
 
-        .segment "DATA"
-sound:  jmp     no_sound                ; its address written below
-
         .segment "CODE"
-        lda     #KIND_SOUND
-        jsr     kext_find
-        bcs     @none
-        sta     r2
-        stx     r2 + 1
-        LIB_ENTRY sound, SND_PLAY
-@none:
+        jsr     sound_find              ; once, at the start
         ; ...
-        lda     #<explosion
-        ldx     #>explosion
-        jsr     sound                   ; returns at once
+        PLAY_EFFECT explosion           ; returns at once
         ; ...
-no_sound:
-        rts
+        SOUND_PLAYER                    ; sound_find and play_effect
 
         .segment "RODATA"
 explosion:
@@ -152,6 +140,11 @@ explosion:
         STEP    40, WAVE_NOISE, NOTE_C4, -12
         EFFECT_END
 ```
+
+`SOUND_PLAYER` puts two small routines in the program: `sound_find` looks
+for the extension, and `play_effect` plays the effect at A/X, or does
+nothing when there is none. A program that needs the other entries finds
+the extension itself, with `kext_find`.
 
 An effect has 1 to 14 steps: how many frames (fiftieths of a second, on
 NTSC too), a waveform, a note, and what is added to the pitch each frame.
