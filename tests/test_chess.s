@@ -13,6 +13,7 @@
 ; links: zp
 
         .include "../apps/chess.s"
+        .include "sounds.inc"
 
         .export _main
         .import _exit
@@ -112,6 +113,7 @@ _main:
         bpl     @guard
         STAND_IN clear_event, t_clear
         STAND_IN timer_set, t_timer
+        HEAR_SOUNDS
         STAND_IN get_event, t_get
         STAND_IN pointer_set, t_pointer
 
@@ -235,13 +237,17 @@ _main:
         dec     t_moving
 
         ; To castling, taking in passing and a mark that takes.
+        QUIET
         MOVE    0, 7, 0, 6
+        SOUNDS  s_move
         MOVE    4, 4, 4, 5
         MOVE    3, 7, 3, 5
         CLICK   4, 5
         EXPECT  {marks + SQ_36}, TO_TAKE
         EXPECT  {marks + SQ_46}, TO_EMPTY
+        QUIET
         CLICK   3, 6
+        SOUNDS  s_take
         EXPECT  {shown + SQ_35}, 0
         EXPECT  {shown + SQ_36}, PAWN
         MOVE    0, 6, 0, 5
@@ -338,10 +344,30 @@ _main:
         MOVE    5, 2, 5, 3
         MOVE    4, 7, 4, 5
         MOVE    6, 2, 6, 4
+        QUIET
         MOVE    3, 8, 7, 4
+        SOUNDS  s_move, s_won
         EXPECT  status, W_MATED
         CLICK   4, 2
         EXPECT  picked, NO_SQUARE
+
+        ; The same, black being the computer's: lost. Then a check.
+        KEY     'n'
+        MOVE    5, 2, 5, 3
+        MOVE    4, 7, 4, 5
+        MOVE    6, 2, 6, 4
+        QUIET
+        inc     computer + 1
+        MOVE    3, 8, 7, 4
+        SOUNDS  s_move, s_lost
+        dec     computer + 1
+        KEY     'n'
+        MOVE    4, 2, 4, 4
+        MOVE    5, 7, 5, 5
+        QUIET
+        MOVE    3, 1, 7, 5
+        EXPECT  status, W_CHECK
+        SOUNDS  s_move, s_check
 
         ; A position for the third time.
         KEY     'n'
@@ -353,6 +379,7 @@ _main:
         MOVE    6, 8, 5, 6
         EXPECT  status, W_MOVE
         MOVE    5, 3, 6, 1
+        QUIET
         MOVE    5, 6, 6, 8
         pla
         tax
@@ -361,6 +388,7 @@ _main:
         jmp     @again
 @thrice:
         EXPECT  status, W_REPEATED
+        SOUNDS  s_move, s_draw
         KEY     'u'
         EXPECT  status, W_MOVE
 
@@ -369,9 +397,11 @@ _main:
         KEY     'n'
         KEY     'b'
         EXPECT  computer + 1, 1
+        QUIET
         MOVE    4, 2, 4, 4
         EXPECT  status, W_THINKS
         EXPECT  t_frames, 1
+        SOUNDS  s_move
         CLICK   3, 7                    ; not now
         EXPECT  picked, NO_SQUARE
         KEY     'u'

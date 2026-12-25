@@ -26,7 +26,7 @@ the room is needed.
 
 **Status:** steps 1 to 7 and 10 of [the plan](docs/plan.md) are built
 (10's demo skipped for now), and so are the REU (step 9) and the
-extension for sound effects, which no application uses yet. It is
+extension for sound effects, which the desktop and the games use. It is
 checked in VICE, on PAL and NTSC, with a 1541, 1571 and 1581; not on a
 real C64 yet (step 8).
 

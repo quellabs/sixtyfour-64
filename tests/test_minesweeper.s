@@ -12,6 +12,7 @@
 ; links: zp
 
         .include "../apps/minesweeper.s"
+        .include "sounds.inc"
 
         .export _main
         .import _exit
@@ -86,6 +87,7 @@ _main:
         bpl     @guard
         STAND_IN clear_event, t_clear
         STAND_IN timer_set, t_timer
+        HEAR_SOUNDS
 
         ; The characters: the menu bar's 20 and the sizes' are not touched.
         ldx     #0
@@ -175,26 +177,32 @@ _main:
 
         ; A board known: mines at (0, 0) and (2, 0), running.
         jsr     t_known
+        QUIET
         PRESS   1, 1, BUTTON_LEFT
         EXPECT  ORIGIN + STRIDE + 1, OPEN | 2
         EXPECT  left, 9 * 9 - 2 - 1
+        SOUNDS  s_open
         PRESS   0, 0, BUTTON_RIGHT
         EXPECT  ORIGIN, MINE | FLAG
         EXPECT  flags, 1
         EXPECT  digits + 2, 9
         EXPECT  digits + 1, 0
+        SOUNDS  s_flag
         PRESS   0, 0, BUTTON_LEFT               ; a flag: not opened
         EXPECT  ORIGIN, MINE | FLAG
         PRESS   1, 1, BUTTON_LEFT | BUTTON_DOUBLE       ; one flag short
         EXPECT  ORIGIN + 1, 2
+        NO_SOUND
         PRESS   2, 0, BUTTON_RIGHT
         EXPECT  flags, 2
+        QUIET
         PRESS   1, 1, BUTTON_LEFT               ; no double click
         EXPECT  ORIGIN + 1, 2
         PRESS   1, 1, BUTTON_LEFT | BUTTON_DOUBLE
         EXPECT  ORIGIN + 1, OPEN | 2
         EXPECT  state, WON                      ; the rest has no mine
         EXPECT  left, 0
+        SOUNDS  s_piece, s_won
         EXPECT  t_frames, 0
         PRESS   2, 0, BUTTON_RIGHT              ; it is over
         EXPECT  ORIGIN + 2, MINE | FLAG
@@ -207,15 +215,19 @@ _main:
         SEND    EV_MOUSE_MOVE, 11 + 3, BOARD_Y + 2 + 1, 0      ; (1, 0)
         KEY     'f'
         EXPECT  ORIGIN + 1, FLAG | 2
+        QUIET
         KEY     'F'
         EXPECT  ORIGIN + 1, 2
         EXPECT  flags, 0
+        SOUNDS  s_no_flag
         KEY     'f'
         SEND    EV_MOUSE_MOVE, 11, BOARD_Y + 2, 0
         KEY     'f'
         SEND    EV_MOUSE_MOVE, 11 + 2, BOARD_Y + 2 + 2, 0
+        QUIET
         KEY     ' '
         EXPECT  state, LOST
+        SOUNDS  s_boom, s_thud
         EXPECT  ORIGIN + 2, OPEN | MINE
         lda     TABLE + (BOARD_Y + 1) * COLUMNS + 11 + 4
         eor     field_chars + 4 * T_BOOM

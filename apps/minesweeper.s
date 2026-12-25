@@ -25,6 +25,7 @@
         .include "window.inc"
         .include "controls.inc"
         .include "charset.inc"
+        .include "sound.inc"
 
 COLUMNS         = 40            ; the table, under the menu bar
 ROWS            = 24
@@ -142,6 +143,37 @@ other_ink:  .byte 0, COLOR_BLUE, COLOR_GREEN, COLOR_RED, COLOR_PURPLE
 
         .include "minesweeper.inc"      ; the shapes
 
+; The sounds: a field opened, a piece of the board, a flag put and taken
+; away, a mine (over two voices), the game won.
+s_open:     EFFECT  10, $00, $F0, 0, 0
+            STEP    1, WAVE_NOISE, NOTE_G6, 0
+            STEP    1, WAVE_TRIANGLE, NOTE_C6 | NOTE_TIED, 0
+            EFFECT_END
+s_piece:    EFFECT  15, $28, $00, 0, 0
+            STEP    14, WAVE_NOISE, NOTE_C4, 60
+            EFFECT_END
+s_flag:     EFFECT  10, $06, $00, 0, 0
+            STEP    3, WAVE_TRIANGLE, NOTE_E5, 0
+            STEP    7, WAVE_TRIANGLE, NOTE_B5 | NOTE_TIED, 0
+            EFFECT_END
+s_no_flag:  EFFECT  10, $06, $00, 0, 0
+            STEP    3, WAVE_TRIANGLE, NOTE_B5, 0
+            STEP    7, WAVE_TRIANGLE, NOTE_E5 | NOTE_TIED, 0
+            EFFECT_END
+s_boom:     EFFECT  50, $0B, $00, 0, 0
+            STEP    3, WAVE_NOISE, NOTE_C6, 0
+            STEP    70, WAVE_NOISE, NOTE_C4 | NOTE_TIED, -5
+            EFFECT_END
+s_thud:     EFFECT  50, $0A, $00, 0, 0
+            STEP    40, WAVE_TRIANGLE, NOTE_C3, -6
+            EFFECT_END
+s_won:      EFFECT  50, $09, $00, $40, 12
+            STEP    6, WAVE_PULSE, NOTE_C5, 0
+            STEP    6, WAVE_PULSE, NOTE_E5, 0
+            STEP    6, WAVE_PULSE, NOTE_G5, 0
+            STEP    30, WAVE_PULSE, NOTE_C6, 0
+            EFFECT_END
+
         .segment "BSS"
 
 state:      .res 1
@@ -149,6 +181,7 @@ cells:      .res 256            ; the board
 todo:       .res 256            ; open fields with no mine around, those
 todos:      .res 1              ; around still to be opened; how many
 left:       .res 1              ; fields without a mine still covered
+was_left:   .res 1              ; left before a field was opened
 flags:      .res 1
 seconds:    .res 3              ; the digits
 digits:     .res 3              ; draw_mines'
@@ -188,6 +221,7 @@ init:
         jsr     screen_take
         bcs     quit
 
+        jsr     sound_find
         jsr     make_shapes
         stx     VIC_SPR0_COLOR          ; the pointer: black
         lda     #COLOR_GREY
@@ -228,6 +262,12 @@ make_shapes:
 ; ------------------------------------------------------------------------
 quit:
         rts
+
+; ------------------------------------------------------------------------
+; The sounds, when there is a KEXT for them: sound_find and play_effect
+; (sound.inc).
+; ------------------------------------------------------------------------
+        SOUND_PLAYER
 
 ; ------------------------------------------------------------------------
 ; The table's events.
@@ -316,7 +356,7 @@ press:
 @board:
         lda     event + EVENT_BUTTONS
         and     #BUTTON_RIGHT
-        bne     flag_it
+        bne     to_flag
         jsr     field_at
         lda     cells,x
         and     #OPEN
@@ -332,6 +372,8 @@ press:
 ; ------------------------------------------------------------------------
 dig:
         jsr     clear_event
+        lda     left
+        sta     was_left
         lda     state
         cmp     #WON
         bcs     no_field
@@ -347,7 +389,7 @@ dig:
         jsr     lay_mines
 @laid:
         jsr     open_field
-        jmp     spread
+        jmp     opened
 
 @around:
         lda     #0
@@ -364,6 +406,28 @@ dig:
         lda     #<open_field
         ldy     #>open_field
         jsr     each_around
+        ; fall through
+
+; ------------------------------------------------------------------------
+; After opening one field or more: how that sounds, then what comes of it.
+; ------------------------------------------------------------------------
+opened:
+        lda     state
+        cmp     #LOST
+        beq     @mine
+        lda     left
+        cmp     was_left
+        beq     no_field                ; none was covered
+        lda     todos
+        bne     @piece
+        PLAY_EFFECT s_open
+        jmp     spread
+@piece:
+        PLAY_EFFECT s_piece
+        jmp     spread
+@mine:
+        PLAY_EFFECT s_boom
+        PLAY_EFFECT s_thud
         jmp     spread
 no_field:
         rts
@@ -385,11 +449,15 @@ flag_it:
         eor     #FLAG
         sta     cells,x
         and     #FLAG
-        bne     @draw
+        bne     @put
         dec     flags
         dec     flags
-@draw:
         jsr     draw_field
+        PLAY_EFFECT s_no_flag
+        jmp     draw_mines
+@put:
+        jsr     draw_field
+        PLAY_EFFECT s_flag
         jmp     draw_mines
 
 ; ------------------------------------------------------------------------
@@ -688,6 +756,7 @@ spread:
 @next:
         inx
         bne     @field
+        PLAY_EFFECT s_won
 @over:
         ldy     #0
         jsr     set_timer

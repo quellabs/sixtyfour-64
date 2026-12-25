@@ -84,3 +84,28 @@ NOTE_REST       = $FF           ; the note is let go
 .macro EFFECT_END
         .byte   0
 .endmacro
+
+; The routines a program that only plays effects needs: SOUND_PLAYER in its
+; code gives it sound_find, to call once at its start, and play_effect,
+; which plays the effect at A/X; without a KEXT for sound it does nothing.
+; PLAY_EFFECT plays one by its name. Both change A, X, Y, r0 and r1.
+.macro SOUND_PLAYER
+sound_find:
+        lda     #KIND_SOUND
+        jsr     kext_find
+        bcs     sound_none
+        adc     #3 * SND_PLAY           ; C clear
+        sta     play_effect + 1
+        txa
+        adc     #0
+        sta     play_effect + 2
+sound_none:
+        rts
+play_effect:
+        jmp     sound_none              ; to SND_PLAY, written by sound_find
+.endmacro
+.macro PLAY_EFFECT effect
+        lda     #<(effect)
+        ldx     #>(effect)
+        jsr     play_effect
+.endmacro

@@ -12,6 +12,7 @@
 ; links: zp
 
         .include "../apps/klondike.s"
+        .include "sounds.inc"
 
         .export _main
         .import _exit
@@ -132,6 +133,7 @@ _main:
         STAND_IN clear_event, t_clear
         STAND_IN get_event, t_get
         STAND_IN timer_set, t_timer
+        HEAR_SOUNDS
         STAND_IN mul8, t_mul
         lda     #1                      ; the pointer's sprite
         sta     VIC_SPR_ENABLE
@@ -266,7 +268,9 @@ _main:
         EXPECT_CELL P2 + 2, 7, C_SUITS
         EXPECT_CELL P2 + 3, 7, C_RIGHTS + SH_LINED
         EXPECT_CELL P2, 9, 42
+        QUIET
         DRAG    P2, 7, P0, 7
+        NO_SOUND
         EXPECT  count + TABLEAU, 3
         EXPECT  count + TABLEAU + 2, 1
         EXPECT  down + TABLEAU + 2, 0
@@ -278,6 +282,7 @@ _main:
 
         ; Not on an empty pile; from where it was dropped nothing is left.
         DRAG    P0, 8, P5, 16
+        NO_SOUND
         EXPECT  count + TABLEAU, 3
         EXPECT  count + TABLEAU + 5, 0
         EXPECT_CELL P5, 16, C_TABLE
@@ -285,6 +290,7 @@ _main:
         ; The lowest card's face takes it too: the 6 of hearts, onto the
         ; foundation with the 5. A press on a foundation takes it back.
         DRAG    P0 + 1, 11, P3, 3
+        SOUNDS  s_home
         EXPECT  count + FOUNDATIONS, 2
         EXPECT_CELL P3, 1, C_RANKS + 5
         DRAG    P3, 2, P0, 9
@@ -294,9 +300,11 @@ _main:
         ; Double clicks: it goes again; the card under it may not.
         SEND    EV_MOUSE_DOWN, P0, 10, BUTTON_LEFT | BUTTON_DOUBLE
         EXPECT  count + FOUNDATIONS, 2
+        QUIET
 
         ; Undo, by its button and by its key: all as before the first drag.
         SEND    EV_MOUSE_DOWN, BUTTON_X + 2, UNDO_ROW + 1, BUTTON_LEFT
+        NO_SOUND
         EXPECT  count + FOUNDATIONS, 1
         SEND    EV_KEY_DOWN, 'u', 0, 0
         SEND    EV_KEY_DOWN, 'U', MOD_SHIFT, 0
@@ -304,7 +312,9 @@ _main:
         EXPECT  count + TABLEAU + 2, 3
         EXPECT  down + TABLEAU + 2, 1
         EXPECT  undos, 0
+        QUIET
         SEND    EV_KEY_DOWN, 'u', 0, 0
+        NO_SOUND
         EXPECT  count + TABLEAU + 2, 3
 
         ; A press on a face down card, on nothing, takes nothing.
@@ -318,6 +328,7 @@ _main:
         PUT     STOCK, 0, 1
         PUT     STOCK, 0, 2
         SEND    EV_MOUSE_DOWN, P0, 3, BUTTON_LEFT
+        NO_SOUND
         SEND    EV_KEY_DOWN, ' ', 0, 0
         EXPECT  count + STOCK, 0
         EXPECT  cards + 24, 2
@@ -456,6 +467,8 @@ _main:
         EXPECT  state, FINISHING
         SEND    EV_BROADCAST, CM_TIMER, 0, 0
         EXPECT  state, WON
+        inc     t_check
+        IS_EFFECT t_last, s_won
         EXPECT  count + FOUNDATIONS + 3, 13
         EXPECT  t_frames, FLY_FRAMES
         lda     #0
