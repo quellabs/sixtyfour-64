@@ -35,8 +35,9 @@ calls:
 
 **A main program that runs instead of the desktop**, such as a game, has
 all of `$60` to `$FF` (160 bytes) and need share it only with the
-libraries it uses. While the system starts, the C64's KERNAL uses `$90`
-and up: what the program's `boot` entry puts there is lost before `run`.
+libraries it uses. While the system starts, the boot loader uses `$90`
+and `$FB` to `$FE`: what the program's `boot` entry puts there is lost
+before `run`.
 
 **A frame hook** interrupts whatever is running. It may use bytes its
 main program keeps for it, but not `r0` to `r3`, nor bytes the
@@ -69,8 +70,8 @@ and `MAINBSS`).
 Until the system has started, the zero page has other users too, none
 of them below `$90`:
 
-- the C64's KERNAL, for the drives: from `$90` up;
-- the boot loader: `$FB` to `$FE`;
+- the C64's KERNAL, in the boot loader's first stage: from `$90` up;
+- the boot loader: `$90` and `$FB` to `$FE`;
 - the unpacker in front of the packed system (`pack/unpack.s`), before
   the kernel runs: `$9E`, `$9F`, `$A7`, `$A8`, `$AE`, `$AF` and `$FB` to
   `$FF`.

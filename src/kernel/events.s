@@ -1,26 +1,24 @@
-; The events library, EVENTS: the event queue, and key events made from
-; the keyboard's state. A main program may take it (the desktop does); a
-; game with only a frame loop can leave it out and read the state itself
-; (key_down, input_read). Usage is in sdk/events.inc.
+; The events: their queue, and key events made of the keyboard's state
+; (keyboard.s). The kernel's work in each frame's round (irq.s) puts them
+; in; the main program takes them out (queue_get), or reads the state
+; itself (key_down, input_read) and leaves them: a full queue loses the
+; new event.
 ;
 ; The queue is a ring of 64 events of 4 bytes, one always empty to tell
-; full from empty, so it holds 63; a full queue loses the new event. Its
-; head moves only with interrupts off, so events may be put from the
-; interrupt (the desktop's pointer hook) and the main loop alike; its tail
-; moves only from the main loop.
+; full from empty, so it holds 63. Its head moves only with interrupts
+; off, so events may be put from the interrupt (the desktop's pointer
+; hook) and the main loop alike; its tail moves only from the main loop.
 ;
-; EV_START hooks a routine into the kernel's frame, which compares the
-; keyboard matrix with the last frame's and sends EV_KEY_DOWN or EV_KEY_UP
-; with key_char's code and the modifiers; a held key repeats after
-; REPEAT_DELAY frames, then every REPEAT_RATE. A program that gives EVENTS
-; back must call EV_STOP first, as the code may then be thrown away. When
-; the main program ends, the kernel removes its hooks itself.
+; key_frame compares the keyboard's matrix with the last frame's and sends
+; EV_KEY_DOWN or EV_KEY_UP with key_char's code and the modifiers; a held
+; key repeats after REPEAT_DELAY frames, then every REPEAT_RATE.
 
-        .include "sixtyfour.inc"
         .include "event.inc"
 
-        .export queue_init, queue_get, queue_peek, queue_put     ; for the tests
-        .export key_frame, matrix_from
+        .export queue_get, queue_peek, queue_put, queue_flush
+        .export key_frame, events_init
+        .import matrix, modifiers, key_char, column_bit
+        .importzp event
 
 QUEUE_BYTES     = 64 * EVENT_SIZE   ; at most 256: head and tail are bytes
 QUEUE_MASK      = QUEUE_BYTES - 1
@@ -29,28 +27,16 @@ REPEAT_RATE     = 3             ; frames between repeats
 NO_KEY          = $FF
 ROWS            = 8
 
-        .segment "TAG"
+        .segment "MAINBSS"
 
-NO_ICON = 1                             ; none on the splash screen
-        LIBRARY 1, entries, "EVENTS"
-
-        .segment "CODE"
-
-entries:
-        jmp     start
-        jmp     stop
-        jmp     queue_get
-        jmp     queue_peek
-        jmp     queue_put
-        jmp     queue_init
+; Cleared when the main program ends, its events with it.
+head:        .res 1             ; where the next event goes
+tail:        .res 1             ; where the next event comes from
 
         .segment "BSS"
 
 queue:       .res QUEUE_BYTES
-head:        .res 1             ; where the next event goes
-tail:        .res 1             ; where the next event comes from
 previous:    .res ROWS          ; the matrix as the last frame had it
-modifiers:   .res 1             ; the MOD_ bits held this frame
 repeat_key:  .res 1             ; the key that repeats, or NO_KEY
 repeat_wait: .res 1             ; frames until it repeats
 row:         .res 1             ; key_frame's: the row being compared
@@ -58,71 +44,41 @@ changed:     .res 1             ; and the bits of it that changed
 column:      .res 1
 key_event:   .res EVENT_SIZE    ; the key event being made
 
-        .segment "CODE"
+        .segment "BOOT"
 
 ; ------------------------------------------------------------------------
-; Starts: empties the queue, takes keys held now as held (no events for
-; them) and hooks the kernel's frame.
-;
-; @return C  set when the kernel has no room for the hook
+; Has no key repeat yet.
 ; ------------------------------------------------------------------------
-start:
-        jsr     queue_init
-        jsr     key_matrix
-        jsr     matrix_from
-        ldx     #ROWS - 1
-@row:
-        jsr     matrix_row
-        sta     previous,x
-        dex
-        bpl     @row
+events_init:
         lda     #NO_KEY
         sta     repeat_key
-
-        lda     #<key_frame
-        ldx     #>key_frame
-        ldy     #HOOK_FRAME
-        jmp     frame_hook
-
-; ------------------------------------------------------------------------
-; Stops: unhooks the kernel's frame.
-; ------------------------------------------------------------------------
-stop:
-        lda     #<key_frame
-        ldx     #>key_frame
-        jmp     frame_unhook
-
-; ------------------------------------------------------------------------
-; Points matrix_row at the keyboard's state.
-;
-; @param A  its address, low byte (X high byte), as key_matrix gives it
-; ------------------------------------------------------------------------
-matrix_from:
-        sta     matrix_row + 1
-        stx     matrix_row + 2
         rts
 
+        .segment "HICODE"
+
 ; ------------------------------------------------------------------------
-; Empties the queue.
+; Empties the queue (jump table).
 ; ------------------------------------------------------------------------
-queue_init:
-        lda     #0
+queue_flush:
+        php
+        sei
+        lda     tail
         sta     head
-        sta     tail
+        plp
         rts
 
 ; ------------------------------------------------------------------------
 ; Adds an event at the head, from the main loop or the interrupt; lost if
-; the queue is full. Uses no zero page.
+; the queue is full (jump table). Uses no zero page.
 ;
 ; @param A  the event's 4 bytes, low byte of their address (X high byte)
 ; @return C  set when the queue was full
 ; ------------------------------------------------------------------------
 queue_put:
-        sta     @from + 1
-        stx     @from + 2
         php
         sei
+        sta     @from + 1
+        stx     @from + 2
 
         lda     head                    ; full if the new head meets the tail
         clc
@@ -153,7 +109,7 @@ queue_put:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the event at the tail into event (zero page).
+; Takes the event at the tail into event, in zero page (jump table).
 ;
 ; @return C  set when the queue was empty
 ; ------------------------------------------------------------------------
@@ -179,7 +135,7 @@ queue_get:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells the type of the next event without taking it out.
+; Tells the type of the next event without taking it out (jump table).
 ;
 ; @return A  its type
 ; @return C  set when the queue is empty
@@ -196,39 +152,25 @@ queue_peek:
         rts
 
 ; ------------------------------------------------------------------------
-; The frame hook: an event for each key that went down or up since the
-; last frame, then the held key's repeat. Uses no zero page.
+; Each frame, after keyboard_scan, from the interrupt: an event for each
+; key that went down or up since the last frame, then the held key's
+; repeat. Uses no zero page.
 ; ------------------------------------------------------------------------
 key_frame:
-        ldx     #ROWS
-        jsr     matrix_row
-        sta     modifiers
-
         ldx     #ROWS - 1
 @row:
         stx     row
-        jsr     matrix_row
+        lda     matrix,x
         eor     previous,x
         beq     @same
         jsr     row_changed
         ldx     row
 @same:
-        jsr     matrix_row
+        lda     matrix,x
         sta     previous,x
         dex
         bpl     @row
         jmp     repeat
-
-; ------------------------------------------------------------------------
-; Reads a byte of the keyboard's state: a row, or after the 8 rows the
-; MOD_ bits. matrix_from writes in its address.
-;
-; @param X  which byte
-; @return A  the byte; X kept
-; ------------------------------------------------------------------------
-matrix_row:
-        lda     $FFFF,x
-        rts
 
 ; ------------------------------------------------------------------------
 ; Sends an event for each column of a row that went down or up.
@@ -243,7 +185,7 @@ row_changed:
 @column:
         ldy     column
         lda     changed
-        and     bit_of,y
+        and     column_bit,y
         beq     @next
 
         ; The key: row * 8 + column; down or up by this frame's matrix.
@@ -254,9 +196,8 @@ row_changed:
         ora     column
         sta     key_event + EVENT_KEY
         ldx     row
-        jsr     matrix_row
-        ldy     column
-        and     bit_of,y
+        lda     matrix,x
+        and     column_bit,y
         beq     @up
         jsr     went_down
         jmp     @next
@@ -335,7 +276,3 @@ repeat:
         jmp     send_key
 @done:
         rts
-
-        .segment "RODATA"
-
-bit_of: .byte   $01, $02, $04, $08, $10, $20, $40, $80

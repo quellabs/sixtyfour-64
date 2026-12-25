@@ -1,16 +1,16 @@
-; Unit test of the event queue (the EVENTS library, libraries/events.s),
-; run under sim65.
+; Unit test of the event queue (src/kernel/events.s), run under
+; sim65.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/events zp
+; links: events keyboard zp
 
         .include "event.inc"
 
         .export _main
         .import _exit
-        .import queue_init, queue_put, queue_get
+        .import queue_flush, queue_put, queue_get
         .importzp event
 
         .segment "BSS"
@@ -28,7 +28,7 @@ an_event: .res EVENT_SIZE       ; put_event's
 _main:
         lda     #0
         sta     check
-        jsr     queue_init
+        jsr     queue_flush
 
         ; 1: an empty queue gives nothing.
         inc     check
@@ -83,6 +83,12 @@ _main:
         lda     #$77
         jsr     put_event
         bcs     fail
+
+        ; 7: emptied, it gives nothing.
+        inc     check
+        jsr     queue_flush
+        jsr     queue_get
+        bcc     fail
 
         lda     #0
         tax

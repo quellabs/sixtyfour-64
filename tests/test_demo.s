@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/demo desk main fullscreen app seg timer dos file library dialog controls cluster input menu window desktop view group program draw rect math dirty ../libraries/events evlink pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp settings
+; links: ../tests/demo desk main fullscreen app seg timer dos file library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error ../tests/directory shared deskzp settings
 
         .include "hw.inc"
         .include "charset.inc"
@@ -18,7 +18,7 @@
 
         .export _main
         .import _exit, demo_setup, get_event, pending, call_method
-        .import queue_init, queue_put, queue_peek
+        .import queue_flush, queue_put, queue_peek
         .import redraw, dirty_count, menu_idle
         .import settings_boot, settings_read, look_set
         .import desk_pattern, desk_color, desk_border
@@ -98,7 +98,7 @@ some_settings:
 _main:
         lda     #0
         sta     check
-        jsr     queue_init
+        jsr     queue_flush
         lda     #<no_settings
         ldx     #>no_settings
         jsr     settings_boot

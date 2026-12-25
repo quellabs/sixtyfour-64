@@ -1,7 +1,7 @@
 ; The keyboard, built from quellabs/c64's keyboard_driver: a table-driven
 ; scan of the 8 by 8 matrix, several keys at once, C= and CTRL as
 ; modifiers, ASCII codes. It keeps the state only (which keys are down,
-; what a key gives); the EVENTS library makes events of it.
+; what a key gives); events.s makes events of it.
 ;
 ; Called from the interrupt each frame, after the mouse has read the
 ; paddle lines. A key's number is row * 8 + column, the row picked by a 0
@@ -16,6 +16,7 @@
         .export port1_lines
         .export column_bit              ; video.s's sprites too
         .export key_down, key_char, key_matrix, key_any
+        .export matrix, modifiers       ; events.s's too
 
 ; The modifier keys' numbers.
 KEYNUM_LSHIFT   = 1*8 + 7
@@ -193,7 +194,7 @@ key_char:
 
 ; ------------------------------------------------------------------------
 ; Gives where the keyboard's state is (jump table), for a program that
-; reads it each frame (EVENTS): the 8 rows (a bit per column, 1 = down),
+; reads it each frame: the 8 rows (a bit per column, 1 = down),
 ; then the MOD_ bits. Read only: the interrupt writes them.
 ;
 ; @return A  the address, low byte (X high byte)

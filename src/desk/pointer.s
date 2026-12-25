@@ -2,7 +2,7 @@
 ; events they make. A frame hook, in both rounds of the kernel's
 ; interrupt, reads the devices (input_read), moves the sprite, sends
 ; EV_MOUSE_MOVE when the pointer enters another cell, and once a frame
-; EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO into the EVENTS queue.
+; EV_MOUSE_DOWN, EV_MOUSE_UP and EV_MOUSE_AUTO into the kernel's event queue.
 ;
 ; Everything here but pointer_init and pointer_set runs in the
 ; interrupt, and uses no zero page.

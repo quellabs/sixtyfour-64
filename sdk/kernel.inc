@@ -67,7 +67,7 @@
         J       frame_unhook            ; A/X a routine
 
         ; Input (src/kernel/keyboard.s, devices.s), from API_VERSION 6: the
-        ; state, as the IRQ last read it; events are the EVENTS library's.
+        ; state, as the IRQ last read it; its events are below.
         J       key_down                ; A a key (row * 8 + column): Z clear when down
         J       key_char                ; A a key, X MOD_ bits: A its code, Z KEY_NONE
         J       key_matrix              ; A/X the 8 rows (1 = down), then the MOD_ bits
@@ -99,3 +99,12 @@
         ; Otherwise they are used as libraries are: lib_use, lib_find and
         ; lib_release take a segment's name (SEGMENT_NAME).
         J       lib_end                 ; Y an owner: its segments forgotten, before its memory goes
+
+        ; Events (src/kernel/events.s, event.inc), from API_VERSION 21: keys
+        ; going down and up and a held key's repeat, put in each frame, and
+        ; what a program puts in itself.
+        J       queue_get               ; the oldest event into event; C none
+        J       queue_peek              ; A the next event's type; C none
+        J       queue_put               ; A/X an event's 4 bytes: put at the end, from
+                                        ; a frame hook too; C full (uses no zero page)
+        J       queue_flush             ; the events waiting forgotten

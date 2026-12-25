@@ -9,7 +9,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/clear_zp ext frame o65 decrunch memory kext devices keyboard ../libraries/events zp io program view group draw rect math dirty shared deskzp
+; links: ../tests/clear_zp ext frame o65 decrunch memory kext devices keyboard events zp io program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"

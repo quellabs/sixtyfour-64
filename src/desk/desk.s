@@ -22,7 +22,7 @@
         .export desk_open, select_target, desk_shell, background
 
         .importzp self, target, event
-        .import events_link, pointer_init, font_take, font_build
+        .import queue_flush, pointer_init, font_take, font_build
         .import view_shutdown, program_handle_event, group_set_state
         .import group_change_bounds, group_valid, group_class
         .import background_class, window_init, window_class, frame_class
@@ -76,7 +76,7 @@ desk_boot:
         rts
 
 ; ------------------------------------------------------------------------
-; Builds the font, starts EVENTS and the pointer, puts the desk together,
+; Builds the font, starts the pointer, puts the desk together,
 ; starts the shell and runs the program. Never returns. A shell not read
 ; at boot is read again now, which says why it cannot start.
 ; ------------------------------------------------------------------------
@@ -84,7 +84,7 @@ desk_start:
         ; The desktop's font, built with FONT, which is given back as it
         ; is used once. Without it the kernel's font stays.
         jsr     font_build
-        jsr     events_link             ; events before the pointer that makes some
+        jsr     queue_flush             ; keys pressed before there was a desk
         jsr     pointer_init
         jsr     desk_setup
         jsr     desk_put

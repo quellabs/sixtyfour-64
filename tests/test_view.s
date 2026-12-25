@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: view group program draw rect math dirty ../libraries/events zp io ext frame o65 decrunch memory kext shared deskzp
+; links: view group program draw rect math dirty events keyboard zp io ext frame o65 decrunch memory kext shared deskzp
 
         .include "view.inc"
         .include "event.inc"
@@ -22,7 +22,7 @@
         .import view_set_state, view_change_bounds, view_valid, view_shutdown
         .import insert, remove, make_first, end_modal, exec_view, message
         .import enable_command, disable_command, command_enabled
-        .import enable_all_commands, msg_info, queue_init, queue_put
+        .import enable_all_commands, msg_info, queue_flush, queue_put
         .import full_paint_area, move_to
 
 ID = V_HELP                     ; a logging view's number
@@ -164,7 +164,7 @@ log_n:  .res 1
 _main:
         lda     #0
         sta     check
-        jsr     queue_init
+        jsr     queue_flush
         jsr     full_paint_area
         jsr     enable_all_commands
         lda     #1
@@ -330,7 +330,7 @@ move_checks:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a key in the queue, as EVENTS' frame hook would.
+; Puts a key in the queue, as key_frame would.
 ;
 ; @param A  its code
 ; ------------------------------------------------------------------------

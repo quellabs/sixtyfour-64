@@ -21,7 +21,7 @@
         .importzp ticks
         .import brk_at
 
-        .import keyboard_scan
+        .import keyboard_scan, key_frame
         .import frame_hook, hooks_run, hook_count, hooks_kept
         .export nmi_ignore, reset
 
@@ -101,14 +101,14 @@ start_irq:
 
 ; ------------------------------------------------------------------------
 ; Turns the raster interrupt on, the others off, with the kernel's own
-; work in the frame's round (keyboard_scan: the keyboard, then the
-; devices' buttons) put after the extensions' (started before): these
+; work in the frame's round (frame_work: the keyboard, the devices'
+; buttons, the key events) put after the extensions' (started before): these
 ; stay.
 ; ------------------------------------------------------------------------
 irq_init:
         jsr     irq_off
-        lda     #<keyboard_scan
-        ldx     #>keyboard_scan
+        lda     #<frame_work
+        ldx     #>frame_work
         ldy     #HOOK_FRAME
         jsr     frame_hook
         lda     hook_count
@@ -139,7 +139,7 @@ irq_init:
 ; The IRQ, at FRAME_LINE and MOUSE_LINE in turn, each setting the other's
 ; line: calls the routines of its round (frame.s), 0 the frame's and 1 the
 ; half-way one. The extensions' come first, while port 1's paddle lines
-; are still picked for the 1351, then the kernel's keyboard_scan, then the
+; are still picked for the 1351, then the kernel's frame_work, then the
 ; hooks of programs. The frame's round counts the frame first, so its
 ; routines see ticks already moved on.
 ; ------------------------------------------------------------------------
@@ -183,6 +183,11 @@ irq_done:
         tax
         pla
         rti
+
+; The kernel's own work in the frame's round.
+frame_work:
+        jsr     keyboard_scan
+        jmp     key_frame
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to
