@@ -120,7 +120,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `src/desk/` | the rest of `DESKTOP`: its jump table, the desk, applications, the pointer |
 | `src/include/` | the system's own include files |
 | `sdk/` | what programs build against |
-| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SID`; the serial bus's routines, which the boot loader shares |
+| `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SOUND`; the serial bus's routines, which the boot loader shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
 | `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |

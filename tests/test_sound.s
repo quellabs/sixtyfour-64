@@ -1,4 +1,4 @@
-; Unit test of the SID extension (ext/sid.s), run under sim65, where the
+; Unit test of the SOUND extension (ext/sound.s), run under sim65, where the
 ; SID's registers are plain memory: what is written there, frame by frame,
 ; for PAL and NTSC. Its entries are called through its entry table, as a
 ; program does; whose code calls is a stand-in's to say.
@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../ext/sid
+; links: ../ext/sound
 
         .include "sixtyfour.inc"
         .include "hw.inc"

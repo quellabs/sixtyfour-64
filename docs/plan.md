@@ -1728,7 +1728,7 @@ Designed and built 2026-12-25; the desktop and the games use it.
 forgets. Songs come later (below).
 
 Sound is a kernel extension of kind `KIND_SOUND` (*The kernel on its
-own*, decision 4), the first one the file `SID` (`ext/sid.s`). A program
+own*, decision 4), the first one the file `SOUND` (`ext/sound.s`). A program
 finds it with `kext_find` and calls its entries directly, as it does
 `REU`'s. Without one there is no sound: programs check C and go on.
 
@@ -1856,7 +1856,7 @@ sees half an effect, and interrupts stay on.
 
 ### Building it
 
-1. `KIND_SOUND` in `tag.inc`, `sdk/sound.inc`, `ext/sid.s`, and `SID` on
+1. `KIND_SOUND` in `tag.inc`, `sdk/sound.inc`, `ext/sound.s`, and `SOUND` on
    the disk and in the list of extensions, after the pointing devices.
    There is no probe to do: every C64 has a SID. Tests on the numbers it
    writes: notes on PAL and NTSC, slides and their ends, the voice chosen,
