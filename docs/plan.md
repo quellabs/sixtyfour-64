@@ -1668,6 +1668,29 @@ to change.)
   dragging, the colours, Cancel putting the old look back, Save kept through a
   restart, the extensions' record as it was.
 
+## The memory map
+
+`MEMMAP` (`apps/memmap.s`, built 2026-12-25; the user's idea) shows the
+heap: a cell for each 128 bytes, a row for each 4 KiB, in the colour of
+whose block it is (the system, a library, the desktop, an application, or
+free). A block picked with a click or the cursor keys is described under
+it: its place, its size, its program, and whether it is fixed, locked,
+purgeable or swappable.
+
+- **It needs nothing from the kernel.** The heap runs from `HEAP_LOW` to
+  `HEAP_END` (`sdk/memory.inc`), its blocks end to end, so the program goes
+  from header to header. It only reads, and only the main loop allocates.
+- **The names come from the memory itself**: a program's code starts with
+  its tag, its data block names the handle of its code (`H_MASTER`), and
+  its other blocks have its owner.
+- A cell shows the block its middle is in, so a block of less than 128
+  bytes may not show; the cursor keys reach it. Free blocks side by side,
+  which the allocator joins only when it needs them, count as one.
+- It looks twice a second (`timer_set`) and draws only when something
+  changed.
+- `tests/test_memmap.s`. In VICE each cell compared with the heap, as
+  applications were started and ended.
+
 ## Memory beyond 64 KiB
 
 The 6510 has no memory management unit: no page tables and no page

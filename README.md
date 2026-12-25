@@ -38,7 +38,10 @@ click, or SPACE). Its File menu renames, deletes and copies files; the
 extension manager (`EXTMANAGER`, started from the filer) chooses the
 extensions loaded at the next start (`RAMDISK`, a drive in the REU's
 memory, is off until turned on there, and needs `REU` on). `APPEARANCE`
-chooses the desktop's pattern, its colour and the border's.
+chooses the desktop's pattern, its colour and the border's. `MEMMAP` shows
+the memory as a map, in colours for whose each block is, and follows it as
+programs come and go; click a block, or go through them with the cursor
+keys, to see which program's it is, its size and whether it can move.
 
 `CALC64` is a spreadsheet of 26 columns and 255 rows, with decimal
 numbers and formulas (`=SUM(A1:A9)*2`; also `MAX`, `MIN`, `COUNT` and
@@ -122,7 +125,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SOUND`; the serial bus's routines, which the boot loader shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |
