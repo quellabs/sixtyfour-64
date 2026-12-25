@@ -3,10 +3,11 @@
 ; alone. The rules and the computer's search are in chesseng.inc.
 ;
 ; The mouse: press a piece to see where it can go: a green dot on an empty
-; square, red for a piece it can take. Then click one of those, or drag the
-; piece there with the button held. A pawn that reaches the last row asks
-; what it becomes. The lines on the sheet beside the board change what they
-; say; their keys are their first letters.
+; square, red for a piece it can take; a click on it again hides that.
+; Then click one of those, or drag the piece there with the button held. A
+; pawn that reaches the last row asks what it becomes. The lines on the
+; sheet beside the board change what they say; their keys are their first
+; letters.
 ;
 ; A square is 2 by 2 cells. A cell has one colour of its own and the
 ; paper's, white; so white's pieces are outlines, the dark squares are
@@ -180,6 +181,7 @@ CARRIED_ROW     = 5             ; the piece's first of the 21 rows
 shown:      .res 128            ; the game's position, whatever the search does
 marks:      .res 128            ; TO_, for the piece picked
 picked:     .res 1              ; its square, or NO_SQUARE
+another:    .res 1              ; pick's: 0 when it was picked already
 target_at:  .res 1              ; where the pawn that asks goes
 status:     .res 1              ; W_
 flip:       .res 1              ; SQUARE_BITS when black is at the bottom
@@ -715,15 +717,16 @@ press:
         beq     @not_there
         bcs     @done
         lda     marks,x
-        bne     move_to
+        beq     @no_mark
+        jmp     move_to
+@no_mark:
         lda     shown,x
         eor     game_side
         beq     @nothing                ; white's turn, an empty square
         cmp     #BLACK
         bcc     pick
 @nothing:
-        jsr     unpick
-        jmp     draw_board
+        jmp     pick_none
 @not_there:
         jmp     turn                    ; the pawn stays
 @done:
@@ -732,12 +735,16 @@ press:
 ; ------------------------------------------------------------------------
 ; Picks a piece and shows where it can go; then waits for the button to go
 ; up, the piece going along with the pointer. Let go on a square it can go
-; to, it does; else it stays picked, for a click on one.
+; to, it does; else it stays picked, for a click on one. A piece picked
+; already and let go where it was is picked no more.
 ;
 ; @param X  its square
 ; ------------------------------------------------------------------------
 pick:
         stx     index
+        txa
+        eor     picked
+        sta     another
         jsr     unpick
         ldx     index
         stx     picked
@@ -787,8 +794,14 @@ pick:
         jsr     square_at
         bcs     off_board
         lda     marks,x                 ; none where it was
-        beq     off_board
-        ; fall through
+        bne     move_to
+        txa
+        eor     picked
+        ora     another
+        bne     off_board
+pick_none:
+        jsr     unpick
+        jmp     draw_board
 
 ; ------------------------------------------------------------------------
 ; Moves the piece picked; a pawn that reaches the last row asks first.

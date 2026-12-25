@@ -202,6 +202,12 @@ _main:
         EXPECT  picked, SQ_42
         EXPECT  {marks + SQ_53}, 0
         EXPECT  {marks + SQ_44}, TO_EMPTY
+        CLICK   4, 2                    ; again: hidden, and again: shown
+        EXPECT  picked, NO_SQUARE
+        EXPECT  {marks + SQ_44}, 0
+        CLICK   4, 2
+        EXPECT  picked, SQ_42
+        EXPECT  {marks + SQ_44}, TO_EMPTY
         CLICK   4, 6
         EXPECT  picked, NO_SQUARE
         EXPECT  {marks + SQ_44}, 0
