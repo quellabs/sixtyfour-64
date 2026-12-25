@@ -1723,9 +1723,9 @@ shows, whether swapping is on or not.
 
 ## Sound
 
-Designed 2026-12-25; the extension and the desktop's part are built
-(steps 1 and 2 below), no application uses it yet. **Effects only** for now (user's choice):
-short sounds a program starts and forgets. Songs come later (below).
+Designed and built 2026-12-25; the desktop and the games use it.
+**Effects only** for now (user's choice): short sounds a program starts and
+forgets. Songs come later (below).
 
 Sound is a kernel extension of kind `KIND_SOUND` (*The kernel on its
 own*, decision 4), the first one the file `SID` (`ext/sid.s`). A program
