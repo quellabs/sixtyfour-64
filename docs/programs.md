@@ -119,7 +119,7 @@ PAL machine, 60 on an NTSC one.
 
 ## Sound
 
-A kernel extension of kind `KIND_SOUND` (`SID`) plays short effects. A
+A kernel extension of kind `KIND_SOUND` (`SOUND`) plays short effects. A
 program finds its entries by the kind; when there is none, it goes on
 without sound:
 

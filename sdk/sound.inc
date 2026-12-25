@@ -1,5 +1,5 @@
 ; Sound (docs/plan.md, "Sound"): the entries of a KIND_SOUND KEXT (tag.inc,
-; "Entry tables"), such as SID (ext/sid.s), and the effects they play.
+; "Entry tables"), such as SOUND (ext/sound.s), and the effects they play.
 ;
 ; A program asks for it with kext_find (A = KIND_SOUND), refuses one whose
 ; version (Y) is below SND_VERSION, and calls its entries through JMPs of

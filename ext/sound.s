@@ -29,7 +29,7 @@ LAST_BYTE       = EF_STEPS + ES_MAX * ES_SIZE
 
         .segment "TAG"
 
-        EXTENSION KIND_SOUND, 1, 0, 0, start, 0, 0, 0, 0, interrupt, entries, "SID"
+        EXTENSION KIND_SOUND, 1, 0, 0, start, 0, 0, 0, 0, interrupt, entries, "SOUND"
 
         .segment "RODATA"
 
