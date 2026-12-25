@@ -2390,7 +2390,9 @@ Done after 7h was moved (user's choice, 2026-12-19).
   meanwhile.
 - **The drive program is shared:** `ext/fast1541.inc` holds the
   constants and `ext/fastdrive.inc` the program, which both the boot
-  loader and IEC.KXT include. It now finds the disk's ID itself (a SEEK
+  loader and IEC.KXT include. What must fit its timing on the C64's side
+  is in `fast1541.inc` too, as macros: the bad line check and reading a
+  byte's four pairs. It now finds the disk's ID itself (a SEEK
   job on the directory's track): after the system resets the drives,
   the DOS no longer knows it, and every block read failed with job error
   `$0B`.

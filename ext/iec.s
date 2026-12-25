@@ -29,10 +29,8 @@
         .include "sixtyfour.inc"
         .include "hw.inc"
         .include "request.inc"
-        .include "fast1541.inc"
         .include "bus.inc"
-
-KEEP_BITS       = %00000111     ; CIA2_PRA: the VIC-II's bank, RS-232's output
+        .include "fast1541.inc"
 
 ; The pointer sprite's lines, for byte_in: from SPRITE_BEFORE lines before
 ; its first, SPRITE_LINES in all, the VIC-II may take cycles in the next
@@ -46,10 +44,7 @@ SPRITE_LINES    = 25
 LOW_COPY        = 312 - 256
 LOW_COPY_LINES  = 20
 
-; The file read fast: its state, and what a drive is.
-F_MORE          = 0
-F_ENDED         = 1
-F_FAILED        = 2
+; What a drive is.
 DOS_1541        = 1             ; dos_kind: runs a 1541's DOS
 DOS_OTHER       = 2             ; does not (0: not asked yet)
 
@@ -941,22 +936,8 @@ send_command:
 ; @return C  set when it did not start
 ; ------------------------------------------------------------------------
 wait_start:
-        lda     CIA2_PRA
-        and     #KEEP_BITS
-        sta     f_ready
-        sta     cmd_at
-        lsr
-        lsr
-        eor     cmd_at
-        sta     bi_fix + 1              ; what the other bits add to a byte
-        lda     f_ready
-        ora     #DATA_OUT
-        sta     f_busy
-        lda     VIC_CTRL1
-        and     #%00000111
-        sec
-        adc     #0
-        sta     bi_scroll + 1
+        KEEP_LINES f_ready, f_busy, bi_fix, cmd_at
+        KEEP_SCROLL bi_scroll
 
         lda     f_busy
         sta     CIA2_PRA
@@ -1068,30 +1049,10 @@ bi_seen:
 bi_low:                                 ; last line to line 0 one refuses
         cmp     #0                      ; LOW_COPY_LINES near the top, else 0
         bcc     bi_later
-        lda     VIC_RASTER
-        sec
-bi_scroll:
-        sbc     #0
-        and     #%00000111
-        cmp     #5
+        CHECK_LINE bi_scroll
         bcs     bi_later
 
-        stx     CIA2_PRA                ; ready
-        DELAY   FIRST_PAIR
-        lda     CIA2_PRA                ; bits 0 and 1 in 6 and 7
-        lsr
-        lsr
-        DELAY   4
-        eor     CIA2_PRA                ; bits 2 and 3
-        lsr
-        lsr
-        DELAY   4
-        eor     CIA2_PRA                ; bits 4 and 5
-        lsr
-        lsr
-        DELAY   4
-        eor     CIA2_PRA                ; bits 6 and 7
-        sty     CIA2_PRA                ; not ready
+        READ_PAIRS
 bi_fix:
         eor     #0                      ; the other bits read, undone
         cli
