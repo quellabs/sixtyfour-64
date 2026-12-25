@@ -28,7 +28,7 @@
 
 ; The heap starts after the jump table and the main program's room.
 HEAP_START      = (__JUMPTAB_RUN__ + __JUMPTAB_SIZE__ + $FF) & $FF00
-LOW_START       = $0200         ; the KERNAL's work area: the heap's after boot
+LOW_START       = HEAP_LOW      ; the KERNAL's work area: the heap's after boot
         .assert HEAP_START = __JUMPTAB_RUN__ + __JUMPTAB_SIZE__, error, "the system's low block must reach the heap"
         .assert __BSS_RUN__ = __HIBSS_RUN__ + __HIBSS_SIZE__, error, "BSS must follow HIBSS"
         .assert __MAINBSS_RUN__ = __BSS_RUN__ + __BSS_SIZE__, error, "MAINBSS must follow BSS"
@@ -226,8 +226,9 @@ boot_done:
         ldx     #>(POINTER_SPRITE + 64)
         jsr     set_r1
         jsr     mem_grow_fixed
-        lda     #<CHARSET
-        ldx     #>CHARSET
+        lda     #<HEAP_END
+        ldx     #>HEAP_END
+        .assert HEAP_END = CHARSET, error, "the heap goes up to the character set"
         jsr     grow_to
         jmp     main_run
 

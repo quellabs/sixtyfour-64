@@ -43,9 +43,11 @@ GROUP_NEXT      = 0             ; 2: the next group, or 0
 GROUP_ENTRIES   = 2
 MP_GROUP_SIZE   = GROUP_ENTRIES + MP_PER_GROUP * MP_SIZE
 
-; The heap's end (docs/plan.md, "Memory"): the screen. It starts after
-; the kernel's first part (src/kernel/system.s).
-HEAP_END        = $C000
+; The heap (docs/plan.md, "Memory"): one block after the other, from
+; HEAP_LOW, once the start is over, to its end, the character set; the
+; screen and the pointer's sprite are in a fixed block of it.
+HEAP_LOW        = $0200
+HEAP_END        = $C800
 
 ; Owners: the kernel and the extensions; the libraries; the main program
 ; (step 10b: all from OWNER_LIBRARY on goes when another main program
