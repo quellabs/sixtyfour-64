@@ -4681,6 +4681,52 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     | Logo | 10.0, 12.1 s | 10.8, 13.0 s | 10.8, 11.2 s |
     | Main program | 48.8, 51.4 s | 49.6, 52.1 s | 89.5, 89.8 s |
 
+## Idea: office applications
+
+**Ideas, not decided** (talked over on 2026-12-25). Nothing here is
+approved design; each part needs its own design, and the user's yes, before
+it is built.
+
+A small set that works together, rather than many programs:
+
+| Application | What there is | What is wanted |
+|---|---|---|
+| **Word processor** | `NOTEPAD`: plain text, 3,072 characters | word wrap, longer documents (in handles that may wait in the REU), bold, underline, centring, find and replace, page numbers, a preview. A program of its own: `NOTEPAD` stays small, for text files. On the screen bold and underline are colours |
+| **Spreadsheet** | `CALC64` | column widths, more functions (`docs/spreadsheet.md`) |
+| **Card file** | nothing | addresses, a collection, a stock; later letters to every address in it |
+
+What ties them together is *The clipboard*. A possible order: the
+clipboard, the word processor, the rest of `CALC64`, the card file.
+
+Not now: a calendar (the C64 forgets the date when it is off), a drawing
+program (the desktop is text), presentations.
+
+### Printing: open
+
+**How is the user's to decide; nothing of it is built before that.** No
+Commodore printers (the user: nobody has one any more). What was talked
+over:
+
+- **A PDF file.** Uncompressed, a page of text in a PDF is itself nearly
+  all text. The standard fonts (Courier, Helvetica, Times) are only named,
+  bold and italic with them. It can be written to disk a page at a time;
+  only where each part begins is kept until the end. Courier is simplest,
+  its letters all as wide; the others need a table of widths to wrap
+  lines. The file goes to a PC on an SD card or in a disk image, or over a
+  network. It works on every C64 with a drive.
+- **A network laser printer,** straight from the C64: a connection to port
+  9100 and the page in the printer's language, PCL or PostScript; the
+  latter is much like a PDF inside, so one library might write both. Not
+  for printers with USB alone, nor for host-based ones, which want the page
+  drawn by the PC in a format of their own. Printers differ: a report has
+  one that lists these languages and still did not print reliably what was
+  sent to that port. To try first from a PC, with a test page.
+- **The network for it** is the next idea's: an Ultimate cartridge opens
+  TCP connections for the C64; whether a WiC64 does is to be looked up.
+
+It would be two parts: a library that makes the pages, for the word
+processor and `CALC64` alike, and an extension that sends them.
+
 ## Idea: networking
 
 **An idea, not decided** (talked over on 2026-12-20). Nothing here is
