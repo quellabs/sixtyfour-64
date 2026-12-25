@@ -4701,6 +4701,53 @@ clipboard, the word processor, the rest of `CALC64`, the card file.
 Not now: a calendar (the C64 forgets the date when it is off), a drawing
 program (the desktop is text), presentations.
 
+### The word processor
+
+After WordPerfect 5.1 (the user's idea, 2026-12-25), a text-mode program
+too. The direction is agreed; how it is built is still to be designed.
+
+**Taken from it:**
+
+- **Codes in the text:** bold on, bold off, centre are each a byte or two
+  between the letters, so reading from the start gives the formatting.
+- **Reveal Codes:** the window split, the text above and the same text with
+  its codes below (`[BOLD]Dear[bold]`), where a code can be deleted.
+- **Colours for formatting:** bold in one, underline in another.
+- **A nearly empty screen:** the text, and one line at the bottom with the
+  page, the line and the position.
+- **Soft and hard returns:** the program breaks the lines, and only the
+  user's own RETURN is in the text.
+- **Undelete:** the last three pieces deleted can be brought back.
+- **A preview** of the page's layout.
+- **Merge:** a letter to every address in the card file.
+
+**Lines wrap to the window.** A printed line has some 65 characters, the
+screen 40. The whole text is in sight while writing, and the lines break
+elsewhere on paper: the bottom line and the preview tell where the pages
+end.
+
+**Few shortcuts** (the user's wish; WordPerfect had some 40): only for what
+is done while typing. The menus have everything, each shortcut beside its
+item.
+
+| Keys | |
+|---|---|
+| C=+O, S, X, C, V, Q, C= with a cursor key | as in the other programs |
+| C=+B, C=+U | bold, underline: on or off for the selection, else for what is typed next |
+| C=+F | find |
+| C=+Z | brings back what was deleted (`CALC64`'s undo is to have it too) |
+| F3 | Reveal Codes |
+
+Only in the menus: New, Save as, replace, centring, page breaks, margins,
+page numbers, the preview, merge, printing. No keys of their own for
+deleting a word or a line: select, then DEL.
+
+**In the clipboard** other programs find the plain text; its codes go in the
+own part (`CL_OWN`).
+
+**Not at first:** a spelling checker (a large dictionary, a slow drive),
+tables, columns, footnotes, pictures, macros.
+
 ### Printing: open
 
 **How is the user's to decide; nothing of it is built before that.** No
