@@ -20,6 +20,7 @@
         .import queue_get, redraw, dirty_count, call_method, draw_view
         .import io_take_reply, ext_idle
         .import timer_deliver           ; timer.s
+        .import sound_follow            ; sound.s
         .import insert, remove, set_current, set_state_of
         .import with_view, with_owner, clear_event      ; view.s
 
@@ -76,7 +77,8 @@ io_deliver:
 ; Waits for the next event and puts it in event (TProgram::getEvent): one
 ; put back first, then the queue's. While there is none, a changed
 ; command set is broadcast, replies are delivered (CM_IO_DONE), the
-; extensions do a piece of work, the cursor blinks, a timer event that is
+; extensions do a piece of work, the cursor blinks, the sound follows the
+; active window, a timer event that is
 ; due is sent (CM_TIMER), and dirty parts are drawn.
 ; ------------------------------------------------------------------------
 get_event:
@@ -112,6 +114,7 @@ get_event:
         bcs     get_event
         jsr     ext_idle
         jsr     blink
+        jsr     sound_follow
         jsr     timer_deliver
         lda     dirty_count
         beq     get_event

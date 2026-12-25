@@ -167,8 +167,8 @@ sounds is heard some 30 ms late, which is the SID's doing.
   when the program ends, the kernel does it.
 - **Only the main program and the active window's application are heard,**
   so on the desktop an application's sound stops when another window is
-  chosen. The desktop does not name the application yet, so for now only
-  the main program is heard.
+  chosen, and what it starts while it is not active is not heard
+  ([Writing applications](applications.md), "Sound").
 - The entries change `r0` and `r1`, and are for the main loop, not for a
   frame hook.
 
