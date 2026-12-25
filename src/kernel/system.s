@@ -81,6 +81,9 @@ system_start:
         jsr     kxt_identify
         jsr     boot_end
 
+        lda     CIA2_DDRA               ; the VIC-II's bank: two lines out,
+        ora     #%00000011              ; from now on (video_mode)
+        sta     CIA2_DDRA
         jsr     screen_ready
         jsr     keyboard_init
         jsr     events_init

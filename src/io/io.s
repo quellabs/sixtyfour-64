@@ -11,21 +11,22 @@
         .export io_lo, io_hi            ; ext.s's, filled at the start
 
         .import ext_idle
+        .import set_r1                  ; memory.s's
         .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
 DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 
-; The replies' queue: empty when first's high byte is 0, as it is made
-; when the main program that made the requests ends (MAINBSS, cleared
-; then: mainprog.s).
+; The replies' queue, as io_queue takes one: empty when first's high byte
+; is 0, as it is made when the main program that made the requests ends
+; (MAINBSS, cleared then: mainprog.s).
         .segment "MAINBSS"
 
 first:      .res 2              ; the oldest
+last:       .res 2              ; and the newest
+        .assert last = first + 2, error, "a queue is its first, then its last"
 
         .segment "BSS"
-
-last:       .res 2              ; and the newest
 
 ; Each drive's extension's begin_io, as its address less 1 (for an RTS),
 ; from the start's end on (ext_start_all); a high byte of 0: no extension
@@ -112,9 +113,8 @@ reply_r0:
         beq     queue_done
 
         lda     #<first
-        sta     r1
-        lda     #>first
-        sta     r1+1
+        ldx     #>first
+        jsr     set_r1                  ; (keeps the flags)
         .assert >first <> 0, error, "io_reply's bne needs first off page 0"
         bne     queue_r0                ; always
 
@@ -202,22 +202,17 @@ io_take_reply:
 ; ------------------------------------------------------------------------
         .assert IO_OK = 0, error, "do_io's Z is IO_OK"
 do_io:
-        sta     @low + 1
-        stx     @high + 1
+        sta     @request + 1
+        stx     @request + 2
         jsr     begin_io
 @wait:
-@low:
-        lda     #0                      ; the request, written above
-        sta     r0
-@high:
-        lda     #0
-        sta     r0+1
         ldy     #RQ_DONE
-        lda     (r0),y
+        jsr     @request
         bne     @done
         jsr     ext_idle
         bcs     @wait                   ; always: ext_idle ends with C set
 @done:
         ldy     #RQ_ERROR
-        lda     (r0),y
+@request:
+        lda     $FFFF,y                 ; the request, written above
         rts

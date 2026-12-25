@@ -12,6 +12,7 @@
 
         .importzp r1
         .import do_io
+        .import set_r1                  ; memory.s's
 
 STATUS_UNIT     = 15            ; a drive's command channel
 STATUS_MAX      = 40            ; its status: "62, FILE NOT FOUND,00,00"
@@ -84,9 +85,7 @@ dos_status:
         lda     #<status_text
         ldx     #>status_text
 @text:
-        sta     r1
-        stx     r1 + 1
-        rts
+        jmp     set_r1                  ; (keeps C)
 @no_answer:
         lda     #<no_answer             ; C set
         ldx     #>no_answer

@@ -17,6 +17,7 @@
         .export column_bit              ; video.s's sprites too
         .export key_down, key_char, key_matrix, key_any
         .export matrix, modifiers       ; events.s's too
+        .import key_frame
 
 ; The modifier keys' numbers.
 KEYNUM_LSHIFT   = 1*8 + 7
@@ -89,8 +90,9 @@ keyboard_init:
 
 ; ------------------------------------------------------------------------
 ; Scans the matrix and modifiers, each frame, then takes the devices'
-; buttons (input_frame): the kernel's work in the frame's round, from
-; the interrupt. Leaves port 1's paddle lines picked for the mouse.
+; buttons (input_frame) and sends the key events (key_frame, events.s):
+; the kernel's work in the frame's round, from the interrupt. Leaves port
+; 1's paddle lines picked for the mouse.
 ;
 ; Reads all 8 rows into matrix, 1 for a key that is down. Control port 1
 ; shares port B with the columns: a mouse button held reads as that
@@ -157,7 +159,7 @@ input_frame:
         sta     buttons
         lda     #0
         sta     held
-        rts
+        jmp     key_frame               ; then the key events
 
 ; ------------------------------------------------------------------------
 ; Reads control port 1's lines, with no row of the keyboard picked. Keeps

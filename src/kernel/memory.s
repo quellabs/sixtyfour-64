@@ -40,6 +40,7 @@
         .export mem_new_data, mem_cut_block ; the o65 loader's, not in the jump table
         .export brk_at                  ; irq.s's too
         .export address_of_r1           ; the o65 loader's too
+        .export word_at_r1, r1_at_r0, set_r1 ; file.s's, library.s's, and for all
         .export set_flag, clear_flag    ; library.s's too
         .export mem_fixed_high          ; the start's end's, not in the jump table
         .export mem_xm                  ; kext.s's: the memory KEXT's entry table
@@ -623,6 +624,7 @@ mem_lock:
 ; ------------------------------------------------------------------------
 address_of_r1:
         ldy     #MP_ADDRESS + 1
+word_at_r1:                             ; file.s's too: the word ending at r1 + Y
         lda     (r1),y
         tax
         dey
@@ -820,8 +822,7 @@ owner_wanted:
 ; @return A  the block's owner; C set when the address is in no block
 ; ------------------------------------------------------------------------
 mem_owner_of:
-        sta     r1
-        stx     r1 + 1
+        jsr     set_r1
         jsr     first_block
 @block:
         jsr     end_of_r0
@@ -1276,6 +1277,7 @@ purge_one:
 ; ------------------------------------------------------------------------
 master_of_r0:
         ldy     #H_MASTER
+r1_at_r0:                               ; library.s's too: r1 the word at r0 + Y
         lda     (r0),y
         sta     r1
         iny
@@ -1374,24 +1376,22 @@ new_group:
         lda     #BK_FIXED | BF_LOCKED   ; not a plain one, so it stays low
         jsr     new_fixed
         bcs     @done
-        sta     r1
-        stx     r1+1
+        jsr     set_r1
+
+        ; Its entries 0, its GROUP_NEXT the first group so far.
         ldy     #MP_GROUP_SIZE - 1
-        lda     #0
 @clear:
+        lda     #0
+        cpy     #GROUP_NEXT + 2
+        bcs     @store
+        lda     groups,y
+@store:
         sta     (r1),y
         dey
         bpl     @clear
-        iny                             ; GROUP_NEXT, 0
-        lda     groups
-        sta     (r1),y
-        iny
-        lda     groups + 1
-        sta     (r1),y
+        stx     groups + 1              ; (the loop left X)
         lda     r1
         sta     groups
-        lda     r1+1
-        sta     groups + 1
 @done:                                  ; C clear from new_fixed
         rts
 
@@ -1413,10 +1413,12 @@ handle_is_r1:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Points r1 and master at a handle. Keeps A, X and Y.
+; Points r1 and master at a handle. Keeps A, X and Y. Whoever is not in
+; the allocator calls it set_r1, for r1 alone: master is of no one's then.
 ;
 ; @param A  the handle, low byte (X high byte)
 ; ------------------------------------------------------------------------
+set_r1:
 r1_from_handle:
         sta     r1
         stx     r1+1

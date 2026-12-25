@@ -3,7 +3,10 @@
 ;
 ; It uses 6 bytes of the zero page from UNPACK_ZP on, after event and
 ; ticks (zp.s), and writes at r0, where the loader has it start: build.ps1
-; changes the copy included here so. Its 156-byte table is in its code.
+; changes the copy included here so. Its table is in its code, 140 bytes:
+; build.ps1 puts the high bytes of the 16 length entries, which only the
+; making of those entries reads (no length has a high byte here), where
+; the low bytes of the last 16 entries are written after them.
 ; build.ps1 packs with sequences of at most 32 bytes (exomizer's -M, the
 ; loader's MAX_SEQUENCE), so it is built for none over 256: it keeps no
 ; high byte of a length.
@@ -24,4 +27,5 @@ DONT_REUSE_OFFSET = 1           ; and -P 7
         .segment "HICODE"
         .include "exodecrunch.s"
 
-        .export tabl_bi, tabl_lo, tabl_hi
+        .export tabl_bi, tabl_lo
+        .assert tabl_hi + 16 = tabl_lo + 52 && * = tabl_hi + 52, error, "build.ps1's shorter table"

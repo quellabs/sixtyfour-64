@@ -23,6 +23,7 @@
         .importzp o65_want, o65_text, o65_data, o65_kind, o65_owner
         .import o65_load, o65_give_back, o65_segments, seg_want, seg_table
         .import do_io, dos_status, mem_new_block
+        .import word_at_r1, set_r1      ; memory.s's
 
 UNIT            = 2             ; the channel they are read through
 CHUNK           = 127           ; bytes read at a time: two in a block, as a
@@ -41,7 +42,6 @@ chunk:      .res CHUNK          ; what was read; first the name and ",U,R"
         .assert 2 * CHUNK = SEGMENT_BLOCK, error, "a block is two chunks"
 load_name:  .res NAME_MAX + 1   ; the name of the file opened last, ending in 0
 block:      .res 1              ; load_segment's: the segment's first block
-near:       .res 1              ; and the segment its place is counted from
 
         .segment "KERNELZP": zeropage
 
@@ -76,11 +76,8 @@ start_load:                             ; jmp kxt_load while the system starts
         sty     load_owner
         ldx     #UNIT | UNIT_FAST
         jsr     open_file
-        bcs     @done                   ; A 0
+        bcs     load_done               ; A 0
         jsr     load_opened
-@done:
-        ldx     #WANT_ANY               ; keeps A and C
-        stx     o65_want
 
 load_done:                              ; kxt_load's end too
         bcs     @failed
@@ -130,8 +127,7 @@ make_table:
         ldy     o65_owner
         jsr     mem_new_block
         bcs     table_no_room
-        sta     r1
-        stx     r1 + 1
+        jsr     set_r1
         ldy     #TAG_SEGMENTS
         sta     (o65_text),y
         iny
@@ -223,6 +219,7 @@ table_to_r1:
         lda     seg_table + 1
         adc     #0
         sta     r1 + 1
+no_table:                               ; load_segment's too
         rts
 
 ; ------------------------------------------------------------------------
@@ -234,11 +231,9 @@ table_to_r1:
 ;            o65_handle is its code. Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_segment:
+        sec
         lda     seg_table + 1
-        bne     @table
-        sec                             ; the program has no segments: A 0
-        rts
-@table:
+        beq     no_table                ; the program has no segments: A 0
         jsr     table_to_r1
         ldy     #SG_DEVICE
         lda     (r1),y
@@ -269,9 +264,10 @@ load_segment:
         beq     @by_name                ; always
 @out:
         sec
-        jmp     @done
+        rts
 @known:
-        stx     near
+        txa                             ; the segment its place is counted
+        pha                             ; from
         ldx     #<-PLACE_SIZE
 @byte:
         lda     (r1),y
@@ -279,7 +275,8 @@ load_segment:
         iny
         inx
         bne     @byte
-        ldx     near
+        pla
+        tax
         jsr     block_of
         eor     #$FF                    ; block less it
         sec
@@ -315,9 +312,9 @@ load_segment:
         bcs     @done                   ; A 0
 @over:
         jsr     read_chunk              ; read over the blocks before it
-        bne     @ended
+        bne     close_failed
         jsr     read_chunk
-        bne     @ended
+        bne     close_failed
         dec     block
         bne     @over
         sta     file_rq + RQ_ACTUAL     ; nothing in chunk (A IO_OK, 0)
@@ -328,26 +325,25 @@ load_segment:
 @loaded:
         jsr     table_to_r1
         ldy     #SG_DATA + 1
-        lda     (r1),y
-        tax
-        dey
-        lda     (r1),y
+        jsr     word_at_r1
         ldy     #TAG_DATA
         sta     (o65_text),y
         iny
         txa
         sta     (o65_text),y
         ldx     seg_want + 2
-        jsr     keep_place
+        jmp     keep_place
 @done:
-        ldx     #WANT_ANY               ; keeps A and C
-        stx     o65_want
         rts
-@ended:
+
+; Closes the file and fails (close_failed), or only fails (not_opened):
+; open_unit's too.
+close_failed:
         jsr     close_file
+not_opened:
         lda     #0
         sec
-        bcs     @done                   ; always
+        rts
 
 ; ------------------------------------------------------------------------
 ; Gives segment X's first block from the table at r1.
@@ -403,12 +399,11 @@ open_file:
 ; ------------------------------------------------------------------------
 open_unit:
         sty     file_rq + RQ_LENGTH     ; its high byte stays 0
-        lda     #0
-        sta     chunk_at
         lda     #IO_OPEN
         jsr     request                 ; Z set: IO_OK
-        bne     @failed
-        sta     file_rq + RQ_ACTUAL     ; nothing in chunk yet (A IO_OK, 0)
+        bne     not_opened
+        sta     file_rq + RQ_ACTUAL     ; nothing in chunk yet (A IO_OK, 0):
+                                        ; file_byte reads, wherever chunk_at is
         lda     #CHUNK                  ; from now on it reads
         sta     file_rq + RQ_LENGTH
         clc
@@ -417,14 +412,8 @@ open_unit:
         bvs     @done                   ; read fast: no status to ask
         lda     file_rq + RQ_DEVICE
         jsr     dos_status
-        bcs     @close
+        bcs     close_failed
 @done:
-        rts
-@close:
-        jsr     close_file
-@failed:
-        lda     #0
-        sec
         rts
 
 ; ------------------------------------------------------------------------

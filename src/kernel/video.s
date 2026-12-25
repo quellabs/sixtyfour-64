@@ -21,7 +21,9 @@
         .export sprite_take, sprite_give
         .export sprites_taken           ; for the tests
 
-        .importzp r0, r1
+        .importzp r1, r2
+        .importzp block_size            ; memory.s's: copy_down's
+        .import copy_down
         .import column_bit              ; keyboard.s's: a bit for each of 8
 
 D011_MODE       = %01100000     ; ECM, BMM
@@ -76,10 +78,7 @@ video_mode:
         php
         sei
 
-        lda     CIA2_DDRA
-        ora     #%00000011
-        sta     CIA2_DDRA
-        lda     CIA2_PRA
+        lda     CIA2_PRA                ; its two lines are out since start
         ora     #%00000011
 @bank:
         eor     #0                      ; the bank, written above: port A has
@@ -110,7 +109,7 @@ video_mode:
 ; digits, punctuation) with its lowercase (screen codes 1 to 26) copied
 ; to 97 to 122, plain and reversed. Then the theme's colours: a light
 ; blue border, blue paper. Banks I/O out for a moment, interrupts off.
-; Changes r0 and r1.
+; Changes r1 to r3.
 ; ------------------------------------------------------------------------
 video_text:
         ; The VIC-II reads the picture-off bit at line $30 only: a frame
@@ -126,23 +125,17 @@ video_text:
         sei
         lda     #BANK_CHARROM
         sta     CPU_PORT
-        ldy     #0
-        sty     r0
-        sty     r1
+        lda     #0
+        sta     r2
+        sta     r1
+        sta     block_size
         lda     #>CHARROM_SET2
-        sta     r0 + 1
+        sta     r2 + 1
         lda     #>CHARSET
         sta     r1 + 1
-        ldx     #8
-@copy:
-        lda     (r0),y
-        sta     (r1),y
-        iny
-        bne     @copy
-        inc     r0 + 1
-        inc     r1 + 1
-        dex
-        bne     @copy
+        lda     #>(256 * 8)
+        sta     block_size + 1
+        jsr     copy_down
         lda     #BANK_IO
         sta     CPU_PORT
         plp

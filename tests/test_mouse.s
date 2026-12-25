@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: pointer devices keyboard frame video zp events ../ext/1351
+; links: pointer devices keyboard frame video zp events memory kext ../ext/1351
 
         .export _main
         .import decode, add_x, subtract_y, mouse_x, mouse_y
