@@ -279,13 +279,13 @@ current_name:
         rts
 
 ; ------------------------------------------------------------------------
-; Loads the file file_name as an extension, or silently skips it.
+; Loads the file file_name as an extension, or silently skips it: of any
+; kind (o65_want is WANT_ANY between files), as ext_add turns away what is
+; no extension.
 ;
 ; @return C  set when it was left out: A then why
 ; ------------------------------------------------------------------------
 load_file:
-        lda     #WANT_EXTENSION
-        sta     o65_want
         ldy     #OWNER_SYSTEM
         jsr     read_named
         bcs     @done                   ; left out

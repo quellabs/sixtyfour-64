@@ -22,7 +22,7 @@
         .import load_file, start_load, kxt_load, skip_name, use_list
         .import mem_dispose_from, screen_reset
         .import __MAINBSS_RUN__, __MAINBSS_SIZE__
-        .import copy_down
+        .import copy_down, set_r1
         .importzp block_size
         .import error_halt, nmi_ignore, system_crash, hooks_forget
         .importzp r0, r1, r2, r3
@@ -119,9 +119,8 @@ main_why = @main_why + 1                ; why it could not be read
 ; ------------------------------------------------------------------------
 prepare:
         lda     #<main_name
-        sta     r1
-        lda     #>main_name
-        sta     r1 + 1
+        ldx     #>main_name
+        jsr     set_r1
         lda     #KIND_PROGRAM
         ldx     SYSTEM_DRIVE
         ldy     #OWNER_MAIN
@@ -161,25 +160,22 @@ copy_room:
         dex
         bpl     @field
         lda     #<MAIN_ROOM
-        sta     r1
-        lda     #>MAIN_ROOM
-        sta     r1 + 1
+        ldx     #>MAIN_ROOM
+        jsr     set_r1
         jsr     copy_down
                                         ; on into tag_to_r1
 
 ; ------------------------------------------------------------------------
-; Points r1 at the main program's tag.
+; Points r1 at the main program's tag. Keeps Y; changes X.
 ; ------------------------------------------------------------------------
 tag_to_r1:
 @main_tag_lo:
         lda     #0                      ; main_tag_lo, written elsewhere
-        sta     r1
-        lda     #0                      ; main_tag_hi, written elsewhere
-        sta     r1 + 1
-        rts
+        ldx     #0                      ; main_tag_hi, written elsewhere
+        jmp     set_r1
 
 main_tag_lo = @main_tag_lo + 1          ; the tag; high byte 0: none
-main_tag_hi = main_tag_lo + 4
+main_tag_hi = main_tag_lo + 2
 
 ; ------------------------------------------------------------------------
 ; Calls an entry of the main program's tag, r1 pointing at the tag.

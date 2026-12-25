@@ -48,7 +48,8 @@
 
         .import mem_new_code, mem_new_data, mem_new_block, mem_set_size
         .import mem_cut_block, mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
-        .import tabl_bi, tabl_lo, tabl_hi
+        .import set_r1
+        .import tabl_bi, tabl_lo
         .import ext_has_kind
         .importzp r0, r1
 
@@ -117,7 +118,7 @@ unpacked:   .res 2              ; the block the rest was unpacked into, or 0
 o65_text:   .res 2              ; where the text went (the tag)
 o65_owner:  .res 1
 owner       = o65_owner
-o65_want:   .res 1              ; WANT_ANY, WANT_EXTENSION, or a kind
+o65_want:   .res 1              ; WANT_ANY, or a kind
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 left:       .res 2              ; bytes still to copy or clear
 option      = left              ; the type of an option skipped, while left is free
@@ -134,7 +135,13 @@ slack:      .res 1              ; SLACK for a packed file, else 0
         .segment "RODATA"
 
 marker: .byte   $01, $00, $6F, $36, $35, $00    ; "o65", version 0
-magic:  .byte   $36, $34                        ; "64"
+
+; Where the bytes of the options kept go, from tag_head: O65_TAG's,
+; O65_PACKED's, O65_SEGMENTS's.
+option_at:
+        .byte   0, packed_size - tag_head, o65_segments - tag_head
+option_end:
+        .assert O65_PACKED = O65_TAG + 1 && O65_SEGMENTS = O65_TAG + 2, error, "option_at's order"
 
         .segment "HICODE"
 
@@ -225,16 +232,13 @@ skip_options:
         jsr     next_byte               ; the type
         dex
         sta     option                  ; for option_byte
-        ldy     #0                      ; where its bytes go, from tag_head
-        cmp     #O65_TAG
-        beq     option_next
-        ldy     #packed_size - tag_head
-        cmp     #O65_PACKED
-        beq     option_next
-        ldy     #o65_segments - tag_head
-        cmp     #O65_SEGMENTS
-        beq     option_next
-        ldy     #KEPT                   ; past it: nowhere
+        ldy     #KEPT                   ; where its bytes go, from tag_head:
+        sbc     #O65_TAG - 1            ; nowhere, or by its type from O65_TAG
+        cmp     #option_end - option_at ; on (C was clear)
+        bcs     option_next
+        tay
+        lda     option_at,y
+        tay
 option_next:
         txa
         beq     skip_options
@@ -323,16 +327,9 @@ check_want:
         lda     tag_head                ; the magic, or 0: no O65_TAG
         beq     no_tag
 
-        ; An extension is any kind below the applications'; a library
-        ; asked for may be a widget.
+        ; A library asked for may be a widget.
         lda     tag_head + TAG_KIND
         and     #<~(KIND_PACKED | KIND_NO_ICON)
-        cpx     #WANT_EXTENSION
-        bne     @exact
-        cmp     #KIND_APPLICATION
-        bcc     take_room
-        bcs     wrong_kind
-@exact:
         cmp     o65_want
         beq     @kind
         cpx     #KIND_LIBRARY
@@ -397,21 +394,17 @@ check_tag:
         cmp     #TAG_COMMON
         bcc     no_tag
 @long_enough:
-        lda     o65_text
-        sta     r0
-        lda     o65_text + 1
-        sta     r0+1
-        .assert TAG_MAGIC = 0, error, "the magic is indexed from the tag's start"
-        ldy     #TAG_MAGIC + 1
-@magic:
-        lda     (r0),y
-        cmp     magic,y
+        .assert TAG_MAGIC = 0 && TAG_API = 2, error, "check_tag reads the magic, then the API"
+        ldy     #TAG_MAGIC
+        lda     (o65_text),y
+        cmp     #'6'
         bne     no_tag
-        dey
-        bpl     @magic
-
-        ldy     #TAG_API
-        lda     (r0),y
+        iny
+        lda     (o65_text),y
+        cmp     #'4'
+        bne     no_tag
+        iny
+        lda     (o65_text),y            ; TAG_API
         cmp     #API_OLDEST
         bcc     too_old
         cmp     #API_VERSION + 1
@@ -495,9 +488,8 @@ read_parts:
         ; read_byte reads on from there.
 @rest:
         lda     o65_data
-        sta     r1
-        lda     o65_data + 1
-        sta     r1+1
+        ldx     o65_data + 1
+        jsr     set_r1
         jsr     data_size
         jsr     mem_cut_block
         lda     packed_size
@@ -651,22 +643,24 @@ get_crunched_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks the decruncher's table, called by it once that is made: no
-; length entry of 8 bits or more (one gives the entry after it a high
-; byte; the last has bit 7 set itself), and the last reaching less than
-; MAX_SEQUENCE * 2, its bits the 1s after bit 7. Else it fails (O65_BAD).
+; Checks the decruncher's table, called by it once that is made: every
+; length entry starts after the one before it, so none starts at 256 or
+; more (an entry of 8 bits or more leaves the next one's low byte as it
+; is, a sum past 255 makes it smaller; the entries' high bytes are gone
+; by now: decrunch.s), and the last, of fewer than 8 bits (bit 7 clear),
+; reaches less than MAX_SEQUENCE * 2, its bits the 1s after bit 7. Else it
+; fails (O65_BAD).
 ;
 ; @return X  0
 ; ------------------------------------------------------------------------
 table_made:
         ldx     #15
-        lda     #0
 @entry:
-        ora     tabl_hi,x
+        lda     tabl_lo - 1,x
+        cmp     tabl_lo,x
+        bcs     bad_crunch
         dex
-        bpl     @entry
-        tax                             ; 0
-        bne     bad_crunch
+        bne     @entry                  ; X 0 after it
         lda     tabl_bi + 15
         asl
         bcs     bad_crunch

@@ -17,6 +17,8 @@
         .importzp r0, r1, ticks
         .import key_any, input_read, video_save, video_restore, video_kernel
         .import screen_clear, screen_paint
+        .import set_r1                  ; memory.s's
+        .import r1_past_y               ; library.s's
 
 COLOR_RED       = 2
 
@@ -116,8 +118,7 @@ error_page:
 ; @return as print
 ; ------------------------------------------------------------------------
 show_page:
-        sta     r1
-        stx     r1 + 1
+        jsr     set_r1
         jsr     video_save              ; (these leave r1)
         jsr     video_kernel
         lda     #COLOR_RED              ; blue paper, the text white
@@ -145,8 +146,7 @@ show_page:
 ;             set
 ; ------------------------------------------------------------------------
 print:
-        sta     r1
-        stx     r1 + 1
+        jsr     set_r1
 print_r1:
         ldy     #0
 @char:
@@ -158,14 +158,7 @@ print_r1:
         iny
         bne     @char                   ; always: lines are short
 @return:
-        tya                             ; the text goes on after it
-        sec
-        adc     r1
-        sta     r1
-        bcc     @row
-        inc     r1 + 1
-        clc
-@row:
+        jsr     r1_past_y               ; the text goes on after it (C clear)
         lda     r0
         adc     #PAGE_WIDTH
         sta     r0

@@ -301,7 +301,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.2 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.4 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -4380,6 +4380,66 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - Checked in VICE by tracing each entry: both rounds twice a frame,
     the frame's once, in order; the main program ended and started again
     leaves each hook in once.
+
+  A sixth kernel size pass (2026-12-26): 203 bytes of the high area
+  (199 of code, 1 of constant data, 3 of variables), 1,415 free in it
+  after. No zero page was added, and programs see nothing of it. The
+  start code grew by 1 byte; the file on the disk is 106 bytes smaller
+  packed.
+  - **Keys and the queue** (62): the key matrix is compared a row at a
+    time by shifting what changed and what is down, with no table of
+    bits and no row and column kept; a held key's repeat ends in
+    `send_key`, which goes on into `queue_put`; `queue_put` copies from
+    an address written into its loop; `queue_get` and `queue_peek` give
+    C from their compare; `queue_flush` is two instructions.
+  - **The unpacker's table is 140 bytes, was 156:** with no sequence
+    over 256 bytes the high bytes of the 16 length entries are read
+    only while those entries are made, so they lie where the low bytes
+    of the last 16 entries are written after them (`build.ps1` changes
+    exomizer's source so). `table_made` checks instead that each length
+    entry starts after the one before it, which says the same.
+  - **Self-modifying code:** the interrupt's raster line for the next
+    round is its own operand, flipped by an EOR, and says which round it
+    is (no table, no `phase`); the name `take_list` failed on is the
+    operand of `use_list`'s last two instructions; `seg_drive` is an
+    operand; the segment a place is counted from waits on the stack.
+  - **Shared:** `set_r1` (the allocator's `r1_from_handle`) for whoever
+    points `r1` at A and X; `r1_at_r0` and `word_at_r1` for a word read
+    through a pointer; `r1_past_y` for the error page's text after a
+    call and a library list's next name; one closing-and-failing end
+    for `open_unit` and `load_segment`; the character ROM is copied by
+    `copy_down`; a new group's entries are cleared and its link set in
+    one loop.
+  - **Left out:** `o65_want` is set by whoever reads a file, so no one
+    sets it back (the start reads its extensions as any kind, and
+    `ext_add` turns away what is none: `WANT_EXTENSION` is gone); the
+    tag's magic is compared in place, with no table for it; the kept
+    header options go by a table of where each is put; the keyboard
+    scan goes on into the keys' events (`key_frame`), with no
+    `frame_work` calling both; control port 2's lines are set to
+    outputs once, at the start; `do_io` no longer leaves the request in
+    `r0`; the place in the file buffer needs no reset when a file is
+    opened.
+  - **A fault of the fifth pass, put right:** the queue of replies is 4
+    bytes in a row (`first`, `last`), which that pass put in two
+    segments, so a reply queued wrote over the first library's handle.
+    Both are in `MAINBSS` now, with an assert. Only `tv/program.s` and
+    `tests/test_ext.s` ask for replies, so nothing showed it.
+  - Checked in VICE, driven through its monitor: the desktop starts, a
+    drive's window lists the disk, CALC64 and its file dialog load, keys
+    come through with their repeat, a BRK shows the error page.
+  - Looked at and not done: the keyboard's shifted codes by rule
+    (again: it renumbers `KEY_` codes for 13 bytes); `purge_one`
+    without its tie-break (it changes what is thrown away first); the
+    request's fields in another order (programs lay them out).
+  - For the user to decide, not done (the fifth pass's two stand):
+    - **The event queue at 32 events, not 64:** 128 bytes of variables,
+      for half the room for keys typed ahead.
+    - **The character set under the I/O chips** (`$D000`, which the
+      VIC-II sees as RAM in bank 3): `$C800`–`$CFFF` becomes heap, 2 KiB
+      more for programs. What writes characters itself (CHESS, KLONDIKE,
+      MINESWEEPER, APPEARANCE, FONT) would need a call for it, and the
+      4 KiB of system data under the chips would lose half its room.
 
   A fifth kernel size pass (2026-12-24): 131 bytes of the high area
   (122 of code, 9 of variables), 2,495 free in it after; 2 bytes fewer

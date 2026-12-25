@@ -7,9 +7,8 @@ O65_TOO_NEW     = 4             ; built for a newer jump table
 O65_WRONG_KIND  = 5             ; not of the kind o65_want asked for
 O65_TOO_OLD     = 6             ; built for a jump table before API_OLDEST
 
-; What o65_want may ask for, besides a kind: anything, or any extension.
+; What o65_want may ask for in place of a kind: anything.
 WANT_ANY        = 0
-WANT_EXTENSION  = $FF
 
 ; What the start-up loader (kxt.s, ext.s) answers.
 LOAD_NOT_EXTENSION = O65_WRONG_KIND ; a program, not an extension

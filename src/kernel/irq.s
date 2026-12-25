@@ -21,7 +21,7 @@
         .importzp ticks
         .import brk_at
 
-        .import keyboard_scan, key_frame
+        .import keyboard_scan
         .import frame_hook, hooks_run, hook_count, hooks_kept
         .export nmi_ignore, reset
 
@@ -29,11 +29,6 @@ STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
 IRQ_VECTOR = $FFFE
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
-
-        .segment "RODATA"
-
-; The next round's line, by the round.
-next_line: .byte MOUSE_LINE, FRAME_LINE
 
         .segment "BOOT"                 ; only at start
 
@@ -101,14 +96,14 @@ start_irq:
 
 ; ------------------------------------------------------------------------
 ; Turns the raster interrupt on, the others off, with the kernel's own
-; work in the frame's round (frame_work: the keyboard, the devices'
+; work in the frame's round (keyboard_scan: the keyboard, the devices'
 ; buttons, the key events) put after the extensions' (started before): these
 ; stay.
 ; ------------------------------------------------------------------------
 irq_init:
         jsr     irq_off
-        lda     #<frame_work
-        ldx     #>frame_work
+        lda     #<keyboard_scan
+        ldx     #>keyboard_scan
         ldy     #HOOK_FRAME
         jsr     frame_hook
         lda     hook_count
@@ -129,7 +124,6 @@ irq_init:
         lda     #0
         sta     ticks
         sta     ticks+1
-        sta     phase
         cli
         rts
 
@@ -139,7 +133,7 @@ irq_init:
 ; The IRQ, at FRAME_LINE and MOUSE_LINE in turn, each setting the other's
 ; line: calls the routines of its round (frame.s), 0 the frame's and 1 the
 ; half-way one. The extensions' come first, while port 1's paddle lines
-; are still picked for the 1351, then the kernel's frame_work, then the
+; are still picked for the 1351, then the kernel's keyboard_scan, then the
 ; hooks of programs. The frame's round counts the frame first, so its
 ; routines see ticks already moved on.
 ; ------------------------------------------------------------------------
@@ -162,19 +156,19 @@ irq:
         asl     VIC_IRQ                 ; acknowledge the raster interrupt: the
                                         ; 6510 first writes back what it read
 this_round:
-phase       = this_round + 1            ; 0 at FRAME_LINE, 1 at MOUSE_LINE
-        ldx     #0                      ; phase, written below
-        lda     next_line,x
+        lda     #FRAME_LINE             ; this round's line, written below
+        eor     #FRAME_LINE ^ MOUSE_LINE ; the other's, which comes next
         sta     VIC_RASTER
-        txa
-        eor     #1
-        sta     phase
-        beq     @half                   ; the half-way round counts no frame
+        sta     this_round + 1
+        .assert FRAME_LINE > 127 && MOUSE_LINE < 128, error, "the rounds are told by their lines' bit 7"
+        asl     a                       ; the frame's line next: this is the
+        lda     #0                      ; half-way round, 1
+        rol     a
+        bne     @half                   ; which counts no frame
         inc     ticks
         bne     @half
         inc     ticks+1
 @half:
-        txa
         jsr     hooks_run
 irq_done:
         pla
@@ -183,11 +177,6 @@ irq_done:
         tax
         pla
         rti
-
-; The kernel's own work in the frame's round.
-frame_work:
-        jsr     keyboard_scan
-        jmp     key_frame
 
 ; ------------------------------------------------------------------------
 ; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to

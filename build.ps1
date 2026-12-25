@@ -212,6 +212,9 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
 # zero page moved to the 6 bytes from UNPACK_ZP on, but for where it
 # writes, which is r0, set by the loader: so it reads only its bit buffer
 # at its start, not that address. Its table made, it calls table_made.
+# Its table is 16 bytes shorter: the high bytes of the 16 length entries,
+# used only while those are made, lie where the last 16 low bytes are
+# written after them.
 $kernelExo = Join-Path $build 'decrunch'
 New-Item -ItemType Directory -Force $kernelExo | Out-Null
 $text = "; Exomizer's exodecrunch.s, its zero page addresses changed by build.ps1.`n" +
@@ -230,7 +233,9 @@ $changes = @(
     @('(?m)^zp_dest_lo = zp_bitbuf \+ 1', 'zp_dest_lo = r0'),
     @('(?m)^zp_dest_hi = zp_bitbuf \+ 2', 'zp_dest_hi = r0 + 1'),
     @('(?m)^        ldx #3\r?\n        mac_init_zp', "        jsr get_crunched_byte`n        sta zp_bitbuf"),
-    @('(?m)^        ldy zp_dest_lo', "        jsr table_made`n        ldy zp_dest_lo"))
+    @('(?m)^        ldy zp_dest_lo', "        jsr table_made`n        ldy zp_dest_lo"),
+    @('(?m)^tabl_hi = decrunch_table \+ encoded_entries \* 2', 'tabl_hi = decrunch_table + encoded_entries * 2 - 16'),
+    @('(?m)^        \.byte 0(?:,0){15}\r?\n(        \.byte 0(?:,0){11}\r?)$', '$1'))
 foreach ($change in $changes) {
     if ([regex]::Matches($text, $change[0]).Count -ne 1) {
         throw "exodecrunch.s does not have $($change[0]) as expected"

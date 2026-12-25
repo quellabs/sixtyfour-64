@@ -41,12 +41,14 @@
         .export lib_find, lib_use, lib_release
         .export use_list, release_list, skip_name
         .export lib_end, seg_table
+        .export r1_past_y               ; error.s's too
 
         .importzp r0, r1, r2
         .import load_file, load_segment, seg_want
         .importzp o65_handle
         .import mem_lock, mem_unlock, set_flag
         .import mem_dispose_handle
+        .import r1_at_r0, set_r1        ; memory.s's
 
 WIDGETS_MAX     = 12            ; known at once, in use or purgeable
 
@@ -56,7 +58,6 @@ WIDGETS_MAX     = 12            ; known at once, in use or purgeable
 handle_lo:  .res WIDGETS_MAX
 slot_owner: .res WIDGETS_MAX    ; whose segment it is, or 0: a shared widget
 seg_table:  .res 2              ; find's segment's program's table of them
-seg_drive:  .res 1              ; and the drive that is on
 
 ; Cleared when the main program ends (MAINBSS, mainprog.s), which gives
 ; OWNER_LIBRARY memory back with its own: every widget forgotten.
@@ -187,7 +188,8 @@ hold_new:
         ldx     look_first
         lda     want_owner              ; find's, still this one's
         beq     @shared
-        ldx     seg_drive
+@seg_drive:
+        ldx     #0                      ; seg_drive, written by find
 @shared:
         jsr     use_list
         pla
@@ -196,6 +198,7 @@ hold_new:
         sta     users,x
         bcc     have
         jsr     drop                    ; use_list gave back those it took
+seg_drive   = @seg_drive + 1            ; the drive find's segment's program is on
 refused:
         sec
         rts
@@ -223,11 +226,7 @@ lib_find:
 ; ------------------------------------------------------------------------
 tables:
         ldy     #TAG_CLASSES
-        lda     (r0),y
-        sta     r1
-        iny
-        lda     (r0),y
-        sta     r1 + 1
+        jsr     r1_at_r0
         iny
         lda     (r0),y
         pha
@@ -318,17 +317,18 @@ use_list:
         pha
         stx     look_first
         jsr     take_list
-
-        ; look_first as it was, A, X and C kept; Y why.
-        tay
-        pla
+        pla                             ; look_first as it was (C kept)
         sta     look_first
-        tya
+@failed:
+        lda     #0                      ; the name that failed, both written
+        ldx     #0                      ; by take_list
 @why:
         ldy     #0                      ; why, written elsewhere
         rts
 
 why = @why + 1                          ; the last read's O65_ error, or 0
+failed_lo = why - 4                     ; the name that failed
+failed_hi = why - 2
 
 ; ------------------------------------------------------------------------
 ; Takes each widget of a list into use, as use_list says: the first, then
@@ -336,14 +336,15 @@ why = @why + 1                          ; the last read's O65_ error, or 0
 ; back.
 ;
 ; @param r1  the list
-; @return as use_list
+; @return C  set when one could not be read: its name in failed_lo and
+;            failed_hi
 ; ------------------------------------------------------------------------
 take_list:
         ldy     #0
         lda     (r1),y
         clc
         beq     @done
-        lda     r1 + 1                  ; the name, kept round the calls
+        lda     r1 + 1                  ; the name, kept round the call
         pha
         tax
         lda     r1
@@ -351,45 +352,29 @@ take_list:
         jsr     use
         pla
         sta     r1
-        tay
         pla
         sta     r1 + 1
         bcs     @failed
-        pha
-        tya
+        pha                             ; and round the rest of the list
+        lda     r1
         pha
         jsr     next_in_list
         jsr     take_list
-        bcc     @taken
-
-        ; A/X the name that failed: kept while this one is given back.
+        pla                             ; (these keep C)
         tay
         pla
-        sta     r1
-        pla
-        sta     r1 + 1
-        tya
-        pha
-        txa
-        pha
-        lda     r1
-        ldx     r1 + 1
-        jsr     lib_release
-        pla
         tax
-        pla
+        tya
+        bcc     @done
+        jsr     lib_release             ; one of the rest failed: this one back
         sec
 @done:
         rts
 
-@taken:
-        pla
-        pla
-        rts
-
 @failed:
-        tax                             ; this name, C set
-        tya
+        sta     failed_hi               ; this name, for use_list (C set)
+        lda     r1
+        sta     failed_lo
         rts
 
 ; ------------------------------------------------------------------------
@@ -487,6 +472,7 @@ skip_name:
         iny
         lda     (r1),y
         bne     @char
+r1_past_y:                              ; error.s's too: r1 past the byte at Y
         tya
         sec                             ; past the 0
         adc     r1
@@ -504,8 +490,7 @@ skip_name:
 ; @return X  its slot, r0 its tag; C set when there is none
 ; ------------------------------------------------------------------------
 find:
-        sta     r1
-        stx     r1 + 1
+        jsr     set_r1
         ldy     #0
         lda     (r1),y
         cmp     #SEGMENTS_MAX + 1       ; no name starts with so low a code
@@ -545,8 +530,7 @@ find:
         sec
         rts
 @shared:
-        ldy     #0
-        lda     r1
+        lda     r1                      ; (Y still 0: no one's)
 @named:
         sta     name_lo
         stx     name_hi
