@@ -3,7 +3,9 @@
 ; colour of whose block it is; what is not the heap's is left open: the
 ; zero page and the stack before it, the character set after it. A block that starts beside
 ; another of the same colour is parted from it by a line. Under the map are
-; the colours' meanings, how much is free, and the block picked.
+; the colours' meanings, how much is free, what is in expansion memory,
+; and the block picked: a library's with how many users it has, and what
+; its owner has in expansion memory.
 ;
 ; A click picks a block, and so do the cursor keys: LEFT and RIGHT the one
 ; before and after, UP and DOWN the one a row away. The map follows the
@@ -12,7 +14,8 @@
 ; The heap is read, never changed, by going from header to header. Only
 ; the main loop allocates, so it does not change meanwhile. A program's
 ; code starts with its tag, so the blocks tell their programs' names
-; themselves.
+; themselves. The handles whose blocks are out in expansion memory are in
+; the groups of master pointers, blocks of the heap too.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -22,12 +25,13 @@
         .include "window.inc"
         .include "controls.inc"
         .include "charset.inc"
+        .include "xmem.inc"
 
 COLUMNS         = 32            ; the map's cells, 128 bytes each
 ROWS            = (>HEAP_END + 15) / 16
 MAP_X           = 5             ; its first column, after the addresses
 WIDTH           = MAP_X + COLUMNS
-INFO_ROWS       = 7
+INFO_ROWS       = 9             ; the first empty: all the desktop's rows
 REFRESH         = 25            ; frames between two looks at the heap
 
 COLOR_PURPLE    = 4             ; on the desktop's blue paper
@@ -45,6 +49,8 @@ C_NONE          = 5             ; not in the heap
 C_WHOSE         = %00000111
 C_STARTS        = %01000000     ; its block starts beside one of the same
 C_PICKED        = %10000000
+
+NO_LIBRARY      = $FF           ; now_users: the block is no library's code
 
 ; Zero page, within one call only.
 block           = PROGRAM_ZP            ; 2: the block's header
@@ -67,11 +73,14 @@ number          = PROGRAM_ZP + 10       ; 2: put_number's
 
         .segment "DATA"
 
-window:     WINDOW 0, 1, WIDTH + 2, ROWS + INFO_ROWS + 2, title, 0, WF_MOVE | WF_CLOSE
+window:     WINDOW 0, 0, WIDTH + 2, ROWS + INFO_ROWS + 2, title, 0, WF_MOVE | WF_CLOSE
 map:        VIEW map_class, 1, 1, WIDTH, ROWS, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST
 info:       VIEW info_class, 1, ROWS + 1, WIDTH, INFO_ROWS, SF_VISIBLE, 0, 0
 
 picked:     .word HEAP_LOW      ; the block picked: its header
+xm_there:   .byte 0             ; not 0: there is expansion memory, and these
+xm_size:    jmp $0000           ; are its KEXT's entries
+xm_owned:   jmp $0000
 
         .segment "RODATA"
 
@@ -100,6 +109,16 @@ legend_x:   .byte 1, 14, 24, 1, 14
 
 free_label: .byte "Free ", 0
 largest_label: .byte ", largest block ", 0
+reu_label:  .byte "REU ", 0
+of_text:    .byte " of ", 0
+kb_free_text: .byte " KB free", 0
+out_text:   .byte " out", 0
+no_reu_text: .byte "No expansion memory", 0
+in_reu_text: .byte "In the REU: ", 0
+taken_text: .byte " KB taken", 0
+comma_text: .byte ", ", 0
+users_text: .byte " users", 0
+user_text:  .byte " user", 0
 bytes_text: .byte " bytes", 0
 code_text:  .byte ", its program", 0
 data_text:  .byte ", its data", 0
@@ -134,8 +153,14 @@ now_flags:  .res 1
 now_owner:  .res 1
 free:       .res 2              ; the bytes free
 largest:    .res 2              ; and in the largest free block
+out_all:    .res 2              ; the handles whose blocks are out,
+out:        .res 2              ; those of the picked block's owner too
+xm_free:    .res 2              ; expansion memory's units free, and all
+xm_all:     .res 2
+now_users:  .res 1              ; the picked library's users, or NO_LIBRARY
 NOW_SIZE    = * - now
 was:        .res NOW_SIZE       ; and what it was
+units:      .res 2              ; what the picked block's owner has of them
 line:       .res 1              ; the drawing's
 item:       .res 1
 
@@ -148,6 +173,7 @@ item:       .res 1
 ; ------------------------------------------------------------------------
 init:
         pha
+        jsr     find_memory
         lda     #<window
         sta     self
         lda     #>window
@@ -171,6 +197,23 @@ init:
         ldx     #>map
         ldy     #REFRESH
         jmp     timer_set
+
+; ------------------------------------------------------------------------
+; Finds expansion memory's KEXT, if there is one, and the entries used.
+; ------------------------------------------------------------------------
+find_memory:
+        lda     #KIND_MEMORY
+        jsr     kext_find
+        bcs     @none
+        cpy     #XM_VERSION
+        bcc     @none
+        sta     r2
+        stx     r2 + 1
+        LIB_ENTRY xm_size, XM_SIZE
+        LIB_ENTRY xm_owned, XM_OWNED
+        inc     xm_there
+@none:
+        rts
 
 put_in:
         sta     target
@@ -526,12 +569,29 @@ make_map:
         bne     @cell
 
         lda     seen
-        bne     @done
+        bne     @units
         jsr     picked_cell
         ldy     #0
         lda     (cell),y
         ora     #C_PICKED
         sta     (cell),y
+
+        ; What its owner has in expansion memory: going through a large
+        ; one takes some frames, so only when something else changed.
+@units:
+        lda     changed
+        beq     @done
+        lda     #0
+        tax
+        ldy     now_owner
+        beq     @put_units
+        ldy     xm_there
+        beq     @put_units
+        ldy     now_owner
+        jsr     xm_owned
+@put_units:
+        sta     units
+        stx     units + 1
 @done:
         rts
 
@@ -601,22 +661,40 @@ add_up:
         ldy     #H_FLAGS
         lda     (block),y
         sta     now_flags
+        and     #BK_KIND
+        beq     @owner                  ; free: no one's (OWNER_NONE)
         iny
         lda     (block),y
+@owner:
         sta     now_owner
+        .assert BK_FREE = OWNER_NONE, error
 
-        ldx     #3
+        ldx     #now_users - free - 1
         lda     #0
 @clear:
         sta     free,x
         dex
         bpl     @clear
+        jsr     count_users
+        lda     xm_there
+        beq     @blocks
+        jsr     xm_size
+        sta     xm_free
+        stx     xm_free + 1
+        lda     r0
+        sta     xm_all
+        lda     r0 + 1
+        sta     xm_all + 1
+@blocks:
         jsr     first_block
 @block:
         ldy     #H_FLAGS
         lda     (block),y
         and     #BK_KIND
-        bne     @next
+        beq     @free
+        jsr     count_out
+        jmp     @next
+@free:
         jsr     size_of_block           ; A low, X high
         tay
         clc
@@ -649,6 +727,77 @@ add_up:
         sta     changed
         dex
         bpl     @byte
+        rts
+
+; ------------------------------------------------------------------------
+; Counts the handles of a group of master pointers whose blocks are out in
+; expansion memory: all, and those of the picked block's owner.
+;
+; @param block  any block: one that is no group has none
+; ------------------------------------------------------------------------
+count_out:
+        ldy     #H_FLAGS
+        lda     (block),y
+        cmp     #BK_GROUP
+        bne     @done
+        iny                             ; H_OWNER
+        lda     (block),y
+        cmp     #OWNER_SYSTEM
+        bne     @done
+        ldy     #HEADER + GROUP_ENTRIES + MP_OWNER
+@entry:
+        lda     (block),y
+        tax
+        beq     @next                   ; not in use
+        dey
+        lda     (block),y
+        iny
+        cmp     #MP_OUT
+        bne     @next
+        inc     out_all
+        bne     @whose
+        inc     out_all + 1
+@whose:
+        cpx     now_owner
+        bne     @next
+        inc     out
+        bne     @next
+        inc     out + 1
+@next:
+        iny
+        iny
+        iny
+        iny
+        cpy     #HEADER + MP_GROUP_SIZE + MP_OWNER
+        bne     @entry
+@done:
+        rts
+        .assert MP_OWNER = MP_ADDRESS + 2 && MP_SIZE = 4 && OWNER_NONE = 0 && H_OWNER = H_FLAGS + 1, error
+
+; ------------------------------------------------------------------------
+; Asks how many users the picked block's library has.
+;
+; @param block  the block picked
+; @return now_users  how many; NO_LIBRARY when it is no library's code
+; ------------------------------------------------------------------------
+count_users:
+        lda     #NO_LIBRARY
+        sta     now_users
+        lda     now_owner
+        cmp     #OWNER_LIBRARY
+        bne     @done
+        jsr     tag_of_block
+        bcs     @done
+        tya
+        ldx     tag + 1
+        adc     tag                     ; C clear
+        bcc     @ask
+        inx
+@ask:
+        jsr     lib_users
+        bcs     @done
+        sta     now_users
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -784,6 +933,28 @@ draw_info:
         jsr     put_number
         jsr     write_line
 
+        ; Expansion memory.
+        jsr     start_line
+        lda     xm_there
+        bne     @reu
+        PUT     no_reu_text
+        jmp     @reu_done
+@reu:
+        PUT     reu_label
+        lda     xm_free
+        ldx     xm_free + 1
+        jsr     put_kb
+        PUT     of_text
+        lda     xm_all
+        ldx     xm_all + 1
+        jsr     put_kb
+        PUT     kb_free_text
+        lda     out_all
+        ldx     out_all + 1
+        jsr     put_out
+@reu_done:
+        jsr     write_line
+
         ; Where it is: its first and its last byte.
         jsr     start_line
         jsr     find_picked
@@ -823,7 +994,9 @@ draw_info:
         ldy     #H_FLAGS
         lda     (block),y
         and     #BK_KIND
-        beq     @write                  ; free: nothing more
+        bne     @used
+        jmp     @write                  ; free: nothing more
+@used:
         cmp     #BK_FIXED
         bne     @handle
         PUT     fixed_text
@@ -849,9 +1022,41 @@ draw_info:
 @not_purgeable:
         lda     #BF_SWAP
         jsr     has_flag
-        beq     @write
+        beq     @users
         PUT     swap_text
+@users:
+        lda     now_users
+        cmp     #NO_LIBRARY
+        beq     @write
+        PUT     comma_text
+        lda     now_users
+        ldx     #0
+        jsr     put_number
+        ldx     now_users
+        dex
+        beq     @one
+        PUT     users_text
+        jmp     @write
+@one:
+        PUT     user_text
 @write:
+        jsr     write_line
+
+        ; What its owner has in expansion memory.
+        jsr     start_line
+        lda     units
+        ora     units + 1
+        ora     out
+        ora     out + 1
+        beq     write_line
+        PUT     in_reu_text
+        lda     units
+        ldx     units + 1
+        jsr     put_kb
+        PUT     taken_text
+        lda     out
+        ldx     out + 1
+        jsr     put_out
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -1040,6 +1245,39 @@ put_name:
         bcc     put_text
         iny
         bne     put_text                ; always
+
+; ------------------------------------------------------------------------
+; Puts how many blocks are out in the draw buffer, when there are any.
+;
+; @param A  how many, low byte (X high byte)
+; ------------------------------------------------------------------------
+put_out:
+        sta     number
+        stx     number + 1
+        ora     number + 1
+        beq     @done
+        PUT     comma_text              ; (keeps number)
+        lda     number
+        ldx     number + 1
+        jsr     put_number
+        PUT     out_text
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts units of expansion memory in the draw buffer, in KB (4 a unit).
+;
+; @param A  how many, low byte (X high byte)
+; ------------------------------------------------------------------------
+put_kb:
+        stx     number + 1
+        asl     a
+        rol     number + 1
+        asl     a
+        rol     number + 1
+        ldx     number + 1
+        .assert XM_UNIT = 4096, error
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Puts a number in the draw buffer, without zeros before it.

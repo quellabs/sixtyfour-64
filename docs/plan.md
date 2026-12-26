@@ -1690,6 +1690,8 @@ purgeable or swappable.
   which the allocator joins only when it needs them, count as one.
 - It looks twice a second (`timer_set`) and draws only when something
   changed.
+- **What is not in the heap** (built 2026-12-26, *Seeing it*): a library's
+  users, the REU's units, and the handles out in it.
 - `tests/test_memmap.s`. In VICE each cell compared with the heap, as
   applications were started and ended.
 
@@ -5108,9 +5110,21 @@ rule for registers. Two things they leave to be guessed:
 ### Seeing it
 
 `MEMMAP` shows every block, whose it is, whether it can move, what is free
-and the largest piece. Not to be seen: handles that are out in the REU,
-its units in use, and each library's users. To be added when the work above
-needs it, or a leak has to be found; no program of its own for it.
+and the largest piece. Built 2026-12-26, to find a leak with:
+
+- **The REU:** how much of it is free, and how many handles' blocks are out
+  in it. For the block picked, how much its owner took itself (its units)
+  and how many blocks of its handles are out. Those lie in the system's
+  units, so they count there. Without an REU: "No expansion memory".
+- **A library's users,** at its code. One with none may be thrown away.
+
+Handles out need nothing new: the groups of master pointers are blocks of
+the heap, the only ones of the kind `BK_GROUP`. The rest took two entries:
+`lib_users` (the kernel's 66th, API version 25), and `XM_OWNED` in `REU`'s
+table (version 4), an owner's units, so no program reads the REU's table of
+owners. `XM_OWNED` has a loop of its own: the general one took half a
+second for the 4096 units of 16 MiB. `MEMMAP` asks it only when something
+changed.
 
 ### Already there, or not wanted
 
@@ -5132,7 +5146,7 @@ needs it, or a leak has to be found; no program of its own for it.
 2. The NMI (hole 2) (built).
 3. The debug build, before `CALC64`'s copying and pasting: that is where
    much is allocated with addresses at hand.
-4. The guides' marks; `MEMMAP` when wanted.
+4. `MEMMAP` (built). The guides' marks.
 
 ## Idea: applications that work together
 
@@ -5150,7 +5164,7 @@ is that they work together, above all on documents.
 | Services outside the applications | the clipboard, settings, file dialogs, starting programs, libraries | documents to applications (below); printing (*Printing: open*). No notification service: a message box does |
 | Documents | file dialogs. `FILER` starts USR files, and does nothing with a document | the largest gap (below) |
 | Requests that do not wait | `begin_io`, queues, `CM_IO_DONE`, errors, time limits, dropping those of a program that ends | **no application uses it:** all wait in `do_io`, and everything stands still. Dropping one request |
-| Seeing the system | `MEMMAP`: memory by owner | the REU by owner, libraries' users (*Seeing it*), and requests out |
+| Seeing the system | `MEMMAP`: memory and the REU by owner, libraries' users (*Seeing it*) | requests out |
 
 **1. Opening a document.** A double click on one in `FILER` starts the
 application that made it, or tells the running one. It needs:

@@ -25,6 +25,7 @@ BF_SWAP         = %00001000     ; may wait in expansion memory (mem_swappable)
 BF_STAYS        = %00100000     ; never moved (code, relocated by pages)
 BF_LOCKED       = %01000000     ; not moved, not purged, while locked
 BF_PURGEABLE    = %10000000     ; may be thrown away when room is needed
+BK_GROUP        = BK_FIXED | BF_LOCKED  ; the system's: a group of master pointers
 
 ; A master pointer. A handle marked swappable (mem_swappable, with
 ; expansion memory there) may have its block wait in expansion memory

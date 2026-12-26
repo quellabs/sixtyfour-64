@@ -30,7 +30,7 @@
 ;   units together, and the system's pages lie among them.
 ; - keeps what it needs from r0 over XM_SIZE, which returns there.
 
-XM_VERSION      = 3             ; the order of the entries below
+XM_VERSION      = 4             ; the order of the entries below
 XM_UNIT         = 4096
 XM_PAGE         = 256
 
@@ -56,3 +56,5 @@ XM_LOOK         = 9             ; A/X a place: A/X the block's size, Y its
 XM_IN           = 10            ; A/X a place, r0 a block as large: the data
                                 ; copied into it, the place given back
 XM_DROP         = 11            ; A/X a place given back
+
+XM_OWNED        = 12            ; Y an owner: A/X the units it has

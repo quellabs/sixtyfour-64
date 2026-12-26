@@ -367,6 +367,7 @@ working, back to `API_OLDEST`: an older file is refused.
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
 | `lib_use` | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
 | `lib_release` | A/X the name | |
+| `lib_users` | A/X the name | A how many users it has; C not in memory |
 | `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |

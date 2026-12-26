@@ -29,6 +29,7 @@ x_out           = entries + 3 * XM_OUT
 x_look          = entries + 3 * XM_LOOK
 x_in            = entries + 3 * XM_IN
 x_drop          = entries + 3 * XM_DROP
+x_owned         = entries + 3 * XM_OWNED
         .importzp r0, r1, r2, r3
 
 FAKE            = $4000         ; the stand-in's memory
@@ -205,10 +206,42 @@ _main:
         jsr     page_checks
         jsr     block_checks
         jsr     large_checks
+        jsr     owned_checks
 
         lda     #0
         tax
         jmp     _exit
+
+; ------------------------------------------------------------------------
+; The units an owner has (XM_OWNED), in blocks one after another and
+; apart; the system's; none.
+; ------------------------------------------------------------------------
+.macro OWNED o, n
+        ldy     #o
+        jsr     x_owned
+        EXPECT_AX n
+.endmacro
+
+owned_checks:
+        ldy     #16
+        lda     #$FF
+        jsr     x_ended
+        ALLOC   2, 20
+        ALLOC   1, 21
+        ALLOC   1, 20
+        ALLOC   1, 20
+        OWNED   20, 4
+        OWNED   21, 1
+        OWNED   22, 0
+        OWNED   OWNER_SYSTEM, 1
+        jsr     x_size                  ; nothing changed by it
+        EXPECT_AX FAKE_UNITS - 6
+        ldy     #20
+        lda     #20
+        jsr     x_ended
+        OWNED   20, 0
+        OWNED   21, 1
+        rts
 
 ; ------------------------------------------------------------------------
 ; A block going out and back (XM_OUT, XM_LOOK, XM_IN), and given up
