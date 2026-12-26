@@ -15,16 +15,13 @@
         .importzp self, event
         .import view_handle_event, view_change_bounds, view_valid
         .import view_shutdown, clear_event, draw_view
-        .import buf_at, buf_fill, buf_code, write_row
+        .import buf_code
+        .import fill_row, write_first_row, mark_end     ; view.s
         .import mouse_rel, rel_x, focus_set_state
         .import cursor_start, cursor_stop, cursor_on
 
-        .segment "RODATA"
-
-
         .segment "BSS"
 
-width:  .res 1                  ; self's width
 len:    .res 1                  ; working copies of IL_LEN and IL_POS
 pos:    .res 1
 pos_offset: .res 1              ; the cursor's offset in self
@@ -36,11 +33,6 @@ pos_offset: .res 1              ; the cursor's offset in self
 ; goes on past, and the cursor.
 ; ------------------------------------------------------------------------
 draw_input_line:
-        ldy     #V_W
-        lda     (self),y
-        sta     width
-        lda     #0
-        sta     buf_at
         ldx     #COLOR_LIGHTBLUE
         ldy     #V_STATE
         lda     (self),y
@@ -48,10 +40,10 @@ draw_input_line:
         beq     @ink
         ldx     #COLOR_WHITE
 @ink:
-        ldy     width
+        txa
+        pha                             ; the ink
         lda     #' ' | REVERSED
-        jsr     buf_fill
-        pha                             ; the ink, from buf_fill
+        jsr     fill_row                ; mark_end: self's width
 
         ; The characters shown, until the text or the width ends. When
         ; the text goes on past the width, X is the width.
@@ -64,7 +56,7 @@ draw_input_line:
         ldy     #IL_LEN
         cmp     (self),y
         bcs     @shown
-        cpx     width
+        cpx     mark_end
         bcs     @left
         adc     #IL_DATA                ; C clear
         tay
@@ -103,17 +95,14 @@ draw_input_line:
         ldy     #IL_FIRST
         sec
         sbc     (self),y
-        cmp     width
+        cmp     mark_end
         bcs     @write
         tax
         lda     buf_code,x
         and     #$FF ^ REVERSED
         sta     buf_code,x
 @write:
-        lda     #0
-        tax
-        ldy     width
-        jmp     write_row
+        jmp     write_first_row
 
 ; ------------------------------------------------------------------------
 ; An input line's state (classes.inc): the cursor blinks only while it
@@ -124,18 +113,15 @@ draw_input_line:
 ; ------------------------------------------------------------------------
 input_set_state:
         cmp     #SF_FOCUSED
-        beq     @focus
-        jmp     focus_set_state
-@focus:
+        bne     @state
+        jsr     cursor_stop             ; both keep X: 0 when cleared
         txa
-        pha                             ; X: 0 when cleared
+        beq     @focus
+        jsr     cursor_start
+@focus:
         lda     #SF_FOCUSED
-        jsr     focus_set_state
-        pla
-        beq     @stop
-        jmp     cursor_start
-@stop:
-        jmp     cursor_stop
+@state:
+        jmp     focus_set_state
 
 ; ------------------------------------------------------------------------
 ; An input line's events (TInputLine::handleEvent). Keys with C= are left

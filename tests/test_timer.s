@@ -17,7 +17,8 @@
         .include "app.inc"
 
         .export _main
-        .export mem_owner_of, the_desktop, active_owner, with_view, message
+        .export mem_owner_of, desk_first, active_owner, with_view, message
+        .export bits
         .export msg_info, full_owner
         .exportzp r0, ticks
         .import _exit
@@ -32,7 +33,7 @@ ticks:      .res 2
 
         .segment "DATA"
 
-the_desktop: .word desktop
+bits:       .byte 1, 2, 4, 8, 16, 32, 64, 128   ; program.s's
 desktop:    .res GROUP_SIZE
 front:      .res VIEW_SIZE
 active:     .byte 0             ; the active window's owner
@@ -257,6 +258,13 @@ mem_owner_of:
 active_owner:
         ldx     #$FF
         lda     active
+        rts
+
+desk_first:                             ; menu.s's: r0 the frontmost view
+        lda     desktop + G_FIRST
+        sta     r0
+        lda     desktop + G_FIRST + 1
+        sta     r0 + 1
         rts
 
 with_view:

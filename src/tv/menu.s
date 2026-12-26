@@ -22,8 +22,10 @@
         .export text_length
         .export system_menu, quit_text
         .export redraw_menu_bar, menu_idle
+        .export desk_first, r0_next
 
         .importzp r0, r1, r2, r3, self, event
+        .import with_view, fill_row, write_first_row    ; view.s
         .import view_set_state, view_change_bounds, view_valid, view_shutdown
         .import clear_event, draw_view, put_event, take_event, redraw
         .import command_enabled
@@ -37,6 +39,9 @@ FIRST_TITLE     = 4             ; where the window's menus start on the bar
 BOX_Y           = 1             ; the box's top row, under the bar
 
         .segment "RODATA"
+
+        ; active_list takes a group by its options' sign.
+        .assert OF_GROUP = $80, error
 
 menu_bar_class:
         .word   draw_menu_bar, menu_bar_handle_event, view_set_state
@@ -65,9 +70,13 @@ system_menu:
 
         .segment "BSS"
 
-the_menu_bar:  .res 2           ; the bar's view, the desktop, and the list
-the_desktop:   .res 2           ; shown when no window is active: set by
-default_menus: .res 2           ; whoever puts the program together
+the_menu_bar:  .res 2           ; the bar's view, the desktop (after it:
+the_desktop:   .res 2           ; desk.s), and the list shown when no window
+default_menus: .res 2           ; is active: set by whoever puts the program
+                                ; together
+        .if the_desktop - the_menu_bar <> 2
+        .error "desk.s needs the_desktop after the_menu_bar"
+        .endif
 
 menus_low:     .res MENUS_MAX   ; the bar's menus now, the system's first
 menus_high:    .res MENUS_MAX
@@ -114,17 +123,9 @@ menu_idle = idle + 1
 ; ------------------------------------------------------------------------
 redraw_menu_bar:
         lda     the_menu_bar
-        ora     the_menu_bar + 1
-        beq     @done
-        PUSH_SELF
-        lda     the_menu_bar
-        sta     self
-        lda     the_menu_bar + 1
-        sta     self+1
-        jsr     draw_view
-        POP_SELF
-@done:
-        rts
+        ldx     the_menu_bar + 1
+        jsr     with_view               ; the rest with self the bar, if
+        jmp     draw_view               ; there is one
 
 ; ------------------------------------------------------------------------
 ; Fills menus with the system menu and the active window's menus (or the
@@ -132,27 +133,24 @@ redraw_menu_bar:
 ; a full-screen application runs.
 ; ------------------------------------------------------------------------
 collect_menus:
-        lda     #<system_menu
-        sta     menus_low
-        lda     #>system_menu
-        sta     menus_high
         lda     #1
         sta     menu_count
         sta     title_x
         sta     title_len
+        ldx     #<system_menu
+        ldy     #>system_menu
         lda     full_owner
-        beq     @window
-        lda     #<full_menu
-        sta     menus_low
-        lda     #>full_menu
-        sta     menus_high
-        rts
+        beq     @first
+        ldx     #<full_menu
+        ldy     #>full_menu             ; not 0: Z clear
+@first:
+        stx     menus_low
+        sty     menus_high
+        bne     @done                   ; full_menu: alone
 
-@window:
         jsr     active_list
-        lda     r2
-        ora     r2+1
-        beq     @done
+        lda     r2+1                    ; 0 only for none: no list is in
+        beq     @done                   ; page 0
         ldy     #0
         lda     (r2),y
         beq     @done
@@ -202,39 +200,53 @@ active_list:
         sta     r2
         lda     default_menus + 1
         sta     r2+1
-        lda     the_desktop
-        sta     r3
         lda     the_desktop + 1
-        sta     r3+1
-        ora     r3
+        beq     @done                   ; no desktop
+        jsr     desk_first
         beq     @done
-        ldy     #G_FIRST
 
         ; Front to back: a group with a list?
-@link:
-        lda     (r3),y
-        tax
-        iny
-        lda     (r3),y
-        beq     @done
-        sta     r3+1
-        stx     r3
+@view:
         ldy     #V_OPTIONS
-        lda     (r3),y
-        and     #OF_GROUP
-        beq     @next
+        lda     (r0),y
+        bpl     @next                   ; OF_GROUP
         ldy     #W_MENU + 1
-        lda     (r3),y
+        lda     (r0),y
         beq     @next
         sta     r2+1
         dey
-        lda     (r3),y
+        lda     (r0),y
         sta     r2
 @done:
         rts
 @next:
+        jsr     r0_next
+        bne     @view
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at the desktop's frontmost view (desk_first), or at the view
+; behind the one it is at (r0_next): for going through the desktop's
+; views with nothing but r0. Changes X and Y.
+;
+; @return Z  set when there is none (A, r0's high byte, is then 0)
+; ------------------------------------------------------------------------
+desk_first:
+        lda     the_desktop
+        sta     r0
+        lda     the_desktop + 1
+        sta     r0+1
+        ldy     #G_FIRST
+        .byte   $2C                     ; BIT abs: skips the LDY
+r0_next:
         ldy     #V_NEXT
-        bne     @link
+        lda     (r0),y
+        tax
+        iny
+        lda     (r0),y                  ; 0 only for none: no view is in
+        sta     r0+1                    ; page 0
+        stx     r0
+        rts
 
 ; ------------------------------------------------------------------------
 ; Points r3 at menu X.
@@ -282,12 +294,9 @@ text_length:
 ; ------------------------------------------------------------------------
 draw_menu_bar:
         jsr     collect_menus
-        lda     #0
-        sta     buf_at
         lda     #' ' | REVERSED
         ldx     #COLOR_LIGHTBLUE
-        ldy     #40
-        jsr     buf_fill
+        jsr     fill_row
 
         ; Each title, last first, with a cell either side white if it is
         ; the open one.
@@ -331,10 +340,7 @@ draw_menu_bar:
         bpl     @title                  ; always
 
 @write:
-        lda     #0
-        tax
-        ldy     #40
-        jmp     write_row
+        jmp     write_first_row
 
 ; ------------------------------------------------------------------------
 ; The bar's events: a click on a title opens its menu; F1 opens the system
@@ -734,17 +740,14 @@ item_to_r2:
 ; @return C  set when it can
 ; ------------------------------------------------------------------------
 item_enabled:
-        txa
-        pha
+        stx     item_x
         ldx     open
         jsr     menu_to_r3
-        pla
-        tax
+        ldx     item_x
         jsr     item_to_r2
         ldy     #ITEM_COMMAND
         lda     (r2),y
         beq     @no
-        stx     item_x
         jsr     command_enabled
         ldx     item_x
         rts

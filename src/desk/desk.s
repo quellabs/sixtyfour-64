@@ -20,6 +20,7 @@
         .export desk_boot, desk_start, desk_setup, desk_put, desk_run
         .export desk_program, desk_handle_event, shell_name, desk_add
         .export desk_open, select_target, desk_shell, background
+        .export with_desktop
 
         .importzp self, target, event
         .import desk_chime, clip_start
@@ -31,7 +32,7 @@
         .import menu_bar_class, the_menu_bar, the_desktop, root_view
         .import static_text_class, app_start, app_run, app_load, draw_view
         .import redraw_menu_bar, redraw, enable_all_commands
-        .import desktop_to_self, pop_self
+        .import with_view, target_call  ; view.s, group.s
         .import settings_boot, look_set
 
         .segment "DATA"
@@ -53,6 +54,9 @@ about_title:    .byte " About ", 0
 about_lines:    .byte "SIXTYFOUR/64", KEY_RETURN
                 .byte "Quellabs 2026-2027", 0
 shell_name:     .byte "SHELL", 0
+
+; What menu.s's the_menu_bar and the_desktop, which follows it, point at.
+bar_and_desktop: .word menu_bar, desktop
 
         .segment "DATA"
 
@@ -135,14 +139,12 @@ desk_setup:
         sta     root_view
         lda     #>desk_program
         sta     root_view + 1
-        lda     #<menu_bar
-        sta     the_menu_bar
-        lda     #>menu_bar
-        sta     the_menu_bar + 1
-        lda     #<desktop
-        sta     the_desktop
-        lda     #>desktop
-        sta     the_desktop + 1
+        ldx     #2 * 2 - 1
+@views:
+        lda     bar_and_desktop,x
+        sta     the_menu_bar,x          ; and the_desktop, after it
+        dex
+        bpl     @views
 
         lda     #<about
         sta     self
@@ -153,7 +155,7 @@ desk_setup:
         ldx     #>about_text
         jsr     put_in_self
 
-        jsr     desktop_to_self
+        jsr     with_desktop            ; the rest with self the desktop
         lda     #<background
         ldx     #>background
         jmp     put_in_self
@@ -233,24 +235,27 @@ desk_open:
 ; @param target  the view
 ; ------------------------------------------------------------------------
 desk_add:
-        PUSH_SELF
-        jsr     desktop_to_self
-        jsr     insert
-        jmp     pop_self
+        jsr     with_desktop            ; the rest with self the desktop
+        jmp     insert
 
 ; ------------------------------------------------------------------------
-; Selects a view, bringing it forward. Keeps self.
+; Runs the code after the JSR to it as a subroutine with self the desktop,
+; as with_view does (view.s).
+; ------------------------------------------------------------------------
+with_desktop:
+        lda     #<desktop
+        ldx     #>desktop
+        jmp     with_view
+
+; ------------------------------------------------------------------------
+; Selects a view, bringing it forward. Keeps self and target.
 ;
 ; @param target  the view
 ; ------------------------------------------------------------------------
 select_target:
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target + 1
-        sta     self + 1
-        jsr     select
-        jmp     pop_self
+        lda     #<select
+        ldx     #>select
+        jmp     target_call
 
 ; ------------------------------------------------------------------------
 ; Draws nothing: the program's views cover it.

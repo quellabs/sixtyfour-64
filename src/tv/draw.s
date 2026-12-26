@@ -22,6 +22,7 @@
         .import buf_code, buf_color, buf_at     ; shared.s
         .export write_row, view_origin, origin_x, origin_y, clip_of
         .export self_rect, vrect, paint, paint_area, full_paint_area
+        .export owner_x                 ; owner_y after it (window.s)
         .export full_screen
         .export outline, invert_outline, row_low, row_high
 
@@ -127,26 +128,20 @@ full_paint_area:
 ; @param r0  where to put the rectangle
 ; ------------------------------------------------------------------------
 clip_of:
-        ldy     #RECT_AX
-        lda     clip + RECT_AX
-        sec
-        sbc     origin_x
-        sta     (r0),y
-        ldy     #RECT_AY
-        lda     clip + RECT_AY
-        sec
-        sbc     origin_y
-        sta     (r0),y
-        ldy     #RECT_BX
-        lda     clip + RECT_BX
-        sec
-        sbc     origin_x
-        sta     (r0),y
+        .assert RECT_AX = 0 && RECT_AY = 1 && RECT_BX = 2 && RECT_BY = 3, error
         ldy     #RECT_BY
-        lda     clip + RECT_BY
+@corner:
+        lda     clip,y                  ; a row,
         sec
         sbc     origin_y
         sta     (r0),y
+        dey
+        lda     clip,y                  ; then a column
+        sec
+        sbc     origin_x
+        sta     (r0),y
+        dey
+        bpl     @corner
         rts
 
 ; ------------------------------------------------------------------------
@@ -155,13 +150,12 @@ clip_of:
 ; @param A  the screen code
 ; @param X  its colour
 ; @param Y  how many
+; @return A  the colour
 ; ------------------------------------------------------------------------
 buf_fill:
-        cpy     #0
-        beq     @done
         sty     count
-
         ldy     buf_at
+        bpl     @next                   ; always: the buffer is short
 @cell:
         sta     buf_code,y
         pha
@@ -169,11 +163,11 @@ buf_fill:
         sta     buf_color,y
         pla
         iny
+@next:
         dec     count
-        bne     @cell
+        bpl     @cell
         sty     buf_at
-        txa                             ; A the colour, as it always was
-@done:
+        txa
         rts
 
 ; ------------------------------------------------------------------------

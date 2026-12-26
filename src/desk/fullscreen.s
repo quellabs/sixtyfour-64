@@ -22,6 +22,7 @@
         .import lib_use, lib_release, sprite_give
         .import open_window, app_quit, error_box, pointer_set, look_set
         .import enable_all_commands
+        .import arrow_again             ; app.s
 
         .segment "DATA"
 
@@ -61,10 +62,7 @@ screen_take:
         lda     #POINTER_BUSY
         jsr     pointer_set
         jsr     font_take
-        php
-        lda     #POINTER_ARROW
-        jsr     pointer_set
-        plp
+        jsr     arrow_again             ; keeps C
         bcs     @no_font
 
         lda     owner

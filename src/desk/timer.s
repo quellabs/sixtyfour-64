@@ -22,8 +22,11 @@
 
         .importzp r0, ticks
         .import mem_owner_of
-        .import the_desktop, active_owner, full_owner
+        .import desk_first, active_owner, full_owner
         .import with_view, message, msg_info
+        .import bits                    ; program.s: a byte with bit n set
+
+        .assert APPS_MAX <= 8, error, "busy has a bit for each slot"
 
         .segment "BSS"
 
@@ -37,13 +40,6 @@ slot:       .res 1              ; the slot looked at last
 now:        .res 2              ; ticks
 view:       .res 2              ; timer_set's
 frames:     .res 1
-
-        .segment "RODATA"
-
-slot_bit:
-        .repeat APPS_MAX, n
-        .byte   1 << n
-        .endrepeat
 
         .segment "CODE"
 
@@ -120,7 +116,7 @@ timer_deliver:
         eor     #OWNER_FIRST_APP
         bne     @next
 @may:
-        lda     slot_bit,x
+        lda     bits,x
         and     busy
         bne     @next
         lda     now
@@ -147,7 +143,7 @@ timer_deliver:
         jsr     note_time
         lda     busy
         pha
-        ora     slot_bit,x
+        ora     bits,x
         sta     busy
         jsr     @deliver
         pla
@@ -155,11 +151,8 @@ timer_deliver:
         rts
 
 @deliver:
+        ldy     view_low,x
         lda     view_high,x
-        pha
-        lda     view_low,x
-        tay
-        pla
         tax
         tya
         jsr     with_view               ; the rest with self the view
@@ -177,18 +170,8 @@ timer_deliver:
 in_dialog:
         tya
         pha
-        lda     the_desktop
-        sta     r0
-        lda     the_desktop + 1
-        sta     r0 + 1
-        ldy     #G_FIRST
-        lda     (r0),y
-        tax
-        iny
-        lda     (r0),y
+        jsr     desk_first
         beq     @no                     ; no view at all
-        sta     r0 + 1
-        stx     r0
         ldy     #V_STATE
         lda     (r0),y
         and     #SF_MODAL
@@ -196,15 +179,13 @@ in_dialog:
         jsr     active_owner
         eor     slot
         eor     #OWNER_FIRST_APP
-        sta     r0
-        pla
-        tay
-        lda     r0
-        rts
+        .byte   $2C                     ; BIT abs (of RAM): skips the LDA
 @no:
+        lda     #1                      ; Z clear
+        tax
         pla
         tay
-        lda     #1                      ; Z clear
+        txa                             ; Z as the answer
         rts
 
 ; ------------------------------------------------------------------------

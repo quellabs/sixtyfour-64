@@ -26,7 +26,8 @@
         .import insert, remove, make_first, end_modal, exec_view, message
         .import enable_command, disable_command, command_enabled
         .import enable_all_commands, msg_info, queue_flush, queue_put
-        .import full_paint_area, move_to
+        .import full_paint_area
+        .importzp r0
 
 ID = V_HELP                     ; a logging view's number
 
@@ -321,16 +322,23 @@ modal_checks:
         rts
 
 ; ------------------------------------------------------------------------
-; 28-29: moving a view keeps its size.
+; 28-29: a view's new bounds, through its class: its place the near
+; corner, its size the far one less that.
 ; ------------------------------------------------------------------------
 move_checks:
         SELF    win2
-        lda     #5
-        ldx     #6
-        jsr     move_to
+        lda     #<new_bounds
+        sta     r0
+        lda     #>new_bounds
+        sta     r0+1
+        ldy     #CLASS_CHANGE_BOUNDS
+        jsr     call_method
         EXPECT_WORD win2 + V_X, $0605
         EXPECT_WORD win2 + V_W, $050A
         rts
+
+new_bounds:
+        .byte   5, 6, 15, 11
 
 ; ------------------------------------------------------------------------
 ; Puts a key in the queue, as key_frame would.

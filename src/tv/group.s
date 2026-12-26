@@ -13,11 +13,13 @@
         .export set_current
         .export set_state_of, select_next, first_to_target
         .export target_call, draw_view_of
+        .export each_view, target_method, next_to_target, field_to_target
+        .export self_to_target, link_to_target
 
         .importzp r0, r1, self, target, event, vector_tmp
         .import call_method, view_draw, view_handle_event, view_set_state
         .import view_change_bounds, view_shutdown, draw_view, contains_mouse
-        .import select
+        .import select, with_target, pop_self
 
         .segment "RODATA"
 
@@ -33,18 +35,19 @@
         .assert PH_PRE_PROCESS = 1 && PH_POST_PROCESS = 2, error
         .assert OF_PRE_PROCESS * 2 = OF_POST_PROCESS, error
 
+        ; Shifted out: a view's first state and option bits, and
+        ; set_current's mode.
+        .assert SF_VISIBLE = 1 && OF_SELECTABLE = 1, error
+        .assert V_OPTIONS = V_STATE + 1, error
+        .assert SELECT_NORMAL = 0 && SELECT_ENTER = 1 && SELECT_LEAVE = 2, error
+
         .segment "BSS"
 
-method_a:   .res 1              ; target_method's A
-state_bit:  .res 1              ; set_state_of's and group_set_state's
-state_on:   .res 1              ; arguments, while they are passed on
-command:    .res 1              ; group_valid's
 child_rect: .res RECT_SIZE      ; a view's new rectangle, as it grows
 grow_bits:  .res 1
 delta_x:    .res 1              ; delta_y must follow delta_x (grow_view)
 delta_y:    .res 1
 backwards:  .res 1              ; select_next's
-start:      .res 2
 steps:      .res 1
 
         .segment "CODE"
@@ -96,23 +99,8 @@ link_front:
         rts
 
 ; ------------------------------------------------------------------------
-; Calls an entry of target's class, as METHOD does for self's. Keeps self;
-; A and X go to the method, and C comes back from it.
-;
-; @param Y  the entry (CLASS_)
-; ------------------------------------------------------------------------
-target_method:
-        pha
-        lda     #<call_method
-        sta     on_target + 1
-        lda     #>call_method
-        sta     on_target + 2
-        pla
-        jmp     as_target
-
-; ------------------------------------------------------------------------
-; Draws a view again (draw_view on it), self kept. Changes target.
-; draw_target does the same for target.
+; Draws a view again (draw_view on it), self kept; target is the view
+; afterwards. draw_target does the same for target.
 ;
 ; @param A  the view, low byte (X high byte)
 ; ------------------------------------------------------------------------
@@ -125,26 +113,110 @@ draw_target:
         ; Falls through to target_call.
 
 ; ------------------------------------------------------------------------
-; Calls a routine with target as self. Keeps self; C comes back from it.
+; Calls a routine with target as self. Keeps self and target (the routine
+; keeps self); C comes back from it. With no target (0) it is not called,
+; and C comes back clear.
 ;
 ; @param A  the routine, low byte (X high byte)
 ; ------------------------------------------------------------------------
 target_call:
         sta     on_target + 1
         stx     on_target + 2
-as_target:
-        sta     method_a
+        jsr     with_target             ; the rest with self target
+on_target:
+        jsr     $0000
+        ; Falls through to self_to_target.
+
+; ------------------------------------------------------------------------
+; Points target at self: the end of what runs with target as self, where
+; the routine called may have changed target. Changes only A; keeps C.
+; ------------------------------------------------------------------------
+self_to_target:
+        lda     self
+        sta     target
+        lda     self+1
+        sta     target+1
+        rts
+
+; ------------------------------------------------------------------------
+; Sets or clears a state bit of target, through its class. Keeps target.
+;
+; @param A  the SF_ bit
+; @param X  0 to clear it, else set it
+; ------------------------------------------------------------------------
+set_state_of:
+        ldy     #CLASS_SET_STATE
+        ; Falls through to target_method.
+
+; ------------------------------------------------------------------------
+; Calls an entry of target's class, as METHOD does for self's. Keeps self
+; and target; A and X go to the method, and C comes back from it. With no
+; target (0) nothing is called.
+;
+; @param Y  the entry (CLASS_)
+; ------------------------------------------------------------------------
+target_method:
+        sta     method_a + 1            ; A waits in the code below
+        lda     target+1                ; 0 only for none: no view is in
+        beq     no_target               ; page 0
         PUSH_SELF
         lda     target
         sta     self
         lda     target+1
         sta     self+1
-        lda     method_a
-        jsr     on_target
-        POP_SELF
+method_a:
+        lda     #0
+        jsr     call_method
+        jsr     self_to_target
+        jmp     pop_self                ; self again; A and C kept
+no_target:
+        clc
         rts
-on_target:
-        jmp     $0000
+
+; ------------------------------------------------------------------------
+; Calls the code after the JSR to it once for each of self's views, front
+; to back, with target the view, until it comes back with C set; then
+; returns to the caller's caller, with that C. Stopped so (C set), target
+; is as the code left it; with all views done (C clear), target is 0.
+;
+; The view after is taken first, so the code may take target out of the
+; group. Everything is kept on the stack: the code may come back here for
+; another group. Its place is at $0105 from S in the code, the next
+; view above it; what the caller's caller pushed starts at $0109.
+; Changes A, X and Y.
+; ------------------------------------------------------------------------
+each_view:
+        clc
+        jsr     first_to_target
+@view:
+        beq     @done
+        ldy     #V_NEXT + 1
+        lda     (target),y
+        pha
+        dey
+        lda     (target),y
+        pha
+        jsr     @call
+        bcs     @stop
+        pla
+        sta     target
+        pla                             ; 0 only for none
+        sta     target+1
+        bcc     @view                   ; always
+@stop:
+        pla
+        pla
+@done:
+        pla                             ; the code's place: not gone back to
+        pla
+        rts
+@call:
+        tsx
+        lda     $0106,x
+        pha
+        lda     $0105,x
+        pha
+        rts
 
 ; ------------------------------------------------------------------------
 ; Points target at the group self's first (frontmost) view.
@@ -157,8 +229,10 @@ first_to_target:
 
 ; ------------------------------------------------------------------------
 ; Points target at the view at offset Y of self (G_FIRST, G_CURRENT).
+; Keeps X and C.
 ;
 ; @return Z  set when there is none (target is then 0)
+; @return A  its high byte
 ; ------------------------------------------------------------------------
 field_to_target:
         lda     (self),y
@@ -169,12 +243,14 @@ field_to_target:
         rts
 
 ; ------------------------------------------------------------------------
-; Points target at the view behind it. Changes X.
+; Points target at the view behind it, or (link_to_target) at the one in
+; its link at offset Y. Changes X.
 ;
 ; @return Z  set when there is none (target is then 0)
 ; ------------------------------------------------------------------------
 next_to_target:
         ldy     #V_NEXT
+link_to_target:
         lda     (target),y
         tax
         iny
@@ -262,9 +338,6 @@ remove:
         ldx     #0
         jsr     set_state_of
 @hidden:
-        pla
-        tax
-
         ldy     #G_CURRENT
         lda     (self),y
         cmp     target
@@ -279,31 +352,10 @@ remove:
         sta     (self),y
 @unlink:
         jsr     unlink                  ; clears its owner too
-        txa                             ; its state back
+        pla                             ; its state back
         ldy     #V_STATE
         sta     (target),y
-        rts
-
-; ------------------------------------------------------------------------
-; Sets or clears a state bit of target, through its class. Keeps target.
-;
-; @param A  the SF_ bit
-; @param X  0 to clear it, else set it
-; ------------------------------------------------------------------------
-set_state_of:
-        tay
-        lda     target+1
-        pha
-        lda     target
-        pha
-        tya
-        ldy     #CLASS_SET_STATE
-        jsr     target_method
-        pla
-        sta     target
-        pla
-        sta     target+1
-state_of_done:
+inserted:                               ; also insert's way out
         rts
 
 ; ------------------------------------------------------------------------
@@ -323,13 +375,13 @@ insert:
 @shown:
         ldy     #V_STATE
         lda     (target),y
-        and     #SF_VISIBLE
-        beq     state_of_done
+        lsr     a                       ; SF_VISIBLE
+        bcc     inserted
         jsr     draw_target
         ldy     #V_OPTIONS
         lda     (target),y
-        and     #OF_SELECTABLE
-        beq     state_of_done
+        lsr     a                       ; OF_SELECTABLE
+        bcc     inserted
         ; Falls through to reset_current.
 
 ; ------------------------------------------------------------------------
@@ -337,132 +389,89 @@ insert:
 ; selectable the current one (TGroup::resetCurrent), or none.
 ; ------------------------------------------------------------------------
 reset_current:
-        jsr     first_to_target
-        beq     @found
-@view:
-        ldy     #V_STATE
-        lda     (target),y
-        and     #SF_VISIBLE | SF_DISABLED
-        cmp     #SF_VISIBLE
-        bne     @next
-        ldy     #V_OPTIONS
-        lda     (target),y
-        and     #OF_SELECTABLE
-        bne     @found
-@next:
-        jsr     next_to_target
-        bne     @view
-
-@found:
+        jsr     front_selectable        ; target: that view, or 0
         lda     #SELECT_NORMAL
-        ; fall through
+        ; Falls through to set_current.
 
 ; ------------------------------------------------------------------------
 ; Makes target (or 0, none) self's current view (TGroup::setCurrent).
+; Keeps target.
 ;
 ; @param A  SELECT_NORMAL, SELECT_ENTER (the old one stays selected) or
 ;           SELECT_LEAVE (the new one is not selected)
 ; ------------------------------------------------------------------------
 set_current:
-        ; Kept on the stack, as setting a state may come back here:
-        ; $0105 the mode, $0103 the new view, $0101 the old one.
+        ; Kept on the stack, as setting a state may come back here: the
+        ; mode at $0103 from S, the new view under it.
         pha
         lda     target+1
         pha
         lda     target
         pha
-        ldy     #G_CURRENT + 1
-        lda     (self),y
-        pha
-        dey
-        lda     (self),y
-        pha
-
+        ldy     #G_CURRENT
+        jsr     field_to_target         ; the old one: A its high byte
         tsx
-        lda     $0101,x
-        cmp     $0103,x
+        eor     $0102,x
         bne     @change
-        lda     $0102,x
-        cmp     $0104,x
-        beq     @done
+        lda     target
+        eor     $0101,x
+        beq     @same
+
 @change:
-        jsr     old_loses
-        jsr     new_gets
-@done:
-        pla
-        pla
-        pla
-        sta     target
-        pla
-        sta     target+1
-        pla
-        rts
-
-; ------------------------------------------------------------------------
-; set_current's first half: the old view loses the focus, and its
-; selection unless the mode is SELECT_ENTER.
-; ------------------------------------------------------------------------
-old_loses:
-        ; The caller's locals are 2 bytes further, past the return address.
-        tsx
-        lda     $0103,x
-        sta     target
-        lda     $0104,x                 ; 0 only for none
-        sta     target+1
-        beq     @done
-
-        jsr     group_focused
-        beq     @selected
-        lda     #SF_FOCUSED
+        ; The old view loses the focus, and its selection unless the mode
+        ; is SELECT_ENTER.
+        lda     target+1                ; 0 only for none
+        beq     @new
+        jsr     group_focused           ; A SF_FOCUSED if it has
+        beq     @deselect
         ldx     #0
         jsr     set_state_of
-@selected:
+@deselect:
         tsx
-        lda     $0107,x
-        cmp     #SELECT_ENTER
-        beq     @done
+        lda     $0103,x
+        lsr     a                       ; SELECT_ENTER
+        bcs     @new
         lda     #SF_SELECTED
         ldx     #0
         jsr     set_state_of
-@done:
-        rts
 
-; ------------------------------------------------------------------------
-; set_current's second half: the new view becomes current, is selected
-; unless the mode is SELECT_LEAVE, and gets the focus if the group has it.
-; ------------------------------------------------------------------------
-new_gets:
-        tsx
-        ldy     #G_CURRENT
-        lda     $0105,x
+@new:
+        ; The new view becomes current, is selected unless the mode is
+        ; SELECT_LEAVE, and gets the focus if the group has it.
+        pla
         sta     target
+        ldy     #G_CURRENT
         sta     (self),y
         iny
-        lda     $0106,x                 ; 0 only for none
+        pla                             ; 0 only for none
         sta     target+1
         sta     (self),y
         beq     @done
-
-        tsx
-        lda     $0107,x
+        pla
+        pha
         cmp     #SELECT_LEAVE
         beq     @focus
         lda     #SF_SELECTED
         ldx     #1
         jsr     set_state_of
 @focus:
-        jsr     group_focused
+        jsr     group_focused           ; A SF_FOCUSED if it has
         beq     @done
-        lda     #SF_FOCUSED
         ldx     #1
-        jmp     set_state_of
+        jsr     set_state_of
+        .byte   $2C                     ; BIT abs: skips the two PLAs
+@same:
+        pla
+        pla
 @done:
+        pla
         rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether self has the focus.
 ;
 ; @return Z  clear when it has
+; @return A  SF_FOCUSED when it has, else 0
 ; ------------------------------------------------------------------------
 group_focused:
         ldy     #V_STATE
@@ -471,8 +480,36 @@ group_focused:
         rts
 
 ; ------------------------------------------------------------------------
+; Points target at the frontmost of self's views that can be selected,
+; or at none (0).
+; ------------------------------------------------------------------------
+front_selectable:
+        jsr     each_view               ; the rest for each, until one can
+        ; Falls through to can_select.
+
+; ------------------------------------------------------------------------
+; Tells whether target can be selected: selectable, visible and enabled.
+;
+; @return C  set when it can
+; ------------------------------------------------------------------------
+can_select:
+        ldy     #V_OPTIONS
+        lda     (target),y
+        lsr     a                       ; OF_SELECTABLE
+        bcc     @done
+        dey                             ; V_STATE
+        lda     (target),y
+        and     #SF_VISIBLE | SF_DISABLED
+        cmp     #SF_VISIBLE
+        beq     @done                   ; with C set
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
 ; Sets or clears a state bit of self (TGroup::setState): SF_ACTIVE goes
-; on to all its views, SF_FOCUSED to the current one.
+; on to all its views, SF_FOCUSED to the current one. Keeps X for the
+; other bits.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -485,9 +522,8 @@ group_set_state:
         tya
         jsr     view_set_state
         pla
-        sta     state_on
+        tax
         pla
-        sta     state_bit
 
         cmp     #SF_ACTIVE
         beq     @all
@@ -495,29 +531,27 @@ group_set_state:
         bne     @done
 
         ldy     #G_CURRENT
-        jsr     field_to_target
+        jsr     field_to_target         ; keeps X
         beq     @done
-        lda     state_bit
-        ldx     state_on
+        lda     #SF_FOCUSED
         jmp     set_state_of
 
 @all:
-        jsr     first_to_target
-        beq     @done
-@view:
-        lda     state_on
+        ; X waits on the stack, as a view may be a group that comes here.
+        txa
         pha
-        tax
-        lda     state_bit
-        pha
-        jsr     set_state_of
+        jsr     @views
         pla
-        sta     state_bit
-        pla
-        sta     state_on
-        jsr     next_to_target
-        bne     @view
 @done:
+        rts
+@views:
+        jsr     each_view               ; the rest for each view
+        tsx
+        lda     $0109,x
+        tax
+        lda     #SF_ACTIVE
+        jsr     set_state_of
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -575,10 +609,12 @@ phase_to_all:
 ; Passes the event to each of self's views, front to back.
 ; ------------------------------------------------------------------------
 pass_to_all:
+        ; A loop of its own, not each_view's: every event comes through
+        ; here, at each group on its way.
         jsr     first_to_target
-        beq     @done
+        beq     passed
 @view:
-        ; Next taken first, as passing may move target.
+        ; The next is taken first, as passing may move target.
         ldy     #V_NEXT + 1
         lda     (target),y
         pha
@@ -591,29 +627,20 @@ pass_to_all:
         pla                             ; 0 only for none
         sta     target+1
         bne     @view
-@done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Sets target to self's frontmost visible view under the pointer, or 0.
 ; ------------------------------------------------------------------------
 view_under_mouse:
-        jsr     first_to_target
-        beq     @done
-@view:
+        jsr     each_view               ; the rest for each, until one is
         ldy     #V_STATE
         lda     (target),y
-        and     #SF_VISIBLE
-        beq     @next
+        lsr     a                       ; SF_VISIBLE
+        bcc     passed
         lda     #<contains_mouse
         ldx     #>contains_mouse
-        jsr     target_call
-        bcs     @done
-@next:
-        jsr     next_to_target
-        bne     @view
-@done:
-        rts
+        jmp     target_call
 
 ; ------------------------------------------------------------------------
 ; Gives target (or 0, nobody) the event, if self's phase and target's
@@ -621,7 +648,7 @@ view_under_mouse:
 ; ------------------------------------------------------------------------
 pass_event:
         lda     target+1                ; 0 only for none
-        beq     @done
+        beq     passed
 
         ; A disabled view gets no mouse, keys or commands.
         ldy     #V_STATE
@@ -630,7 +657,7 @@ pass_event:
         beq     @phase
         lda     event + EVENT_TYPE
         and     #EV_MOUSE | EV_KEY_DOWN | EV_COMMAND
-        bne     @done
+        bne     passed
 
 @phase:
         ; Before and after the current view, only the views that ask.
@@ -644,16 +671,16 @@ pass_event:
 @option:
         ldy     #V_OPTIONS
         and     (target),y
-        beq     @done
+        beq     passed
 
 @mask:
         ldy     #V_EVMASK
         lda     (target),y
         and     event + EVENT_TYPE
-        beq     @done
+        beq     passed
         ldy     #CLASS_HANDLE_EVENT
-        jsr     target_method
-@done:
+        jmp     target_method
+passed:                                 ; also view_under_mouse's way out
         rts
 
 ; ------------------------------------------------------------------------
@@ -663,32 +690,18 @@ pass_event:
 ; @return C  set when one refuses
 ; ------------------------------------------------------------------------
 group_valid:
-        sta     command
-        jsr     first_to_target
-        beq     @valid
-@view:
-        ldy     #V_NEXT + 1
-        lda     (target),y
+        ; The command waits on the stack, as a view may be a group that
+        ; comes here.
         pha
-        dey
-        lda     (target),y
-        pha
-        lda     command
-        pha
-        ldy     #CLASS_VALID
-        jsr     target_method
+        jsr     @views
         pla
-        sta     command
-        pla
-        sta     target
-        pla                             ; 0 only for none
-        sta     target+1
-        bcs     @refused
-        bne     @view
-@valid:
-        clc
-@refused:
         rts
+@views:
+        jsr     each_view               ; the rest for each, until one refuses
+        tsx
+        lda     $0109,x
+        ldy     #CLASS_VALID
+        jmp     target_method
 
 ; ------------------------------------------------------------------------
 ; Gives self a new place and size (TGroup::changeBounds): its views move
@@ -697,63 +710,45 @@ group_valid:
 ; @param r0  the rectangle, in its owner
 ; ------------------------------------------------------------------------
 group_change_bounds:
-        ; The width and height changes go on the stack, as a view inside
-        ; may be a group that recurses here.
-        ldy     #RECT_BX
-        lda     (r0),y
-        ldy     #RECT_AX
-        sec
-        sbc     (r0),y
+        ; The size until now goes on the stack, as a view inside may be a
+        ; group that comes here.
         ldy     #V_W
-        sec
-        sbc     (self),y
+        lda     (self),y
         pha
-        ldy     #RECT_BY
-        lda     (r0),y
-        ldy     #RECT_AY
-        sec
-        sbc     (r0),y
-        ldy     #V_H
-        sec
-        sbc     (self),y
+        iny
+        lda     (self),y
         pha
         jsr     view_change_bounds
-
-        ; Moved only: the views, placed relative to it, need nothing.
-        tsx
-        lda     $0101,x
-        ora     $0102,x
-        beq     @done
-        jsr     first_to_target
-        beq     @done
-@view:
-        ldy     #V_NEXT + 1
-        lda     (target),y
-        pha
-        dey
-        lda     (target),y
-        pha
-        jsr     grow_view
-        pla
-        sta     target
-        pla                             ; 0 only for none
-        sta     target+1
-        bne     @view
-@done:
+        jsr     @views
         pla
         pla
         rts
+@views:
+        jsr     each_view               ; the rest for each view
+        ; Falls through to grow_view.
 
 ; ------------------------------------------------------------------------
-; Moves target's edges by the size change, as its grow mode says. The
-; changes are on the stack: height at $0105, width at $0106 from S.
+; Moves target's edges by the change of self's size, as its grow mode
+; says: each_view's code, the size self had on the stack, its height at
+; $0109 and its width at $010A from S. With the size as it was (self only
+; moved) the views, placed relative to it, need nothing.
+;
+; @return C  clear
 ; ------------------------------------------------------------------------
 grow_view:
         tsx
-        lda     $0106,x
+        ldy     #V_W
+        lda     (self),y
+        sec
+        sbc     $010A,x
         sta     delta_x
-        lda     $0105,x
+        iny
+        lda     (self),y
+        sec
+        sbc     $0109,x
         sta     delta_y
+        ora     delta_x
+        beq     @done
         ldy     #V_GROW
         lda     (target),y
         sta     grow_bits
@@ -798,26 +793,21 @@ grow_view:
         ldy     #CLASS_CHANGE_BOUNDS
         jsr     target_method
 @done:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
 ; Selects the next selectable view in insertion order (TGroup::selectNext).
 ; The first inserted is the backmost, so forwards goes towards the front,
-; wrapping to the back.
+; wrapping to the back. With no other to select, the current one is
+; selected again, which changes nothing.
 ;
 ; @param A  0 forwards, else backwards
 ; ------------------------------------------------------------------------
 select_next:
         sta     backwards
-        ldy     #G_FIRST + 1
-        lda     (self),y
-        beq     @done
         ldy     #G_CURRENT
         jsr     field_to_target
-        lda     target
-        sta     start
-        lda     target+1
-        sta     start+1
         lda     #0
         sta     steps
 
@@ -825,32 +815,18 @@ select_next:
         dec     steps                   ; at most 255 steps
         beq     @done
         jsr     step_target
-        lda     target
-        cmp     start
-        bne     @check
-        lda     target+1
-        cmp     start+1
-        beq     @done                   ; round to where it began
-@check:
-        ldy     #V_OPTIONS
-        lda     (target),y
-        and     #OF_SELECTABLE
-        beq     @step
-        ldy     #V_STATE
-        lda     (target),y
-        and     #SF_VISIBLE | SF_DISABLED
-        cmp     #SF_VISIBLE
-        bne     @step
+        jsr     can_select
+        bcc     @step
 
         lda     #<select
         ldx     #>select
-        jsr     target_call
+        jmp     target_call
 @done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Steps target forwards or backwards in insertion order, wrapping at the
-; ends; from none, to the first.
+; ends; from none, to the first. In a group with no views it stays none.
 ; ------------------------------------------------------------------------
 step_target:
         lda     target+1                ; 0 only for none
@@ -860,28 +836,20 @@ step_target:
         beq     @link
         ldy     #V_NEXT
 @link:
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y              ; 0 only for none
-        sta     target+1
-        stx     target
+        jsr     link_to_target
         bne     @done
 
 @wrap:
         ; Forwards wraps to the backmost view, backwards to the frontmost.
         jsr     first_to_target
+        beq     @done
         lda     backwards
         bne     @done
 @back:
-        ldy     #V_NEXT
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y
+        ldy     #V_NEXT + 1
+        lda     (target),y              ; 0 only for none
         beq     @done
-        sta     target+1
-        stx     target
-        bne     @back
+        jsr     next_to_target
+        bne     @back                   ; always
 @done:
         rts

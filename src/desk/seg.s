@@ -47,7 +47,7 @@ count:      .res APPS_MAX       ; its calls under way, and seg_holds
 number:     .res 1              ; the segment
 slot:       .res 1              ; the application's
 return:     .res 2              ; where it was called: the JSR's last byte
-CALL        = * - number
+CALL        = 4                 ; these three's bytes
 entries:    .res 2              ; the segment's entry table, once taken
 name:       .res 3              ; the segment's name (SEGMENT_NAME)
 kept_a:     .res 1              ; after's
@@ -429,26 +429,19 @@ ask:
         lda     #0
         sta     text + 2,x
 
-        ldx     #EVENT_SIZE - 1
-@event:
+        ; Kept on the stack: event, target and vector (which follows
+        ; it: deskzp.s), and the call, 4 bytes each.
+        .assert EVENT_SIZE = 4 && CALL = 4, error
+        ldx     #4 - 1
+@keep:
         lda     event,x
         pha
-        dex
-        bpl     @event
-        lda     target
+        lda     target,x
         pha
-        lda     target + 1
-        pha
-        lda     vector
-        pha
-        lda     vector + 1
-        pha
-        ldx     #CALL - 1
-@call:
         lda     number,x
         pha
         dex
-        bpl     @call
+        bpl     @keep
 
         lda     #<text
         sta     r1
@@ -459,26 +452,15 @@ ask:
         tay
 
         ldx     #0
-@call_back:
+@back:
         pla
         sta     number,x
-        inx
-        cpx     #CALL
-        bne     @call_back
         pla
-        sta     vector + 1
-        pla
-        sta     vector
-        pla
-        sta     target + 1
-        pla
-        sta     target
-        ldx     #0
-@event_back:
+        sta     target,x
         pla
         sta     event,x
         inx
-        cpx     #EVENT_SIZE
-        bne     @event_back
+        cpx     #4
+        bne     @back
         cpy     #CM_OK
         rts

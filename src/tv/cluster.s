@@ -15,15 +15,12 @@
         .importzp r1, self, event
         .import view_handle_event, view_change_bounds, view_valid
         .import view_shutdown, clear_event, draw_view, select
-        .import buf_at, buf_fill, buf_code, write_row
+        .import buf_at, buf_code, fill_row, write_row_x
         .import put_marked, key_matches, owner_phase, mouse_rel, rel_y
         .import field_to_r1
         .import mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
 
-        .segment "RODATA"
-
-
-bits:   .byte   1, 2, 4, 8, 16, 32, 64, 128
+        .import bits                    ; program.s: a byte with bit n set
 
         .segment "BSS"
 
@@ -59,15 +56,9 @@ draw_cluster:
         stx     mark_ink
         lda     #COLOR_WHITE
         sta     mark_hot
-        lda     #0
-        sta     buf_at
-        sta     mark_bits
-        ldy     #V_W
-        lda     (self),y
-        sta     mark_end
-        tay
         lda     #' '
-        jsr     buf_fill
+        jsr     fill_row                ; in that ink; mark_end the width
+        sta     mark_bits               ; A is 0
 
         ; Its [X] or (*) from column 1: the mark only when the item is
         ; checked, or the chosen one.
@@ -103,10 +94,8 @@ draw_cluster:
         jsr     item_text
         jsr     put_marked
 
-        ldy     mark_end                ; self's width
-        lda     #0
         ldx     item
-        jsr     write_row
+        jsr     write_row_x
         jmp     @item
 
 ; ------------------------------------------------------------------------

@@ -4441,6 +4441,71 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     the frame's once, in order; the main program ended and started again
     leaves each hook in once.
 
+  A DESKTOP size pass (2026-12-26): 1,094 bytes of its code (12,338 to
+  11,244: 835 of the low part's, 259 of the part above it), 14 of
+  constant data and 34 of variables: 1,142 bytes less in memory. The
+  file on the disk went from 14,188 bytes to 13,455 packed, 56 blocks to
+  53. No zero page was added, and programs see nothing of it: the jump
+  table is as it was.
+  - **Code that runs with another view as `self`** (`with_view`,
+    `with_owner`, `with_field`, `with_target`, `with_desktop`): what
+    follows the call runs as a subroutine with the other view, then the
+    caller returns with `self` back and the A and C it left. `pop_self`
+    is their shared end, and that of the routines that keep `self`.
+  - **`each_view`** runs what follows the call once for each of a
+    group's views, until one sets C: drawing, the view under the
+    pointer, `valid`, the shutdown, and what an ending application's
+    views are taken out with. Passing an event on keeps a loop of its
+    own, and `target_method` its own push and pop of `self`: every event
+    goes through them at each group on its way, and the shared forms
+    cost test_view 6% of its cycles.
+  - **Variables in the operands of the code that reads them:**
+    `target_method`'s A, `message_owner`'s command, the key a control
+    waits for, a static text's address, where a BRK was (`crash_at`),
+    the state bits an ending application's views keep, the entry
+    `call_entry` calls.
+  - **Tables and loops for what was written out:** one table of bits
+    for the commands and the timers; `draw_part`, `view_change_bounds`
+    and `clip_of` each one loop over a rectangle; the bar and the
+    desktop set up from a table; the system menu built by index, its
+    last items copied from a table; a hex digit from arithmetic, not
+    from a table.
+  - **Shared ends:** `put_title` (labels and buttons), `put_command`
+    (`post_command` and the desk's Quit), `fill_row`, `redraw_self`,
+    `mark_new` for a part that is already in screen coordinates.
+    `move_to`, `move_by`, `is_modal`, `button_colours`, `select_link`
+    and `next_item` are gone, and so are the variables `message` kept
+    the type and the command in (they wait in Y and X) and the one for
+    `exec_view`'s result (it waits on the stack).
+  - What changed in what it does: the cursor's blink is counted in a
+    byte, so after a long wait without idling the next change comes
+    within a blink's time (it came at once); a button pressed is moved
+    by its fields, not through its class's change of bounds; an input
+    line stops or starts its cursor before its state changes, not
+    after.
+  - Checked: the tests (41); in VICE a round of 37 screens (the menus,
+    windows dragged, zoomed, sized and scrolled, FILER, CALCULATOR and
+    NOTEPAD started, switched between and ended, a message box, the
+    Rename dialog) gives the same screens as before the pass, but for
+    DESKTOP's size in the directory; a BRK put into NOTEPAD gives the
+    error page with its address, ends it and leaves FILER. Under sim65
+    test_demo takes 7,841,532 cycles (7,884,895 before), test_view
+    112,502 (114,341), test_ending 5,691,298 (5,680,584); 26 keys typed
+    into NOTEPAD show after 530 frames in all (535). Not checked:
+    RUN/STOP+RESTORE in VICE (test_ending covers it), and nothing on a
+    real C64.
+  - Found on the way, as before the pass and not changed:
+    - **The blink of NOTEPAD's cursor keeps the desktop drawing.** The
+      blink marks the whole memo, and drawing that part through all the
+      views takes some 22 frames with FILER's window behind it: longer
+      than the 20 between two changes. So the desktop never idles while
+      the memo has the cursor, and a key typed shows only when the
+      drawing under way is done, up to 22 frames later.
+    - **A window sized past its own top left corner disappears:**
+      `follow` compares the new size with the smallest one unsigned, so
+      a negative size passes, and dropping the outline there leaves the
+      window with it.
+
   A seventh kernel size pass (2026-12-26): 166 bytes of the high area
   (161 of code, 5 of variables), 1,036 free in it after; it had 870 left
   once the requests, hooks and libraries of an ending program and the

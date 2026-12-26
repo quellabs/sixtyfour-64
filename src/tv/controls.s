@@ -17,8 +17,7 @@
         .export draw_button, button_handle_event
         .export put_marked, marked_length, key_matches, owner_phase
         .export field_to_r1, upper
-        .export mouse_rel
-        .import rel_x, rel_y            ; shared.s
+        .import mouse_rel               ; view.s
         .export mark_ink, mark_hot, mark_bits, focus_set_state
 
         .importzp r0, r1, self, event
@@ -26,14 +25,12 @@
         .import view_valid, view_shutdown, view_draw
         .import clear_event, draw_view, select, contains_mouse
         .import post_command, take_event, command_enabled
-        .import call_method, move_to, redraw
+        .import call_method, redraw
         .import buf_at, buf_code, buf_color
         .import view_origin, origin_x   ; origin_y after it
         .import blank_row, fill_row, write_first_row, write_row_x, mark_end
-        .import with_field              ; view.s
-
-        .segment "RODATA"
-
+        .import with_field, with_owner, rel_inside      ; view.s
+        .import rel_x                   ; shared.s; rel_y after it
 
         .segment "BSS"
 
@@ -41,9 +38,7 @@ mark_ink:   .res 1              ; put_marked's colours and code bits; its
 mark_hot:   .res 1              ; end, mark_end, is view.s's
 mark_bits:  .res 1
 colour:     .res 1              ; put_marked's current colour
-key_want:   .res 1              ; key_matches'
-text_at:    .res 2              ; draw_static_text's
-row:        .res 1
+row:        .res 1              ; draw_static_text's
 
         .segment "CODE"
 
@@ -144,62 +139,40 @@ key_matches:
         bne     @no
         jsr     hotkey
         beq     @no
-        sta     key_want
+        sta     @letter + 1
         lda     event + EVENT_CODE
         jsr     upper
-        cmp     key_want
+@letter:
+        cmp     #0                      ; the text's letter
         bne     @no
 
+        .assert MOD_CBM = %100, error
         lda     event + EVENT_MODS
-        and     #MOD_CBM
-        bne     @yes
+        lsr     a
+        lsr     a
+        lsr     a                       ; MOD_CBM
+        bcs     @done
         jsr     owner_phase
         .if PH_POST_PROCESS <> 2 || PH_PRE_PROCESS >= 2 || PH_FOCUSED >= 2
         .error "key_matches needs the post-process phase as the last"
         .endif
         cmp     #PH_POST_PROCESS        ; C set only in that phase
-        rts
-@yes:
-        sec
+@done:
         rts
 @no:
         clc
         rts
 
 ; ------------------------------------------------------------------------
-; The phase in which self's owner is passing on a focused event. Changes r0.
+; The phase in which self's owner is passing on a focused event. Changes
+; X and Y.
 ;
 ; @return A  PH_FOCUSED, PH_PRE_PROCESS or PH_POST_PROCESS
 ; ------------------------------------------------------------------------
 owner_phase:
-        ldy     #V_OWNER
-        lda     (self),y
-        sta     r0
-        iny
-        lda     (self),y
-        sta     r0+1
+        jsr     with_owner              ; the rest with self the owner
         ldy     #G_PHASE
-        lda     (r0),y
-        rts
-
-; ------------------------------------------------------------------------
-; Sets rel_x and rel_y to the mouse in event, from self's top left: the
-; row, then the column. rel_y follows rel_x (shared.s), as origin_y does
-; origin_x (draw.s).
-; ------------------------------------------------------------------------
-mouse_rel:
-        .if EVENT_ROW <> EVENT_COLUMN + 1
-        .error "mouse_rel needs the row after the column"
-        .endif
-        jsr     view_origin
-        ldx     #1
-@axis:
-        lda     event + EVENT_COLUMN,x
-        sec
-        sbc     origin_x,x
-        sta     rel_x,x
-        dex
-        bpl     @axis
+        lda     (self),y
         rts
 
 ; ------------------------------------------------------------------------
@@ -228,74 +201,46 @@ draw_static_text:
         lda     #0
         sta     row
 
-@row:
+static_row:
         ldy     #V_H
         lda     row
         cmp     (self),y
-        bcs     @done
+        bcs     static_done
         jsr     blank_row
-        jsr     put_line
-        ldx     row
-        jsr     write_row_x
-        inc     row
-        bne     @row                    ; always
-@done:
-        rts
 
-; ------------------------------------------------------------------------
-; Puts the line at text_at in the draw buffer, cut to the width (mark_end,
-; from blank_row), and moves text_at to the next line; at the 0 at the end
-; it stays.
-; ------------------------------------------------------------------------
-put_line:
-        lda     text_at
-        sta     r1
-        lda     text_at + 1
-        sta     r1+1
+        ; The line at text_at into the draw buffer, cut to the width
+        ; (mark_end, from blank_row); text_at moves on to the next line,
+        ; and stays at the 0 at the end.
         ldy     #0
-@char:
-        lda     (r1),y
+static_char:
+        lda     $FFFF,y                 ; text_at: the text from this row on
         beq     @end
         iny
         cmp     #KEY_RETURN
         beq     @end
         cpy     mark_end
         beq     @put
-        bcs     @char                   ; past the width: left out
+        bcs     static_char             ; past the width: left out
 @put:
         and     #$FF ^ REVERSED         ; shifted letters: buf_text
         sta     buf_code - 1,y
-        jmp     @char
-
+        bpl     static_char             ; always: without that bit
 @end:
         tya
         clc
         adc     text_at
         sta     text_at
-        bcc     @done
+        bcc     @write
         inc     text_at + 1
-@done:
+@write:
+        ldx     row
+        jsr     write_row_x
+        inc     row
+        bne     static_row              ; always
+static_done:
         rts
 
-; ------------------------------------------------------------------------
-; Draws a label: its text, white while its control has the focus.
-; ------------------------------------------------------------------------
-draw_label:
-        jsr     blank_row
-        lda     #COLOR_WHITE
-        sta     mark_hot
-        ldy     #LB_LIGHT
-        lda     (self),y
-        bne     @ink
-        lda     #COLOR_LIGHTBLUE
-@ink:
-        sta     mark_ink
-        lda     #0
-        sta     mark_bits
-        ldy     #LB_TEXT
-        jsr     field_to_r1
-        jsr     put_marked
-        jmp     write_first_row
+text_at = static_char + 1
 
 ; ------------------------------------------------------------------------
 ; A label's events (TLabel::handleEvent): a click or its letter selects
@@ -312,8 +257,10 @@ label_handle_event:
         jsr     key_matches
         bcc     label_done
 @select:
-        jsr     select_link
-        jmp     clear_event
+        jsr     clear_event             ; taken, by the label
+        ldy     #LB_LINK
+        jsr     with_field              ; the rest with self its control
+        jmp     select
 
 @focus:
         ldy     #LB_LINK
@@ -337,8 +284,8 @@ label_handle_event:
         eor     #1
         ldy     #LB_LIGHT
         sta     (self),y
-redraw_self:                            ; also focus_set_state's
-        jmp     draw_view
+redraw_self:                            ; also focus_set_state's, and a
+        jmp     draw_view               ; button's
 label_done:
         rts
 
@@ -354,76 +301,6 @@ focus_set_state:
         pla
         cmp     #SF_FOCUSED
         beq     redraw_self
-        rts
-
-; ------------------------------------------------------------------------
-; Selects a label's control.
-; ------------------------------------------------------------------------
-select_link:
-        ldy     #LB_LINK
-        jsr     with_field
-        jmp     select
-
-; ------------------------------------------------------------------------
-; Draws a button: a reversed bar with its title in the middle, and > and
-; < at the ends of the default one.
-; ------------------------------------------------------------------------
-draw_button:
-        jsr     button_colours
-        lda     #' ' | REVERSED
-        ldx     mark_ink
-        jsr     fill_row
-
-        ldy     #BT_FLAGS
-        lda     (self),y
-        and     #BF_DEFAULT
-        beq     @title
-        lda     #'>' | REVERSED
-        sta     buf_code
-        ldx     mark_end
-        lda     #'<' | REVERSED
-        sta     buf_code - 1,x
-
-@title:
-        ; In the middle: (width - length) / 2, or 0.
-        ldy     #BT_TITLE
-        jsr     field_to_r1
-        jsr     marked_length
-        eor     #$FF                    ; mark_end less it
-        sec
-        adc     mark_end
-        bcs     @fits
-        lda     #0
-@fits:
-        lsr     a
-        sta     buf_at
-        lda     #REVERSED
-        sta     mark_bits
-        jsr     put_marked
-        jmp     write_first_row
-
-; ------------------------------------------------------------------------
-; Sets a button's colours: grey when its command is disabled; else white
-; with the focus, light blue without, its letter in the other one.
-; ------------------------------------------------------------------------
-button_colours:
-        jsr     enabled
-        bcs     @enabled
-        lda     #COLOR_GREY
-        sta     mark_ink
-        sta     mark_hot
-        rts
-@enabled:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_FOCUSED
-        beq     @plain                  ; 0 for light blue
-        lda     #COLOR_WHITE ^ COLOR_LIGHTBLUE
-@plain:
-        eor     #COLOR_LIGHTBLUE
-        sta     mark_ink
-        eor     #COLOR_WHITE ^ COLOR_LIGHTBLUE  ; the other one
-        sta     mark_hot
         rts
 
 ; ------------------------------------------------------------------------
@@ -469,17 +346,89 @@ button_handle_event:
 @broadcast:
         lda     event + EVENT_COMMAND
         cmp     #CM_COMMAND_SET_CHANGED
-        beq     @redraw
+        beq     redraw_self
         cmp     #CM_DEFAULT
         bne     @done
         ldy     #BT_FLAGS
         lda     (self),y
-        and     #BF_DEFAULT
-        bne     @press
+        lsr     a                       ; BF_DEFAULT
+        bcs     @press
 @done:
         rts
-@redraw:
-        jmp     draw_view
+
+; ------------------------------------------------------------------------
+; Draws a label: its text, white while its control has the focus.
+; ------------------------------------------------------------------------
+draw_label:
+        jsr     blank_row
+        lda     #COLOR_WHITE
+        sta     mark_hot
+        ldy     #LB_LIGHT
+        lda     (self),y
+        bne     @ink
+        lda     #COLOR_LIGHTBLUE
+@ink:
+        sta     mark_ink
+        ldy     #LB_TEXT
+        jsr     field_to_r1
+        lda     #0
+        beq     put_title               ; always
+
+; ------------------------------------------------------------------------
+; Draws a button: a reversed bar with its title in the middle, and > and
+; < at the ends of the default one. Grey when its command is disabled;
+; else white with the focus, light blue without, its letter in the other
+; one.
+; ------------------------------------------------------------------------
+draw_button:
+        .assert BF_DEFAULT = 1, error
+        jsr     enabled
+        lda     #COLOR_GREY
+        tax
+        bcc     @inks
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_FOCUSED
+        beq     @plain                  ; 0 for light blue
+        lda     #COLOR_WHITE ^ COLOR_LIGHTBLUE
+@plain:
+        eor     #COLOR_LIGHTBLUE
+        tax
+        eor     #COLOR_WHITE ^ COLOR_LIGHTBLUE  ; the other one
+@inks:
+        stx     mark_ink
+        sta     mark_hot
+        lda     #' ' | REVERSED
+        jsr     fill_row                ; in the ink
+
+        ldy     #BT_FLAGS
+        lda     (self),y
+        lsr     a                       ; BF_DEFAULT
+        bcc     @title
+        lda     #'>' | REVERSED
+        sta     buf_code
+        ldx     mark_end
+        lda     #'<' | REVERSED
+        sta     buf_code - 1,x
+
+@title:
+        ; In the middle: (width - length) / 2, or 0.
+        ldy     #BT_TITLE
+        jsr     field_to_r1
+        jsr     marked_length
+        eor     #$FF                    ; mark_end less it
+        sec
+        adc     mark_end
+        bcs     @fits
+        lda     #0
+@fits:
+        lsr     a
+        sta     buf_at
+        lda     #REVERSED
+put_title:                              ; draw_label's too, with A 0
+        sta     mark_bits
+        jsr     put_marked
+        jmp     write_first_row
 
 ; ------------------------------------------------------------------------
 ; Tells whether the mouse in event is over self in either its up or its
@@ -489,26 +438,26 @@ button_handle_event:
 ; @return A  1 when it is, else 0
 ; ------------------------------------------------------------------------
 over_self:
-        jsr     contains_mouse
+        jsr     contains_mouse          ; rel_x and rel_y: the mouse in self
         bcs     @answer
 
-        ; The other place: one cell left and up of a pressed button, right
-        ; and down of an up one.
+        ; The other place: one cell left and up of a pressed button, so the
+        ; mouse is 1 further right and down in it; right and down of an up
+        ; one.
         ldy     #BT_DOWN
         lda     (self),y
-        beq     @down
-        inc     event + EVENT_COLUMN
-        inc     event + EVENT_ROW
-        jsr     contains_mouse
-        dec     event + EVENT_COLUMN
-        dec     event + EVENT_ROW
-        jmp     @answer
-@down:
-        dec     event + EVENT_COLUMN
-        dec     event + EVENT_ROW
-        jsr     contains_mouse
-        inc     event + EVENT_COLUMN
-        inc     event + EVENT_ROW
+        asl     a
+        sbc     #0                      ; C clear: 1 when pressed, else -1
+        ldx     #1
+@axis:
+        pha
+        clc
+        adc     rel_x,x
+        sta     rel_x,x
+        pla
+        dex
+        bpl     @axis
+        jsr     rel_inside
 @answer:                                ; C set when it is
         lda     #0
         rol     a
@@ -521,45 +470,33 @@ over_self:
 ; @param A  1 pressed, 0 not
 ; ------------------------------------------------------------------------
 show_down:
+        .assert V_Y = V_X + 1, error
         ldy     #BT_DOWN
         cmp     (self),y
         beq     @done
         sta     (self),y
+        pha
+        eor     #1                      ; the shadow: off when pressed
         tax
-        beq     @up
-
-        lda     #SF_SHADOW
-        dex                             ; 1 to 0: cleared
-        METHOD  CLASS_SET_STATE
-        lda     #1
-        jsr     move_by
-        jmp     redraw                  ; now, not when the queue is empty
-@up:
-        lda     #$FF
-        jsr     move_by
-        lda     #SF_SHADOW
-        ldx     #1
-        METHOD  CLASS_SET_STATE
+        lda     #SF_SHADOW              ; which has its old place, with
+        METHOD  CLASS_SET_STATE         ; the shadow's, drawn again
+        pla
+        asl     a                       ; and C clear
+        sbc     #0                      ; 1 when pressed, else -1
+        ldy     #V_Y
+@axis:
+        pha                             ; a step down, then one right
+        clc
+        adc     (self),y
+        sta     (self),y
+        pla
+        dey
+        cpy     #V_X
+        beq     @axis
+        jsr     draw_view               ; its new place
         jmp     redraw                  ; now, not when the queue is empty
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Moves self by a step right and down, or left and up.
-;
-; @param A  1 or $FF (-1)
-; ------------------------------------------------------------------------
-move_by:
-        pha
-        ldy     #V_Y
-        clc
-        adc     (self),y
-        tax
-        pla
-        ldy     #V_X
-        clc
-        adc     (self),y
-        jmp     move_to
 
 ; ------------------------------------------------------------------------
 ; Waits about a tenth of a second (100,000 cycles).
