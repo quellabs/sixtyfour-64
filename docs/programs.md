@@ -77,6 +77,46 @@ VIC-II, a screen, a character set) takes it with `mem_reserve` (A/X the
 address, Y pages), best first, before much is loaded: what is moveable
 there is moved, and it fails (C) only when something fixed is.
 
+**The debug build** shows a mistake with memory at once, where the usual
+system would work until the day a block moves. `.\build.ps1 -Debug`, or
+`.\run.ps1 -Debug`, builds a kernel that does two things more; programs
+are built as always.
+
+- **Every block that may move, does.** Before each allocation, whoever
+  asks for it, every handle's block that is not locked goes to another
+  place, purgeable ones are thrown away and swappable ones are sent to the
+  REU. The room a block leaves is filled with `$FF`. So an address kept
+  across a call marked **M** that allocates is wrong the first time, and
+  what is read there is plainly not the data. A block with no room to go
+  to stays where it is.
+- **The heap is checked** before and after each of these calls through the
+  jump table: `mem_new_block`, `mem_dispose_block`, `mem_new_handle`,
+  `mem_dispose_handle`, `mem_reallocate`, `mem_set_size`, `mem_lock`,
+  `mem_unlock`, `mem_dispose_owner` and `owner_end`. When it is not whole
+  the machine stops with the error page:
+
+      Heap check 5 failed at $2A10,
+      at the call at $7EFC.
+      Whole before the call: yes.
+
+  The first address is the block or the group of master pointers found
+  wrong, the second the `JSR` of the call. "Yes" means the call itself
+  broke the heap, or was given something wrong; "no" that it was broken
+  already, by something written since the call before.
+
+| Check | What must hold |
+|---|---|
+| 1 | the groups of master pointers are blocks of the system's, one naming the next |
+| 2 | each block is at least a header long, and they follow one another to the heap's end |
+| 3 | a block's kind and flags are known ones; a free block has no owner, any other has one |
+| 4 | a handle's block and its master pointer name each other, and have one owner |
+| 5 | every master pointer with an address has its block (a handle's block given back with `mem_dispose_block` gives this) |
+| 6 | an owner of blocks, beyond the system, the libraries and the main program, has code of its own: a block taken for an owner that is not there |
+
+The debug build is slower, purgeable code is read again each time it is
+needed, and its kernel is some 950 bytes larger, in room the usual one
+leaves free.
+
 ## Frames
 
 `ticks` counts frames, and `frame_wait` returns at the next one, for a

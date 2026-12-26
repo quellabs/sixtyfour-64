@@ -108,6 +108,7 @@ Needs PowerShell and:
 ```
 .\build.ps1               # build\sixtyfour64.d64
 .\build.ps1 -Test         # and run the unit tests under sim65
+.\build.ps1 -Debug        # a kernel that shows mistakes with memory at once
 .\run.ps1                 # build and start it in VICE, a 1351 mouse in port 1
 .\run.ps1 -Main HELLO     # another main program; -NoBuild starts the disk as it is
 .\build.ps1 -Splash plain # another boot splash

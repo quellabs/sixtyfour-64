@@ -51,11 +51,21 @@
         .importzp r0, r1, r2, r3
         .import kexts_ended
 
+        .ifdef DEBUG                    ; debug.s's: the heap's check
+        .exportzp heap_start, heap_end, groups
+        .import wrapped_back
+        .endif
+
         .assert XM_LOOK = XM_OUT + 1 && XM_IN = XM_OUT + 2 && XM_DROP = XM_OUT + 3, error, "mem_xm takes the four entries in this order"
 
 ; A fixed block that must be at target (mem_reserve), as a handle's that
 ; stays must start a page.
 BK_AT_TARGET    = BK_FIXED | BF_STAYS
+
+; The debug build's (shake): a block moved already, while the others are;
+; and what room that is left is filled with.
+BF_MOVED        = %00010000
+POISON          = $FF
 
         .assert GROUP_NEXT = 0, error, "first_group reads groups as a group"
 
@@ -648,6 +658,20 @@ brk_at:
         ; Stops the program that called mem_lock the same way, its return
         ; address on the stack: as a BRK's, 2 past where the JSR was.
 lock_no_room:
+        .ifdef DEBUG
+        ; Through the debug build's wrapper (debug.s): the program's own
+        ; address is the one after the wrapper's.
+        tsx
+        lda     $0101,x
+        cmp     #<(wrapped_back - 1)
+        bne     @own
+        lda     $0102,x
+        cmp     #>(wrapped_back - 1)
+        bne     @own
+        pla
+        pla
+@own:
+        .endif
         pla
         sec
         sbc     #2
@@ -1026,6 +1050,9 @@ allocate_r1:
 ; @return C  set when there is no room; else r0 is the block
 ; ------------------------------------------------------------------------
 allocate:
+        .ifdef DEBUG
+        jsr     shake
+        .endif
         lda     #BF_SWAP | BF_PURGEABLE ; out or thrown away, as they may
         sta     may_go
         jsr     find_fit
@@ -1778,3 +1805,142 @@ r0_from_best:
         lda     best + 1
         sta     r0+1
         rts
+
+        .ifdef DEBUG
+; ------------------------------------------------------------------------
+; The debug build's (docs/plan.md, "A build that shows mistakes"), before
+; every allocation: all that may go goes, and every handle's block that
+; may move is moved to other room, so that an address kept across a call
+; that allocates is wrong at once. The room a block leaves is filled with
+; POISON. A block with no room to go to stays where it is.
+;
+; A block moved is marked (BF_MOVED) until all are, as it may lie ahead.
+; Keeps want, kind, owner and master.
+; ------------------------------------------------------------------------
+shake:
+        ldx     #master + 1 - want
+@keep:
+        lda     want,x
+        pha
+        dex
+        bpl     @keep
+
+        lda     #BF_SWAP | BF_PURGEABLE
+        sta     may_go
+@purge:
+        jsr     purge_one
+        bcs     @move
+        jsr     r0_from_best            ; the one that went, unless it had
+        jsr     poison                  ; no place out there
+        jmp     @purge
+
+@move:
+        jsr     first_block
+@block:
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BK_KIND | BF_LOCKED | BF_STAYS | BF_MOVED
+        cmp     #BK_HANDLE
+        bne     @next
+        lda     r0                      ; kept: all that follows changes r0
+        sta     shake_at
+        lda     r0+1
+        sta     shake_at + 1
+        jsr     header_of_r0            ; a block as this one, marked
+        lda     kind
+        ora     #BF_MOVED
+        sta     kind
+        ldy     #H_SIZE
+        lda     (r0),y
+        sta     want
+        iny
+        lda     (r0),y
+        sta     want + 1
+        jsr     find_fit
+        bcs     @stays
+        jsr     take
+        jsr     point_master
+        lda     shake_at
+        sta     r1
+        lda     shake_at + 1
+        sta     r1+1
+        jsr     copy_data
+        jsr     @there
+        jsr     free_block
+        jsr     poison
+@stays:
+        jsr     @there
+@next:
+        jsr     next_block
+        bcc     @block
+
+        jsr     first_block
+@unmark:
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #<~BF_MOVED
+        sta     (r0),y
+        jsr     next_block
+        bcc     @unmark
+
+        ldx     #0
+@back:
+        pla
+        sta     want,x
+        inx
+        cpx     #master + 2 - want
+        bne     @back
+        rts
+
+@there:                                 ; r0 the block looked at again
+        lda     shake_at
+        sta     r0
+        lda     shake_at + 1
+        sta     r0+1
+        rts
+
+; ------------------------------------------------------------------------
+; Fills the data of the block r0 with POISON, when the block is free.
+; Keeps r0; changes r1 and r3.
+; ------------------------------------------------------------------------
+poison:
+        ldy     #H_FLAGS
+        lda     (r0),y
+        and     #BK_KIND
+        bne     @done
+        ldy     #H_SIZE
+        lda     (r0),y
+        sta     r3
+        iny
+        lda     (r0),y
+        tax                             ; whole pages
+        lda     r0
+        sta     r1
+        lda     r0+1
+        sta     r1+1
+        ldy     #HEADER
+        lda     #POISON
+        cpx     #0
+        beq     @tail
+@fill:
+        sta     (r1),y
+        iny
+        bne     @fill
+        inc     r1+1
+        dex
+        bne     @fill
+@tail:
+        cpy     r3
+        beq     @done
+        sta     (r1),y
+        iny
+        bne     @tail                   ; always
+@done:
+        rts
+
+        .segment "BSS"
+
+shake_at:   .res 2              ; shake's: the block looked at
+
+        .segment "HICODE"
+        .endif
