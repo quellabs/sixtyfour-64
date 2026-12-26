@@ -25,16 +25,15 @@
 ; gives their unpacked size; that is unpacked into a temporary block.
 ;
 ; The decruncher writes wherever a stream takes it, and a garbled one
-; (a disk changed under a read) once wrote past its block into the next
-; block's header. So no stream is unpacked unchecked: its table must
-; give no sequence of MAX_SEQUENCE * 2 or more, get_crunched_byte fails
-; once the decruncher has gone past the part's end, and the stream must
-; end at it exactly. Between two packed bytes it can still write SLACK
-; bytes past (get_crunched_byte), so each packed part is unpacked into a
-; block that much longer, cut back once read. One part is read at a
-; time: a packed file needs SLACK bytes more free while it loads. After
-; the data the bss, cleared later, is that room as far as it goes: what
-; is cut off would stay a gap among the data blocks at the heap's top.
+; (a disk changed under a read) would write past its block into the next
+; block's header. So it writes nothing uncounted: each literal
+; (get_literal) and each sequence (take_sequence) is counted off what is
+; left of the part before it is written, and one that would go past the
+; part's end fails with nothing written; the stream must end at the
+; part's end exactly. So a packed part is unpacked into a block of its
+; own size, as a plain one is read, and a file fits where one of its size
+; lay before. A stream's table must give no sequence of MAX_SEQUENCE * 2
+; or more (table_made), so a sequence is 1 to 63 bytes.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -42,14 +41,15 @@
         .include "boot.inc"
         .include "segment.inc"
 
-        .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back, get_crunched_byte, table_made
+        .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back
+        .export get_crunched_byte, get_literal, take_sequence, table_made ; decrunch.s's
         .export o65_segments, seg_want
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want, o65_owner
 
-        .import mem_new_code, mem_new_data, mem_new_block, mem_set_size
-        .import mem_cut_block, mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
-        .import set_want                ; memory.s's: mem_cut_block's size
+        .import mem_new_code, mem_new_data, mem_new_block
+        .import mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
         .import tabl_bi, tabl_lo
+        .importzp zp_len_lo             ; decrunch.s's: a sequence's length
         .import ext_has_kind
         .importzp r0, r1
 
@@ -58,9 +58,6 @@
 ; reaches less than twice that (at most 58 for 32), which build.ps1
 ; checks for every stream.
 MAX_SEQUENCE    = 32
-
-; The most the decruncher can write past a part's end (get_crunched_byte).
-SLACK           = 96
 
 ; The header's fields after the marker and version, as kept in head.
 O_MODE          = 0
@@ -120,13 +117,10 @@ o65_owner:  .res 1
 owner       = o65_owner
 o65_want:   .res 1              ; WANT_ANY, or a kind
 o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
-left:       .res 2              ; bytes still to copy or clear
+left:       .res 2              ; bytes still to copy, clear or unpack
 option      = left              ; the type of an option skipped, while left is free
-part_end    = left              ; where a packed part ends, while unpacked
-writing:    .res 1              ; not 0 once the decruncher writes, its table made
 stack_at:   .res 1              ; the stack in read_header, to fail out
 got:        .res 1              ; table_made's bits
-slack:      .res 1              ; SLACK for a packed file, else 0
 
 ; start_part finds a part's segment from its length's field.
         .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
@@ -220,7 +214,6 @@ table_made:
         bcs     bad
         cmp     #MAX_SEQUENCE * 2
         bcs     bad
-        dec     writing
         rts
 
 ; ------------------------------------------------------------------------
@@ -304,56 +297,6 @@ fail:                                   ; A the error
         rts
 
 ; ------------------------------------------------------------------------
-; Takes a fixed block for a part, with slack.
-;
-; @param A  the part's size, low byte (X high byte)
-; @return A  the block, low byte (X high byte); when there is no room, it
-;            fails (O65_NO_ROOM)
-; ------------------------------------------------------------------------
-new_block:
-        jsr     add_slack
-        jsr     mem_new_block
-        bcs     no_room
-        rts
-
-; ------------------------------------------------------------------------
-; Adds slack to a size, and gives the owner for the memory it takes.
-;
-; @param A  the size, low byte (X high byte)
-; @return A  the sum, low byte (X high byte); Y the owner. Over 64 KiB, it
-;            fails (O65_NO_ROOM).
-; ------------------------------------------------------------------------
-add_slack:
-        ldy     slack
-        sty     left
-add_left:                               ; left in place of slack
-        clc
-        adc     left
-        bcc     @done
-        inx
-        beq     no_room
-@done:
-        ldy     owner
-        rts
-
-; ------------------------------------------------------------------------
-; Gives the size of the data and bss.
-;
-; @return A  low byte (X high byte); over 64 KiB, it fails (O65_NO_ROOM)
-; ------------------------------------------------------------------------
-data_size:
-        lda     head + O_DLEN
-        clc
-        adc     head + O_BLEN
-        tay
-        lda     head + O_DLEN + 1
-        adc     head + O_BLEN + 1
-        bcs     no_room
-        tax
-        tya
-        rts
-
-; ------------------------------------------------------------------------
 ; Checks that the file is the kind o65_want asks for, by the tag's copy;
 ; when not, it fails with O65_NO_TAG or O65_WRONG_KIND. A segment must be
 ; the one of seg_want too (O65_BAD).
@@ -384,6 +327,17 @@ check_want:
         dex
         bpl     @same
         bmi     take_room               ; always
+
+; ------------------------------------------------------------------------
+; Gives the decruncher a literal, which it writes at once: counted off the
+; part first, so one past the part's end fails (O65_BAD), unwritten.
+;
+; @return A  the byte. Keeps X and Y.
+; ------------------------------------------------------------------------
+get_literal:
+        jsr     count_down
+        bcc     bad
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Reads the next byte; a file that ends first fails (O65_BAD).
@@ -421,22 +375,20 @@ no_room:
 
 ; ------------------------------------------------------------------------
 ; Takes a code handle for the text and reads the text, then a fixed block
-; for data and bss and reads the data: a packed part's block is SLACK
-; longer while it is read, the data's less its bss. The text read, its
-; tag is checked: the magic, and a supported API, which no relocation
-; changes; else it fails with O65_NO_TAG, O65_TOO_OLD or O65_TOO_NEW.
+; for data and bss and reads the data, each of its own size. A text too
+; short to hold a tag fails (O65_NO_TAG) before any memory is taken. The
+; text read, its tag is checked: the magic, and a supported API, which no
+; relocation changes; else it fails with O65_NO_TAG, O65_TOO_OLD or
+; O65_TOO_NEW.
 ; ------------------------------------------------------------------------
 take_room:
-        ldx     #0                      ; with no O65_TAG, a byte of the
-        lda     tag_head + TAG_KIND     ; marker, below KIND_PACKED
-        bpl     @plain
-        ldx     #SLACK
-@plain:
-        stx     slack
-
         lda     head + O_TLEN
         ldx     head + O_TLEN + 1
-        jsr     add_slack
+        bne     @long_enough
+        cmp     #TAG_COMMON             ; too short to hold a tag
+        bcc     no_tag
+@long_enough:
+        ldy     owner
         jsr     mem_new_code
         bcs     no_room
         sta     o65_handle
@@ -450,13 +402,6 @@ take_room:
 
         ldy     #O_TLEN
         jsr     read_into
-        lda     head + O_TLEN           ; shrinking, it stays where it is
-        ldx     head + O_TLEN + 1
-        bne     @long_enough
-        cmp     #TAG_COMMON             ; too short to hold a tag
-        bcc     no_tag
-@long_enough:
-        jsr     mem_set_size
         .assert TAG_MAGIC = 0 && TAG_API = 2, error, "take_room reads the magic, then the API"
         ldy     #TAG_MAGIC
         lda     (o65_text),y
@@ -473,24 +418,20 @@ take_room:
         cmp     #API_VERSION + 1
         bcs     too_new
 
-        ; No data, no stream; a bss of SLACK or more is room enough.
+        ; The data and the bss: one block.
         lda     head + O_DLEN
-        ora     head + O_DLEN + 1
-        beq     @exact
-        lda     head + O_BLEN + 1
-        bne     @none
-        lda     slack
-        sec
-        sbc     head + O_BLEN
-        bcs     @exact
-@none:
-        lda     #0
-@exact:
-        sta     left
-        jsr     data_size
-        jsr     add_left
+        clc
+        adc     head + O_BLEN
+        tay
+        lda     head + O_DLEN + 1
+        adc     head + O_BLEN + 1
+        bcs     no_room                 ; over 64 KiB
+        tax
+        tya
+        ldy     owner
         jsr     mem_new_data            ; r1 still the code handle
-        bcs     no_room
+to_no_room:
+        bcs     no_room                 ; (read_parts's branch goes by here)
         sta     o65_data
         stx     o65_data + 1
         ldy     #O_DLEN
@@ -498,8 +439,8 @@ take_room:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Clears the bss, cuts the block to its size, unpacks a packed rest, and
-; checks that no reference is left open.
+; Clears the bss, unpacks a packed rest, and checks that no reference is
+; left open.
 ; ------------------------------------------------------------------------
 read_parts:
         lda     r0                      ; the bss, where the data ended
@@ -516,18 +457,15 @@ read_parts:
         ; A packed rest (O65_PACKED) goes into a block of its own, and
         ; read_byte reads on from there.
 @rest:
-        jsr     data_size
-        jsr     set_want
-        lda     o65_data
-        ldx     o65_data + 1
-        jsr     mem_cut_block
         lda     packed_size
         ldx     packed_size + 1
         bne     @packed
         tay
         beq     @refs
 @packed:
-        jsr     new_block
+        ldy     owner
+        jsr     mem_new_block
+        bcs     to_no_room
         sta     unpacked
         stx     unpacked + 1
         sta     mem_at + 1
@@ -730,32 +668,35 @@ o65_no_icon:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Gives the decruncher its next byte. A failed read, or a write past the
-; part's end, fails (O65_BAD).
-;
-; Its table made (table_made), the decruncher writes at r0's high byte *
-; 256 + Y, and asks for a byte for each literal and whenever its 7
-; buffered bits run out. So from where it asked last it writes at most
-; SLACK bytes: a sequence (at most 63, by the table) whose last bits came
-; with that byte, then one more from the 7 bits: 3 for the length, so the
-; second entry (at most 32 + 1, as the 16 entries reach 63 at most), 4 for
-; the offset. Anything else takes more bits, or bytes.
+; Gives the decruncher its next byte, for its bits. A failed read fails
+; (O65_BAD).
 ;
 ; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
 ; ------------------------------------------------------------------------
 get_crunched_byte:
         php
-        lda     writing
-        beq     @read
-        tya                             ; not past the part's end (at it: the
-        clc                             ; end's bits): where it writes, less
-        sbc     part_end                ; the end, less 1
-        lda     r0+1
-        sbc     part_end + 1
-        bcs     bad_far
-@read:
         jsr     next_byte
         plp
+        rts
+
+; ------------------------------------------------------------------------
+; Counts a sequence off the part before the decruncher copies it: one that
+; would go past the part's end fails (O65_BAD), unwritten. Its length is
+; 1 to 63 (table_made).
+;
+; @return X  the length. Keeps Y.
+; ------------------------------------------------------------------------
+take_sequence:
+        lda     left
+        sec
+        sbc     zp_len_lo
+        sta     left
+        bcs     @fits
+        lda     left + 1
+        beq     bad_far                 ; none left to borrow from
+        dec     left + 1
+@fits:
+        ldx     zp_len_lo
         rts
 
 ; ------------------------------------------------------------------------
@@ -769,29 +710,18 @@ get_crunched_byte:
 ; ------------------------------------------------------------------------
 read_into:
         jsr     start_part
-        lda     slack
-        beq     @byte
+        lda     tag_head + TAG_KIND     ; with no O65_TAG, a byte of the
+        bpl     @byte                   ; marker, below KIND_PACKED
         lda     left
         ora     left + 1
         beq     @done
 
-        ; The decruncher writes from r0 up to part_end.
-        lda     r0
-        clc
-        adc     left
-        sta     part_end
-        lda     r0+1
-        adc     left + 1
-        sta     part_end + 1
-        lda     #0
-        sta     writing
+        ; The decruncher writes from r0 on, counting left down (get_literal,
+        ; take_sequence), and must end with none left: at the part's end,
+        ; r0's high byte * 256 + Y.
         jsr     decrunch
-
-        ; It must end where the part does, at r0's high byte * 256 + Y.
-        cpy     part_end
-        bne     bad_far
-        lda     r0+1
-        cmp     part_end + 1
+        lda     left
+        ora     left + 1
         bne     bad_far
         sty     r0
 @done:

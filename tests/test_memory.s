@@ -16,9 +16,8 @@
         .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_owners
         .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
         .import mem_grow_down
-        .import mem_reserve, mem_set_size, mem_cut_block, mem_fixed_high
+        .import mem_reserve, mem_set_size, mem_fixed_high
         .import mem_new_data
-        .import set_want                ; mem_cut_block's size
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -646,29 +645,7 @@ place_checks:
         cmp     #>TEST_END
         jsr     expect_below
 
-        ; 61: the first block cut to 50 bytes, as the loader does with a data
-        ; block, where it is.
-        lda     #50
-        ldx     #0
-        jsr     set_want
-        lda     b1
-        ldx     b1 + 1
-        jsr     mem_cut_block
-        lda     b1
-        sec
-        sbc     #HEADER - H_SIZE
-        sta     p
-        lda     b1 + 1
-        sbc     #0
-        sta     p + 1
-        ldy     #1
-        lda     (p),y
-        tax
-        dey
-        lda     (p),y
-        EXPECT_AX 50 + HEADER
-
-        ; 62-63: 40 more handles bring a third group: it goes low, so the room just
+        ; 61-62: 40 more handles bring a third group: it goes low, so the room just
         ; below the second block stays free.
         lda     #40
         jsr     make_handles
@@ -700,7 +677,7 @@ data_checks:
         sta     was
         stx     was + 1
 
-        ; Two codes, each with its data, the first's cut as the loader does.
+        ; Two codes, each with its data.
         jsr     code_with_data
         sta     p1
         stx     p1 + 1
@@ -708,12 +685,6 @@ data_checks:
         sta     h1
         lda     code + 1
         sta     h1 + 1
-        lda     #<200
-        ldx     #>200
-        jsr     set_want
-        lda     p1
-        ldx     p1 + 1
-        jsr     mem_cut_block
         jsr     code_with_data
         sta     p2
         stx     p2 + 1

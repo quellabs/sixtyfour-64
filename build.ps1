@@ -216,6 +216,8 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
 # zero page moved to the 6 bytes from UNPACK_ZP on, but for where it
 # writes, which is r0, set by the loader: so it reads only its bit buffer
 # at its start, not that address. Its table made, it calls table_made.
+# It asks the loader before it writes: a literal comes from get_literal,
+# and take_sequence gives a sequence's length before it is copied.
 # Its table is 16 bytes shorter: the high bytes of the 16 length entries,
 # used only while those are made, lie where the last 16 low bytes are
 # written after them.
@@ -238,6 +240,8 @@ $changes = @(
     @('(?m)^zp_dest_hi = zp_bitbuf \+ 2', 'zp_dest_hi = r0 + 1'),
     @('(?m)^        ldx #3\r?\n        mac_init_zp', "        jsr get_crunched_byte`n        sta zp_bitbuf"),
     @('(?m)^        ldy zp_dest_lo', "        jsr table_made`n        ldy zp_dest_lo"),
+    @('(?m)^        jsr get_crunched_byte(\r?\n        sta \(zp_dest_lo\),y)', '        jsr get_literal$1'),
+    @('(?m)^        ldx zp_len_lo(\r?\n(?:;.*\r?\n)+copy_next:)', '        jsr take_sequence$1'),
     @('(?m)^tabl_hi = decrunch_table \+ encoded_entries \* 2', 'tabl_hi = decrunch_table + encoded_entries * 2 - 16'),
     @('(?m)^        \.byte 0(?:,0){15}\r?\n(        \.byte 0(?:,0){11}\r?)$', '$1'))
 foreach ($change in $changes) {
@@ -722,9 +726,8 @@ if ($Test) {
         (Join-Path $build 'segtwo.o65')) (Join-Path $build 'segs.o65')
     # The sample packed with its tables, spoilt for the loader to refuse
     # (build\spoilt_*.o65): a part's length in the header made shorter
-    # than its stream unpacks (by 150, past the room left after a part;
-    # the data's by 2 of its 3 bytes), or longer (by 40); and the text's
-    # table garbled.
+    # than its stream unpacks (by 150, and by one byte; the data's by 2
+    # of its 3 bytes), or longer (by 40); and the text's table garbled.
     $bytes = [IO.File]::ReadAllBytes((Join-Path $build 'packed_rest.o65'))
     $option = 26
     while ($bytes[$option + 1] -ne $O65_PACKED) {
@@ -734,9 +737,10 @@ if ($Test) {
     while ($bytes[$body] -ne 0) {
         $body += $bytes[$body]
     }
-    foreach ($spoil in @(@('text_long', 10, -150), @('text_short', 10, 40),
+    foreach ($spoil in @(@('text_long', 10, -150), @('text_one', 10, -1), @('text_short', 10, 40),
             @('data_long', 14, -2), @('data_short', 14, 40),
-            @('rest_long', ($option + 2), -150), @('rest_short', ($option + 2), 40),
+            @('rest_long', ($option + 2), -150), @('rest_one', ($option + 2), -1),
+            @('rest_short', ($option + 2), 40),
             @('table', 0, 0))) {
         $spoilt = [byte[]]$bytes.Clone()
         $at = $spoil[1]
