@@ -18,6 +18,7 @@
         .import mem_grow_down
         .import mem_reserve, mem_set_size, mem_cut_block, mem_fixed_high
         .import mem_new_data
+        .import set_want                ; mem_cut_block's size
         .importzp r0, r1
 
 TEST_HEAP     = $8003
@@ -647,12 +648,11 @@ place_checks:
 
         ; 61: the first block cut to 50 bytes, as the loader does with a data
         ; block, where it is.
-        lda     b1
-        sta     r1
-        lda     b1 + 1
-        sta     r1 + 1
         lda     #50
         ldx     #0
+        jsr     set_want
+        lda     b1
+        ldx     b1 + 1
         jsr     mem_cut_block
         lda     b1
         sec
@@ -708,12 +708,11 @@ data_checks:
         sta     h1
         lda     code + 1
         sta     h1 + 1
-        lda     p1
-        sta     r1
-        lda     p1 + 1
-        sta     r1 + 1
         lda     #<200
         ldx     #>200
+        jsr     set_want
+        lda     p1
+        ldx     p1 + 1
         jsr     mem_cut_block
         jsr     code_with_data
         sta     p2

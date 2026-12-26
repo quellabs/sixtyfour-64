@@ -40,7 +40,7 @@
         .export mem_grow_fixed, mem_grow_down
         .export copy_down               ; mainprog.s's too
         .exportzp block_size
-        .export mem_new_data, mem_cut_block ; the o65 loader's, not in the jump table
+        .export mem_new_data, mem_cut_block, set_want ; the o65 loader's, not in the jump table
         .export brk_at                  ; irq.s's too
         .export address_of_r1           ; the o65 loader's too
         .export word_at_r1, r1_at_r0, set_r1 ; file.s's, library.s's, and for all
@@ -430,15 +430,11 @@ point_done:
 
 ; ------------------------------------------------------------------------
 ; Cuts a fixed block down to a smaller size, where it is, the rest a free
-; block when it can hold a header.
+; block when it can hold a header. The size is given first, to set_want.
 ;
-; @param A   the size, low byte (X high byte)
-; @param r1  the block (its data)
+; @param A  the block (its data), low byte (X high byte)
 ; ------------------------------------------------------------------------
 mem_cut_block:
-        jsr     set_want
-        lda     r1
-        ldx     r1+1
         jsr     r0_from_data
         jsr     header_of_r0
 to_take:
@@ -709,10 +705,9 @@ bring_in:
 ; ------------------------------------------------------------------------
 bring_sized:
         jsr     allocate_r1
-        lda     master
-        sta     r1
-        lda     master + 1
-        sta     r1+1
+        lda     master                  ; (these keep C)
+        ldx     master + 1
+        jsr     set_r1
         bcs     bring_done
         jsr     place_of_r1             ; its data into the block r0, the
 xm_in:                                  ; place given back
@@ -1341,17 +1336,16 @@ r1_at_r0:                               ; library.s's too: r1 the word at r0 + Y
 ; @return Z  set when there is none
 ; ------------------------------------------------------------------------
 first_group:
-        lda     #<groups
-        sta     r2
-        lda     #>groups
-        sta     r2+1
-        ; fall through: groups is read as a group's GROUP_NEXT
+        ldx     groups
+        lda     groups + 1
+        jmp     group_is
 next_group:
         ldy     #GROUP_NEXT
         lda     (r2),y
         tax
         iny
         lda     (r2),y
+group_is:
         stx     r2
         sta     r2+1
         rts
@@ -1723,8 +1717,7 @@ join:                                   ; also of a block that is not free
         jsr     end_of_r0
         stx     r1
         sta     r1+1
-        cpx     heap_end
-        sbc     heap_end + 1
+        jsr     past_end
         bcs     @last
         ldy     #H_FLAGS
         lda     (r1),y
@@ -1783,7 +1776,8 @@ next_block:
         jsr     end_of_r0
         sta     r0+1
         stx     r0
-        cpx     heap_end
+past_end:                               ; C set when X (A the high byte) is
+        cpx     heap_end                ; at the heap's end or past it
         sbc     heap_end + 1
         rts
 

@@ -14,8 +14,7 @@
 
         .include "tag.inc"
 
-        .export kext_take, kext_find, kext_none, kexts_ended, call_r0
-        .importzp r0
+        .export kext_take, kext_find, kext_none, kexts_ended
         .import first_owner, last_owner ; memory.s's: the owners that go
         .import mem_xm
 
@@ -103,23 +102,18 @@ kexts_ended:
 @kind:
         lda     entries_hi,x
         beq     @next
-        sta     r0+1
+        sta     @entry + 2
         lda     entries_lo,x
-        sta     r0
+        sta     @entry + 1
         txa                             ; X on the stack round the call
         pha
         ldy     first_owner
         lda     last_owner
-        jsr     call_r0
+@entry:
+        jsr     $0000                   ; its entry 0, written above
         pla
         tax
 @next:
         dex
         bne     @kind                   ; kind 0 is none
         rts
-
-; ------------------------------------------------------------------------
-; Jumps to the routine r0 points at: jsr call_r0 calls it.
-; ------------------------------------------------------------------------
-call_r0:
-        jmp     (r0)

@@ -127,20 +127,20 @@ keyboard_scan:
         sta     CIA1_PRA
 
         ; Then modifiers from the SHIFT, CTRL and C= keys in matrix:
-        ; CTRL and C= first, as bits 0 and 1, then SHIFT rotated in.
+        ; CTRL and C= first, as bits 0 and 1, then SHIFT rotated in. CTRL
+        ; is bit 2 of its row and C= bit 5: adding 12 carries CTRL up to
+        ; bit 4, next to C=. (C is set: the compare above was equal.)
         .assert KEYNUM_CTRL / 8 = KEYNUM_CBM / 8, error, "CTRL and C= in one row"
         .assert KEYNUM_CTRL .mod 8 = 2 && KEYNUM_CBM .mod 8 = 5, error, "CTRL and C= columns"
         .assert KEYNUM_LSHIFT .mod 8 = 7 && KEYNUM_RSHIFT .mod 8 = 4, error, "SHIFT columns"
         .assert MOD_SHIFT = 1 && MOD_CTRL = 2 && MOD_CBM = 4, error, "MOD_ bits"
         lda     matrix + KEYNUM_CTRL / 8
+        and     #%00100100
+        adc     #%00001100 - 1
         lsr     a
-        lsr     a                       ; CTRL in bit 0, C= in bit 3
-        and     #%00001001
-        cmp     #%00001000              ; C= in C
-        and     #%00000001
-        bcc     @no_cbm
-        ora     #%00000010
-@no_cbm:
+        lsr     a
+        lsr     a
+        lsr     a
         sta     modifiers
         lda     matrix + KEYNUM_RSHIFT / 8
         asl     a

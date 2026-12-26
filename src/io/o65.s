@@ -48,7 +48,7 @@
 
         .import mem_new_code, mem_new_data, mem_new_block, mem_set_size
         .import mem_cut_block, mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
-        .import set_r1
+        .import set_want                ; memory.s's: mem_cut_block's size
         .import tabl_bi, tabl_lo
         .import ext_has_kind
         .importzp r0, r1
@@ -169,7 +169,7 @@ o65_load:
         dex
         bpl     @clear
 
-        ; read_header goes on through every step to check_tag; then the
+        ; read_header goes on through every step to relocate; then the
         ; unpacked rest's block, if any, is given back.
         jsr     read_header
         php
@@ -187,8 +187,45 @@ o65_load:
         rts
 
 ; ------------------------------------------------------------------------
+; Checks the decruncher's table, called by it once that is made: every
+; length entry starts after the one before it, so none starts at 256 or
+; more (an entry of 8 bits or more leaves the next one's low byte as it
+; is, a sum past 255 makes it smaller; the entries' high bytes are gone
+; by now: decrunch.s), and the last, of fewer than 8 bits (bit 7 clear),
+; reaches less than MAX_SEQUENCE * 2, its bits the 1s after bit 7. Else it
+; fails (O65_BAD). It stands here for its branches to reach bad.
+;
+; @return X  0
+; ------------------------------------------------------------------------
+table_made:
+        ldx     #15
+@entry:
+        lda     tabl_lo - 1,x
+        cmp     tabl_lo,x
+        bcs     bad
+        dex
+        bne     @entry                  ; X 0 after it
+        lda     tabl_bi + 15
+        asl
+        bcs     bad
+        sta     got
+        lda     #1
+@bit:
+        asl     got
+        bcc     @counted
+        asl
+        bcc     @bit                    ; always: at most 7 bits
+@counted:
+        adc     tabl_lo + 15            ; C clear
+        bcs     bad
+        cmp     #MAX_SEQUENCE * 2
+        bcs     bad
+        dec     writing
+        rts
+
+; ------------------------------------------------------------------------
 ; Reads the marker, the header and its options, and checks them; then
-; takes the room, reads the parts, relocates them and checks the tag.
+; takes the room, reads the parts (checking the tag) and relocates them.
 ; Whatever fails on the way returns from here (bad).
 ;
 ; @return as o65_load, but all that was taken is still kept
@@ -349,28 +386,6 @@ check_want:
         bmi     take_room               ; always
 
 ; ------------------------------------------------------------------------
-; Fails with an error of its own (fail; each entry's BIT abs, of RAM at
-; $02A9 to $06A9, skips the LDA after it).
-; ------------------------------------------------------------------------
-wrong_kind:
-        sta     o65_kind
-        lda     #O65_WRONG_KIND
-        .byte   $2C
-no_room:
-        lda     #O65_NO_ROOM
-        .byte   $2C
-too_new:
-        lda     #O65_TOO_NEW
-        .byte   $2C
-too_old:
-        lda     #O65_TOO_OLD
-        .byte   $2C
-no_tag:
-        lda     #O65_NO_TAG
-        bne     fail                    ; always
-        .assert O65_NO_TAG <> 0, error, "no_tag's bne"
-
-; ------------------------------------------------------------------------
 ; Reads the next byte; a file that ends first fails (O65_BAD).
 ;
 ; @return A  the byte; C clear. Keeps X and Y.
@@ -382,39 +397,34 @@ read_byte:
         rts
 
 ; ------------------------------------------------------------------------
-; Checks the tag at the text's start: the magic, and a supported API.
-;
-; @return C  clear; when not, it fails with O65_NO_TAG, O65_TOO_NEW or
-;            O65_TOO_OLD
+; Fails with an error of its own (fail; each entry's BIT abs, of RAM at
+; $02A9 to $06A9, skips the LDA after it). no_room is the last, for
+; take_room's branches to reach it.
 ; ------------------------------------------------------------------------
-check_tag:
-        lda     head + O_TLEN + 1
-        bne     @long_enough
-        lda     head + O_TLEN
-        cmp     #TAG_COMMON
-        bcc     no_tag
-@long_enough:
-        .assert TAG_MAGIC = 0 && TAG_API = 2, error, "check_tag reads the magic, then the API"
-        ldy     #TAG_MAGIC
-        lda     (o65_text),y
-        cmp     #'6'
-        bne     no_tag
-        iny
-        lda     (o65_text),y
-        cmp     #'4'
-        bne     no_tag
-        iny
-        lda     (o65_text),y            ; TAG_API
-        cmp     #API_OLDEST
-        bcc     too_old
-        cmp     #API_VERSION + 1
-        bcs     too_new
-        rts
+wrong_kind:
+        sta     o65_kind
+        lda     #O65_WRONG_KIND
+        .byte   $2C
+no_tag:
+        lda     #O65_NO_TAG
+        .byte   $2C
+too_old:
+        lda     #O65_TOO_OLD
+        .byte   $2C
+too_new:
+        lda     #O65_TOO_NEW
+        .byte   $2C
+no_room:
+        lda     #O65_NO_ROOM
+        bne     fail                    ; always
+        .assert O65_NO_ROOM <> 0, error, "no_room's bne"
 
 ; ------------------------------------------------------------------------
 ; Takes a code handle for the text and reads the text, then a fixed block
 ; for data and bss and reads the data: a packed part's block is SLACK
-; longer while it is read, the data's less its bss.
+; longer while it is read, the data's less its bss. The text read, its
+; tag is checked: the magic, and a supported API, which no relocation
+; changes; else it fails with O65_NO_TAG, O65_TOO_OLD or O65_TOO_NEW.
 ; ------------------------------------------------------------------------
 take_room:
         ldx     #0                      ; with no O65_TAG, a byte of the
@@ -442,7 +452,26 @@ take_room:
         jsr     read_into
         lda     head + O_TLEN           ; shrinking, it stays where it is
         ldx     head + O_TLEN + 1
+        bne     @long_enough
+        cmp     #TAG_COMMON             ; too short to hold a tag
+        bcc     no_tag
+@long_enough:
         jsr     mem_set_size
+        .assert TAG_MAGIC = 0 && TAG_API = 2, error, "take_room reads the magic, then the API"
+        ldy     #TAG_MAGIC
+        lda     (o65_text),y
+        cmp     #'6'
+        bne     no_tag
+        iny
+        lda     (o65_text),y
+        cmp     #'4'
+        bne     no_tag
+        iny
+        lda     (o65_text),y            ; TAG_API
+        cmp     #API_OLDEST
+        bcc     too_old
+        cmp     #API_VERSION + 1
+        bcs     too_new
 
         ; No data, no stream; a bss of SLACK or more is room enough.
         lda     head + O_DLEN
@@ -461,7 +490,7 @@ take_room:
         jsr     data_size
         jsr     add_left
         jsr     mem_new_data            ; r1 still the code handle
-        bcs     bad_room
+        bcs     no_room
         sta     o65_data
         stx     o65_data + 1
         ldy     #O_DLEN
@@ -487,10 +516,10 @@ read_parts:
         ; A packed rest (O65_PACKED) goes into a block of its own, and
         ; read_byte reads on from there.
 @rest:
+        jsr     data_size
+        jsr     set_want
         lda     o65_data
         ldx     o65_data + 1
-        jsr     set_r1
-        jsr     data_size
         jsr     mem_cut_block
         lda     packed_size
         ldx     packed_size + 1
@@ -516,13 +545,15 @@ read_parts:
 @ref:
         jsr     next_byte
         tay
-        bne     bad_crunch
+        bne     bad_far
         dex
         bne     @ref
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Relocates the text and the data, then checks the tag.
+; Relocates the text and the data.
+;
+; @return C  clear
 ; ------------------------------------------------------------------------
 relocate_all:
         lda     o65_text
@@ -530,12 +561,97 @@ relocate_all:
         jsr     relocate
         lda     o65_data
         ldx     o65_data + 1
-        jsr     relocate
-        jmp     check_tag
-bad_crunch:
-        jmp     bad                     ; for the branches near it
-bad_room:
-        jmp     no_room
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Relocates a part by its table. Each entry is the distance from the last
+; address (255: 254 on, nothing fixed), starting one before the part,
+; then kind and segment; 0 ends it. A high-byte entry carries its low
+; byte, for the carry. A table cut short, or one asking for what this
+; loader does not do (kinds and segments it does not know), fails
+; (O65_BAD).
+;
+; @param A  the part's address, low byte (X high byte)
+; @return C  clear
+; ------------------------------------------------------------------------
+relocate:
+        sec
+        sbc     #1
+        sta     r0
+        txa
+        sbc     #0
+        sta     r0+1
+@entry:
+        jsr     next_byte
+        tax
+        beq     put_done                ; an rts; C clear from next_byte
+        inx
+        bne     @offset                 ; X 0: 255
+        lda     #254
+@offset:
+        clc
+        adc     r0
+        sta     r0
+        bcc     @moved
+        inc     r0+1
+@moved:
+        txa
+        beq     @entry                  ; 255: nothing fixed
+
+        ; Fixes the value at r0, by the entry's kind and segment.
+        jsr     next_byte
+        tay
+        and     #$0F
+        tax
+        dex                             ; the segment less 1 ($FF: none)
+        cpx     #SEG_BSS
+        bcs     bad_far                 ; another file's, zero page, unknown
+        tya
+        and     #$F0
+        cmp     #R_HIGH
+        beq     @high
+        cmp     #R_LOW
+        beq     @low
+        cmp     #R_WORD
+        bne     bad_far
+@low:
+        pha                             ; the low byte, for both
+        ldy     #0
+        lda     (r0),y
+        clc
+        adc     delta_low + 1,x
+        sta     (r0),y
+        pla                             ; (keeps C)
+        .assert R_WORD >= $80 && R_LOW < $80, error, "relocate tells R_WORD by its bit 7"
+        bpl     @entry                  ; R_LOW: no more
+        iny
+        bne     @add_high               ; always
+
+@high:
+        ; Its low byte, from the table, gives the carry.
+        jsr     next_byte
+        adc     delta_low + 1,x         ; C clear
+        ldy     #0
+@add_high:
+        lda     (r0),y
+        adc     delta_high + 1,x
+        sta     (r0),y
+        jmp     @entry
+
+bad_far:
+        jmp     bad                     ; for the branches from here on
+
+; ------------------------------------------------------------------------
+; Stores A at r0 and moves r0 on by a byte. Keeps C.
+; ------------------------------------------------------------------------
+put:
+        ldy     #0
+        sta     (r0),y
+        inc     r0
+        bne     put_done
+        inc     r0+1
+put_done:
+        rts
 
         .segment "BOOT"
 
@@ -636,47 +752,10 @@ get_crunched_byte:
         sbc     part_end                ; the end, less 1
         lda     r0+1
         sbc     part_end + 1
-        bcs     bad_crunch
+        bcs     bad_far
 @read:
         jsr     next_byte
         plp
-        rts
-
-; ------------------------------------------------------------------------
-; Checks the decruncher's table, called by it once that is made: every
-; length entry starts after the one before it, so none starts at 256 or
-; more (an entry of 8 bits or more leaves the next one's low byte as it
-; is, a sum past 255 makes it smaller; the entries' high bytes are gone
-; by now: decrunch.s), and the last, of fewer than 8 bits (bit 7 clear),
-; reaches less than MAX_SEQUENCE * 2, its bits the 1s after bit 7. Else it
-; fails (O65_BAD).
-;
-; @return X  0
-; ------------------------------------------------------------------------
-table_made:
-        ldx     #15
-@entry:
-        lda     tabl_lo - 1,x
-        cmp     tabl_lo,x
-        bcs     bad_crunch
-        dex
-        bne     @entry                  ; X 0 after it
-        lda     tabl_bi + 15
-        asl
-        bcs     bad_crunch
-        sta     got
-        lda     #1
-@bit:
-        asl     got
-        bcc     @counted
-        asl
-        bcc     @bit                    ; always: at most 7 bits
-@counted:
-        adc     tabl_lo + 15            ; C clear
-        bcs     bad_crunch
-        cmp     #MAX_SEQUENCE * 2
-        bcs     bad_crunch
-        dec     writing
         rts
 
 ; ------------------------------------------------------------------------
@@ -710,10 +789,10 @@ read_into:
 
         ; It must end where the part does, at r0's high byte * 256 + Y.
         cpy     part_end
-        bne     bad_part
+        bne     bad_far
         lda     r0+1
         cmp     part_end + 1
-        bne     bad_part
+        bne     bad_far
         sty     r0
 @done:
         rts
@@ -723,81 +802,6 @@ read_into:
         jsr     next_byte
         jsr     put
         bcc     @byte                   ; always: next_byte cleared C
-bad_part:                               ; for fix's branches too
-        jmp     bad
-
-; ------------------------------------------------------------------------
-; Relocates a part by its table. Each entry is the distance from the last
-; address (255: 254 on, nothing fixed), starting one before the part,
-; then kind and segment; 0 ends it. A high-byte entry carries its low
-; byte, for the carry. A table cut short, or one asking for what this
-; loader does not do, fails (O65_BAD).
-;
-; @param A  the part's address, low byte (X high byte)
-; ------------------------------------------------------------------------
-relocate:
-        sec
-        sbc     #1
-        sta     r0
-        txa
-        sbc     #0
-        sta     r0+1
-@entry:
-        jsr     next_byte
-        tax
-        beq     fix_done
-        inx
-        bne     @offset                 ; X 0: 255
-        lda     #254
-@offset:
-        clc
-        adc     r0
-        sta     r0
-        bcc     @moved
-        inc     r0+1
-@moved:
-        txa
-        beq     @entry                  ; 255: nothing fixed
-        jsr     next_byte
-        jsr     fix
-        jmp     @entry
-
-; ------------------------------------------------------------------------
-; Fixes the value at r0; kinds and segments this loader does not know
-; fail (O65_BAD).
-;
-; @param A  its kind and segment
-; ------------------------------------------------------------------------
-fix:
-        tay
-        and     #$0F
-        tax
-        dex                             ; the segment less 1 ($FF: none)
-        cpx     #SEG_BSS
-        bcs     bad_part                ; another file's, zero page, unknown
-        tya
-        and     #$F0
-        cmp     #R_HIGH
-        beq     @high
-        cmp     #R_LOW
-        beq     add_low
-        cmp     #R_WORD
-        bne     bad_part
-        jsr     add_low
-        iny
-        bne     @add_high               ; always
-
-@high:
-        ; Its low byte, from the table, gives the carry.
-        jsr     next_byte
-        adc     delta_low + 1,x         ; C clear
-        ldy     #0
-@add_high:
-        lda     (r0),y
-        adc     delta_high + 1,x
-        sta     (r0),y
-fix_done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Points r0 at a part's place and sets left to its length; for the text,
@@ -845,31 +849,6 @@ count_down:
         dec     left
         sec
 @none:
-        rts
-
-; ------------------------------------------------------------------------
-; Stores A at r0 and moves r0 on by a byte. Keeps C.
-; ------------------------------------------------------------------------
-put:
-        ldy     #0
-        sta     (r0),y
-        inc     r0
-        bne     @done
-        inc     r0+1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Adds segment X + 1's delta to the byte at r0.
-;
-; @return Y  0; C the carry
-; ------------------------------------------------------------------------
-add_low:
-        ldy     #0
-        lda     (r0),y
-        clc
-        adc     delta_low + 1,x
-        sta     (r0),y
         rts
 
 ; ------------------------------------------------------------------------

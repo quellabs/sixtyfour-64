@@ -70,15 +70,13 @@ drive_known:
 begin_io:
         sta     r0
         stx     r0+1
+        .assert RQ_ACTUAL = 0 && RQ_ERROR = 2 && RQ_DONE = 3, error, "begin_io clears the request's first four bytes"
         lda     #0
-        ldy     #RQ_ERROR
-        sta     (r0),y
         ldy     #RQ_DONE
+@clear:
         sta     (r0),y
-        ldy     #RQ_ACTUAL
-        sta     (r0),y
-        iny
-        sta     (r0),y
+        dey
+        bpl     @clear
 
         ldy     #RQ_DEVICE
         lda     (r0),y
@@ -121,7 +119,8 @@ reply_r0:
         lda     #1
         ldy     #RQ_DONE
         sta     (r0),y
-        ldy     #RQ_REPLY
+        .assert RQ_REPLY = RQ_DONE + 1, error, "io_reply reads RQ_REPLY after RQ_DONE"
+        iny
         lda     (r0),y
         iny
         ora     (r0),y
@@ -241,7 +240,8 @@ do_io:
         lda     $FFFF,y                 ; the request, written above
         rts
 @done:
-        ldy     #RQ_ERROR
+        .assert RQ_ERROR = RQ_DONE - 1, error, "do_io reads RQ_ERROR before RQ_DONE"
+        dey
         jsr     @request
         ldx     #0                      ; no longer waited for (io_drop)
         stx     waited_for + 1
