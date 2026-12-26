@@ -453,7 +453,9 @@ An Edit menu uses the system's commands `CM_CUT`, `CM_COPY` and `CM_PASTE`
 those that would do something (`enable_command`, `disable_command`) when it
 gets the focus and when its selection or the clipboard changes, and
 disables them when it loses the focus: `update_commands` and
-`memo_set_state` in `apps/memo.inc`.
+`memo_set_state` in `apps/memo.inc`. `apps/calc64.s` writes an own part
+beside the text (`copy`), its cells as they were typed, and reads it back
+when the clipboard came from itself (`paste`).
 
 ## Segments
 

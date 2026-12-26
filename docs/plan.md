@@ -2017,7 +2017,7 @@ sees half an effect, and interrupts stay on.
 ## The clipboard
 
 Designed 2026-12-25 with the user; the clipboard itself is built, and
-`NOTEPAD` uses it (*Building it*). Cut, copy and paste within
+`NOTEPAD` and `CALC64` use it (*Building it*). Cut, copy and paste within
 an application and between them: `NOTEPAD` first, then `CALC64`, then the
 input lines of dialogs.
 
@@ -2142,20 +2142,40 @@ is selected, none when they are the same.
 The sheet gets an anchor cell: the cells between it and the cell cursor are
 selected, one when they are the same. So Copy always has something.
 
+- **Selecting:** C= with a cursor key moves the cursor and leaves the
+  anchor; a press of the mouse puts both at a cell, and dragging moves the
+  cursor, the sheet scrolling past an edge. A cursor key alone, or a click,
+  takes the anchor along. The cells selected are drawn reversed; DEL
+  empties them all.
 - **The text** has the cells as they are: numbers whole, not cut to the
-  column, and formulas' **values**, as that is what a text wants.
-- **The own part** has what a paste into `CALC64` needs: the block's first
-  cell and size, whether it was cut, and the cells as in a file, formulas
-  as they were typed. It is what is pasted when `CL_FROM` is `CALC64`.
+  column, formulas' **values**, as that is what a text wants (an error as
+  its name), and text without the `'` that makes it one. A TAB comes
+  before each cell of a row but the first, up to the row's last filled
+  cell, and a RETURN after every row, the last one too.
+- **The own part** has what a paste into `CALC64` needs: five bytes (the
+  block's first row and column, its last row and column, 1 when it was
+  cut), then a line a filled cell as in a file (`B2 =A1+A2`), formulas as
+  they were typed. It is what is pasted when `CL_FROM` is `CALC64`.
 - **A formula copied** has its references moved by as many rows and columns
-  as it moved itself: `=A1+B1` a row down is `=A2+B2`. One that ends up off
-  the sheet becomes an error. After a **cut** they stay as they were.
-  `$` (`=$A$1+1`, spreadsheet.md) is to be built with it.
+  as it moved itself: `=A1+B1` a row down is `=A2+B2`. A **`$`** before the
+  letter or the number keeps that part (`=$A$1+A$2+$A2`, spreadsheet.md);
+  it changes nothing else. One that ends up off the sheet is written
+  **`#REF`**, which reads as a reference with no cell: the formula stays a
+  formula, in a file too, and its error is `#REF`. After a **cut** they
+  stay as they were.
 - **Text from elsewhere** is put in as if typed: a line a row, a TAB the
-  next column. A piece of more than 30 characters (`EDIT_MAX`), or a block
-  past the sheet's edge, refuses the whole paste.
-- A paste replaces the cells it covers, the empty ones too, and works out
-  the sheet once, at its end.
+  next column, an empty piece emptying its cell. A piece of more than 30
+  characters (`EDIT_MAX`), a formula that long once moved, or a block past
+  the sheet's edge, refuses the whole paste, with a message: all of it is
+  gone through once before a cell changes.
+- A paste starts at the first cell selected and replaces the cells it
+  covers, the empty ones too, and works out the sheet once, at its end.
+  What is selected stays as it was. With no room for a cell midway, what
+  went in stays, and a message says so.
+- **While typing** the three commands are the input line's, by the rule
+  for *Input lines* below: Copy and Cut take the whole line, Paste puts the
+  clipboard's first line, up to a TAB, in at the text cursor as far as it
+  fits.
 
 ### Input lines
 
@@ -2182,7 +2202,33 @@ C= and a letter chooses a button first, where one has it.
    without: selecting with the keys and by dragging, scrolling past the
    edge, the three commands, and a paste in a `NOTEPAD` started again.
 3. `CALC64`: selecting, text in and out, then the own part with references
-   moved.
+   moved. **Built 2026-12-26** (`apps/calc64.s`,
+   `tests/test_calc64_clip.s` with 173 checks): 1,801 bytes more in memory
+   (text 6,145 to 7,887, data and bss 1,685 to 1,744). Checked in VICE on
+   the usual and the debug build: selecting with the keys and by dragging,
+   scrolling past an edge both ways, the Edit menu by key and by mouse and
+   its greying, a block copied with its references moved, a cut, a paste
+   while typing, `NOTEPAD`'s text into cells and cells into `NOTEPAD`.
+   - **The room while loading** was what gave way, not the 1,801 bytes
+     alone: with `FILER` open, `CALC64` and `NOTEPAD` no longer started
+     beside each other, in either order. A program's packed relocation
+     tables are unpacked into a block of their own while it loads, 3,188
+     bytes for `CALC64` (2,472 before) and 1,359 for `NOTEPAD`, and after
+     the code and the data that block had 345 bytes too few (`NOTEPAD`
+     last) or 527 (`CALC64` last). So applications keep their tables plain
+     now, as the main program does (*How packing works*): `CALC64`'s file
+     is 36 blocks (29 with them packed, 22 before the Edit menu),
+     `NOTEPAD`'s 16 for 14, all the applications 19 blocks more, 322 free
+     on the disk; `CALC64`'s file loads in 10.3 s for 8.5 (a 1541 in
+     VICE). With all three running 3,077 bytes are free (`CALC64` started
+     first) or 2,955; before the Edit menu 4,878 and 4,756.
+   - **Found in VICE:** the input line's view measured itself where the
+     sheet's size was wanted, which left no rows shown until the next
+     event; a drag draws the input line and goes on, so each move scrolled
+     the sheet by a row. The sheet's own size is read now, whichever view
+     is drawn (`measure`).
+   - `CALC64`'s window has no number, so no key brings it forward: the
+     system menu does.
 4. The input lines.
 
 ### Left out, and later
