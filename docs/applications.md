@@ -97,7 +97,8 @@ An application ends:
 - when it calls `app_quit` (Y its owner): its windows are asked first
   (`valid` with `CM_QUIT`), so one with unsaved changes can ask the user;
 - from the system menu's Quit (the same);
-- with RUN/STOP+RESTORE, at once, without asking: for one that hangs.
+- with RUN/STOP+RESTORE, without asking: for one that hangs. At once when
+  its own code runs, else when the system's work in hand is done.
 
 Each way, the ending waits until none of its code is running; then
 `quit` is called, its windows are taken off the desktop and all its

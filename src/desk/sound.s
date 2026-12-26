@@ -6,7 +6,7 @@
         .include "tag.inc"
         .include "sound.inc"
 
-        .export desk_chime, sound_gained, sound_follow
+        .export desk_chime, sound_gained, sound_follow, heard
         .import kext_find, active_owner
 
         .segment "RODATA"
@@ -34,6 +34,7 @@ play:       jmp no_sound
 set_focus:  jmp no_sound
 
 heard:      .byte $FF           ; the owner the KEXT was told last; none yet
+                                ; (app.s's NMI takes the active one from it)
 
         .segment "BSS"
 

@@ -57,7 +57,8 @@ shows where it can go.
 Click a window to bring it forward, drag its title to move it or its
 bottom right corner to size it. The menu bar shows the system menu (≡)
 and the active window's menus. RUN/STOP+RESTORE ends the active
-application at once.
+application without asking; while a disk is read it waits for that, unless
+pressed again.
 
 | Keys | What |
 |---|---|

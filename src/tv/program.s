@@ -13,6 +13,7 @@
         .export execute, end_modal, exec_view
         .export cursor_start, cursor_stop, cursor_forget, send_message
         .import pointer_set
+        .import end_asked, app_break    ; app.s
         .import cursor_on               ; shared.s
         .export pending, io_deliver, cursor_view ; for the tests
 
@@ -82,6 +83,8 @@ io_deliver:
 ; due is sent (CM_TIMER), and dirty parts are drawn.
 ; ------------------------------------------------------------------------
 get_event:
+        ldy     end_asked               ; RUN/STOP+RESTORE, put off until now
+        bne     @end
         lda     pending
         beq     @queue
         dec     pending                 ; 1 to 0
@@ -120,6 +123,8 @@ get_event:
         beq     get_event
         jsr     redraw
         jmp     get_event
+@end:
+        jmp     app_break
 @done:
         rts
 

@@ -404,7 +404,8 @@ release_list:
 ; ------------------------------------------------------------------------
 ; Forgets an owner's segments, giving back the widgets those in use need
 ; (jump table). For when a program ends, before mem_dispose_owner gives
-; their memory back.
+; their memory back. None is being read then: a widget still TAKING was
+; when its program was ended by force, and is let go.
 ;
 ; @param Y  the owner
 ; ------------------------------------------------------------------------
@@ -434,6 +435,18 @@ lib_end:
         pla
         tay
 @next:
+        lda     users,x
+        bpl     @taken
+        tya
+        pha
+        txa
+        pha
+        jsr     drop
+        pla
+        tax
+        pla
+        tay
+@taken:
         dex
         bpl     @slot
         rts

@@ -7,7 +7,9 @@
 ; moved more than 31 steps between readings seems to move the other way;
 ; reading it twice a frame halves the steps.
 ;
-; The NMI (RESTORE) goes to MAIN_NMI with RUN/STOP held, else is ignored.
+; The NMI (RESTORE) with RUN/STOP held has the next interrupt go to
+; MAIN_NMI when it ends (nmi_asked, io.s); else it is ignored. It may come
+; between the bits of the serial bus, so it takes few cycles itself.
 ; A BRK (code run where there is none: zeroed memory is BRKs) comes
 ; through the IRQ's vector, told apart by the pushed B bit, and goes to
 ; MAIN_BRK. Both handlers clear decimal mode first: the 6510 keeps it on
@@ -16,17 +18,19 @@
         .include "boot.inc"
         .include "hw.inc"
         .include "tag.inc"
+        .include "nmi.inc"
 
         .export irq_init, irq_off, irq_boot
         .importzp ticks
-        .import brk_at
+        .import brk_at, nmi_asked, nmi_held, nmi_again
 
         .import keyboard_scan
         .import frame_hook, hooks_run, hook_count, hooks_kept
-        .export nmi_ignore, reset
+        .export nmi_ignore, nmi_hold, nmi_free, reset
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
 FRAME_LINE = 251                ; the first line below the text area
+NMI_VECTOR = $FFFA
 IRQ_VECTOR = $FFFE
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
@@ -175,13 +179,24 @@ irq_done:
         tay
         pla
         tax
+        lda     nmi_asked
+        bne     asked
         pla
         rti
+        ; Not while an extension holds the NMI off: its work is then to be
+        ; finished, however often the keys are pressed.
+asked:
+        lda     nmi_held
+        bne     nmi_none
+        pla                             ; the stack as an NMI leaves it
+        jmp     nmi_again
 
 ; ------------------------------------------------------------------------
-; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), on to
-; MAIN_NMI; otherwise ignored. The keyboard's row is put back, as the IRQ
-; may have been scanning it.
+; The NMI (RESTORE): with RUN/STOP held (row 7, column 7), noted for the
+; next interrupt's end; otherwise ignored. When it still stands noted, no
+; interrupt came since (a program that hangs with them off): on to
+; MAIN_NMI from here. The keyboard's row is put back, as the IRQ may have
+; been scanning it.
 ; ------------------------------------------------------------------------
 nmi:
         cld
@@ -194,11 +209,54 @@ nmi:
         asl     a                       ; bit 7 to C, set: RUN/STOP not held
         pla
         sta     CIA1_PRA
+        bcs     nmi_none
+        lda     #NMI_KEYS
+        cmp     nmi_asked
+        beq     asked
+        sta     nmi_asked
+nmi_none:
         pla
-        bcs     nmi_ignore
-        jmp     MAIN_NMI
 nmi_ignore:
         rti
+
+; ------------------------------------------------------------------------
+; Holds the NMI off (jump table): RESTORE does nothing until nmi_free, and
+; keys noted before wait until then. For an extension whose timing is to the cycle, where the few of an
+; ignored NMI are too many and sei does not help. An NMI comes when its
+; line falls: CIA 2's timer pulls it here, and it stays down until then.
+; Presses meanwhile are lost, so for some milliseconds at most. Changes A.
+; ------------------------------------------------------------------------
+        .assert >nmi = >nmi_ignore, lderror, "nmi_hold changes the vector's low byte only"
+nmi_hold:
+        lda     #<nmi_ignore            ; for the timer's own
+        sta     NMI_VECTOR
+        lda     #1
+        sta     nmi_held
+        sta     CIA2_TIMER_A
+        lda     #0
+        sta     CIA2_TIMER_A + 1
+        lda     #%10000001              ; timer A may cause an NMI
+        sta     CIA2_ICR
+        lda     #%00011001              ; loaded, once, started
+        sta     CIA2_CRA
+        nop                             ; it comes in here
+        nop
+        nop
+        nop
+        nop
+        nop
+        lda     #<nmi
+        sta     NMI_VECTOR
+        rts
+
+; ------------------------------------------------------------------------
+; Ends nmi_hold (jump table). Harmless without. Changes A.
+; ------------------------------------------------------------------------
+nmi_free:
+        lda     #0
+        sta     nmi_held
+        lda     CIA2_ICR                ; the line goes up again
+        rts
 
 ; ------------------------------------------------------------------------
 ; Reset: the reset line banks the ROMs in by itself, so this only runs on

@@ -12,8 +12,8 @@
 ; command to come round (CM_APP_QUIT, CM_APP_ENDED), so none of its code
 ; is running or on the stack when its memory is freed.
 ;
-; RUN/STOP+RESTORE ends the active window's application at once, without
-; asking, for one that hangs. That one, and one that stopped at a BRK, is
+; RUN/STOP+RESTORE ends the active window's application without asking,
+; for one that hangs. That one, and one that stopped at a BRK, is
 ; ended without calling anything in it: it may have written over itself.
 
         .include "event.inc"
@@ -24,6 +24,7 @@
         .include "controls.inc"
         .include "request.inc"
         .include "tag.inc"
+        .include "memory.inc"
         .include "o65.inc"
         .include "hw.inc"
         .include "app.inc"
@@ -32,10 +33,12 @@
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
         .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
+        .export end_asked
         .export desktop_to_self, pop_self, active_owner, slot_name_to_r1
 
         .import pointer_set
-        .importzp r0, r1, r2, self, target, event, vector
+        .importzp r0, r1, r2, self, target, event, vector, ticks
+        .import nmi_later, heard        ; the kernel's; sound.s
         .import load_file, system_crash
         .import mem_dispose_owner, message_box, remove
         .import set_state_of, draw_view, clear_event, put_event
@@ -49,6 +52,7 @@
         .import first_to_target, desk_open, select_target, desk_shell
 
 NAME_MAX        = 16
+BOUNCE          = 15            ; frames in which RESTORE again is the same press
 
         .segment "DATA"
 
@@ -68,6 +72,8 @@ app_drive:  .res 1              ; the drive the application is read from
 saved_event: .res EVENT_SIZE    ; post's
 cannot:     .res 2 * NAME_MAX + 48 ; the message when one cannot start
 crash_at:   .res 2              ; app_brk's: where the BRK was
+end_asked:  .res 1              ; app_nmi's: the application to end, or 0
+asked_at:   .res 1              ; ticks when it was asked
 
         .segment "RODATA"
 
@@ -779,6 +785,11 @@ remove_app:
         lda     #0
         sta     app_tag_hi,x
         jsr     timer_forget
+        lda     owner
+        eor     end_asked
+        bne     @not_asked
+        sta     end_asked               ; as asked
+@not_asked:
         jsr     build_menu
         jmp     pop_self
 
@@ -865,7 +876,7 @@ desktop_to_self:
 
 ; ------------------------------------------------------------------------
 ; Finds the owner of the frontmost selected application window (one under
-; a modal dialog stays selected). Uses only r0, so the NMI may call it.
+; a modal dialog stays selected). Uses only r0.
 ;
 ; @return A  its owner; Z set when there is none
 ; ------------------------------------------------------------------------
@@ -980,9 +991,15 @@ next_item:
         rts
 
 ; ------------------------------------------------------------------------
-; The NMI with RUN/STOP held (irq.s): ends the active window's
-; application at once on a new stack; with none, only returns, owner
-; untouched.
+; RUN/STOP+RESTORE, when an interrupt ends (irq.s): ends the active window's
+; application, the one the event loop noted last (heard: the windows' list
+; may be half linked now). At once when that came in its own code: none
+; of the system's work is half done then. Else that goes on first, and
+; this is called again (nmi_later) until it is in that code, or get_event
+; is called. The keys once more, not just RESTORE bouncing, and it ends
+; wherever that is.
+;
+; @param C  clear: the keys; set: called again
 ; ------------------------------------------------------------------------
 app_nmi:
         pha
@@ -990,27 +1007,93 @@ app_nmi:
         pha
         tya
         pha
-        lda     r0
-        pha
-        lda     r0 + 1
-        pha
-        jsr     active_owner
+        bcs     @look
+        lda     end_asked
+        bne     @once_more
+        lda     heard
+        sec
+        sbc     #OWNER_FIRST_APP
+        cmp     #APPS_MAX
+        bcs     @go_on                  ; none
+        tax
+        lda     app_tag_hi,x
+        beq     @go_on                  ; it has just ended
+        lda     ticks
+        sta     asked_at
+        lda     heard
+        sta     end_asked
+@look:
+        lda     end_asked
+        beq     @go_on                  ; it ended meanwhile
+        jsr     in_its_code
+        bcc     @end
+        pla
+        tay
+        pla
         tax
         pla
-        sta     r0 + 1
-        pla
-        sta     r0
-        txa
-        bne     @end
+        jmp     nmi_later
+@once_more:
+        lda     ticks
+        sec
+        sbc     asked_at
+        cmp     #BOUNCE
+        bcc     @look
+@end:
+        ldy     end_asked
+        bne     app_break               ; always
+@go_on:
         pla
         tay
         pla
         tax
         pla
         rti
-@end:
+
+; ------------------------------------------------------------------------
+; Tells whether the interrupt came in the code of the application end_asked: in
+; the block its tag starts, whose size is in front of it. (mem_owner_of is
+; not for an interrupt.) Its segments' code counts as the system's.
+;
+; @return C  clear when it did
+; ------------------------------------------------------------------------
+in_its_code:
+        lda     r0
+        pha
+        lda     r0 + 1
+        pha
+        lda     end_asked
+        and     #OWNER_FIRST_APP - 1
         tay
-        ; fall through
+        lda     app_tag_lo,y
+        sec
+        sbc     #HEADER
+        sta     r0
+        lda     app_tag_hi,y
+        sbc     #0
+        sta     r0 + 1
+
+        ; The address, past r0, our return address, Y, X, A and the status:
+        ; less the block's, below its size?
+        tsx
+        lda     $0109,x
+        sec
+        sbc     r0
+        pha                             ; no variable: an NMI may come here too
+        lda     $010A,x
+        sbc     r0 + 1
+        tax
+        pla
+        ldy     #H_SIZE
+        cmp     (r0),y
+        iny
+        txa
+        sbc     (r0),y
+        pla
+        sta     r0 + 1
+        pla
+        sta     r0
+        rts
 
 ; ------------------------------------------------------------------------
 ; Ends an application, which may hang, from anywhere: resets the stack,
@@ -1062,6 +1145,22 @@ take_out:
         sta     kept_state
         jsr     remove_modal
         jsr     remove_app
+
+        ; What a program was given that was still being loaded: the memory
+        ; of each slot without one.
+        ldy     #OWNER_FIRST_APP + APPS_MAX - 1
+@slot:
+        lda     app_tag_hi - OWNER_FIRST_APP,y
+        bne     @next
+        tya
+        pha
+        jsr     mem_dispose_owner
+        pla
+        tay
+@next:
+        dey
+        cpy     #OWNER_FIRST_APP
+        bcs     @slot
         jsr     desktop_to_self
         jsr     reset_current
         lda     root_view

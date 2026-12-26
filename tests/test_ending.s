@@ -7,6 +7,9 @@
 ; (app_stop); with the event loop idle, a dialog open, and requests
 ; waiting for the drive, done but not told of, or waited for by do_io.
 ;
+; The keys come as an interrupt hands them on, in the application's code and in
+; the system's, where the ending waits.
+;
 ; Drive 8's extension is a stub that only keeps its requests. Its idle
 ; routine is where the test goes on: the event loop, and do_io, call it
 ; when there is nothing else to do. An ending by force starts the stack
@@ -27,12 +30,14 @@
         .include "memory.inc"
         .include "request.inc"
         .include "tag.inc"
+        .include "nmi.inc"
         .include "o65.inc"
         .include "app.inc"
 
         .export _main, load_file, load_segment
         .import _exit
         .import mem_init, mem_new_block, mem_dispose_block, mem_new_handle
+        .import mem_dispose_owner, lib_end
         .import desk_setup, desk_put, desk_run, desk_menus, settings_boot
         .import app_start, app_quit, app_break, app_stop, app_tag_hi, open_window
         .import window_class, frame_class
@@ -43,7 +48,8 @@
         .import begin_io, do_io, io_queue, io_drop, io_reply, io_take_reply
         .import io_lo, io_hi, idle_chain, o65_load
         .importzp o65_want
-        .importzp r0, r1, self, target, event
+        .import end_asked, nmi_asked, nmi_again, sound_follow
+        .importzp r0, r1, self, target, event, ticks
 
 TEST_HEAP       = $9400
 TEST_END        = $BC00
@@ -69,6 +75,7 @@ left:       .res 2              ; the bytes the reading routine still gives
 size:       .res 2              ; measure's
 largest:    .res 2              ; what could be had after the first ending
 drive:      .res 4              ; the requests the drive has (io_queue)
+cut:        .res 1              ; not 0: LIBONE's reading is broken off
 at_once:    .res 1              ; not 0: it does them at once
 buffer:     .res 4
 other_view: .res VIEW_SIZE
@@ -168,15 +175,52 @@ on:
 on:
 .endmacro
 
+; RUN/STOP+RESTORE, as an interrupt hands it on: that came at low,
+; high, in the system's code (this test's) when that is not in the heap.
+.macro KEYS_AT low, high
+        lda     high
+        pha
+        lda     low
+        pha
+        php
+        clc
+        jmp     MAIN_NMI
+.endmacro
+
+; The same in the system's code: goes on after this when it is put off.
+.macro KEYS
+        .local  on
+        KEYS_AT #<on, #>on
+on:
+.endmacro
+
+; Checks that the end is asked for, and has not come.
+.macro WAITS
+        EXPECT  end_asked, OWNER
+        EXPECT  nmi_asked, NMI_LATER
+        inc     check
+        lda     app_tag_hi
+        bne     :+                      ; still there
+        jmp     fail
+:
+.endmacro
+
+; The test goes on at label once what follows has ended the application
+; and the loop is idle.
+.macro ENDS label
+        inc     over
+        lda     #<label
+        sta     next + 1
+        lda     #>label
+        sta     next + 2
+.endmacro
+
 ; Starts the application, and runs the loop until it is idle.
 .macro START
         lda     #0
         sta     over
         sta     quits
-        lda     #<app_name
-        ldx     #>app_name
-        ldy     #8
-        jsr     app_start
+        jsr     start_app
         EXPECT_CC
         RUN
 .endmacro
@@ -357,6 +401,132 @@ _main:
         BREAK
         jsr     nothing_left
 
+        ; While the next one is being loaded: what that has goes too.
+        START
+        lda     #200
+        ldx     #0
+        ldy     #OWNER + 1
+        jsr     mem_new_block
+        BREAK
+        jsr     nothing_left
+
+        ; While a library is read that a widget needs: the widget is not
+        ; refused afterwards.
+        inc     cut
+        ONTO    start_app
+        inc     check
+        lda     cut
+        beq     :+
+        jmp     fail
+:       ldy     #OWNER
+        jsr     lib_end
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+        START
+        BREAK
+        jsr     nothing_left
+
+        ; RUN/STOP+RESTORE in its own code: at once.
+        START
+        jsr     sound_follow            ; as the loop would: it is active
+        ENDS    @at_once
+        KEYS_AT app, {app + 1}
+@at_once:
+        jsr     nothing_left
+
+        ; With none active, nothing is asked for.
+        KEYS
+        EXPECT  end_asked, 0
+        jsr     sound_follow
+        KEYS
+        EXPECT  end_asked, 0
+
+        ; In the system's: later. An interrupt there again changes nothing;
+        ; one in its code ends it.
+        START
+        jsr     sound_follow
+        KEYS
+        WAITS
+        lda     #>@still
+        pha
+        lda     #<@still
+        pha
+        php
+        jmp     nmi_again
+@still:
+        WAITS
+        ENDS    @interrupt
+        lda     app + 1
+        pha
+        lda     app
+        pha
+        php
+        jmp     nmi_again
+@interrupt:
+        jsr     nothing_left
+
+        ; do_io coming back: to the system's code it gives what it gives
+        ; and nothing ends; to the application's, that ends.
+        START
+        jsr     sound_follow
+        KEYS
+        inc     at_once
+        lda     #>(@back - 1)
+        pha
+        lda     #<(@back - 1)
+        pha
+        lda     #<kernels
+        ldx     #>kernels
+        jmp     do_io
+        .byte   $FF                     ; sim65 stops at it: not a byte too low
+@back:
+        php
+        inc     check
+        plp
+        beq     :+                      ; IO_OK
+        jmp     fail
+:       WAITS
+        ENDS    @did_io
+        lda     app + 1                 ; called from its first bytes
+        pha
+        lda     app
+        pha
+        lda     #<kernels
+        ldx     #>kernels
+        jmp     do_io
+@did_io:
+        dec     at_once
+        jsr     nothing_left
+
+        ; The event loop called.
+        START
+        jsr     sound_follow
+        KEYS
+        ENDS    @loop
+        ldx     #$FF
+        txs
+        jmp     desk_run
+@loop:
+        jsr     nothing_left
+
+        ; The keys once more: RESTORE bouncing is nothing, later it ends.
+        START
+        jsr     sound_follow
+        KEYS
+        lda     ticks
+        clc
+        adc     #14
+        sta     ticks
+        KEYS
+        EXPECT  end_asked, OWNER
+        inc     ticks
+        ENDS    @twice
+        KEYS_AT #<@put_off, #>@put_off
+@put_off:
+        jmp     fail                    ; put off once more
+@twice:
+        jsr     nothing_left
+
         ; Ended by the system: a message box says why once it is gone, and
         ; RETURN closes that.
         START
@@ -400,6 +570,15 @@ fail:
         jmp     _exit
 
 ; ------------------------------------------------------------------------
+; Starts the application, as app_start.
+; ------------------------------------------------------------------------
+start_app:
+        lda     #<app_name
+        ldx     #>app_name
+        ldy     #8
+        jmp     app_start
+
+; ------------------------------------------------------------------------
 ; RUN's: goes on at Y (low byte) and X once the loop is idle.
 ; ------------------------------------------------------------------------
 run:
@@ -422,6 +601,7 @@ nothing_left:
         EXPECT  cursor_view + 1, 0
         EXPECT  pending, 0
         EXPECT  drive + 1, 0
+        EXPECT  end_asked, 0
         jsr     io_take_reply
         EXPECT_CC
         lda     the_desktop
@@ -609,6 +789,11 @@ load_file:
         ldx     #0
         cmp     #'W'
         beq     @library
+        lda     cut
+        beq     @libone
+        dec     cut
+        jmp     desk_run                ; ended here, on to where ONTO says
+@libone:
         ldx     #4
 @library:
         lda     files,x

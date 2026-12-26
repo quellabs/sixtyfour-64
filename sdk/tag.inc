@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 23            ; the jump tables' version this system has
+API_VERSION     = 24            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -21,7 +21,8 @@ API_VERSION     = 23            ; the jump tables' version this system has
                                 ; TAG_SEGMENTS, segments; 21:
                                 ; queue_get, _peek, _put, _flush; 22:
                                 ; clip_new, _done, _open, _close; 23:
-                                ; io_end, io_drop)
+                                ; io_end, io_drop; 24: nmi_later, nmi_hold,
+                                ; nmi_free)
 API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
                                 ; fields after TAG_SEGMENTS
 
@@ -30,7 +31,8 @@ API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
 ; tag (TAG_ROOM) when it loads it, and for what else of it must be at a
 ; fixed address (the desktop's class tables and draw buffer). Its first
 ; two entries are the kernel's to call: RUN/STOP+RESTORE (MAIN_NMI, as an
-; NMI handler: rti to go on) and a BRK (MAIN_BRK: A/X where it was, the
+; interrupt handler, C clear: rti to go on, or nmi_later to be called
+; again with C set) and a BRK (MAIN_BRK: A/X where it was, the
 ; stack started again; it never returns).
 MAIN_ROOM       = $0500
 MAIN_ROOM_SIZE  = $0300
