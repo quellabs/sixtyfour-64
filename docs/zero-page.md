@@ -54,10 +54,10 @@ Programs do not use these; the linker places them (`KERNELZP` in
 | Address | Bytes | Source | What |
 |---|---|---|---|
 | `$18`–`$1A` | 3 | `src/io/file.s` | the place in the piece of a file last read, and the registers kept for each byte |
-| `$1B`–`$2B` | 17 | `src/io/o65.s` | the loader's working values |
-| `$2C`–`$31` | 6 | `src/kernel/math.s` | multiplying and dividing |
-| `$32`–`$4C` | 27 | `src/kernel/memory.s` | the allocator's |
-| `$4D`–`$5F` | 19 | | free |
+| `$1B`–`$29` | 15 | `src/io/o65.s` | the loader's working values |
+| `$2A`–`$2F` | 6 | `src/kernel/math.s` | multiplying and dividing |
+| `$30`–`$49` | 26 | `src/kernel/memory.s` | the allocator's |
+| `$4A`–`$5F` | 22 | | free |
 
 **What belongs there:** a pointer that is used in place, and a variable
 used in an inner loop, for each byte of a file or throughout a module.

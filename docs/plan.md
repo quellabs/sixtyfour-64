@@ -316,7 +316,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.4 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.2 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -883,8 +883,8 @@ library that also gives view classes.
   (none for an empty part), the address each starts with left off. The
   loader, taking each part's room in turn, unpacks each stream as it
   reads it (the decruncher reads through the caller's reading routine)
-  straight into its place, so a packed file takes hardly more memory
-  while it loads than a plain one (96 bytes, below). The references
+  straight into its place, so a packed file takes no more memory
+  while it loads than a plain one. The references
   and the relocation tables after them stay plain, or are packed as a
   third stream, with its size unpacked in a header option
   (`O65_PACKED`): the loader unpacks that
@@ -904,11 +904,15 @@ library that also gives view classes.
   loader checks every stream: exomizer packs with `-M 32` (sequences
   of at most 32 bytes, some 12 bytes more over all the programs), a
   stream whose table could give one of 64 or more is refused (the
-  build checks none does), the decruncher may not go past the part's
-  end each time it asks for a byte, and must end at it exactly; else
-  `O65_BAD`. Between two bytes it can still write 96 bytes, so each
-  part is unpacked into a block 96 bytes longer (the data's by what its
-  bss is short of that), cut back once read.
+  build checks none does), and the stream must end at the part's end
+  exactly; else `O65_BAD`. Until 2026-12-26 the decruncher was checked
+  each time it asked for a byte; between two bytes it could still write
+  96 bytes, so each part was unpacked into a block 96 bytes longer, cut
+  back once read. Now it asks before it writes: each literal and each
+  sequence is counted off what is left of the part first, and one that
+  would go past the end fails with nothing written, so a part is
+  unpacked into a block of its own size (*Packed parts in blocks of
+  their own size*).
   Packing all saves 35-45% of a library (the text alone only some 22%:
   the relocation tables pack well); FILEDLG went from 7 blocks to 5
   (4 once DIRECTORY was out of it), LISTBOX from 6 to 4, SCROLLBAR from
@@ -3489,7 +3493,10 @@ keeps it out for good. Four changes, made before any REU code:
      Since 2026-12-23 the bss, cleared later, is that room as far as it
      goes, and a program without data needs none: most data blocks lie
      together with nothing between (672 bytes lost to these gaps with
-     NOTEPAD and CALC64 open before, some 70 after).
+     NOTEPAD and CALC64 open before, some 70 after). Since 2026-12-26
+     there is no slack: the decruncher's writes are counted before they
+     are made, the block is taken at its size and `mem_cut_block` is
+     gone.
    - **Marked:** (built 2026-12-23) a program's data block has its
      code's handle in `H_MASTER`, 0 in the fixed blocks a program asks
      for itself (*Data goes with its code*).
@@ -4650,6 +4657,60 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       `follow` compared the new size with the smallest one unsigned, so
       a negative size passed, and dropping the outline there left the
       window with it.
+
+  Packed parts in blocks of their own size (2026-12-26): a packed
+  program loads into room of just its size. The kernel is 102 bytes
+  smaller for it (code; 1,199 free in the high area after), the zero
+  page has 2 bytes fewer (50), and the file on the disk is 87 bytes
+  smaller packed.
+  - **What was wrong:** a packed part was unpacked into a block 96 bytes
+    longer than it, cut back once read, as the decruncher was checked
+    only when it asked for a byte and could write 96 bytes between two.
+    So a program did not fit back into the room it had left when that
+    room was hemmed in. CALC64, quit with FILER and NOTEPAD open and
+    started again, found 7,936 bytes where it had been and needed 7,989
+    (its code's 7,893 and the 96): the allocator threw out two
+    libraries kept for later, one of them CALC64's own, 1,505 bytes,
+    which was then read from the disk again; that one did not fit its
+    old place either and went into the middle of the largest free
+    piece, 1,579 bytes after, 3,057 before. With nothing to throw out
+    the load would have failed (`O65_NO_ROOM`) with room enough.
+  - **The decruncher asks before it writes.** The build puts two more
+    calls into the kernel's copy of exomizer's decruncher: a literal
+    comes from `get_literal`, and `take_sequence` gives a sequence's
+    length before it is copied. Each counts what is about to be written
+    off `left`, the bytes the part still has, and fails (`O65_BAD`)
+    when there are not that many, with nothing written. The stream must
+    end with none left. `get_crunched_byte` only reads. Nothing can be
+    written past a part, so no room is taken for it: the code handle
+    and the data block are taken at their size (the loader no longer
+    calls `mem_set_size`; `mem_cut_block` is gone), `add_slack`,
+    `new_block` and `data_size` are gone, and a part's end is no longer
+    worked out. A text too short for a tag is refused before any memory
+    is taken.
+  - `table_made` stays: with no sequence of 64 bytes or more a length
+    is 1 to 63, which `take_sequence` counts on (a length of 0 would
+    copy 256 bytes). It no longer bounds what is written, so it could
+    go, with `-M 32` and the build's check of every table, if
+    `take_sequence` took 0 for 256: some 45 bytes and a zero page byte
+    more. For the user to decide: a garbled table would then be refused
+    only when its stream does not end at the part's end.
+  - Unpacking takes about as long: a sequence costs some 26 cycles more
+    (the call), each byte asked for some 20 fewer (no check there). Not
+    timed.
+  - Tests: `test_o65` loads a packed file, takes every other free
+    block, gives the file back and loads it again into the room it left
+    (on the loader before this, `O65_NO_ROOM`); two more spoilt files,
+    a stream one byte longer than its part (the text, the tables). A
+    part's block has no room to spare now, so a write past it would
+    spoil the next block's header, which those checks walk. `test_memory`
+    loses `mem_cut_block`'s checks.
+  - In VICE: with FILER, CALC64 and NOTEPAD 5,034 bytes are free in 19
+    pieces, the largest 3,163 (5,033 in 21, the largest 3,057, before:
+    the data blocks lie together, nothing cut off between them). CALC64
+    quit and started again lies where it was, its library kept, the
+    largest piece 3,163 still. Both orders of loading, and with an REU.
+    Not on a real C64.
 
   An eighth kernel size pass (2026-12-26): 61 bytes of the high area
   (67 of code, less 6 of constant data added), 1,097 free in it after.

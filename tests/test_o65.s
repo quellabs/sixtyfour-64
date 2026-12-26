@@ -18,7 +18,7 @@
         .importzp o65_handle, o65_text, o65_data
         .import o65_give_back
         .import mem_init, mem_largest, mem_dispose_owner, mem_fixed_high
-        .import mem_new_handle, mem_dispose_handle
+        .import mem_new_handle, mem_dispose_handle, mem_new_block
         .importzp r0, r1
 
 TEST_HEAP = $8003               ; an odd start: the text must still start a page
@@ -65,6 +65,8 @@ BIG_BSS   = 200
 ; longer than its stream unpacks, and the text's table garbled.
 text_long:  .incbin "spoilt_text_long.o65"
 text_long_end:
+text_one:   .incbin "spoilt_text_one.o65"
+text_one_end:
 text_short: .incbin "spoilt_text_short.o65"
 text_short_end:
 data_long:  .incbin "spoilt_data_long.o65"
@@ -73,6 +75,8 @@ data_short: .incbin "spoilt_data_short.o65"
 data_short_end:
 rest_long:  .incbin "spoilt_rest_long.o65"
 rest_long_end:
+rest_one:   .incbin "spoilt_rest_one.o65"
+rest_one_end:
 rest_short: .incbin "spoilt_rest_short.o65"
 rest_short_end:
 table_bad:  .incbin "spoilt_table.o65"
@@ -171,6 +175,7 @@ _main:
         jsr     packed_checks
         jsr     spoilt_checks
         jsr     big_bss_checks
+        jsr     exact_checks
 
         lda     #0
         tax
@@ -406,8 +411,9 @@ packed_checks:
 
 ; ------------------------------------------------------------------------
 ; The sample packed with its tables, in the heap packed_checks left: its
-; blocks cut back to its parts. Then spoilt (build.ps1): each refused,
-; the heap's headers whole (nothing written past a block), nothing kept.
+; blocks as long as its parts. Then spoilt (build.ps1): each refused,
+; the heap's headers whole (nothing written past a block, and a block
+; has no room to spare: the next one's header follows it), nothing kept.
 ; ------------------------------------------------------------------------
 spoilt_checks:
         ; 61-64: it loads; the code handle's block holds just the text,
@@ -433,21 +439,24 @@ spoilt_checks:
         jsr     mem_largest
         EXPECT_AX_VAR before
 
-        ; 65-92: each stream unpacking longer or shorter than its part, and
-        ; a table giving sequences too long: each four checks.
+        ; 65-100: each stream unpacking longer than its part (by many
+        ; bytes, and by one) or shorter, and a table giving sequences too
+        ; long: each four checks.
         SPOILT  text_long, text_long_end
+        SPOILT  text_one, text_one_end
         SPOILT  text_short, text_short_end
         SPOILT  data_long, data_long_end
         SPOILT  data_short, data_short_end
         SPOILT  rest_long, rest_long_end
+        SPOILT  rest_one, rest_one_end
         SPOILT  rest_short, rest_short_end
         SPOILT  table_bad, table_bad_end
         rts
 
 ; ------------------------------------------------------------------------
-; A packed program whose bss is the room after its data, as the system
-; loads it once started: its data block ends at the heap's end, nothing
-; cut off after it; its data there, its bss cleared.
+; A packed program with a bss far longer than its data, loaded as the
+; system loads it once started: its data block is the heap's last bytes;
+; its data there, its bss cleared.
 ; ------------------------------------------------------------------------
 big_bss_checks:
         ; The heap's memory full of $FF first.
@@ -470,7 +479,7 @@ big_bss_checks:
         jsr     heap
         jsr     mem_fixed_high
 
-        ; 93-95: loaded, its data block the heap's last bytes.
+        ; 101-103: loaded, its data block the heap's last bytes.
         LOAD    bigbss, bigbss_end, 0
         EXPECT_CC
         lda     #<(TEST_END - BIG_DATA - BIG_BSS)
@@ -482,7 +491,7 @@ big_bss_checks:
         EXPECT_AX_VAR data
         jsr     heap_walk
 
-        ; 96-97: the data, and the bss all 0.
+        ; 104-105: the data, and the bss all 0.
         ldy     #BIG_DATA - 1
         lda     (o65_data),y
         EXPECT_A BIG_DATA
@@ -495,6 +504,51 @@ big_bss_checks:
         bne     @bss
         EXPECT_A 0
         rts
+
+; ------------------------------------------------------------------------
+; A packed program needs no more room than its parts: loaded, with every
+; other free block taken, then given back, it loads again into the room it
+; left.
+; ------------------------------------------------------------------------
+exact_checks:
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+
+        ; 106: loaded.
+        LOAD    packed, packed_end, 0
+        EXPECT_CC
+        lda     o65_text
+        sta     before
+        lda     o65_text + 1
+        sta     before + 1
+
+        ; 107: every free block taken, the largest first, until none is left.
+@take:
+        jsr     mem_largest
+        sta     free
+        stx     free + 1
+        ora     free + 1
+        beq     @full
+        lda     free
+        ldy     #OWNER
+        jsr     mem_new_block
+        bcc     @take
+@full:
+        jsr     mem_largest
+        stx     free
+        ora     free
+        EXPECT_A 0
+
+        ; 108-110: given back and loaded again: there is room, the text is
+        ; where it was, and the heap is whole.
+        jsr     o65_give_back
+        LOAD    packed, packed_end, 0
+        EXPECT_CC
+        lda     o65_text
+        ldx     o65_text + 1
+        EXPECT_AX_VAR before
+        jmp     heap_walk
 
 ; ------------------------------------------------------------------------
 ; Gives the size of a block less its header.

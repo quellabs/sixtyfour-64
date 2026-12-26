@@ -40,7 +40,7 @@
         .export mem_grow_fixed, mem_grow_down
         .export copy_down               ; mainprog.s's too
         .exportzp block_size
-        .export mem_new_data, mem_cut_block, set_want ; the o65 loader's, not in the jump table
+        .export mem_new_data            ; the o65 loader's, not in the jump table
         .export brk_at                  ; irq.s's too
         .export address_of_r1           ; the o65 loader's too
         .export word_at_r1, r1_at_r0, set_r1 ; file.s's, library.s's, and for all
@@ -428,15 +428,6 @@ point_master:
 point_done:
         rts
 
-; ------------------------------------------------------------------------
-; Cuts a fixed block down to a smaller size, where it is, the rest a free
-; block when it can hold a header. The size is given first, to set_want.
-;
-; @param A  the block (its data), low byte (X high byte)
-; ------------------------------------------------------------------------
-mem_cut_block:
-        jsr     r0_from_data
-        jsr     header_of_r0
 to_take:
         jmp     take
 
