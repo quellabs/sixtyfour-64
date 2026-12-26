@@ -22,6 +22,8 @@
         .export _main, pointer_set
         .export timer_deliver, sound_follow ; none here
         .export end_asked, app_break
+        .export take_event              ; the pointer's: none here
+        .import queue_get
         .import _exit, clear_zp
         .import o65_icons, o65_no_icons
         .import o65_load, ext_add, ext_start_all, hooks_run
@@ -669,6 +671,11 @@ timer_deliver:
 sound_follow:
 app_break:
         rts
+
+; The pointer's take_event (src/desk/pointer.s): with no pointer, the
+; queue's event as it is.
+take_event:
+        jmp     queue_get
 
 end_asked:
         .byte   0

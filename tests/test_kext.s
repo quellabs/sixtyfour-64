@@ -17,6 +17,7 @@
         .import kext_take, kext_find, kexts_ended
         .import mem_init, mem_dispose_owner
         .importzp r0, r1
+        .import owners_to_end           ; the allocator's: notes the owners that go
 
 TEST_HEAP       = $8000
 
@@ -98,9 +99,11 @@ _main:
         jsr     kext_find
         EXPECT_CS
 
-        ; 10-11: owners' memory going is told to it.
+        ; 10-11: owners' memory going is told to it: the first and last
+        ; owner to go, as the allocator has them noted.
         ldy     #20
         lda     #$FF
+        jsr     owners_to_end
         jsr     kexts_ended
         lda     got_y
         ldx     got_a

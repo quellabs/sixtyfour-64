@@ -14,6 +14,7 @@
         .include "o65.inc"
 
         .export _main, load_file, load_segment, ext_has_kind
+        .export column_bit
         .import _exit, clear_zp
         .import lib_find, lib_use, lib_release, lib_users
         .import o65_load
@@ -25,6 +26,12 @@
 TEST_HEAP = $8000
 TEST_END  = TEST_HEAP + 8192
 ALL_ROOM  = 8192 - MP_GROUP_SIZE - 2 * HEADER    ; but the master pointers'
+
+        .segment "RODATA"
+
+; The keyboard's (keyboard.s), not linked here: a bit for each of 8.
+column_bit:
+        .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
         .segment "ZEROPAGE"
 

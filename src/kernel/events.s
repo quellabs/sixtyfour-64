@@ -86,7 +86,8 @@ queue_get:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells the type of the next event without taking it out (jump table).
+; Tells the type of the next event without taking it out (jump table),
+; from the main loop or the interrupt. Changes A and X.
 ;
 ; @return A  its type
 ; @return C  set when the queue is empty

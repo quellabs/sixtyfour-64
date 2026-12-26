@@ -20,11 +20,11 @@
         .export main_load, main_run
 
         .import load_file, start_load, kxt_load, skip_name, use_list
-        .import mem_dispose_from, screen_reset
+        .import owners_end, screen_reset
         .import __MAINBSS_RUN__, __MAINBSS_SIZE__
         .import copy_down, set_r1
         .importzp block_size
-        .import error_halt, nmi_ignore, system_crash, hooks_forget, io_end_from
+        .import error_halt, nmi_ignore, system_crash, hooks_forget
         .importzp r0, r1, r2, r3
 
         .segment "RODATA"
@@ -68,7 +68,9 @@ main_load:
 ; kernel's own, and the main program started again.
 ;
 ; What the kernel knows of a main program's is in MAINBSS, cleared here:
-; the libraries read, the replies waiting, the sprites taken.
+; the libraries read, the replies waiting, the sprites taken. With that
+; gone, owners_end has no library to give back, only the requests the
+; extensions hold, and the memory.
 ; ------------------------------------------------------------------------
 main_run:
         ldx     #$FF
@@ -79,9 +81,6 @@ main_run:
         jsr     main_entry
 
         jsr     hooks_forget            ; first: they may be in its memory
-        ldy     #OWNER_LIBRARY
-        lda     #$FF
-        jsr     io_end_from
         ldx     #<__MAINBSS_SIZE__
         lda     #0
 @forget:
@@ -97,7 +96,8 @@ main_run:
         bpl     @handler
         .assert MAIN_BRK = MAIN_NMI + 3, error, "the handlers are copied as one"
         ldy     #OWNER_LIBRARY
-        jsr     mem_dispose_from
+        lda     #$FF
+        jsr     owners_end
         jsr     screen_reset
         jsr     prepare                 ; main_tag anew
         jmp     main_run

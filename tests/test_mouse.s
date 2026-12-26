@@ -1,7 +1,10 @@
 ; Unit test of the pointer's arithmetic (src/kernel/pointer.s) and the 1351's
 ; (ext/1351.s), run under sim65:
 ; decoding paddle readings into movements, and keeping the pointer on the
-; screen; a double click within half a second, on PAL and NTSC.
+; screen; a double click within half a second, on PAL and NTSC; and the
+; events the pointer sends (pointer_frame) into the kernel's queue: a
+; move only into an empty one, given the pointer's cell of the moment it
+; is taken (take_event) unless an event came behind it.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -11,9 +14,16 @@
         .export _main
         .import decode, add_x, subtract_y, mouse_x, mouse_y
         .import double_click, double
-        .importzp ticks
+        .import pointer_frame, take_event, input_move
+        .import buttons                 ; the kernel's: those held
+        .import queue_get, queue_peek, queue_put, queue_flush
+        .importzp ticks, event
 
         .include "tag.inc"
+        .include "event.inc"
+
+AUTO_DELAY      = 20            ; pointer.s's: frames before a held button
+AUTO_RATE       = 3             ; repeats, and between repeats
 
         .segment "BSS"
 
@@ -22,8 +32,12 @@ got_a:    .res 1
 got_x:    .res 1
 got_y:    .res 1
 got_none: .res 1                ; 1 when decode said there was no movement
+want:     .res 3                ; took's: the type, byte 1 and byte 3
 
         .segment "RODATA"
+
+; An event that is not the pointer's, to wait in the queue.
+a_key:  .byte   EV_KEY_DOWN, 'A', 0, 10
 
 ; double_click: the frame rate, the frames since the last press, double.
 double_cases:
@@ -71,6 +85,14 @@ _main:
         jsr     y_edge_checks
         bcs     fail
         jsr     double_checks
+        bcs     fail
+        jsr     move_checks
+        bcs     fail
+        jsr     press_checks
+        bcs     fail
+        jsr     auto_checks
+        bcs     fail
+        jsr     take_checks
         bcs     fail
         lda     #0
         tax
@@ -222,6 +244,332 @@ x_edge_checks:
         clc
         rts
 @fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; A move goes only into an empty queue; once that is empty again, the
+; cell of then is told. The pointer starts in cell 20, 12.
+;
+; @return C  set at the first check that fails (its number in check)
+; ------------------------------------------------------------------------
+move_checks:
+        lda     #160
+        sta     mouse_x
+        lda     #100
+        sta     mouse_y
+        lda     #0
+        sta     mouse_x+1
+        sta     buttons
+        sta     double
+        jsr     queue_flush
+        jsr     half_round              ; tells that cell, if it has to
+        jsr     queue_flush
+
+        ; Into the next cell, the queue empty: a move.
+        inc     check
+        jsr     move_right
+        jsr     half_round
+        jsr     queue_peek
+        bcs     @fail
+        cmp     #EV_MOUSE_MOVE
+        bne     @fail
+
+        ; Not taken: two cells more, in either round, add none.
+        inc     check
+        jsr     move_right
+        jsr     half_round
+        jsr     move_right
+        jsr     frame_round
+        lda     #EV_MOUSE_MOVE
+        ldx     #21
+        ldy     #0
+        jsr     took
+        bcs     @fail
+        jsr     queue_peek
+        bcc     @fail
+
+        ; Taken: the next round tells the cell of now, 23, though the
+        ; pointer stays.
+        inc     check
+        jsr     half_round
+        lda     #EV_MOUSE_MOVE
+        ldx     #23
+        ldy     #0
+        jsr     took
+        bcs     @fail
+        lda     event + EVENT_ROW
+        cmp     #12
+        bne     @fail
+
+        ; Told: no more of it.
+        inc     check
+        jsr     half_round
+        jsr     frame_round
+        jsr     queue_peek
+        bcc     @fail
+        clc
+        rts
+@fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; A button pressed is sent whatever waits, after a move with its cell
+; when that was not told.
+;
+; @return C  set at the first check that fails (its number in check)
+; ------------------------------------------------------------------------
+press_checks:
+        ; A key waits; the pointer goes to cell 24: no move yet.
+        inc     check
+        jsr     put_key
+        jsr     move_right
+        jsr     half_round
+        lda     #BUTTON_LEFT
+        sta     buttons
+        jsr     frame_round
+        lda     #EV_KEY_DOWN
+        ldx     #'A'
+        ldy     #10
+        jsr     took
+        bcs     @fail
+
+        ; The move first, the button not yet in it; then the press.
+        inc     check
+        lda     #EV_MOUSE_MOVE
+        ldx     #24
+        ldy     #0
+        jsr     took
+        bcs     @fail
+        inc     check
+        lda     #EV_MOUSE_DOWN
+        ldx     #24
+        ldy     #BUTTON_LEFT
+        jsr     took
+        bcs     @fail
+        jsr     queue_peek
+        bcc     @fail
+        clc
+        rts
+@fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; The held button's repeat: after AUTO_DELAY frames, then every
+; AUTO_RATE, whatever waits; it tells the pointer's cell itself. Letting
+; go is sent whatever waits. The button is held.
+;
+; @return C  set at the first check that fails (its number in check)
+; ------------------------------------------------------------------------
+auto_checks:
+        ; None before the delay is over.
+        inc     check
+        ldx     #AUTO_DELAY - 1
+        jsr     frames
+        jsr     queue_peek
+        bcc     @fail
+
+        ; The first.
+        inc     check
+        jsr     frame_round
+        jsr     queue_peek
+        bcs     @fail
+        cmp     #EV_MOUSE_AUTO
+        bne     @fail
+
+        ; Not taken: the next comes all the same. The pointer went a
+        ; cell on: no move tells that while events wait, the repeat does.
+        inc     check
+        jsr     move_right
+        ldx     #AUTO_RATE
+        jsr     frames
+        lda     #EV_MOUSE_AUTO
+        ldx     #24
+        ldy     #BUTTON_LEFT
+        jsr     took
+        bcs     @fail
+        lda     #EV_MOUSE_AUTO
+        ldx     #25
+        ldy     #BUTTON_LEFT
+        jsr     took
+        bcs     @fail
+        jsr     queue_peek
+        bcc     @fail
+
+        ; Told by the repeat: no move after it.
+        inc     check
+        jsr     half_round
+        jsr     queue_peek
+        bcc     @fail
+
+        ; Let go while a key waits: sent at once, behind it.
+        inc     check
+        jsr     put_key
+        lda     #0
+        sta     buttons
+        jsr     frame_round
+        lda     #EV_KEY_DOWN
+        ldx     #'A'
+        ldy     #10
+        jsr     took
+        bcs     @fail
+        lda     #EV_MOUSE_UP
+        ldx     #25
+        ldy     #0
+        jsr     took
+        bcs     @fail
+        jsr     queue_peek
+        bcc     @fail
+        clc
+        rts
+@fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; take_event gives a move the pointer's cell of now when nothing came
+; behind it, and leaves it as it was when something did. The pointer is
+; in cell 25, no button held, the queue empty.
+;
+; @return C  set at the first check that fails (its number in check)
+; ------------------------------------------------------------------------
+take_checks:
+        ; A move to cell 26 waits; the pointer goes on to 28.
+        inc     check
+        jsr     move_right
+        jsr     half_round
+        jsr     move_right
+        jsr     half_round
+        jsr     move_right
+        jsr     half_round
+        jsr     take_event
+        bcs     @fail
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_MOVE
+        bne     @fail
+        lda     event + EVENT_COLUMN
+        cmp     #28
+        bne     @fail
+        lda     event + EVENT_ROW
+        cmp     #12
+        bne     @fail
+
+        ; That cell is told now: no move follows.
+        inc     check
+        jsr     half_round
+        jsr     take_event
+        bcc     @fail
+
+        ; A move to cell 29 waits, a key behind it; the pointer goes on
+        ; to 30. The move stays as it was, the key is the key.
+        inc     check
+        jsr     move_right
+        jsr     half_round
+        jsr     put_key
+        jsr     move_right
+        jsr     half_round
+        jsr     take_event
+        bcs     @fail
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_MOVE
+        bne     @fail
+        lda     event + EVENT_COLUMN
+        cmp     #29
+        bne     @fail
+        jsr     take_event
+        bcs     @fail
+        lda     event + EVENT_TYPE
+        cmp     #EV_KEY_DOWN
+        bne     @fail
+
+        ; All taken: the cell of now in a move of its own.
+        inc     check
+        jsr     take_event
+        bcc     @fail
+        jsr     half_round
+        jsr     take_event
+        bcs     @fail
+        lda     event + EVENT_COLUMN
+        cmp     #30
+        bne     @fail
+        jsr     take_event
+        bcc     @fail
+        clc
+        rts
+@fail:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; The pointer's hook in the half-way round, or in the frame's.
+; ------------------------------------------------------------------------
+half_round:
+        lda     #1
+        .byte   $2C                     ; BIT abs: skips the LDA below
+frame_round:
+        lda     #0
+        jmp     pointer_frame
+
+; ------------------------------------------------------------------------
+; The frame's round a number of times.
+;
+; @param X  how many
+; ------------------------------------------------------------------------
+frames:
+        txa
+        pha
+        jsr     frame_round
+        pla
+        tax
+        dex
+        bne     frames
+        rts
+
+; ------------------------------------------------------------------------
+; Has a device report 8 pixels to the right: a cell.
+; ------------------------------------------------------------------------
+move_right:
+        lda     #8
+        ldy     #0
+        jmp     input_move
+
+; ------------------------------------------------------------------------
+; Puts a key event in the queue.
+; ------------------------------------------------------------------------
+put_key:
+        lda     #<a_key
+        ldx     #>a_key
+        jmp     queue_put
+
+; ------------------------------------------------------------------------
+; Takes the next event and compares it.
+;
+; @param A  its type
+; @param X  its byte 1: a mouse event's column
+; @param Y  its byte 3: a mouse event's buttons, BUTTON_DOUBLE aside
+; @return C  set when it is another, or there is none
+; ------------------------------------------------------------------------
+took:
+        sta     want
+        stx     want + 1
+        sty     want + 2
+        jsr     queue_get
+        bcs     @other
+        lda     event + EVENT_TYPE
+        cmp     want
+        bne     @other
+        lda     event + EVENT_COLUMN
+        cmp     want + 1
+        bne     @other
+        lda     event + EVENT_BUTTONS
+        and     #<~BUTTON_DOUBLE
+        cmp     want + 2
+        bne     @other
+        clc
+        rts
+@other:
         sec
         rts
 

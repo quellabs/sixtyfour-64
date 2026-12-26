@@ -207,7 +207,7 @@ on:
         lda     low
         pha
         php
-        clc
+        sec
         jmp     MAIN_NMI
 .endmacro
 
@@ -548,7 +548,7 @@ _main:
         pha
         sei
         php
-        clc
+        sec
         jmp     MAIN_NMI
 @system:
         lda     #0
@@ -908,7 +908,7 @@ keys_in_hook:
         pha
         sei
         php
-        clc
+        sec
         jmp     MAIN_NMI
 
 strays_hook:

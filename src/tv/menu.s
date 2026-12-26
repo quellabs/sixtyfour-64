@@ -25,7 +25,7 @@
 
         .importzp r0, r1, r2, r3, self, event
         .import view_set_state, view_change_bounds, view_valid, view_shutdown
-        .import clear_event, draw_view, put_event, queue_get, redraw
+        .import clear_event, draw_view, put_event, take_event, redraw
         .import command_enabled
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import row_low, row_high, full_owner
@@ -389,7 +389,7 @@ run_menu:
         jsr     open_menu
 
 @event:
-        jsr     queue_get
+        jsr     take_event
         bcc     @got
         jsr     idle
         jmp     @event

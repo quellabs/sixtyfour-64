@@ -32,8 +32,8 @@ API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
 ; tag (TAG_ROOM) when it loads it, and for what else of it must be at a
 ; fixed address (the desktop's class tables and draw buffer). Its first
 ; two entries are the kernel's to call: RUN/STOP+RESTORE (MAIN_NMI, as an
-; interrupt handler, C clear: rti to go on, or nmi_later to be called
-; again with C set) and a BRK (MAIN_BRK: A/X where it was, the
+; interrupt handler, C set: rti to go on, or nmi_later to be called
+; again with C clear) and a BRK (MAIN_BRK: A/X where it was, the
 ; stack started again; it never returns).
 MAIN_ROOM       = $0500
 MAIN_ROOM_SIZE  = $0300

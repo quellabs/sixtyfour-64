@@ -2,8 +2,8 @@
 ; hooks put in and taken out, which round calls which, and the first of
 ; the list (the system's own) kept when programs' are forgotten. Those
 ; in an owner's memory taken out, the others kept in their order: the
-; stand-in for mem_owner_of gives hook_a and hook_c one owner, hook_b
-; another, and hook_d none.
+; stand-in for the allocator's owned gives hook_a and hook_c one owner,
+; hook_b another, and hook_d none.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -16,7 +16,7 @@
         .import _exit
         .import frame_hook, frame_unhook, hooks_run, hooks_forget
         .import hook_count, hook_lo, hook_hi, hooks_kept, hooks_end
-        .export mem_owner_of
+        .export owned, owner_to_end
         .importzp r0, r1
 
 T_OWNER         = 20
@@ -25,6 +25,7 @@ T_OTHER         = 21
 
         .segment "BSS"
 
+ending: .res 1                  ; the allocator's: the owner hooks_end is about
 check:  .res 1                  ; the number of the check running
 calls_a: .res 1                 ; how often each hook was called
 calls_b: .res 1
@@ -191,8 +192,13 @@ _main:
         tax
         rts
 
-; The stand-in: r0 and r1 changed, as the real one does.
-mem_owner_of:
+; The stand-ins for the allocator's: the owner that ends noted, and owned,
+; r0 and r1 changed, as the real one does; C clear when the hook's owner
+; is the one noted.
+owner_to_end:
+        sty     ending
+        rts
+owned:
         sta     r0
         stx     r1
         cpx     #>hook_d
@@ -201,15 +207,17 @@ mem_owner_of:
         beq     @none
 @owned:
         cmp     #<hook_b
-        clc
         bne     @first
         lda     #T_OTHER
-        rts
+        .byte   $2C                     ; bit abs: skips the lda
 @first:
         lda     #T_OWNER
-        rts
+        cmp     ending
+        clc
+        beq     @done
 @none:
         sec
+@done:
         rts
 
 fail_8:

@@ -18,7 +18,7 @@
         .export pending, io_deliver, cursor_view ; for the tests
 
         .importzp r1, self, target, event, ticks
-        .import queue_get, redraw, dirty_count, call_method, draw_view
+        .import take_event, redraw, dirty_count, call_method, draw_view
         .import io_take_reply, ext_idle
         .import timer_deliver           ; timer.s
         .import sound_follow            ; sound.s
@@ -97,7 +97,7 @@ get_event:
         rts
 
 @queue:
-        jsr     queue_get
+        jsr     take_event
         bcc     @done
         lda     commands_changed
         beq     @idle

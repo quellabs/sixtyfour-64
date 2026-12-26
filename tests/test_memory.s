@@ -13,7 +13,7 @@
         .import mem_init, mem_new_block, mem_dispose_block
         .import mem_new_handle, mem_new_code, mem_dispose_handle
         .import mem_reallocate, mem_lock, mem_unlock
-        .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
+        .import mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_owners
         .import mem_compact, mem_largest, mem_grow, mem_owner_of, mem_grow_fixed
         .import mem_grow_down
         .import mem_reserve, mem_set_size, mem_cut_block, mem_fixed_high
@@ -352,7 +352,7 @@ move_checks:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Giving back the owners from one on (mem_dispose_from): a block of the
+; Giving back the owners from one on (mem_dispose_owners): a block of the
 ; system's stays, the blocks and handles of owners 2, 3 and 20 go.
 ; ------------------------------------------------------------------------
 from_checks:
@@ -380,7 +380,8 @@ from_checks:
 
         ; 11: owners 2 on given back: the room is as before them.
         ldy     #2
-        jsr     mem_dispose_from
+        lda     #$FF
+        jsr     mem_dispose_owners
         jsr     mem_compact
         jsr     mem_largest
         EXPECT_AX_VAR was
@@ -597,11 +598,12 @@ group_checks:
         EXPECT_AX 2048 + 512 - 2 * GROUP_BLOCK - HEADER
 
         ; 56-57: 32 handles use both groups' master pointers, so the room
-        ; is as before when they are given back (mem_dispose_from).
+        ; is as before when they are given back (mem_dispose_owners).
         lda     #32
         jsr     make_handles
         ldy     #2
-        jsr     mem_dispose_from
+        lda     #$FF
+        jsr     mem_dispose_owners
         jsr     mem_largest
         EXPECT_AX 2048 + 512 - 2 * GROUP_BLOCK - HEADER
         rts
@@ -683,7 +685,8 @@ place_checks:
         EXPECT_AX OWNER_NONE
 
         ldy     #2
-        jmp     mem_dispose_from
+        lda     #$FF
+        jmp     mem_dispose_owners
 
 ; ------------------------------------------------------------------------
 ; Code with a data block of its own (mem_new_data): the block goes when
@@ -691,7 +694,8 @@ place_checks:
 ; ------------------------------------------------------------------------
 data_checks:
         ldy     #2
-        jsr     mem_dispose_from
+        lda     #$FF
+        jsr     mem_dispose_owners
         jsr     mem_largest
         sta     was
         stx     was + 1
@@ -748,7 +752,8 @@ data_checks:
 
         ; All given back: as it was.
         ldy     #2
-        jsr     mem_dispose_from
+        lda     #$FF
+        jsr     mem_dispose_owners
         jsr     mem_largest
         EXPECT_AX_VAR was
         rts

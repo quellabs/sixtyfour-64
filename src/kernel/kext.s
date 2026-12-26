@@ -9,13 +9,14 @@
 ; An entry table (tag.inc, "Entry tables"): a JMP an entry, the kind's
 ; own in their order (sdk/xmem.inc for KIND_MEMORY), the byte before it
 ; the version of that order. Entry 0 of every kind is the kernel's: when
-; owners' memory goes (mem_dispose_owner, mem_dispose_from) each KEXT is
+; owners' memory goes (mem_dispose_owner, mem_dispose_owners) each KEXT is
 ; told, and gives back what it holds for them.
 
         .include "tag.inc"
 
         .export kext_take, kext_find, kext_none, kexts_ended, call_r0
         .importzp r0
+        .import first_owner, last_owner ; memory.s's: the owners that go
         .import mem_xm
 
 KEXT_KINDS      = 8             ; the extensions' kinds are below it
@@ -93,14 +94,11 @@ kext_none:                              ; also where only failing is wanted (ext
 
 ; ------------------------------------------------------------------------
 ; Tells every KEXT that owners' memory went (entry 0), from
-; mem_dispose_owner and mem_dispose_from. Changes r0 to r3.
-;
-; @param Y  the first owner
-; @param A  the last ($FF: every one from the first on)
+; mem_dispose_owner and mem_dispose_owners: Y the first owner and A the
+; last ($FF: every one from the first on), as the allocator has them
+; noted. Changes r0 to r3.
 ; ------------------------------------------------------------------------
 kexts_ended:
-        sta     @last + 1
-        sty     @first + 1
         ldx     #KEXT_KINDS - 1
 @kind:
         lda     entries_hi,x
@@ -110,10 +108,8 @@ kexts_ended:
         sta     r0
         txa                             ; X on the stack round the call
         pha
-@first:
-        ldy     #0                      ; the owners, written above
-@last:
-        lda     #0
+        ldy     first_owner
+        lda     last_owner
         jsr     call_r0
         pla
         tax

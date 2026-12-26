@@ -25,7 +25,7 @@
         .import view_handle_event, view_set_state, view_change_bounds
         .import view_valid, view_shutdown, view_draw
         .import clear_event, draw_view, select, contains_mouse
-        .import post_command, queue_get, command_enabled
+        .import post_command, take_event, command_enabled
         .import call_method, move_to, redraw
         .import buf_at, buf_code, buf_color
         .import view_origin, origin_x   ; origin_y after it
@@ -596,7 +596,7 @@ track_click:
 @show:
         jsr     show_down
 @event:
-        jsr     queue_get
+        jsr     take_event
         bcs     @event
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_UP

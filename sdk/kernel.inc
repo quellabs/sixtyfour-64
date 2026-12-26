@@ -112,7 +112,7 @@
         J       queue_flush             ; the events waiting forgotten
         J       hooks_end               ; Y an owner: its frame hooks taken out, for when owner_end is too late
         J       io_drop                 ; r1 a queue: those owner_end is about taken out (for extensions)
-        J       nmi_later               ; MAIN_NMI's way out: call it again, C set, a moment later
+        J       nmi_later               ; MAIN_NMI's way out: call it again, C clear, a moment later
         J       nmi_hold                ; RESTORE does nothing until nmi_free is called (for
         J       nmi_free                ; extensions, for some ms at most); both change A
         J       lib_users               ; A/X a library's name: A its users; C not in memory

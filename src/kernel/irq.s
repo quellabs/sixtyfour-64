@@ -22,15 +22,16 @@
 
         .export irq_init, irq_off, irq_boot
         .importzp ticks
-        .import brk_at, nmi_asked, nmi_held, nmi_again
+        .import brk_at, nmi_asked, nmi_again
 
         .import keyboard_scan
         .import frame_hook, hooks_run, hook_count, hooks_kept
         .export nmi_ignore, nmi_hold, nmi_free, reset
 
 STATUS_B   = %00010000          ; the B bit of the status a BRK pushes
+CRA_ONCE   = %00011001          ; a CIA's timer A: loaded, once, started
 FRAME_LINE = 251                ; the first line below the text area
-NMI_VECTOR = $FFFA
+
 IRQ_VECTOR = $FFFE
 MOUSE_LINE = 95                 ; half a PAL frame (312 lines) later
 
@@ -49,14 +50,24 @@ irq_off:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Turns the CIAs' interrupts off, with interrupts off.
+; Turns the CIAs' interrupts off, with interrupts off. All but one: CIA
+; 2's timer A is nmi_hold's from here on. It counts 1, stopped, and may
+; cause an NMI, so that starting it is all nmi_hold has to do. Its control
+; register is 0 while the NMI is not held: no variable says so.
 ; ------------------------------------------------------------------------
 cias_off:
         lda     #%01111111
         sta     CIA1_ICR
         sta     CIA2_ICR
+        ldx     #0
+        stx     CIA2_CRA                ; stopped: not held
+        stx     CIA2_TIMER_A + 1
+        inx
+        stx     CIA2_TIMER_A
         lda     CIA1_ICR                ; reading clears what was pending
         lda     CIA2_ICR
+        lda     #%10000001              ; timer A may cause an NMI
+        sta     CIA2_ICR
         rts
 
 ; ------------------------------------------------------------------------
@@ -183,11 +194,13 @@ irq_done:
         bne     asked
         pla
         rti
-        ; Not while an extension holds the NMI off: its work is then to be
-        ; finished, however often the keys are pressed.
+        ; Not while an extension holds the NMI off (CIA 2's timer A's
+        ; control register is not 0 then): its work is then to be finished,
+        ; however often the keys are pressed.
 asked:
-        lda     nmi_held
+        lda     CIA2_CRA
         bne     nmi_none
+asked_now:
         pla                             ; the stack as an NMI leaves it
         jmp     nmi_again
 
@@ -196,7 +209,9 @@ asked:
 ; next interrupt's end; otherwise ignored. When it still stands noted, no
 ; interrupt came since (a program that hangs with them off): on to
 ; MAIN_NMI from here. The keyboard's row is put back, as the IRQ may have
-; been scanning it. nmi_ignore is beside it, on the same page (nmi_hold).
+; been scanning it. While the NMI is held off, the one that comes is the
+; timer's own (nmi_hold): nothing, RUN/STOP held or not. That is looked at
+; last, so RESTORE alone takes no cycle more for it.
 ; ------------------------------------------------------------------------
 nmi_ignore:
         rti
@@ -212,9 +227,11 @@ nmi:
         pla
         sta     CIA1_PRA
         bcs     nmi_none
+        lda     CIA2_CRA
+        bne     nmi_none                ; held off
         lda     #NMI_KEYS
         cmp     nmi_asked
-        beq     asked
+        beq     asked_now
         sta     nmi_asked
 nmi_none:
         pla
@@ -222,32 +239,24 @@ nmi_none:
 
 ; ------------------------------------------------------------------------
 ; Holds the NMI off (jump table): RESTORE does nothing until nmi_free, and
-; keys noted before wait until then. For an extension whose timing is to the cycle, where the few of an
-; ignored NMI are too many and sei does not help. An NMI comes when its
-; line falls: CIA 2's timer pulls it here, and it stays down until then.
-; Presses meanwhile are lost, so for some milliseconds at most. Changes A.
+; keys noted before wait until then. For an extension whose timing is to
+; the cycle, where the few of an ignored NMI are too many and sei does not
+; help. An NMI comes when its line falls: CIA 2's timer A pulls it here,
+; and it stays down until then. Presses meanwhile are lost, so for some
+; milliseconds at most. Changes A.
+;
+; The timer counts 1 and may cause an NMI since the start (cias_off), so
+; starting it is all. Its control register, read back, is not 0 from then
+; on (once: bit 3), which is how the NMI's and the interrupt's end know of
+; the hold; the timer's own NMI comes within the 12 cycles of a call that
+; only returns, and finds nothing to do.
 ; ------------------------------------------------------------------------
-        .assert >nmi = >nmi_ignore, lderror, "nmi_hold changes the vector's low byte only"
+        .assert CRA_ONCE & %00001000 <> 0, error, "a held NMI is told by the timer's once bit"
 nmi_hold:
-        lda     #<nmi_ignore            ; for the timer's own
-        sta     NMI_VECTOR
-        lda     #1
-        sta     nmi_held
-        sta     CIA2_TIMER_A
-        lda     #0
-        sta     CIA2_TIMER_A + 1
-        lda     #%10000001              ; timer A may cause an NMI
-        sta     CIA2_ICR
-        lda     #%00011001              ; loaded, once, started
+        lda     #CRA_ONCE               ; loaded, once, started
         sta     CIA2_CRA
-        nop                             ; it comes in here
-        nop
-        nop
-        nop
-        nop
-        nop
-        lda     #<nmi
-        sta     NMI_VECTOR
+        jsr     @done                   ; it comes in here
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -255,7 +264,7 @@ nmi_hold:
 ; ------------------------------------------------------------------------
 nmi_free:
         lda     #0
-        sta     nmi_held
+        sta     CIA2_CRA                ; no longer held
         lda     CIA2_ICR                ; the line goes up again
         rts
 

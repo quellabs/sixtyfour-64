@@ -15,7 +15,7 @@
         .include "segment.inc"
 
         .export _main, do_io, dos_status, ext_has_kind, kxt_load
-        .export hooks_end, io_end
+        .export hooks_drop, io_end, column_bit
         .import _exit, clear_zp
         .import load_file, lib_use, lib_release, lib_users, owner_end, lib_find
         .import mem_init, mem_new_block, mem_dispose_block
@@ -26,6 +26,12 @@ TEST_END  = TEST_HEAP + 8192
 ALL_ROOM  = 8192 - MP_GROUP_SIZE - 2 * HEADER    ; but the master pointers'
 APP       = 16                  ; the application's owner
 DRIVE     = 9
+
+        .segment "RODATA"
+
+; The keyboard's (keyboard.s), not linked here: a bit for each of 8.
+column_bit:
+        .byte   $01, $02, $04, $08, $10, $20, $40, $80
 
         .segment "ZEROPAGE"
 
@@ -416,7 +422,7 @@ users_libone:
         jmp     lib_users
 
 ; Of owner_end, not tested here.
-hooks_end:
+hooks_drop:
 io_end:
         rts
 

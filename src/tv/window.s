@@ -22,7 +22,7 @@
         .import group_handle_event, group_set_state, group_change_bounds
         .import group_valid, insert, remove, select, clear_event, draw_view
         .import select_next, app_window_closed
-        .import get_event, post_command, queue_get, redraw, dirty_count
+        .import get_event, post_command, take_event, redraw, dirty_count
         .import load_commands, save_commands, redraw_menu_bar
         .import buf_at, buf_fill, buf_code, buf_color, write_row
         .import view_origin, origin_x, origin_y, outline, invert_outline
@@ -304,7 +304,7 @@ drag:
         jsr     outline_far_edges
 
 @event:
-        jsr     queue_get
+        jsr     take_event
         bcs     @event
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_UP
@@ -517,7 +517,7 @@ frame_click:
 track_box:
         sta     box_command
 @event:
-        jsr     queue_get
+        jsr     take_event
         bcs     @event
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_UP
