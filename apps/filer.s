@@ -52,7 +52,7 @@ SORT_TEXT       = 10            ; the bytes of each one's text
 UNIT_FROM       = 2             ; channels for reading and writing files
 UNIT_TO         = 3
 COMMAND_MAX     = 40
-MARK_LEN        = 3             ; DOC_MARK's
+MARK_LEN        = .strlen(DOC_MARK)
 HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
                                 ; application, its space too
         .assert HEAD < COMMAND_MAX, error, "the command holds them and a 0"
@@ -186,7 +186,6 @@ view_title:     .byte "View", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
 mark:           .byte DOC_MARK
-        .assert * - mark = MARK_LEN, error, "MARK_LEN is DOC_MARK's length"
 notepad_name:   .byte "NOTEPAD", 0
 dir_name        = need_1        ; the tag's names
 list_name       = need_2

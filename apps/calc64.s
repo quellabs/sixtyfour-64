@@ -174,9 +174,9 @@ result_at:      .byte 0, 7, 14, 21, 21, 0 ; by function: its accumulator
 two56:          .byte $43, $25, $60, 0, 0, 0, 0 ; 256
 errors:         .byte "#DIV/0", 0, "#OVER", 0, "#VALUE", 0, "#CYCLE", 0
 error_at:       .byte 0, 7, 13, 20
-magic:          .byte DOC_MARK, "CALC64 1", 0
-MAGIC_LEN       = 11
-        .assert * - magic = MAGIC_LEN + 1, error, "MAGIC_LEN is magic's length"
+        .define MAGIC .concat(DOC_MARK, "CALC64 1")
+magic:          .byte MAGIC, 0
+MAGIC_LEN       = .strlen(MAGIC)
 
         .segment "BSS"
 
