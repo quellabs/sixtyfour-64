@@ -39,7 +39,7 @@ CM_OPEN         = CM_USER       ; start the focused application
 CM_REFRESH      = CM_USER + 1   ; read the directory again
 CM_RENAME       = CM_USER + 2
 CM_DELETE       = CM_USER + 3
-CM_COPY         = CM_USER + 4
+CM_COPY_FILE    = CM_USER + 4
 CM_SORT         = CM_USER + 5   ; to CM_SORT + 3: list the files by DIR_BY_
 COMMANDS        = 9
 
@@ -147,7 +147,7 @@ file_menu:  .word file_title
             SEPARATOR
             ITEM  CM_RENAME, 'r', rename_text
             ITEM  CM_DELETE, 'd', delete_text
-            ITEM  CM_COPY, 'c', copy_text
+            ITEM  CM_COPY_FILE, 'c', copy_text
             SEPARATOR
             ITEM  CM_CLOSE, 'w', close_text
 view_menu:  .word view_title

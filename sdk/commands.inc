@@ -21,6 +21,9 @@ CM_ABOUT        = 20            ; the system menu's About
 CM_APP_QUIT     = 21            ; info: an application's owner, to be quit
 CM_APP_ENDED    = 22            ; info: an owner whose window closed
 CM_APP_OPEN     = 23            ; broadcast: info an owner, then app_open's argument
+CM_CUT          = 24            ; the Edit menu's, for the view with the focus:
+CM_COPY         = 25            ; it enables those that would do something
+CM_PASTE        = 26
 CM_APP_FIRST    = 30            ; 30 to 35: bring a running application
                                 ; forward (the system menu's list)
 

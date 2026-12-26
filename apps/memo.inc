@@ -9,6 +9,14 @@
 ; M_CHANGED, which notepad.s clears once it has saved the text; after
 ; putting new text in, it calls memo_reset.
 ;
+; The text between the cursor and the anchor (M_ANCHOR) is selected, none
+; when they are the same; it is shown reversed, and the cursor not at all
+; meanwhile. A key that moves the cursor takes the anchor along, but a
+; cursor key with C= held leaves it; a press of the mouse puts both down, and dragging (memo_drag)
+; moves the cursor alone. Typing replaces what is selected, DEL deletes it.
+; Cut and Copy are enabled while something is, Paste while the clipboard
+; has text (update_commands).
+;
 ; It has a vertical scroll bar (M_BAR, a SCROLLBAR widget view): its value
 ; is the first line shown, its highest the lines less the rows shown.
 ; Moving it moves the lines shown and leaves the cursor where it was.
@@ -21,12 +29,14 @@ M_TEXT          = VIEW_SIZE     ; 2: the text (while it is held)
 M_SIZE          = VIEW_SIZE + 2 ; 2: its size: the most bytes it holds
 M_LENGTH        = VIEW_SIZE + 4 ; 2: how many it holds
 M_CURSOR        = VIEW_SIZE + 6 ; 2: the cursor, 0 to M_LENGTH
-M_TOP           = VIEW_SIZE + 8 ; 2: the first line shown, as an offset
-M_LEFT          = VIEW_SIZE + 10 ; 1: the first column shown
-M_CHANGED       = VIEW_SIZE + 11 ; 1: not 0 once the text was changed
-M_BAR           = VIEW_SIZE + 12 ; 2: its vertical scroll bar (SCROLLBAR)
+M_ANCHOR        = VIEW_SIZE + 8 ; 2: the selection's other end, as an offset
+M_TOP           = VIEW_SIZE + 10 ; 2: the first line shown, as an offset
+M_LEFT          = VIEW_SIZE + 12 ; 1: the first column shown
+M_CHANGED       = VIEW_SIZE + 13 ; 1: not 0 once the text was changed
+M_BAR           = VIEW_SIZE + 14 ; 2: its vertical scroll bar (SCROLLBAR)
 
 RETURN          = KEY_RETURN
+TAB             = 9
 
         .segment "BSS"
 
@@ -35,19 +45,28 @@ text:       .res 2
 size:       .res 2
 length:     .res 2
 cursor:     .res 2
+anchor:     .res 2
 top:        .res 2
 left:       .res 1
 changed:    .res 1
 bar:        .res 2
 FIELDS = * - text
 
+; Offsets too, for the routines that take a variable as text + Y.
+from:       .res 2              ; what is selected (selection): its start,
+to:         .res 2              ; and just past its end
 pos:        .res 2              ; an offset in the text, being worked on
 column:     .res 1              ; a column, or a count of lines
 width:      .res 1              ; the view's size
 height:     .res 1
 row:        .res 1              ; draw_memo's
 lines:      .res 2              ; set_bar's: RETURNs counted
-span:       .res 2              ; bytes still to count
+span:       .res 2              ; bytes still to count, or to copy
+gap:        .res 2              ; make_room's: the bytes to make room for
+clip_data:  .res 2              ; the clipboard's text, to copy to or from
+marked:     .res 1              ; draw_memo's: not 0 when text is selected
+pressed:    .res 1              ; not 0 once the mouse was pressed in the text
+was:        .res 2              ; memo_drag's: the cursor, then top, before
 
         .segment "CODE"
 
@@ -65,7 +84,7 @@ memo_reset:
         bne     @clear
         jsr     load_fields
         jsr     set_bar
-        jmp     draw_view
+        jmp     show_selection
 
 ; ------------------------------------------------------------------------
 ; Sets the scroll bar: value the first line shown, highest the lines less
@@ -257,6 +276,95 @@ compare:
         rts
 
 ; ------------------------------------------------------------------------
+; Sets span to the variable at text + X less the one at text + Y.
+; ------------------------------------------------------------------------
+difference:
+        lda     text,x
+        sec
+        sbc     text,y
+        sta     span
+        lda     text + 1,x
+        sbc     text + 1,y
+        sta     span + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Points r1 into the text, at the offset in the variable at text + Y.
+; ------------------------------------------------------------------------
+point_r1:
+        lda     text
+        clc
+        adc     text,y
+        sta     r1
+        lda     text + 1
+        adc     text + 1,y
+        sta     r1 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Copies span bytes from r1 to r0, the first byte first: r0 may be lower
+; in the same text.
+; ------------------------------------------------------------------------
+copy_up:
+        ldy     #0
+        ldx     span + 1
+        beq     @rest
+@page:
+        lda     (r1),y
+        sta     (r0),y
+        iny
+        bne     @page
+        inc     r1 + 1
+        inc     r0 + 1
+        dex
+        bne     @page
+@rest:
+        cpy     span
+        beq     @done
+        lda     (r1),y
+        sta     (r0),y
+        iny
+        bne     @rest                   ; always
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Finds what is selected: from and to, from the first of the cursor and
+; the anchor to the other.
+;
+; @return C  clear when text is selected, set when none is
+; ------------------------------------------------------------------------
+selection:
+        ldx     #anchor - text
+        ldy     #cursor - text
+        jsr     compare
+        bcc     @order
+        ldx     #cursor - text
+        ldy     #anchor - text
+@order:
+        lda     text,x
+        sta     from
+        lda     text + 1,x
+        sta     from + 1
+        lda     text,y
+        sta     to
+        lda     text + 1,y
+        sta     to + 1
+        ldx     #from - text
+        ldy     #to - text
+        jmp     compare
+
+; ------------------------------------------------------------------------
+; Puts the anchor where the cursor is: nothing is selected.
+; ------------------------------------------------------------------------
+anchor_here:
+        lda     cursor
+        sta     anchor
+        lda     cursor + 1
+        sta     anchor + 1
+        rts
+
+; ------------------------------------------------------------------------
 ; Moves pos on by one, or back by one. Keeps X. pos_next leaves Z clear, as
 ; pos never reaches $FFFF.
 ; ------------------------------------------------------------------------
@@ -356,7 +464,9 @@ cursor_column:
         rts
 
 ; ------------------------------------------------------------------------
-; Handles a key or a click; a key with C= is left to the menus.
+; Handles a key or a click. With C=, only the cursor keys are taken, which
+; then select; the others are left to the menus. After a
+; press, pressed is set: whoever called has memo_drag follow the mouse.
 ; ------------------------------------------------------------------------
 memo_handle_event:
         jsr     view_handle_event
@@ -365,36 +475,56 @@ memo_handle_event:
         cmp     #EV_MOUSE_DOWN
         beq     @click
         cmp     #EV_BROADCAST
-        beq     @broadcast
+        beq     bar_moved
         cmp     #EV_KEY_DOWN
         bne     @done
-        lda     event + EVENT_MODS
+        jsr     move_key
+        lda     event + EVENT_MODS      ; keeps C
         and     #MOD_CBM
+        bcc     @typed
+        bne     show_change
+        beq     @moved                  ; always
+@typed:
         bne     @done
         jsr     edit_key
-        bcs     @changed
+        bcs     show_change
 @done:
         rts
 
 @click:
         jsr     click
-@changed:
-        jsr     into_sight
-        jsr     store_fields
-        jsr     set_bar
-        jsr     cursor_start            ; shown steadily while typing
-        jsr     draw_view
-        jmp     clear_event
-@broadcast:
-        lda     event + EVENT_COMMAND
-        cmp     #CM_SCROLLBAR_CHANGED
-        bne     @done
+        inc     pressed
+@moved:
+        jsr     anchor_here
         ; fall through
 
 ; ------------------------------------------------------------------------
-; The scroll bar moved: shows from the line it names.
+; Shows the memo after its variables changed, the cursor in sight, and
+; takes the event.
+; ------------------------------------------------------------------------
+show_change:
+        jsr     into_sight
+        jsr     store_fields
+        jsr     set_bar
+        jsr     show_selection
+        jmp     clear_event
+
+; ------------------------------------------------------------------------
+; Draws the memo with what is selected now: the cursor shown steadily, as
+; while typing, or not at all; and the Edit menu's commands to match.
+; ------------------------------------------------------------------------
+show_selection:
+        jsr     update_commands
+        jsr     show_cursor
+        jmp     draw_view
+
+; ------------------------------------------------------------------------
+; A broadcast. The scroll bar moved: shows from the line it names.
 ; ------------------------------------------------------------------------
 bar_moved:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_SCROLLBAR_CHANGED
+        bne     @done
         lda     event + EVENT_INFO
         cmp     bar
         bne     @done
@@ -488,9 +618,11 @@ cursor_done:
         rts
 
 ; ------------------------------------------------------------------------
-; @return C  set when the key was taken
+; Handles a key that moves the cursor; with C=, only the cursor keys.
+;
+; @return C  set when it was one
 ; ------------------------------------------------------------------------
-edit_key:
+move_key:
         lda     event + EVENT_CODE
         cmp     #KEY_LEFT
         beq     cursor_left
@@ -500,18 +632,14 @@ edit_key:
         beq     cursor_up
         cmp     #KEY_DOWN
         beq     cursor_down
-        cmp     #KEY_RETURN
-        beq     insert_char
-        cmp     #KEY_DELETE
-        beq     delete_char
-        cmp     #KEY_HOME
+        tax
+        lda     event + EVENT_MODS      ; HOME and CLR do not select
+        and     #MOD_CBM
+        bne     @not
+        cpx     #KEY_HOME
         beq     @home
-        cmp     #KEY_CLEAR
+        cpx     #KEY_CLEAR
         beq     @clear
-        cmp     #' '
-        bcc     @not
-        cmp     #127
-        bcc     insert_char
 @not:
         clc
         rts
@@ -525,81 +653,109 @@ edit_key:
         rts
 
 ; ------------------------------------------------------------------------
-; Deletes the character before the cursor.
+; Handles a key that changes the text.
+;
+; @return C  set when it was one
+; ------------------------------------------------------------------------
+edit_key:
+        lda     event + EVENT_CODE
+        cmp     #KEY_RETURN
+        beq     insert_char
+        cmp     #KEY_DELETE
+        beq     delete_char
+        cmp     #' '
+        bcc     @done                   ; C clear: not taken
+        cmp     #127
+        bcc     insert_char
+        clc
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Deletes what is selected, or else the character before the cursor.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
 delete_char:
-        lda     cursor
-        ora     cursor + 1
-        beq     cursor_done
-@start:
-        ldy     #cursor - text
-        jsr     field_to_pos
-@move:
-        jsr     pos_at_end
-        bcs     @moved
-        jsr     pos_back
-        jsr     char_at                 ; r0 the byte before pos
-        iny
-        lda     (r0),y
-        dey
-        sta     (r0),y
-        jsr     pos_next
-        jsr     pos_next
-        bne     @move                   ; always
-@moved:
-        lda     length
-        bne     @low
-        dec     length + 1
-@low:
-        dec     length
-        jsr     cursor_left
+        jsr     selection
+        bcc     delete_selection
+        jsr     cursor_left             ; the anchor stays: one selected, or
+        jsr     selection               ; none at the start of the text
+        bcs     edit_done
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Notes that the text changed.
+; Takes the text from from to to out, as selection left them. The cursor
+; is where it was, nothing selected.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+delete_selection:
+        ldy     #from - text
+        jsr     point_r1
+        lda     r1
+        sta     r0
+        lda     r1 + 1
+        sta     r0 + 1
+        ldy     #to - text
+        jsr     point_r1
+        ldx     #length - text
+        jsr     difference              ; Y still to's
+        jsr     copy_up
+        ldx     #to - text
+        ldy     #from - text
+        jsr     difference
+        lda     length
+        sec
+        sbc     span
+        sta     length
+        lda     length + 1
+        sbc     span + 1
+        sta     length + 1
+        ldy     #from - text
+        jsr     field_to_pos
+        jsr     pos_to_cursor
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Notes that the text changed, with nothing selected after it.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
 edited:
+        jsr     anchor_here
         lda     #1
         sta     changed
         sec
+edit_done:
         rts
 
 ; ------------------------------------------------------------------------
-; Inserts the character in A at the cursor, if there is room.
+; Puts the character in A in the place of what is selected, or in at the
+; cursor, if there is room.
 ;
 ; @return C  set
 ; ------------------------------------------------------------------------
 insert_char:
         pha
+        jsr     selection
+        bcs     @none
+        jsr     delete_selection
+@none:
         ldx     #length - text
         ldy     #size - text
         jsr     compare
         bcs     @full
-
-        ; Each byte from the end down to the cursor one place up.
-        ldy     #length - text
-        jsr     field_to_pos
-@move:
-        jsr     pos_is_cursor
-        beq     @put
-        jsr     pos_back
-        jsr     char_at
-        iny
-        sta     (r0),y
-        bne     @move                   ; always: Y is 1
-
-@put:
-        jsr     char_at
+        lda     #1
+        sta     gap
+        lda     #0
+        sta     gap + 1
+        jsr     make_room
+        ldy     #cursor - text
+        jsr     point_r1
+        ldy     #0
         pla
-        sta     (r0),y
-        inc     length
-        bne     @on
-        inc     length + 1
-@on:
+        sta     (r1),y
         jsr     cursor_right
         bcs     edited                  ; always: cursor_right sets C
 @full:
@@ -607,13 +763,171 @@ insert_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the cursor where the pointer is, or at that line's end.
+; Moves the text from the cursor on up by gap bytes, the last byte first;
+; there must be room.
+; ------------------------------------------------------------------------
+make_room:
+        ldx     #length - text
+        ldy     #cursor - text
+        jsr     difference
+        jsr     point_r1                ; Y still the cursor's
+        lda     r1
+        clc
+        adc     gap
+        sta     r0
+        lda     r1 + 1
+        adc     gap + 1
+        clc
+        adc     span + 1                ; the last page first, not a whole one
+        sta     r0 + 1
+        lda     r1 + 1
+        clc
+        adc     span + 1
+        sta     r1 + 1
+        ldx     span + 1
+        inx
+        ldy     span
+        beq     @page
+@byte:
+        dey
+        lda     (r1),y
+        sta     (r0),y
+        tya
+        bne     @byte
+@page:
+        dec     r1 + 1
+        dec     r0 + 1
+        dex
+        bne     @byte
+        lda     length
+        clc
+        adc     gap
+        sta     length
+        lda     length + 1
+        adc     gap + 1
+        sta     length + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Copies what is selected to clip_data.
+; ------------------------------------------------------------------------
+memo_copy:
+        jsr     load_fields
+        jsr     selection
+        ldx     #to - text
+        ldy     #from - text
+        jsr     difference
+        jsr     point_r1                ; Y still from's
+        lda     clip_data
+        sta     r0
+        lda     clip_data + 1
+        sta     r0 + 1
+        jmp     copy_up
+
+; ------------------------------------------------------------------------
+; Deletes what is selected, and shows it.
+; ------------------------------------------------------------------------
+memo_delete:
+        jsr     load_fields
+        jsr     selection
+        bcs     @done
+        jsr     delete_selection
+        jmp     show_change
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the gap bytes at clip_data in the place of what is selected, or in
+; at the cursor, and shows them; there must be room.
+; ------------------------------------------------------------------------
+memo_paste:
+        jsr     load_fields
+        jsr     selection
+        bcs     @none
+        jsr     delete_selection
+@none:
+        jsr     make_room
+        ldy     #cursor - text
+        jsr     point_r1
+        lda     r1
+        sta     r0
+        lda     r1 + 1
+        sta     r0 + 1
+        lda     clip_data
+        sta     r1
+        lda     clip_data + 1
+        sta     r1 + 1
+        lda     gap
+        sta     span
+        clc
+        adc     cursor
+        sta     cursor
+        lda     gap + 1
+        sta     span + 1
+        adc     cursor + 1
+        sta     cursor + 1
+        jsr     copy_up
+        jsr     edited
+        jmp     show_change
+
+; ------------------------------------------------------------------------
+; Moves the cursor to the mouse, dragged with the button held; above or
+; below the text shown, or left or right of it, that scrolls it.
+; ------------------------------------------------------------------------
+memo_drag:
+        jsr     load_fields
+        lda     cursor
+        sta     was
+        lda     cursor + 1
+        sta     was + 1
+        jsr     click
+        lda     cursor
+        cmp     was
+        bne     @moved
+        lda     cursor + 1
+        cmp     was + 1
+        beq     @done
+@moved:
+        lda     top
+        sta     was
+        lda     top + 1
+        sta     was + 1
+        jsr     into_sight
+        jsr     store_fields
+        lda     top                     ; the bar counts all the text's
+        cmp     was                     ; lines: only when it must
+        bne     @bar
+        lda     top + 1
+        cmp     was + 1
+        beq     @show
+@bar:
+        jsr     set_bar
+@show:
+        jmp     show_selection
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the cursor where the pointer is, or at that line's end. Above the
+; text shown that is in the line before it, below it in the line after;
+; left of it in the column before.
 ; ------------------------------------------------------------------------
 click:
         jsr     mouse_rel
         jsr     top_to_pos
         ldx     rel_y
         beq     @column
+        bpl     @below
+        lda     pos
+        ora     pos + 1
+        beq     @column                 ; the first line
+        jsr     pos_back
+        jsr     line_start
+        jmp     @column
+@below:
+        cpx     height
+        bcc     @row
+        ldx     height
 @row:
         jsr     next_line
         dex
@@ -621,7 +935,16 @@ click:
 @column:
         lda     rel_x
         clc
+        bmi     @left
         adc     left
+        bcc     @along
+        lda     #255
+        bne     @along                  ; always
+@left:
+        lda     left
+        beq     @along
+        sbc     #0                      ; C clear: one less
+@along:
         sta     column
         jsr     along_line
         jmp     pos_to_cursor
@@ -699,7 +1022,8 @@ rows_to_cursor:
         rts
 
 ; ------------------------------------------------------------------------
-; The memo's state: drawn again with the focus, its cursor blinking then.
+; The memo's state: drawn again with the focus, its cursor blinking then,
+; and the Edit menu's commands disabled without it.
 ;
 ; @param A  the SF_ bit; X 0 to clear it
 ; ------------------------------------------------------------------------
@@ -712,22 +1036,79 @@ memo_set_state:
         pha
         lda     #SF_FOCUSED
         jsr     view_set_state
-        jsr     draw_view
+        jsr     load_fields
         pla
-        beq     @stop
+        beq     @lost
+        jmp     show_selection
+@lost:
+        ldx     #COMMANDS_EDIT - 1
+@off:
+        txa
+        pha
+        clc
+        adc     #CM_CUT
+        jsr     disable_command
+        pla
+        tax
+        dex
+        bpl     @off
+        jsr     cursor_stop
+        jmp     draw_view
+
+; ------------------------------------------------------------------------
+; Enables Cut and Copy while text is selected, Paste while the clipboard
+; has text, and disables them otherwise. The command set is the active
+; window's, so only while the memo has the focus.
+; ------------------------------------------------------------------------
+update_commands:
+        jsr     selection
+        php
+        lda     #CM_CUT
+        jsr     set_command
+        plp
+        lda     #CM_COPY
+        jsr     set_command
+        lda     clip_type
+        eor     #CLIP_TEXT
+        cmp     #1                      ; C clear when it is text
+        lda     #CM_PASTE
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Enables or disables a command.
+;
+; @param A  the command
+; @param C  clear to enable it, set to disable it
+; ------------------------------------------------------------------------
+set_command:
+        bcs     @off
+        jmp     enable_command
+@off:
+        jmp     disable_command
+
+; ------------------------------------------------------------------------
+; Shows the blinking cursor, on at first, or none while text is selected.
+; ------------------------------------------------------------------------
+show_cursor:
+        jsr     selection
+        bcc     @none
         jmp     cursor_start
-@stop:
+@none:
         jmp     cursor_stop
 
 ; ------------------------------------------------------------------------
-; Draws the memo; the cursor's cell is reversed while it has the focus
-; and the blinking cursor is in its shown half.
+; Draws the memo: what is selected reversed, or else the cursor's cell,
+; while it has the focus and the blinking cursor is in its shown half.
 ; ------------------------------------------------------------------------
 draw_memo:
         jsr     load_fields
-        jsr     top_to_pos
+        jsr     selection
         lda     #0
         sta     row
+        rol                             ; C clear when text is selected
+        eor     #1
+        sta     marked
+        jsr     top_to_pos
 @row:
         jsr     draw_line
         ldy     width
@@ -781,8 +1162,9 @@ draw_line:
 
 ; ------------------------------------------------------------------------
 ; Puts the character in A (put_space: a blank) at column, if that column
-; is shown; reversed when the cursor is at pos and showing, and the memo
-; has the focus. A shifted letter ($C1 to $DA, in other programs' files)
+; is shown; reversed when pos is selected, or the cursor is there and
+; showing, and the memo has the focus. A TAB shows as a blank. A shifted
+; letter ($C1 to $DA, in other programs' files)
 ; shows as its capital: bit 7 is left off here, and stays in the text.
 ; ------------------------------------------------------------------------
 put_space:
@@ -797,8 +1179,22 @@ put_char:
         bcs     @done
         tax
         tya
+        cmp     #TAB
+        bne     @code
+        lda     #' '
+@code:
         and     #$FF ^ REVERSED
         sta     buf_code,x
+        lda     marked
+        beq     @cursor
+        ldy     #from - text
+        jsr     pos_vs_field
+        bcc     @done
+        ldy     #to - text
+        jsr     pos_vs_field
+        bcc     @reverse
+        rts
+@cursor:
         jsr     pos_is_cursor
         bne     @done
         ldy     #V_STATE
@@ -807,6 +1203,7 @@ put_char:
         beq     @done
         lda     cursor_on
         beq     @done
+@reverse:
         lda     buf_code,x
         ora     #REVERSED
         sta     buf_code,x

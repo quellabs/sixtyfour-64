@@ -88,14 +88,11 @@ state_on:   .res 1
         .segment "RODATA"
 
 ; Commands of the demo's own.
-CM_CUT   = CM_USER
-CM_COPY  = CM_USER + 1
-CM_PASTE = CM_USER + 2
-CM_CLEAR = CM_USER + 3
-CM_DIALOG = CM_USER + 4
-CM_MESSAGE = CM_USER + 5
-CM_DIRECTORY = CM_USER + 6
-CM_NOTEPAD = CM_USER + 7
+CM_CLEAR = CM_USER
+CM_DIALOG = CM_USER + 1
+CM_MESSAGE = CM_USER + 2
+CM_DIRECTORY = CM_USER + 3
+CM_NOTEPAD = CM_USER + 4
 
 ; The commands disabled in every window.
 disabled:   .byte CM_QUIT, CM_CUT, CM_COPY, CM_PASTE

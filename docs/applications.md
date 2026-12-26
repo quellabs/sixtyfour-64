@@ -367,6 +367,13 @@ kept. Both calls of a pair belong in one event, with no dialog between.
 `clip_type` is a byte to read at any time: what is in the clipboard
 (`CLIP_TEXT`), or 0 when it is empty. Paste only a type you know.
 
+An Edit menu uses the system's commands `CM_CUT`, `CM_COPY` and `CM_PASTE`
+(C=+X, C=+C, C=+V), which go to the view with the focus. That view enables
+those that would do something (`enable_command`, `disable_command`) when it
+gets the focus and when its selection or the clipboard changes, and
+disables them when it loses the focus: `update_commands` and
+`memo_set_state` in `apps/memo.inc`.
+
 ## Segments
 
 An application can keep parts of its code out of memory until they are

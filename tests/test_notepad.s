@@ -3,7 +3,9 @@
 ; makes the text's handle grow, and is refused with a box, the text kept,
 ; when there is no memory; a file is read whatever its length, up to
 ; TEXT_SIZE; one that is longer, does not fit or cannot be read leaves
-; the text without a name; Save writes what was read.
+; the text without a name; Save writes what was read. Selecting with C=
+; and by dragging, cutting, copying and pasting, with a clipboard of CLIP
+; bytes, and which of the Edit menu's commands are enabled.
 ;
 ; The desktop's jump table is a stand-in, every entry doing nothing but
 ; error_box (counted), message_box (answers No: changes are not saved),
@@ -26,6 +28,7 @@
 HEAP            = 6144
 T_OWNER         = 20
 T_ERROR         = 99            ; do_io's failure
+CLIP            = CL_DATA + 1000
 
         .segment "ROOM"         ; MAIN_ROOM: the desktop's jump table, then
         .res    CLASS_TABLE + 12 * 16 - MAIN_ROOM       ; the classes
@@ -50,6 +53,12 @@ t_wrong:    .res 1              ; the bytes written that were not the file's
 t_count:    .res 2
 t_block:    .res 2
 t_first:    .res 1              ; the first cell drawn last
+t_enabled:  .res 3              ; Cut, Copy and Paste: 1 when enabled
+t_clip:     .res CLIP           ; the clipboard
+t_new:      .res 1              ; not 0 between clip_new and clip_done
+t_open:     .res 1              ; not 0 between clip_open and clip_close
+t_full:     .res 1              ; not 0: the clipboard has no room
+t_event:    .res 1              ; t_get_event's next
 t_heap:     .res HEAP
 
         .segment "CODE"
@@ -67,6 +76,58 @@ t_heap:     .res HEAP
 .macro EXPECT_WORD address, value
         EXPECT  address, <(value)
         EXPECT  address + 1, >(value)
+.endmacro
+
+; Has the memo take a key, with modifiers.
+.macro KEY code, mods
+        lda     #code
+        ldx     #mods
+        jsr     t_key
+.endmacro
+
+.macro COMMAND command
+        lda     #command
+        jsr     t_command
+.endmacro
+
+; The mouse in the memo at a column and a row, for a press or the drag.
+.macro MOUSE column, line
+        lda     #<(column)
+        sta     rel_x
+        lda     #<(line)
+        sta     rel_y
+.endmacro
+
+; Which of Cut, Copy and Paste are enabled.
+.macro ENABLED cut, copied, pasted
+        EXPECT  t_enabled, cut
+        EXPECT  t_enabled + 1, copied
+        EXPECT  t_enabled + 2, pasted
+.endmacro
+
+; The text is what the string says.
+.macro EXPECT_TEXT string
+        .local  bytes, over
+        inc     t_check
+        lda     #<bytes
+        ldx     #>bytes
+        ldy     #.strlen(string)
+        jsr     t_same
+        jmp     over
+bytes:  .byte   string
+over:
+.endmacro
+
+; Types a string into the memo.
+.macro TYPE string
+        .local  bytes, over
+        lda     #<bytes
+        ldx     #>bytes
+        ldy     #.strlen(string)
+        jsr     t_type
+        jmp     over
+bytes:  .byte   string
+over:
 .endmacro
 
 .macro OPEN_FILE length
@@ -114,6 +175,15 @@ _main:
         POKE_JMP message_box, t_no
         POKE_JMP target_call, t_target
         POKE_JMP write_row, t_row
+        POKE_JMP enable_command, t_enable
+        POKE_JMP disable_command, t_disable
+        POKE_JMP clear_event, t_clear
+        POKE_JMP get_event, t_get_event
+        POKE_JMP queue_peek, t_empty
+        POKE_JMP clip_new, t_clip_new
+        POKE_JMP clip_done, t_clip_done
+        POKE_JMP clip_open, t_clip_open
+        POKE_JMP clip_close, t_clip_close
         lda     #<memo
         sta     self
         lda     #>memo
@@ -242,9 +312,417 @@ _main:
         sta     t_first
         EXPECT  t_first, 'A' | REVERSED
 
+        ; Selecting with C= and the cursor keys; copied; the text stays.
+        lda     #0
+        sta     clip_type
+        sta     cursor_on
+        lda     #16
+        sta     memo + V_H
+        lda     #33
+        sta     memo + V_W
+        jsr     drop_text
+        jsr     memo_reset
+        ENABLED 0, 0, 0
+        TYPE    "ONE TWO"
+        EXPECT_TEXT "ONE TWO"
+        KEY     KEY_LEFT, MOD_CBM
+        KEY     KEY_LEFT, MOD_CBM
+        KEY     KEY_LEFT, MOD_CBM
+        EXPECT_WORD memo + M_CURSOR, 4
+        EXPECT_WORD memo + M_ANCHOR, 7
+        ENABLED 1, 1, 0
+        COMMAND CM_COPY
+        EXPECT  t_clip + CL_LENGTH, 3
+        EXPECT  t_clip + CL_DATA, 'T'
+        EXPECT  t_clip + CL_DATA + 2, 'O'
+        EXPECT_TEXT "ONE TWO"
+        ENABLED 1, 1, 1
+
+        ; A cursor key alone ends the selection; the paste goes in there.
+        KEY     KEY_HOME, 0
+        ENABLED 0, 0, 1
+        EXPECT  t_first, 'O'
+        COMMAND CM_PASTE
+        EXPECT_TEXT "TWOONE TWO"
+        EXPECT_WORD memo + M_CURSOR, 3
+        EXPECT  t_open, 0
+
+        ; Cut, from the start; what is selected is drawn reversed.
+        KEY     KEY_LEFT, MOD_CBM
+        KEY     KEY_LEFT, MOD_CBM
+        KEY     KEY_LEFT, MOD_CBM
+        EXPECT  t_first, 'T' | REVERSED
+        COMMAND CM_CUT
+        EXPECT_TEXT "ONE TWO"
+        EXPECT_WORD memo + M_CURSOR, 0
+        ENABLED 0, 0, 1
+
+        ; Typing, DEL and a paste take the selection's place.
+        KEY     KEY_RIGHT, MOD_CBM
+        KEY     KEY_RIGHT, MOD_CBM
+        KEY     'x', 0
+        EXPECT_TEXT "xE TWO"
+        EXPECT_WORD memo + M_CURSOR, 1
+        EXPECT_WORD memo + M_ANCHOR, 1
+        KEY     KEY_RIGHT, MOD_CBM
+        KEY     KEY_DELETE, 0
+        EXPECT_TEXT "x TWO"
+        KEY     KEY_DELETE, 0
+        EXPECT_TEXT " TWO"
+        KEY     KEY_DELETE, 0           ; nothing before it
+        EXPECT_TEXT " TWO"
+        KEY     KEY_DOWN, MOD_CBM       ; the last line: nothing
+        ENABLED 0, 0, 1
+        KEY     KEY_RIGHT, MOD_CBM
+        COMMAND CM_PASTE
+        EXPECT_TEXT "TWOTWO"
+
+        ; Any other key with C= is not the memo's.
+        KEY     'a', MOD_CBM
+        EXPECT_TEXT "TWOTWO"
+        EXPECT  event + EVENT_TYPE, EV_KEY_DOWN
+        KEY     KEY_HOME, MOD_CBM
+        EXPECT  event + EVENT_TYPE, EV_KEY_DOWN
+        EXPECT_WORD memo + M_CURSOR, 3
+        EXPECT_WORD memo + M_ANCHOR, 3
+        KEY     KEY_CLEAR, MOD_CBM
+        EXPECT  event + EVENT_TYPE, EV_KEY_DOWN
+        EXPECT_WORD memo + M_CURSOR, 3
+        EXPECT_WORD memo + M_ANCHOR, 3
+
+        ; By dragging: a press at column 1, to column 4; then above the
+        ; text and left of it, to its start; a press ends it.
+        MOUSE   1, 0
+        lda     #EV_MOUSE_MOVE
+        jsr     t_press
+        EXPECT_WORD memo + M_ANCHOR, 1
+        EXPECT_WORD memo + M_CURSOR, 4
+        MOUSE   -5, -3
+        jsr     memo_drag_held
+        EXPECT_WORD memo + M_CURSOR, 0
+        EXPECT_WORD memo + M_ANCHOR, 1
+        MOUSE   30, 20                  ; below: the end
+        jsr     memo_drag_held
+        EXPECT_WORD memo + M_CURSOR, 6
+        EXPECT  held, 0
+        lda     #EV_MOUSE_UP
+        jsr     t_press
+        ENABLED 0, 0, 1
+
+        ; Over many lines the drag scrolls, a line a time, down and up.
+        jsr     drop_text
+        jsr     memo_reset
+        lda     #20
+        sta     t_count
+t_lines:
+        TYPE    "ab"
+        KEY     KEY_RETURN, 0
+        dec     t_count
+        bne     t_lines
+        KEY     KEY_CLEAR, 0
+        EXPECT_WORD memo + M_TOP, 0
+        MOUSE   1, 18
+        jsr     memo_drag_held
+        EXPECT_WORD memo + M_CURSOR, 49 ; line 16, column 1
+        EXPECT_WORD memo + M_TOP, 3
+        jsr     memo_drag_held
+        EXPECT_WORD memo + M_TOP, 6
+        MOUSE   1, -1
+        jsr     memo_drag_held
+        EXPECT_WORD memo + M_TOP, 3
+        EXPECT_WORD memo + M_CURSOR, 4
+
+        ; Left of a line scrolled sideways: a column a time.
+        jsr     drop_text
+        jsr     memo_reset
+        TYPE    "0123456789012345678901234567890123456789"
+        EXPECT  memo + M_LEFT, 8
+        MOUSE   -4, 0
+        jsr     memo_drag_held
+        EXPECT_WORD memo + M_CURSOR, 7
+        EXPECT  memo + M_LEFT, 7
+
+        ; A TAB pasted is kept, and shown as a blank.
+        jsr     drop_text
+        jsr     memo_reset
+        lda     #1
+        sta     t_clip + CL_LENGTH
+        lda     #0
+        sta     t_clip + CL_LENGTH + 1
+        lda     #TAB
+        sta     t_clip + CL_DATA
+        COMMAND CM_PASTE
+        EXPECT  t_first, ' '
+        EXPECT_WORD memo + M_LENGTH, 1
+        KEY     KEY_LEFT, MOD_CBM
+        lda     #0
+        sta     t_clip + CL_DATA
+        COMMAND CM_CUT
+        EXPECT  t_clip + CL_DATA, TAB
+
+        ; 600 bytes, over pages, moved up and down again: a file with a
+        ; byte in front, and all of it copied and pasted behind.
+        OPEN_FILE 600
+        jsr     memo_reset
+        KEY     'x', 0
+        KEY     KEY_DELETE, 0
+        inc     t_check
+        jsr     file_right
+        lda     #<600
+        sta     memo + M_CURSOR
+        lda     #>600
+        sta     memo + M_CURSOR + 1
+        COMMAND CM_COPY
+        EXPECT_WORD t_clip + CL_LENGTH, 600
+        KEY     KEY_LEFT, 0
+        KEY     KEY_RIGHT, 0
+        COMMAND CM_PASTE
+        EXPECT_WORD memo + M_LENGTH, 1200
+        EXPECT  memo + M_SIZE + 1, 5
+        jsr     t_twice
+
+        ; No room in the clipboard: a box, and Cut leaves the text.
+        inc     t_full
+        lda     #0
+        sta     t_errors
+        KEY     KEY_LEFT, MOD_CBM
+        COMMAND CM_CUT
+        EXPECT  t_errors, 1
+        EXPECT_WORD memo + M_LENGTH, 1200
+        dec     t_full
+
+        ; Too long to paste: refused whole, the selection kept.
+        OPEN_FILE TEXT_SIZE - 598
+        KEY     KEY_RIGHT, MOD_CBM
+        COMMAND CM_PASTE
+        EXPECT  t_errors, 1
+        EXPECT_WORD memo + M_LENGTH, TEXT_SIZE - 598
+        EXPECT_WORD memo + M_CURSOR, 1
+        EXPECT_WORD memo + M_ANCHOR, 0
+        EXPECT  t_open, 0
+        KEY     KEY_RIGHT, MOD_CBM      ; one more replaced: it just fits
+        COMMAND CM_PASTE
+        EXPECT  t_errors, 1
+        EXPECT_WORD memo + M_LENGTH, TEXT_SIZE
+
+        ; Full: a character is refused, but replaces what is selected.
+        KEY     'x', 0
+        EXPECT_WORD memo + M_LENGTH, TEXT_SIZE
+        KEY     KEY_LEFT, MOD_CBM
+        KEY     KEY_LEFT, MOD_CBM
+        KEY     'x', 0
+        EXPECT_WORD memo + M_LENGTH, TEXT_SIZE - 1
+
+        ; No memory to grow for a paste: a box, the text as it was.
+        OPEN_FILE 300
+        jsr     fill_heap
+        COMMAND CM_PASTE
+        EXPECT  t_errors, 1
+        EXPECT  t_open, 0
+        EXPECT_WORD memo + M_LENGTH, 300
+        inc     t_check
+        jsr     file_right
+
+        ; Without the focus the three are disabled; with it as they were.
+        ldx     #0
+        lda     #SF_FOCUSED
+        jsr     memo_set_state
+        ENABLED 0, 0, 0
+        ldx     #1
+        lda     #SF_FOCUSED
+        jsr     memo_set_state
+        ENABLED 0, 0, 1
+        EXPECT  held, 0
+
         lda     #0
         tax
         jmp     _exit
+
+; ------------------------------------------------------------------------
+; The checks' helpers for the selection.
+; ------------------------------------------------------------------------
+t_empty:
+        sec
+        rts
+
+t_key:
+        sta     event + EVENT_CODE
+        stx     event + EVENT_MODS
+        lda     #EV_KEY_DOWN
+        sta     event + EVENT_TYPE
+        jmp     text_event
+
+t_command:
+        sta     event + EVENT_COMMAND
+        lda     #EV_COMMAND
+        sta     event + EVENT_TYPE
+        jmp     text_event
+
+; A press where MOUSE put the mouse; then the event in A: a move is to
+; column 4 of the first line.
+t_press:
+        sta     t_event
+        lda     #EV_MOUSE_DOWN
+        sta     event + EVENT_TYPE
+        jmp     text_event
+
+t_get_event:
+        lda     t_event
+        sta     event + EVENT_TYPE
+        lda     #4
+        sta     rel_x
+        lda     #EV_MOUSE_UP            ; then the button is let go
+        sta     t_event
+        rts
+
+memo_drag_held:
+        jsr     hold
+        jsr     memo_drag
+        jmp     let_go
+
+t_type:
+        sta     t_block
+        stx     t_block + 1
+        sty     t_left
+        lda     t_block
+        sta     @from + 1
+        lda     t_block + 1
+        sta     @from + 2
+        lda     #0
+        sta     t_left + 1
+@char:
+        ldy     t_left + 1
+@from:
+        lda     $FFFF,y
+        ldx     #0
+        jsr     t_key
+        inc     t_left + 1
+        dec     t_left
+        bne     @char
+        rts
+
+t_same:
+        sta     @with + 1
+        stx     @with + 2
+        sty     t_left
+        cpy     memo + M_LENGTH
+        bne     @no
+        lda     memo + M_LENGTH + 1
+        bne     @no
+        jsr     hold
+        lda     memo + M_TEXT
+        sta     t_to
+        lda     memo + M_TEXT + 1
+        sta     t_to + 1
+        ldy     #0
+@byte:
+        lda     (t_to),y
+@with:
+        cmp     $FFFF,y
+        bne     @no
+        iny
+        cpy     t_left
+        bne     @byte
+        jmp     let_go
+@no:
+        jmp     t_fail
+
+; Fails unless the text is the file's 600 bytes twice.
+t_twice:
+        inc     t_check
+        jsr     hold
+        lda     memo + M_TEXT
+        sta     t_to
+        lda     memo + M_TEXT + 1
+        sta     t_to + 1
+        ldx     #2
+@time:
+        lda     #0
+        sta     t_at
+        sta     t_at + 1
+@byte:
+        jsr     t_byte
+        ldy     #0
+        cmp     (t_to),y
+        beq     :+
+        jmp     t_fail
+:       inc     t_to
+        bne     :+
+        inc     t_to + 1
+:       inc     t_at
+        bne     :+
+        inc     t_at + 1
+:       lda     t_at
+        cmp     #<600
+        bne     @byte
+        lda     t_at + 1
+        cmp     #>600
+        bne     @byte
+        dex
+        bne     @time
+        jmp     let_go
+
+t_enable:
+        ldx     #1
+        bne     t_enabling              ; always
+t_disable:
+        ldx     #0
+t_enabling:
+        sec
+        sbc     #CM_CUT
+        tay
+        txa
+        sta     t_enabled,y
+        rts
+
+t_clear:
+        lda     #EV_NOTHING
+        sta     event + EVENT_TYPE
+        rts
+
+; The clipboard, never both open and new; the text may not be locked then,
+; as the allocator could not move it.
+t_clip_new:
+        ldy     t_full
+        bne     @no
+        ldy     held
+        bne     @fail
+        sta     t_clip + CL_LENGTH
+        stx     t_clip + CL_LENGTH + 1
+        inc     t_new
+        lda     #<t_clip
+        ldx     #>t_clip
+        clc
+        rts
+@no:
+        sec
+        rts
+@fail:
+        jmp     t_fail
+
+t_clip_done:
+        dec     t_new
+        bne     t_clip_wrong
+        lda     #CLIP_TEXT
+        sta     clip_type
+        rts
+
+t_clip_open:
+        lda     t_new
+        ora     t_open
+        bne     t_clip_wrong
+        inc     t_open
+        lda     #<t_clip
+        ldx     #>t_clip
+        clc
+        rts
+
+t_clip_close:
+        dec     t_open
+        bne     t_clip_wrong
+        rts
+t_clip_wrong:
+        jmp     t_fail
 
 t_fail:
         lda     t_check
