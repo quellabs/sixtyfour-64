@@ -316,13 +316,17 @@ kinds are `KIND_LIBRARY` (18) and `KIND_WIDGET` (17), and where a library
 is asked for, both are taken.
 
 **Packed files.** The build packs applications, libraries and widgets
-(not extensions) with exomizer, all after the header, so each is a third
-smaller on the disk and is read that much faster. Bit 7 of the kind in the file's header (`KIND_PACKED`)
-says a file is packed, and the header option `O65_PACKED` its size
-unpacked. The system unpacks it as it is read, with exomizer's
-decruncher (the routine the system itself is unpacked with at start),
-into a block it gives back once the file is loaded. A program does
-nothing for it; the tag in memory never has the bit.
+(not extensions) with exomizer, their code and their data, so each is
+smaller on the disk and is read that much faster. Bit 7 of the kind in
+the file's header (`KIND_PACKED`) says a file is packed. The system
+unpacks each part straight into its place as it is read, with exomizer's
+decruncher (the routine the system itself is unpacked with at start).
+Libraries and widgets have their relocation tables packed too, the
+header option `O65_PACKED` giving their size unpacked: the system
+unpacks those into a block it gives back once the file is loaded. An
+application's tables are plain, so loading it takes no room beyond its
+own, which counts when other applications are running. A program does
+nothing for any of this; the tag in memory never has the bit.
 
 ## Segments
 

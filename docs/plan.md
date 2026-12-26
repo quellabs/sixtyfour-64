@@ -875,9 +875,13 @@ library that also gives view classes.
   third stream, with its size unpacked in a header option
   (`O65_PACKED`): the loader unpacks that
   into a block of its own, reads the tables from there and gives the
-  block back. Applications, libraries and widgets pack them (1 to 3
-  blocks smaller each); main programs (DESKTOP) do not, as they load
-  while the boot loader is in memory and the heap is shortest. The
+  block back. Libraries and widgets pack them (1 to 3 blocks smaller
+  each); main programs (DESKTOP) do not, as they load while the boot
+  loader is in memory and the heap is shortest, and since 2026-12-26
+  applications do not either: an application is read while others run,
+  and the block for its tables (3,188 bytes for `CALC64`, 1,359 for
+  `NOTEPAD`) was the room that ran out first (*The clipboard*, *Building
+  it*). That costs 19 blocks on the disk over all the applications. The
   packed bytes never sit in memory.
   The decruncher writes wherever a stream takes it, so a garbled one
   (2026-12-20: the disk rewritten under a running VICE) unpacked
