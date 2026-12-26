@@ -22,7 +22,7 @@
         .import load_file, start_load, kxt_load, skip_name, use_list
         .import owners_end, screen_reset
         .import __MAINBSS_RUN__, __MAINBSS_SIZE__
-        .import copy_down, set_r1
+        .import copy_down, set_r1, word_at_r1 ; memory.s's
         .importzp block_size
         .import error_halt, nmi_ignore, system_crash, hooks_forget
         .importzp r0, r1, r2, r3
@@ -77,7 +77,7 @@ main_run:
         txs
         lda     main_tag_hi
         beq     @cannot
-        ldy     #TAG_RUN
+        ldy     #TAG_RUN + 1
         jsr     main_entry
 
         jsr     hooks_forget            ; first: they may be in its memory
@@ -139,7 +139,7 @@ prepare:
         jsr     use_list
         sty     main_why                ; a library's: why
         bcs     @failed
-        ldy     #TAG_BOOT
+        ldy     #TAG_BOOT + 1
         bne     main_entry              ; always
 @failed:
         lda     #0
@@ -183,14 +183,12 @@ main_tag_hi = main_tag_lo + 2
 ; ------------------------------------------------------------------------
 ; Calls an entry of the main program's tag, r1 pointing at the tag.
 ;
-; @param Y  TAG_BOOT or TAG_RUN
+; @param Y  TAG_BOOT + 1 or TAG_RUN + 1: its high byte
 ; ------------------------------------------------------------------------
 main_entry:
         jsr     tag_to_r1
-        lda     (r1),y
+        jsr     word_at_r1
         sta     r0
-        iny
-        lda     (r1),y
-        sta     r0 + 1
+        stx     r0 + 1
         jmp     (r0)
 

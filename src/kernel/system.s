@@ -14,8 +14,8 @@
 
         .export system_start, screen_reset
 
-        .import video_text, keyboard_init, events_init, devices_init, irq_init
-        .import mem_init, error_halt, reset, video_kernel
+        .import screen_ready, keyboard_init, events_init, devices_init, irq_init
+        .import mem_init, error_halt, reset
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
         .import ext_start_over
         .import kxt_identify, main_load, main_run
@@ -254,8 +254,8 @@ screen_reset:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Turns the picture on again. screen_ready turns it off (border colour
-; only).
+; Turns the picture on again. screen_ready (video.s) turns it off (border
+; colour only).
 ;
 ; Bit 7 is cleared in both: written, it is bit 8 of the IRQ's raster line
 ; (irq.s's are all below 256); read, it is bit 8 of the beam's line.
@@ -267,15 +267,3 @@ screen_on:
         ora     #%00010000
         sta     VIC_CTRL1
         rts
-
-; ------------------------------------------------------------------------
-; Turns the picture off, points the VIC-II at bank 3 (screen $C000,
-; characters $C800) and makes the text screen ready, in the theme's
-; colours: blue paper, a light blue border (video_text).
-; ------------------------------------------------------------------------
-screen_ready:
-        lda     VIC_CTRL1
-        and     #%01101111
-        sta     VIC_CTRL1
-        jsr     video_kernel            ; bank 3, text, $C000 and $C800
-        jmp     video_text

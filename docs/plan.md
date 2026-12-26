@@ -1562,15 +1562,16 @@ and X:
 
 | Field | Size | What |
 |---|---|---|
-| device, unit | 2 | the device it is for, and which part of it |
-| command | 1 | open, read, write, close, and the kind's own |
+| actual | 2 | how much was done |
 | error | 1 | set by the extension |
-| position | 4 | as the command says |
-| length, actual | 4 | how much to do, how much was done |
-| data | 2 | where the data is or goes (a name, for open) |
 | done | 1 | set by the extension when it replies |
 | reply to | 2 | the view to tell when done, or 0 |
 | next | 2 | the link of the list it waits in |
+| device, unit | 2 | the device it is for, and which part of it |
+| command | 1 | open, read, write, close, and the kind's own |
+| position | 4 | as the command says |
+| length | 2 | how much to do |
+| data | 2 | where the data is or goes (a name, for open) |
 
 A drive needs only four commands: open, read, write and close of a unit
 (a secondary address). The directory is `$` opened on unit 0, read as
@@ -4649,6 +4650,74 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       `follow` compared the new size with the smallest one unsigned, so
       a negative size passed, and dropping the outline there left the
       window with it.
+
+  An eighth kernel size pass (2026-12-26): 61 bytes of the high area
+  (67 of code, less 6 of constant data added), 1,097 free in it after.
+  No zero page was added (52 bytes, as before) and the start code is as
+  large as it was; the file on the disk is 29 bytes smaller packed.
+  Seven passes had been over this code: what was left is small. What
+  programs see of it: a request's fields lie in another order (the
+  `REQUEST` macro and the `RQ_` names are as they were, so a program is
+  only built again), and a file with no tag, or one built for another
+  jump table, is refused once its text is read, before its data.
+  - **The loader** (23): the tag is checked when the text is read, in
+    `take_room`, where the text's length is in A and X already (no
+    relocation changes the tag's first bytes), so `check_tag` and the
+    jump to it are gone and `relocate_all` goes on into `relocate` for
+    the data. Fixing a value is part of `relocate`'s loop (`fix` and
+    `add_low` are gone): the low byte is added in one place for a low
+    byte and for a word, the kind kept on the stack, its bit 7 telling
+    the word. The errors' ladder ends with `no_room`, next to
+    `take_room`, and `table_made` stands before `read_header`, so both
+    fail by a branch: of three trampolines one `jmp bad` is left.
+  - **Requests** (10): what `begin_io` clears (`RQ_ACTUAL`, `RQ_ERROR`,
+    `RQ_DONE`) is a request's first four bytes, cleared in one loop;
+    `RQ_REPLY` and `RQ_NEXT` follow, then what the program fills in.
+    `do_io` and `io_reply` step from one field to the next. The sixth
+    pass left this out because programs lay requests out; they all do
+    it with `REQUEST`.
+  - **The allocator** (10): `mem_cut_block` takes the block in A and X,
+    its size given to `set_want` first (the loader has both at hand);
+    `bring_sized` sets `r1` with `set_r1`; `join` and `next_block` test
+    for the heap's end in one place (`past_end`); `first_group` loads
+    `groups` itself.
+  - **The screen** (9): `video_text` sets `copy_down`'s three words
+    from a table of 6 bytes; `screen_ready` is in `video.s` and goes on
+    into it; `video_mode` takes bit 7 of `$D011` from the mode, which
+    has none, in the merge it does anyway.
+  - **Keys** (4): CTRL and C= become two bits of `modifiers` by one
+    add, which carries CTRL's bit up beside C='s, and four shifts.
+  - The rest (5): `main_entry` reads its entry with `word_at_r1`;
+    `kexts_ended` calls a KEXT's entry by an address written into its
+    `jsr` (`call_r0` is gone); `file_byte` clears `chunk_at` where A is
+    0 already.
+  - The tests follow: `test_memory` (`mem_cut_block`). `sixtyfour-docs`
+    follows: the request's table, the loader's order of reading.
+  - Checked in VICE, driven through its monitor: the desktop starts,
+    FILER lists the disk, CALC64 loads and takes keys; FILER, CALC64 and
+    NOTEPAD together, in both orders; an application that ends gives
+    back its memory to the byte (CALC64's 9,788, FILER's 3,600), also
+    with an REU and its extensions loaded; `modifiers` out of
+    `keyboard_scan`'s own code, the row written just before it reads it
+    (CTRL 2, C= 4, both 6, with SHIFT 7); a BRK in the system's memory
+    shows the error page with its address. Not checked: blocks going
+    out to the REU and back in VICE (the unit tests do that), and
+    nothing on a real C64.
+  - Looked at and not done: the round given to hooks as `$00` and `$80`
+    (2 bytes: a program's hook sees another number); `keyboard_scan`
+    in front of `key_frame` (3 bytes: the scan out of its module);
+    `key_frame`'s two working bytes in the zero page (7 bytes: there
+    for the size alone); one walk of the blocks for all eight (8 bytes:
+    a call through a pointer for every block); `div32` by trial
+    subtraction (3 bytes, slower); a queue of requests with no last
+    one (3 bytes: every request walks the queue); `new_group` through
+    `mem_new_block` (1 byte: the groups would go to the heap's top with
+    the fixed blocks); the bank set by one routine for `video_mode` and
+    `video_restore` (1 byte); a BRK told by the VIC-II's flag and not
+    the B flag (3 bytes: with interrupts off and a raster interrupt
+    waiting, a BRK would pass for it); shorter texts on the error page
+    (the words are the user's). `key_frame`, `queue_put`, the hooks,
+    the libraries and the arithmetic were read again and gave nothing.
 
   A seventh kernel size pass (2026-12-26): 166 bytes of the high area
   (161 of code, 5 of variables), 1,036 free in it after; it had 870 left

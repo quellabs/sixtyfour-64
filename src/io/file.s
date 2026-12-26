@@ -472,7 +472,9 @@ file_byte:
         lda     file_rq + RQ_ERROR      ; IO_END, or an error, with the last
         bne     @out                    ; ones: C set, none
 
-        ; The next chunk; r0 to r3 wait on the stack meanwhile.
+        ; The next chunk, read from its start; r0 to r3 wait on the stack
+        ; meanwhile.
+        sta     chunk_at                ; (A is 0)
         tax
 @save:
         lda     r0,x
@@ -482,8 +484,6 @@ file_byte:
         bne     @save
 
         jsr     read_chunk
-        lda     #0
-        sta     chunk_at
 
         ldx     #7
 @restore:

@@ -16,7 +16,7 @@
         .include "hw.inc"
         .include "video.inc"
 
-        .export video_mode, video_kernel, video_save, video_restore, video_text
+        .export video_mode, video_kernel, video_save, video_restore, screen_ready
         .export screen_clear, screen_paint
         .export sprite_take, sprite_give
         .export sprites_taken           ; for the tests
@@ -45,6 +45,12 @@ sprites_taken: .res 1           ; a bit for each sprite taken
 ; last one read).
 vic_kept:   .byte   <VIC_CTRL1, <VIC_MEMPTR, <VIC_CTRL2, <VIC_SPR_ENABLE, <VIC_BORDER, <VIC_PAPER
         .assert * - vic_kept = VIC_KEPT, error, "vic_kept's length"
+
+; video_text's copy of the font, as copy_down takes it: to (r1), from
+; (r2), how many bytes (block_size).
+font_copy:  .word   CHARSET, CHARROM_SET2, 256 * 8
+font_copy_end:
+        .assert r2 = r1 + 2 && block_size = r1 + 4, error, "font_copy fills r1, r2 and block_size"
 
         .segment "HICODE"
 
@@ -86,11 +92,11 @@ video_mode:
         sta     CIA2_PRA
         sty     VIC_MEMPTR
         .assert D011_MODE = VM_BITMAP | VM_EXTENDED && D016_MODE = VM_MULTI_TEXT, error, "VM_ modes are the VIC-II's bits"
-        txa                             ; the mode's bits from X, the rest as
-        eor     VIC_CTRL1               ; they are
-        and     #D011_MODE
+        .assert VM_END <= $80, error, "a mode's bit 7 is the raster's bit 8, clear"
+        txa                             ; the mode's bits from X, and its bit
+        eor     VIC_CTRL1               ; 7 (0: the raster's bit 8), the rest
+        and     #D011_MODE | <~D011_WRITE ; as they are
         eor     VIC_CTRL1
-        and     #D011_WRITE
         sta     VIC_CTRL1
         txa
         eor     VIC_CTRL2
@@ -101,6 +107,23 @@ video_mode:
         clc
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Turns the picture off (border colour only; system.s's screen_on turns
+; it on again), points the VIC-II at bank 3 (screen $C000, characters
+; $C800) and makes the text screen ready, in the theme's colours: blue
+; paper, a light blue border.
+;
+; Bit 7 of $D011 is cleared: written, it is bit 8 of the IRQ's raster
+; line (irq.s's are all below 256); read, it is bit 8 of the beam's line.
+; Written back as read below line 256, the IRQ would never come.
+; ------------------------------------------------------------------------
+screen_ready:
+        lda     VIC_CTRL1
+        and     #%01101111
+        sta     VIC_CTRL1
+        jsr     video_kernel            ; bank 3, text, $C000 and $C800
+                                        ; on into video_text
 
 ; ------------------------------------------------------------------------
 ; Makes the kernel's text screen ready while the picture is off: $C000
@@ -125,16 +148,12 @@ video_text:
         sei
         lda     #BANK_CHARROM
         sta     CPU_PORT
-        lda     #0
-        sta     r2
-        sta     r1
-        sta     block_size
-        lda     #>CHARROM_SET2
-        sta     r2 + 1
-        lda     #>CHARSET
-        sta     r1 + 1
-        lda     #>(256 * 8)
-        sta     block_size + 1
+        ldx     #font_copy_end - font_copy - 1
+@copy:
+        lda     font_copy,x             ; copy_down's r1, r2 and size
+        sta     r1,x
+        dex
+        bpl     @copy
         jsr     copy_down
         lda     #BANK_IO
         sta     CPU_PORT
