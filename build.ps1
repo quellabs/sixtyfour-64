@@ -215,7 +215,7 @@ if (-not (Test-Path $exomizer) -or -not (Test-Path $exodecrunch)) {
 # The kernel's decruncher (src/io/decrunch.s): exomizer's own with its
 # zero page moved to the 6 bytes from UNPACK_ZP on, but for where it
 # writes, which is r0, set by the loader: so it reads only its bit buffer
-# at its start, not that address. Its table made, it calls table_made.
+# at its start, not that address.
 # It asks the loader before it writes: a literal comes from get_literal,
 # and take_sequence gives a sequence's length before it is copied.
 # Its table is 16 bytes shorter: the high bytes of the 16 length entries,
@@ -239,7 +239,6 @@ $changes = @(
     @('(?m)^zp_dest_lo = zp_bitbuf \+ 1', 'zp_dest_lo = r0'),
     @('(?m)^zp_dest_hi = zp_bitbuf \+ 2', 'zp_dest_hi = r0 + 1'),
     @('(?m)^        ldx #3\r?\n        mac_init_zp', "        jsr get_crunched_byte`n        sta zp_bitbuf"),
-    @('(?m)^        ldy zp_dest_lo', "        jsr table_made`n        ldy zp_dest_lo"),
     @('(?m)^        jsr get_crunched_byte(\r?\n        sta \(zp_dest_lo\),y)', '        jsr get_literal$1'),
     @('(?m)^        ldx zp_len_lo(\r?\n(?:;.*\r?\n)+copy_next:)', '        jsr take_sequence$1'),
     @('(?m)^tabl_hi = decrunch_table \+ encoded_entries \* 2', 'tabl_hi = decrunch_table + encoded_entries * 2 - 16'),
@@ -407,55 +406,22 @@ function Add-TagOption([string]$o65) {
     [IO.File]::WriteAllBytes($o65, $result)
 }
 
-# The longest sequence a stream may copy (exomizer's -M). The loader
-# (src/io/o65.s, whose MAX_SEQUENCE it must be) refuses a stream whose
-# table could give one of twice that or more, which no table for it
-# does (at most 58 for 32), and leaves room for what a stream can write
-# past its part's end. 32 costs some 12 bytes over all the programs.
+# The longest sequence a stream may copy (exomizer's -M). The kernel's
+# decruncher keeps a length in one byte (src/io/decrunch.s), so it must
+# stay under 256; 32 costs some 12 bytes over all the programs.
 $MAX_SEQUENCE = 32
-
-# The longest sequence a stream's table can give: the sum of its 16
-# length entries' ranges. The decruncher reads each entry as 4 bits
-# from a buffer of bits (a byte, then 7 bits a byte read), the lowest
-# bit meaning 8 bits more.
-function Get-TableReach([byte[]]$stream) {
-    $at = 1
-    $buffer = [int]$stream[0]
-    $reach = 0
-    for ($entry = 0; $entry -lt 16; $entry++) {
-        $value = 0
-        for ($i = 0; $i -lt 4; $i++) {
-            $buffer = $buffer -shl 1
-            $bit = $buffer -shr 8
-            $buffer = $buffer -band 0xFF
-            if ($buffer -eq 0) {
-                $buffer = ([int]$stream[$at] -shl 1) -bor $bit
-                $at++
-                $bit = $buffer -shr 8
-                $buffer = $buffer -band 0xFF
-            }
-            $value = ($value -shl 1) -bor $bit
-        }
-        $reach += 1 -shl (($value -shr 1) + 8 * ($value -band 1))
-    }
-    return $reach
-}
 
 # Packs bytes with exomizer ("level -f", sequences at most $MAX_SEQUENCE
 # long; no literal sequences, no offsets used again: src/io/decrunch.s
 # leaves both out) as one stream, the address it starts with left off: the loader
-# gives its own. Fails on a stream the loader would refuse.
+# gives its own.
 function Pack-Stream([byte[]]$bytes) {
     $plain = Join-Path $build 'pack.prg'
     $exo = Join-Path $build 'pack.exo'
     [IO.File]::WriteAllBytes($plain, [byte[]](@([byte]0, [byte]0x10) + $bytes))
     Invoke-Tool $exomizer @('level', '-f', '-q', '-c', '-P', '7', '-M', $MAX_SEQUENCE, $plain, '-o', $exo)
     $packed = [IO.File]::ReadAllBytes($exo)
-    $stream = [byte[]]$packed[2..($packed.Length - 1)]
-    if ((Get-TableReach $stream) -ge 2 * $MAX_SEQUENCE) {
-        throw "a packed stream the loader would refuse: its table reaches too far"
-    }
-    return ,$stream
+    return ,[byte[]]$packed[2..($packed.Length - 1)]
 }
 
 # Packs an o65 file's text and data (src/io/o65.s), each as a stream of
@@ -756,6 +722,31 @@ if ($Test) {
         }
         [IO.File]::WriteAllBytes((Join-Path $build ('spoilt_' + $spoil[0] + '.o65')), $spoilt)
     }
+    # Where its three streams start in the file (build\packed_rest.at,
+    # three words), for test_o65 to garble the text's and the data's: the
+    # sample's parts packed once more for their lengths, which must end
+    # at the file's end.
+    $plain = [IO.File]::ReadAllBytes((Join-Path $build 'sample.o65'))
+    $at = 26
+    while ($plain[$at] -ne 0) {
+        $at += $plain[$at]
+    }
+    $at++
+    $starts = @($body + 1)
+    foreach ($field in @(10, 14)) {
+        $length = $plain[$field] + 256 * $plain[$field + 1]
+        $part = [byte[]]::new($length)
+        [Array]::Copy($plain, $at, $part, 0, $length)
+        $starts += $starts[-1] + (Pack-Stream $part).Length
+        $at += $length
+    }
+    $rest = [byte[]]::new($plain.Length - $at)
+    [Array]::Copy($plain, $at, $rest, 0, $rest.Length)
+    if ($starts[2] + (Pack-Stream $rest).Length -ne $bytes.Length) {
+        throw "packed_rest.o65's streams are not where the build takes them to be"
+    }
+    [IO.File]::WriteAllBytes((Join-Path $build 'packed_rest.at'),
+        [byte[]]($starts | ForEach-Object { $_ -band 0xFF; $_ -shr 8 }))
 
     $failed = 0
     foreach ($testFile in Get-ChildItem (Join-Path $root 'tests') -Filter 'test_*.s') {

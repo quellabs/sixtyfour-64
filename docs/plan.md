@@ -901,18 +901,20 @@ library that also gives view classes.
   (2026-12-20: the disk rewritten under a running VICE) unpacked
   FILER's tables 3 bytes past their block, onto the next block's
   header, and the heap walk then looped for ever. Since then the
-  loader checks every stream: exomizer packs with `-M 32` (sequences
-  of at most 32 bytes, some 12 bytes more over all the programs), a
-  stream whose table could give one of 64 or more is refused (the
-  build checks none does), and the stream must end at the part's end
-  exactly; else `O65_BAD`. Until 2026-12-26 the decruncher was checked
-  each time it asked for a byte; between two bytes it could still write
-  96 bytes, so each part was unpacked into a block 96 bytes longer, cut
+  loader checks every stream: what it writes is counted, and the stream
+  must end at the part's end exactly; else `O65_BAD`. Until 2026-12-26
+  the decruncher was checked each time it asked for a byte; between two
+  bytes it could still write 96 bytes (exomizer packs with `-M 32`,
+  sequences of at most 32 bytes, some 12 bytes more over all the
+  programs, and a stream whose table could give one of 64 or more was
+  refused), so each part was unpacked into a block 96 bytes longer, cut
   back once read. Now it asks before it writes: each literal and each
   sequence is counted off what is left of the part first, and one that
   would go past the end fails with nothing written, so a part is
   unpacked into a block of its own size (*Packed parts in blocks of
-  their own size*).
+  their own size*). The table a stream starts with is no longer
+  checked (2026-12-27, *The table check gone*): whatever lengths it
+  gives, each is counted before it is written.
   Packing all saves 35-45% of a library (the text alone only some 22%:
   the relocation tables pack well); FILEDLG went from 7 blocks to 5
   (4 once DIRECTORY was out of it), LISTBOX from 6 to 4, SCROLLBAR from
@@ -4658,6 +4660,62 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       a negative size passed, and dropping the outline there left the
       window with it.
 
+  The table check gone (2026-12-27): the loader no longer checks the
+  table a stream starts with. 41 bytes of the kernel's code (1,240 free
+  in the high area after) and a zero page byte (49 in use).
+  - **What it was for:** `table_made`, called by the decruncher once
+    its table was built, refused a stream whose length entries did not
+    rise or reached 64 or more. That bounded what the decruncher could
+    write between two bytes read, while reading was what the loader
+    counted. Since *Packed parts in blocks of their own size* every
+    literal and every sequence is counted before it is written, and
+    the check only kept a length at 1 to 63.
+  - **Now** `take_sequence` takes a length of 0 for the 256 bytes the
+    decruncher's loop copies for it: a page off `left`. `table_made`,
+    its zero page byte (`got`), `MAX_SEQUENCE` and the build's check
+    of every stream's table (`Get-TableReach`) are gone, and the
+    decruncher no longer exports its table. Packing stays at `-M 32`:
+    the decruncher keeps a length in one byte, and longer sequences
+    would gain some 12 bytes over all the programs. The files on the
+    disk are the same.
+  - **What a garbled table does now:** nothing is written past the
+    part, as before. The stream is refused (`O65_BAD`) when it does not
+    end at the part's end or the file runs out first; when it happens
+    to end there the part is loaded with wrong bytes, as a stream
+    garbled after its table always was. Measured on the packed sample
+    (sim65, one load a run), with one random byte of the 26 the text's
+    stream starts with changed, 300 times, and with two, 300 times:
+    wrong text was loaded 52 times (two bytes: 58) of 300; with the
+    check 52 (38). What the check refused more of was mostly harmless:
+    158 (233) refused with it, 108 (171) without, the others loading
+    right (entries the stream does not use). Of the 1,800 loads with
+    the text's or the data's stream garbled none broke the heap or
+    wrote outside it.
+  - **Found by the new test, and older than this change: a relocation
+    table is trusted.** `relocate` fixes the byte each entry points at
+    without checking that it lies in the part, and a table unpacked
+    into a block is read on past the block's end (`mem_byte`). So a
+    garbled stream of relocation tables that still unpacks to its
+    size, or a damaged plain table, can have the loader change bytes
+    anywhere. Of 300 loads with one random byte of the tables' stream
+    changed 2 broke the heap, and 2 of 300 with two (one of them fixed
+    bytes all through memory); the same files did the same with the
+    table check in. Not changed here. Bounding `relocate` to its part
+    would cost some 20-25 bytes (an estimate, not built). For the user
+    to decide.
+  - Tests: `test_o65` garbles the packed sample 400 times (two random
+    bytes: in the text's stream's first 32 bytes, anywhere in the
+    data's stream, anywhere in the text's), loads it, gives it back
+    when it loaded, and checks each time that the heap is whole, all
+    of it free again, and the 16 bytes after it as they were. The
+    tables' stream is left as it is there (above). The build writes
+    where the three streams start (`build\packed_rest.at`). 45 of 45
+    tests pass.
+  - In VICE, as before the change: with FILER, CALC64 and NOTEPAD 5,034
+    bytes free in 19 pieces, the largest 3,163; CALC64 quit and started
+    again lies where it was, its library kept. Both orders of loading,
+    and with an REU. Not on a real C64.
+
   Packed parts in blocks of their own size (2026-12-26): a packed
   program loads into room of just its size. The kernel is 102 bytes
   smaller for it (code; 1,199 free in the high area after), the zero
@@ -4688,13 +4746,10 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     `new_block` and `data_size` are gone, and a part's end is no longer
     worked out. A text too short for a tag is refused before any memory
     is taken.
-  - `table_made` stays: with no sequence of 64 bytes or more a length
-    is 1 to 63, which `take_sequence` counts on (a length of 0 would
-    copy 256 bytes). It no longer bounds what is written, so it could
-    go, with `-M 32` and the build's check of every table, if
-    `take_sequence` took 0 for 256: some 45 bytes and a zero page byte
-    more. For the user to decide: a garbled table would then be refused
-    only when its stream does not end at the part's end.
+  - `table_made` stayed then: with no sequence of 64 bytes or more a
+    length was 1 to 63, which `take_sequence` counted on (a length of 0
+    would copy 256 bytes). It no longer bounded what was written, and
+    went the day after (*The table check gone*).
   - Unpacking takes about as long: a sequence costs some 26 cycles more
     (the call), each byte asked for some 20 fewer (no check there). Not
     timed.
