@@ -1,7 +1,8 @@
 ; Notepad: the example application. One window with a memo (its text
-; editor, memo.inc), and a File menu: Open, Save and Save as read or write
-; a SEQ file on drive 8, asking for its name in the file dialog (FILEDLG);
-; Quit Notepad ends it. Before the window closes or the system quits, it
+; editor, memo.inc), and two menus. File: Open, Save and Save as read or
+; write a SEQ file, asking for its name and drive in the file dialog
+; (FILEDLG); Quit Notepad ends it. Edit: Cut, Copy and Paste, with the
+; desktop's clipboard. Before the window closes or the system quits, it
 ; offers to save changes.
 ;
 ; quit has nothing to do: the system removes the window and frees its
@@ -25,6 +26,7 @@
         .include "controls.inc"
         .include "filedlg.inc"
         .include "scrollbar.inc"
+        .include "clipboard.inc"
 
 TEXT_SIZE       = 3072          ; the most the memo holds, a multiple of GROW
 GROW            = 256           ; the text's handle grows by this
@@ -48,8 +50,8 @@ CM_NOTEPAD_QUIT = CM_USER + 3
         .segment "DATA"
 
 window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 5, WF_ALL, file_list, commands
-memo:       VIEW   text_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST, GF_GROW_SIZE
-            .word  0, 0, 0, 0, 0    ; no text yet
+memo:       VIEW   text_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST, GF_GROW_SIZE
+            .word  0, 0, 0, 0, 0, 0 ; no text yet
             .byte  0, 0
             .word  scroll
 scroll:     SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
@@ -80,8 +82,8 @@ text_class:
         .word   draw_text, text_event, memo_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-file_list:  .byte 1
-            .word file_menu
+file_list:  .byte 2
+            .word file_menu, edit_menu
 file_menu:  .word file_title
             .byte 5
             ITEM  CM_OPEN, 'o', open_text
@@ -89,12 +91,23 @@ file_menu:  .word file_title
             ITEM  CM_SAVE_AS, 0, save_as_text
             SEPARATOR
             ITEM  CM_NOTEPAD_QUIT, 0, quit_text
+edit_menu:  .word edit_title
+            .byte COMMANDS_EDIT
+            ITEM  CM_CUT, 'x', cut_text
+            ITEM  CM_COPY, 'c', copy_text
+            ITEM  CM_PASTE, 'v', paste_text
+COMMANDS_EDIT = 3
+        .assert CM_COPY = CM_CUT + 1 && CM_PASTE = CM_CUT + 2, error, "memo_set_state's order"
 
 file_title:     .byte "File", 0
 open_text:      .byte "Open...", 0
 save_text:      .byte "Save", 0
 save_as_text:   .byte "Save as...", 0
 quit_text:      .byte "Quit Notepad", 0
+edit_title:     .byte "Edit", 0
+cut_text:       .byte "Cut", 0
+copy_text:      .byte "Copy", 0
+paste_text:     .byte "Paste", 0
 open_title:     .byte " Open ", 0
 save_as_title:  .byte " Save as ", 0
 dialog_name     = need_1
@@ -107,6 +120,7 @@ not_all:        .byte "There is not enough memory", KEY_RETURN
                 .byte "for the whole text.", 0
 too_long:       .byte "The text is too long: only", KEY_RETURN
                 .byte "its start was read.", 0
+no_fit:         .byte "The text is too long to paste.", 0
 not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
 not_written:    .byte "The file could not be written.", 0
@@ -118,6 +132,8 @@ commands:   .res 32             ; the window's command set
 named:      .res 1              ; the name's length; 0: none yet
 missing:    .res 1              ; 1 when open_name found no such file
 chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
+pages:      .res 1              ; grow_to's
+needed:     .res 2              ; paste's: the text's length after it
 command:    .res NAME_MAX + 7   ; the open command: "@0:", name, ",S,W"
 
         .segment "CODE"
@@ -184,13 +200,17 @@ draw_text:
         jmp     let_go
 
 ; ------------------------------------------------------------------------
-; The memo's events, the text locked meanwhile. A character typed when
+; The memo's events, the text locked meanwhile, and the Edit menu's
+; commands. After a press, the text is locked only while each step of the
+; dragging is worked on. A character typed when
 ; the handle is full makes it grow first; without memory for that the
 ; character is refused, and a box says so. At TEXT_SIZE the memo refuses
-; it by itself.
+; it by itself, and one that replaces what is selected needs no room.
 ; ------------------------------------------------------------------------
 text_event:
         lda     event + EVENT_TYPE
+        cmp     #EV_COMMAND
+        beq     edit_command
         cmp     #EV_KEY_DOWN
         bne     @pass
         lda     event + EVENT_MODS
@@ -206,6 +226,9 @@ text_event:
 @typed:
         jsr     is_full
         bne     @pass
+        jsr     load_fields
+        jsr     selection
+        bcc     @pass
         jsr     grow
         bcc     @pass
         lda     memo + M_SIZE + 1
@@ -218,7 +241,183 @@ text_event:
 @pass:
         jsr     hold
         jsr     memo_handle_event
+        jsr     let_go
+        lda     pressed
+        beq     no_drag
+        dec     pressed                 ; 1 to 0
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Has the memo follow the mouse until the button is let go. Of moves
+; waiting in a row only the last counts, so a slow redraw does not fall
+; behind.
+; ------------------------------------------------------------------------
+drag:
+        jsr     get_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_UP
+        beq     @up
+        and     #EV_MOUSE_MOVE | EV_MOUSE_AUTO
+        beq     drag
+        jsr     queue_peek
+        bcs     @last
+        and     #EV_MOUSE_MOVE | EV_MOUSE_AUTO
+        bne     drag
+@last:
+        jsr     hold
+        jsr     memo_drag
+        jsr     let_go
+        jmp     drag
+@up:
+        jmp     clear_event
+no_drag:
+        rts
+
+; ------------------------------------------------------------------------
+; The Edit menu's commands.
+; ------------------------------------------------------------------------
+edit_command:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_COPY
+        beq     copy
+        cmp     #CM_PASTE
+        beq     paste
+        cmp     #CM_CUT
+        bne     no_drag
+        jsr     copy
+        bcs     no_drag
+        jsr     hold
+        jsr     memo_delete
         jmp     let_go
+
+; ------------------------------------------------------------------------
+; Edit, Copy: what is selected, to the clipboard.
+;
+; @return C  set when nothing is, or there was no room (a box said so)
+; ------------------------------------------------------------------------
+copy:
+        jsr     load_fields
+        jsr     selection
+        bcs     no_drag
+        lda     #0                      ; nothing of its own
+        sta     r0
+        sta     r0 + 1
+        ldx     #to - text
+        ldy     #from - text
+        jsr     difference
+        lda     span
+        ldx     span + 1
+        ldy     #CLIP_TEXT
+        jsr     clip_new
+        bcs     no_room
+        adc     #CL_DATA                ; C clear
+        sta     clip_data
+        txa
+        adc     #0
+        sta     clip_data + 1
+        jsr     hold
+        jsr     memo_copy
+        jsr     let_go
+        jsr     clip_done
+        jsr     update_commands         ; Paste
+        jsr     clear_event
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Says why the clipboard cannot be used (refuse: A/X the text), and takes
+; the event.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+no_room:
+        lda     #<no_memory
+        ldx     #>no_memory
+refuse:
+        jsr     error_box
+        jsr     clear_event
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Edit, Paste: the clipboard's text, in the place of what is selected; all
+; of it or, when it does not fit, nothing.
+; ------------------------------------------------------------------------
+paste:
+        lda     clip_type
+        cmp     #CLIP_TEXT
+        bne     no_drag
+        jsr     clip_open
+        bcs     no_room
+        sta     r0
+        stx     r0 + 1
+        adc     #CL_DATA                ; C clear
+        sta     clip_data
+        txa
+        adc     #0
+        sta     clip_data + 1
+        ldy     #CL_LENGTH
+        lda     (r0),y
+        sta     gap
+        iny
+        lda     (r0),y
+        sta     gap + 1
+
+        ; How long the text gets: gap more, what is selected less.
+        jsr     load_fields
+        jsr     selection
+        ldx     #to - text
+        ldy     #from - text
+        jsr     difference
+        lda     length
+        sec
+        sbc     span
+        tax
+        lda     length + 1
+        sbc     span + 1
+        tay
+        txa
+        clc
+        adc     gap
+        sta     needed
+        tya
+        adc     gap + 1
+        sta     needed + 1
+        lda     #<TEXT_SIZE
+        cmp     needed
+        lda     #>TEXT_SIZE
+        sbc     needed + 1
+        lda     #<no_fit
+        ldx     #>no_fit
+        bcc     @refuse
+
+        lda     needed                  ; in pages, rounded up
+        cmp     #1                      ; C set when not 0
+        lda     needed + 1
+        adc     #0
+        cmp     memo + M_SIZE + 1
+        bcc     @room
+        beq     @room
+        tax
+        jsr     grow_to
+        lda     #<no_memory
+        ldx     #>no_memory
+        bcs     @refuse
+@room:
+        jsr     hold
+        jsr     memo_paste
+        jsr     let_go
+        jmp     clip_close
+
+@refuse:
+        pha
+        txa
+        pha
+        jsr     clip_close              ; no box while it is open
+        pla
+        tax
+        pla
+        jmp     refuse
 
 ; ------------------------------------------------------------------------
 ; Locks the text and gives the memo its address; let_go unlocks it once
@@ -259,8 +458,8 @@ is_full:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the text's handle GROW larger, or takes one. The text must not be
-; held: it may move.
+; Makes the text's handle GROW larger, or (grow_to) X pages large, or takes
+; one. The text must not be held: it may move.
 ;
 ; @return C  set when there is no memory, or it is TEXT_SIZE already; the
 ;            text is as it was
@@ -269,8 +468,10 @@ grow:
         .assert GROW = 256 && <TEXT_SIZE = 0, error, "grow counts in pages"
         ldx     memo + M_SIZE + 1
         cpx     #>TEXT_SIZE
-        bcs     @done
+        bcs     grow_done
         inx                             ; the size: X pages
+grow_to:
+        stx     pages
         lda     block + 1
         beq     @new
         sta     r1 + 1
@@ -278,18 +479,19 @@ grow:
         sta     r1
         lda     #0
         jsr     mem_set_size
-        bcs     @done
+        bcs     grow_done
         bcc     @grown                  ; always
 @new:
         ldy     owner                   ; A 0
         jsr     mem_new_handle
-        bcs     @done
+        bcs     grow_done
         sta     block
         stx     block + 1
 @grown:
-        inc     memo + M_SIZE + 1
+        lda     pages
+        sta     memo + M_SIZE + 1
         clc
-@done:
+grow_done:
         rts
 
 ; ------------------------------------------------------------------------

@@ -46,7 +46,8 @@ keys, to see which program's it is, its size and whether it can move.
 `CALC64` is a spreadsheet of 26 columns and 255 rows, with decimal
 numbers and formulas (`=SUM(A1:A9)*2`; also `MAX`, `MIN`, `COUNT` and
 `AVG`); with an REU a sheet may be larger than the C64's memory.
-`NOTEPAD` edits SEQ files, `CALCULATOR` works with whole numbers.
+`NOTEPAD` edits SEQ files, and cuts, copies and pastes with the desktop's
+clipboard; select by dragging, or with C= and a cursor key. `CALCULATOR` works with whole numbers.
 `KLONDIKE` is the patience, on the whole screen: drag the cards, or
 double-click one to send it where it fits. `MINESWEEPER` opens a field
 with the left button and flags it with the right one or F. `CHESS` is for
@@ -62,6 +63,7 @@ application at once.
 |---|---|
 | F1 | the menu bar; cursor keys, RETURN to choose, RUN/STOP to close |
 | C=+letter | an item's shortcut: C=+W close, C=+O open |
+| C=+cursor key | select text (`NOTEPAD`); C=+X, C=+C, C=+V cut, copy, paste |
 | C=+1 to C=+9 | bring that window forward |
 | ← / SHIFT+← | the next or previous control in a dialog |
 | RETURN / RUN/STOP | a dialog's default button, or cancel |

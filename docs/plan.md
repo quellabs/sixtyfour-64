@@ -1922,8 +1922,8 @@ sees half an effect, and interrupts stay on.
 
 ## The clipboard
 
-Designed 2026-12-25 with the user; the clipboard itself is built, no
-program uses it yet (*Building it*). Cut, copy and paste within
+Designed 2026-12-25 with the user; the clipboard itself is built, and
+`NOTEPAD` uses it (*Building it*). Cut, copy and paste within
 an application and between them: `NOTEPAD` first, then `CALC64`, then the
 input lines of dialogs.
 
@@ -2011,8 +2011,8 @@ pieces, for more than fits there, is for when something needs it.
 
 An **Edit** menu in each program that has it: Cut (C=+X), Copy (C=+C),
 Paste (C=+V), with system commands (`CM_CUT`, `CM_COPY`, `CM_PASTE`), so
-that input lines can take them too. (`FILER` has a `CM_COPY` of its own,
-which gets another name; its C=+C goes on copying files.)
+that input lines can take them too. (`FILER` copies files with a
+command of its own, `CM_COPY_FILE`, also C=+C.)
 
 - Cut and Copy are grey while nothing is selected, Paste while the
   clipboard is empty or holds a type the program does not know.
@@ -2079,7 +2079,14 @@ C= and a letter chooses a button first, where one has it.
    with an REU and without, `tests/files/cliptry.s` copied 2,300 bytes, was
    quit, and read them back when started again; with the REU nothing of them
    was in the heap meanwhile.
-2. `NOTEPAD`: selecting, then the Edit menu.
+2. `NOTEPAD`: selecting, then the Edit menu. **Built 2026-12-26**
+   (`apps/memo.inc`, `apps/notepad.s`, `tests/test_notepad.s`): the file is
+   3,278 bytes on the disk, 791 more. `CM_CUT`, `CM_COPY` and `CM_PASTE` are
+   24 to 26. While the mouse drags, the text is locked only during each step,
+   and of moves waiting in a row only the last is drawn. A typed character
+   shows as fast as before (12 frames). Checked in VICE with an REU and
+   without: selecting with the keys and by dragging, scrolling past the
+   edge, the three commands, and a paste in a `NOTEPAD` started again.
 3. `CALC64`: selecting, text in and out, then the own part with references
    moved.
 4. The input lines.
