@@ -4,7 +4,8 @@
 ;
 ;   2  "64"
 ;   1  the file's kind: 'S' the system's settings, else the program's own
-;      letter, so that one is not taken for another
+;      letter, so that one is not taken for another; never ':', a
+;      document's (document.inc)
 ;      the records, each its tag (1 byte, not 0), its data's length (1
 ;      byte) and the data
 ;   1  0, the end

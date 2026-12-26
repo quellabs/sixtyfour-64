@@ -65,7 +65,7 @@ too; the top line shows the formula. Empty cells are 0 in a sum, text
 there is `#VALUE`; the functions take only the numbers of their range
 (an error in it is theirs), `AVG` of none is `#DIV/0`, `MIN` and `MAX`
 of none 0. `(` may nest five deep. A file is a SEQ file of lines:
-`CALC64 1`, then one line a cell (`A1 123.45`, `B2 'text`,
+`64:CALC64 1`, then one line a cell (`A1 123.45`, `B2 'text`,
 `C3 =SUM(C1:C2)`, the `'` only when needed); formulas' values are not saved
 but worked out after loading, and a formula line that does not read
 loads as text.

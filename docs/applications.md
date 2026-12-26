@@ -375,6 +375,35 @@ needed with `mem_dispose_block` or `mem_dispose_handle`. The address of a
 handle's block that is not locked holds until the next call marked **M** or
 **R** in the jump tables' lists.
 
+## Documents
+
+A double click on a SEQ file in FILER opens it in the application that made
+it. The file says which: a document's first line is `64:`, its
+application's name, a space and the version of the format, then RETURN,
+as in `64:CALC64 1` (`sdk/document.inc`, `DOC_MARK`). An application that
+writes such a line into its files has them opened, with nothing to
+register; any other SEQ file is a text and goes to NOTEPAD. Its file and
+its tag need the same name, of at most 16 characters without a space.
+
+The application gets the document's drive as `app_open`'s argument, and
+its name in `doc_name` (17 bytes, ending in 0):
+
+- in `init`, X is the drive, or 0 when there is no document. Open the
+  window first, so that a message about the file has its window behind it;
+- running already, it gets `CM_APP_OPEN`, its owner and the drive in the
+  info. It takes the event (`clear_event`), brings its window forward
+  (`select`), asks about unsaved work, and opens the document unless the
+  user cancels.
+
+`doc_name` stays as it is until `app_open` returns, so it may be read after
+the question. Little of the stack is left at `CM_APP_OPEN`, as FILER's
+handler waits below: some 50 bytes with a file dialog open over it. Keep
+what runs there as shallow as File, Open. NOTEPAD's `told` and
+`open_document` are an example.
+
+To have a document opened, copy its name to `doc_name` and call `app_open`
+with the application's name and the drive.
+
 ## The clipboard
 
 The desktop keeps one clipboard for all applications; what is in it stays

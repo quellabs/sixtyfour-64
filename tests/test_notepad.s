@@ -5,10 +5,12 @@
 ; TEXT_SIZE; one that is longer, does not fit or cannot be read leaves
 ; the text without a name; Save writes what was read. Selecting with C=
 ; and by dragging, cutting, copying and pasting, with a clipboard of CLIP
-; bytes, and which of the Edit menu's commands are enabled.
+; bytes, and which of the Edit menu's commands are enabled. A document
+; opened from FILER: at the start (init) and told (CM_APP_OPEN), the text
+; changed, for each answer; one that is not there; another's owner.
 ;
 ; The desktop's jump table is a stand-in, every entry doing nothing but
-; error_box (counted), message_box (answers No: changes are not saved),
+; error_box (counted), message_box (answers t_answer: No at first),
 ; target_call (the routine called), draw_view (draws the memo) and
 ; write_row (checks that the text is locked while it is drawn). fd_run
 ; chooses t_name; do_io plays a drive with one file of t_size bytes, byte
@@ -40,6 +42,8 @@ t_to:       .res 2
         .segment "RODATA"
 
 t_name:     .byte "LETTER", 0
+t_not_found: .byte "62,FILE NOT FOUND,00,00", 0
+t_sixteen:  .byte "SIXTEENLETTERSAB", 0
 
         .segment "BSS"
 
@@ -59,6 +63,11 @@ t_new:      .res 1              ; not 0 between clip_new and clip_done
 t_open:     .res 1              ; not 0 between clip_open and clip_close
 t_full:     .res 1              ; not 0: the clipboard has no room
 t_event:    .res 1              ; t_get_event's next
+t_answer:   .res 1              ; message_box's
+t_saves:    .res 1              ; times the file was written
+t_asked:    .res 1              ; times it was asked
+t_front:    .res 1              ; times the window came forward
+t_failing:  .res 1              ; not 0: the drive's status is an error
 t_heap:     .res HEAP
 
         .segment "CODE"
@@ -149,6 +158,20 @@ over:
         sta     entry + 2
 .endmacro
 
+; A document's name in doc_name.
+.macro DOCUMENT string
+        lda     #<string
+        ldx     #>string
+        jsr     t_document
+.endmacro
+
+; CM_APP_OPEN for an owner, with a drive.
+.macro TELL whom, drive
+        lda     #whom
+        ldy     #drive
+        jsr     t_tell
+.endmacro
+
 _main:
         jsr     mem_table
         lda     #<t_heap
@@ -194,6 +217,9 @@ _main:
         sta     t_check
         sta     t_errors
         sta     t_broken
+        sta     t_failing
+        lda     #CM_NO
+        sta     t_answer
 
         ; 1-6: 600 characters typed: the text three pages, all there.
         lda     #<600
@@ -534,9 +560,147 @@ t_lines:
         ENABLED 0, 0, 1
         EXPECT  held, 0
 
+        ; Started without a document: nothing read, no name.
+        lda     t_block
+        ldx     t_block + 1
+        jsr     mem_dispose_block
+        jsr     drop_text
+        jsr     no_name
+        POKE_JMP widget_find, t_widget
+        POKE_JMP select, t_select
+        lda     #0
+        sta     t_errors
+        sta     t_asked
+        sta     t_saves
+        sta     t_front
+        DOCUMENT t_sixteen
+        lda     #T_OWNER
+        ldx     #0
+        jsr     init
+        EXPECT  named, 0
+        EXPECT_WORD memo + M_LENGTH, 0
+
+        ; Started with one: read, its name the text's, its drive too.
+        lda     #T_OWNER
+        ldx     #9
+        jsr     init
+        EXPECT  owner, T_OWNER
+        EXPECT  named, 16
+        EXPECT  name, 'S'
+        EXPECT  name + 15, 'B'
+        EXPECT  name + 16, 0
+        EXPECT  open_rq + RQ_DEVICE, 9
+        EXPECT  read_rq + RQ_DEVICE, 9
+        EXPECT_WORD memo + M_LENGTH, 300
+        EXPECT  t_errors, 0
+        inc     t_check
+        jsr     file_right
+
+        ; Told of one, for another application: nothing.
+        DOCUMENT t_name
+        TELL    T_OWNER + 1, 16
+        EXPECT  named, 16
+        EXPECT  t_front, 0
+        EXPECT  event + EVENT_TYPE, EV_BROADCAST
+
+        ; For it: forward, not asked as nothing changed, and read.
+        TELL    T_OWNER, 16
+        EXPECT  named, 6
+        EXPECT  open_rq + RQ_DEVICE, 16
+        EXPECT  t_front, 1
+        EXPECT  t_asked, 0
+        EXPECT  event + EVENT_TYPE, EV_NOTHING
+
+        ; The text changed: at Cancel it stays, name and drive too.
+        DOCUMENT t_sixteen
+        inc     memo + M_CHANGED
+        lda     #CM_CANCEL
+        sta     t_answer
+        TELL    T_OWNER, 8
+        EXPECT  t_asked, 1
+        EXPECT  named, 6
+        EXPECT  open_rq + RQ_DEVICE, 16
+        EXPECT  memo + M_CHANGED, 1
+
+        ; At Yes it is saved first (all of it), then the document read.
+        lda     #0
+        sta     t_wrong
+        lda     #CM_YES
+        sta     t_answer
+        TELL    T_OWNER, 8
+        EXPECT  t_asked, 2
+        EXPECT  t_saves, 1
+        EXPECT  t_wrong, 0
+        EXPECT  named, 16
+        EXPECT  open_rq + RQ_DEVICE, 8
+        EXPECT  memo + M_CHANGED, 0
+
+        ; At No it is not saved.
+        DOCUMENT t_name
+        inc     memo + M_CHANGED
+        lda     #CM_NO
+        sta     t_answer
+        TELL    T_OWNER, 8
+        EXPECT  t_saves, 1
+        EXPECT  named, 6
+        EXPECT  memo + M_CHANGED, 0
+        EXPECT  t_errors, 0
+
+        ; A document that is not there: a box, no name, the text stays.
+        inc     t_failing
+        TELL    T_OWNER, 8
+        EXPECT  t_errors, 1
+        EXPECT  named, 0
+        EXPECT_WORD memo + M_LENGTH, 300
+        EXPECT  held, 0
+
         lda     #0
         tax
         jmp     _exit
+
+t_document:
+        sta     t_to
+        stx     t_to + 1
+        ldy     #16
+@char:
+        lda     (t_to),y
+        sta     doc_name,y
+        dey
+        bpl     @char
+        rts
+
+t_tell:
+        sta     event + EVENT_INFO
+        sty     event + EVENT_INFO + 1
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_APP_OPEN
+        sta     event + EVENT_COMMAND
+        jmp     notepad_handle_event
+
+t_select:
+        inc     t_front
+        rts
+
+; widget_find: FILEDLG or SCROLLBAR by its name's first letter, with the
+; one entry used; a class anywhere.
+t_widget:
+        sta     r0
+        stx     r0 + 1
+        ldy     #0
+        lda     (r0),y
+        cmp     #'S'
+        beq     @bar
+        lda     #<t_dialog
+        ldx     #>t_dialog
+        rts
+@bar:
+        lda     #<t_bar
+        ldx     #>t_bar
+        rts
+t_dialog:   jmp t_fd_run
+t_bar:      jmp t_done
+        .assert FD_RUN = 0 && SB_SET = 0, error, "t_widget's entries"
 
 ; ------------------------------------------------------------------------
 ; The checks' helpers for the selection.
@@ -879,11 +1043,16 @@ t_done:
         rts
 
 t_no:
-        lda     #CM_NO
+        inc     t_asked
+        lda     t_answer
         rts
 
-; self is the memo throughout, and only it is ever the target.
+; Only the memo is ever the target.
 t_target:
+        ldy     target
+        sty     self
+        ldy     target + 1
+        sty     self + 1
         sta     t_call + 1
         stx     t_call + 2
 t_call: jmp     $0000
@@ -894,7 +1063,12 @@ t_box:
         rts
 
 t_status:
-        clc
+        lda     #<t_not_found
+        sta     r1
+        lda     #>t_not_found
+        sta     r1 + 1
+        lda     t_failing
+        cmp     #1
         rts
 
 t_fd_run:
@@ -919,7 +1093,12 @@ t_do_io:
         lda     (r0),y
         cmp     #IO_OPEN
         bne     @not_open
-        lda     #0
+        ldx     open_rq + RQ_LENGTH
+        lda     command - 1,x
+        cmp     #'W'
+        bne     :+
+        inc     t_saves
+:       lda     #0
         sta     t_at
         sta     t_at + 1
 @ok:

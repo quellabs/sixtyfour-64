@@ -7,8 +7,9 @@
 ; Each window lists a drive's directory in a list box, each file with its
 ; size in the drive's blocks. A double click on
 ; an application (a USR file), SPACE or File's Open starts it from that
-; drive. Rename, Delete and Copy use the drive's DOS commands (R, S, C);
-; a copy to another drive is read and written a block at a time. DOS
+; drive; on a SEQ file it opens the file in the application its first
+; line names, or else in NOTEPAD (document.inc). Rename, Delete and Copy
+; use the drive's DOS commands (R, S, C); a copy to another drive is read and written a block at a time. DOS
 ; errors are shown as the drive gives them. Another drive's window is
 ; opened from its icon on the desktop.
 ;
@@ -28,6 +29,7 @@
         .include "charset.inc"
         .include "directory.inc"
         .include "request.inc"
+        .include "document.inc"
 
 WINDOWS         = 5             ; drives 8 to 11, and the RAM disk
 FIRST_DRIVE     = 8
@@ -50,6 +52,10 @@ SORT_TEXT       = 10            ; the bytes of each one's text
 UNIT_FROM       = 2             ; channels for reading and writing files
 UNIT_TO         = 3
 COMMAND_MAX     = 40
+MARK_LEN        = 3             ; DOC_MARK's
+HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
+                                ; application, its space too
+        .assert HEAD < COMMAND_MAX, error, "the command holds them and a 0"
 COPY_BLOCK      = 254           ; bytes copied at a time
 
         .segment "TAG"
@@ -99,6 +105,7 @@ open_rq:    REQUEST 8, 0, IO_OPEN, command, 0, 0
 read_rq:    REQUEST 8, UNIT_FROM, IO_READ, 0, COPY_BLOCK, 0
 write_rq:   REQUEST 8, UNIT_TO, IO_WRITE, 0, 0, 0
 close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
+look_rq:    REQUEST 8, UNIT_FROM, IO_READ, command, HEAD, 0
 
 ; The windows' titles; without their first space, the drives' names in
 ; the copy dialog.
@@ -178,6 +185,9 @@ dialog_views:   .word name_dialog, name_label, name_input, name_ok, name_cancel,
 view_title:     .byte "View", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
+mark:           .byte DOC_MARK
+        .assert * - mark = MARK_LEN, error, "MARK_LEN is DOC_MARK's length"
+notepad_name:   .byte "NOTEPAD", 0
 dir_name        = need_1        ; the tag's names
 list_name       = need_2
 bar_name        = need_3
@@ -430,13 +440,18 @@ filer_handle_event:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Starts the focused file, if a USR file, from window index's drive
-; (app_start complains if it is not an application). Keeps self.
+; Starts the focused file from window index's drive, if a USR file
+; (app_start complains if it is not an application), or opens it, if a SEQ
+; file. Keeps self.
 ; ------------------------------------------------------------------------
 start_focused:
         jsr     focused_file
         bcs     done
         lda     type
+        cmp     #DIR_SEQ
+        bne     @program
+        jmp     open_document
+@program:
         cmp     #DIR_USR
         bne     done
         PUSH_SELF
@@ -544,6 +559,92 @@ arrow:
 busy:
         lda     #POINTER_BUSY
         jmp     pointer_set
+
+; ------------------------------------------------------------------------
+; Opens the focused SEQ file in the application its first bytes name, or
+; else in NOTEPAD; the drive's error is shown when it cannot be read.
+; Keeps self.
+;
+; @param file   its name
+; @param drive  its drive
+; ------------------------------------------------------------------------
+open_document:
+        jsr     busy
+        jsr     command_clear
+        jsr     add_file
+        lda     #'R'
+        jsr     add_type
+        lda     drive
+        sta     look_rq + RQ_DEVICE
+        ldx     #UNIT_FROM
+        jsr     open_unit
+        bcs     arrow
+        lda     #<look_rq
+        ldx     #>look_rq
+        jsr     do_io
+        pha
+        lda     drive
+        ldx     #UNIT_FROM
+        jsr     close_unit
+        pla
+        cmp     #IO_END + 1
+        lda     drive
+        bcs     @failed
+
+        ldy     #$FF
+        lda     file
+        sta     r2
+        lda     file + 1
+        sta     r2 + 1
+@name:
+        iny
+        lda     (r2),y
+        sta     doc_name,y
+        bne     @name
+        jsr     document_app
+        ldy     drive
+        jsr     app_open                ; keeps self
+        jmp     arrow
+@failed:
+        jsr     check_status
+        jmp     arrow
+
+; ------------------------------------------------------------------------
+; Tells which application a document is for.
+;
+; @param command  its first bytes, look_rq's RQ_ACTUAL of them; changed
+; @return A  the application's name, ending in 0, low byte (X high byte)
+; ------------------------------------------------------------------------
+document_app:
+        ldx     look_rq + RQ_ACTUAL     ; at most HEAD
+        lda     #0
+        sta     command,x
+        ldx     #MARK_LEN - 1
+@mark:
+        lda     command,x
+        cmp     mark,x
+        bne     @text
+        dex
+        bpl     @mark
+        ldx     #MARK_LEN - 1
+@char:
+        inx
+        lda     command,x
+        cmp     #' '
+        beq     @end
+        bcs     @char                   ; to a RETURN or the 0 at the latest
+@text:
+        lda     #<notepad_name
+        ldx     #>notepad_name
+        rts
+@end:
+        lda     #0
+        sta     command,x
+        cpx     #MARK_LEN
+        beq     @text                   ; no name
+        lda     #<(command + MARK_LEN)
+        ldx     #>(command + MARK_LEN)
+        rts
 
 ; ------------------------------------------------------------------------
 ; Sorts window index's directory (self the window, count its files) and
