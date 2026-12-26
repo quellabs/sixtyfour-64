@@ -282,8 +282,9 @@ needs`. Applications and main programs can have them.
   outlast the segment is kept there.
 - Nothing outside a segment may keep an address in it once it is given
   back.
-- Whoever ends a program calls `lib_end` with its owner before giving
-  its memory back. For the main program the kernel does all of it.
+- Whoever ends a program calls `io_end` and `lib_end` with its owner
+  before giving its memory back. For the main program the kernel does all
+  of it.
 
 A drive that runs a 1541's DOS goes straight to a segment; on any other
 the file is read up to it, which takes as long as loading that much.
@@ -355,6 +356,8 @@ working, back to `API_OLDEST`: an older file is refused.
 | `io_reply` | A/X the request (for extensions) | |
 | `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
 | `io_take_reply` | | C set when a reply waits: A/X its request |
+| `io_end` | Y an owner | its requests forgotten, at the drives and the replies waiting: before `mem_dispose_owner` |
+| `io_drop` | r1 a queue (for extensions, when `begin_io` is called with X 0) | the requests `io_end` is about taken out; changes r0 to r2 |
 | `ext_idle` | | a piece of the extensions' work done |
 | `drive_known` | A a device | C clear when a drive answered at start |
 | `dos_status` | A a drive | r1 its status as text; C an error |

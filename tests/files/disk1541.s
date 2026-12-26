@@ -50,6 +50,8 @@ start:
         rts
 
 take:
+        cpx     #0
+        beq     @none                   ; a program ends: none waits here
         sta     r0
         stx     r0+1
         lda     #$41
@@ -58,6 +60,8 @@ take:
         lda     r0
         ldx     r0+1
         jmp     io_reply
+@none:
+        rts
 
 work:
         inc     $0340

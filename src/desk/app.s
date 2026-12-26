@@ -13,7 +13,8 @@
 ; is running or on the stack when its memory is freed.
 ;
 ; RUN/STOP+RESTORE ends the active window's application at once, without
-; asking, for one that hangs.
+; asking, for one that hangs. That one, and one that stopped at a BRK, is
+; ended without calling anything in it: it may have written over itself.
 
         .include "event.inc"
         .include "view.inc"
@@ -43,7 +44,8 @@
         .import use_list, release_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
         .import timer_forget, timers_free, full_end, full_owner
-        .import lib_end, seg_forget, clip_forget
+        .import lib_end, io_end, seg_forget, clip_forget
+        .import pending, queue_flush, cursor_forget, reset_current
         .import first_to_target, desk_open, select_target, desk_shell
 
 NAME_MAX        = 16
@@ -53,6 +55,8 @@ NAME_MAX        = 16
 desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
 desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
                                 ; (a JMP: no jmp (abs) across a page)
+kept_state: .byte $FF           ; the V_STATE bits remove_owned_views leaves:
+                                ; all but SF_VISIBLE in an ending by force
 
         .segment "BSS"
 
@@ -709,11 +713,16 @@ ask_to_end:
 ; then remove_app. Keeps self.
 ; ------------------------------------------------------------------------
 end_app:
+        jsr     owner_slot
+        lda     app_tag_hi,x
+        beq     @gone                   ; ended already
         lda     #POINTER_ARROW          ; whatever shape it left
         jsr     pointer_set
         ldy     #TAG_QUIT
         jsr     call_entry
-        ; fall through
+        jmp     remove_app
+@gone:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Ends the application owner without calling it: removes its windows,
@@ -757,6 +766,8 @@ remove_app:
         jsr     owner_slot
         jsr     seg_forget
         ldy     owner
+        jsr     io_end
+        ldy     owner
         jsr     lib_end
         jsr     tag_name_to_r1
         ldy     #0
@@ -773,8 +784,10 @@ remove_app:
 
 ; ------------------------------------------------------------------------
 ; Removes from the desktop every view in the memory of the application
-; owner (the shell's drive icons), as its memory is about to go. Changes
-; self, target and r0 to r2.
+; owner (the shell's drive icons), as its memory is about to go. In an
+; ending by force its windows too: made invisible first (kept_state), so
+; that taking them out calls nothing of theirs. Changes self, target and
+; r0 to r2.
 ; ------------------------------------------------------------------------
 remove_owned_views:
         jsr     desktop_to_self
@@ -788,6 +801,10 @@ remove_owned_views:
         bcs     @next
         cmp     owner
         bne     @next
+        ldy     #V_STATE
+        lda     (target),y
+        and     kept_state
+        sta     (target),y
         jsr     remove
         jmp     @first                  ; the list changed: from the start
 @next:
@@ -1025,12 +1042,28 @@ go_on:
         jmp     desk_run
 
 ; ------------------------------------------------------------------------
-; Removes modal dialogs and the application owner, and redraws.
+; Removes the application owner without calling it, and modal dialogs, and
+; redraws. The events waiting and the one put back were for it, and the
+; cursor was perhaps its. The view in front then is made current, as hiding
+; the application's would have done.
 ; ------------------------------------------------------------------------
 take_out:
         jsr     timers_free
+        lda     #0
+        sta     pending
+        jsr     queue_flush             ; keys meant for it, or for the error page
+        jsr     cursor_forget
+        lda     #POINTER_ARROW
+        jsr     pointer_set
+        lda     #$FF ^ SF_VISIBLE
+        sta     kept_state
+        jsr     remove_owned_views
+        lda     #$FF
+        sta     kept_state
         jsr     remove_modal
         jsr     remove_app
+        jsr     desktop_to_self
+        jsr     reset_current
         lda     root_view
         sta     self
         lda     root_view + 1

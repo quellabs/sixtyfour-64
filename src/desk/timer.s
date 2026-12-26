@@ -18,6 +18,7 @@
         .include "app.inc"
 
         .export timer_set, timer_deliver, timer_forget, timers_free
+        .export every                   ; for the tests
 
         .importzp r0, ticks
         .import mem_owner_of

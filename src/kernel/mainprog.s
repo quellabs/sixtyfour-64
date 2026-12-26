@@ -24,7 +24,7 @@
         .import __MAINBSS_RUN__, __MAINBSS_SIZE__
         .import copy_down, set_r1
         .importzp block_size
-        .import error_halt, nmi_ignore, system_crash, hooks_forget
+        .import error_halt, nmi_ignore, system_crash, hooks_forget, io_end_from
         .importzp r0, r1, r2, r3
 
         .segment "RODATA"
@@ -79,6 +79,9 @@ main_run:
         jsr     main_entry
 
         jsr     hooks_forget            ; first: they may be in its memory
+        ldy     #OWNER_LIBRARY
+        lda     #$FF
+        jsr     io_end_from
         ldx     #<__MAINBSS_SIZE__
         lda     #0
 @forget:

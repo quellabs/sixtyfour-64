@@ -1,0 +1,702 @@
+; Test of ending an application (src/desk/app.s) under sim65, with the
+; real desktop, allocator, libraries and requests (src/io/io.s): however
+; it ends, nothing of it is left. One application, made in the heap by the
+; stub load_file below, that needs WIDGETONE (and that LIBONE), opens a
+; window, sets a timer, blinks the cursor and has a handle, is ended:
+; asked to, by force (RUN/STOP+RESTORE: app_break), and by the system
+; (app_stop); with the event loop idle, a dialog open, and requests
+; waiting for the drive, done but not told of, or waited for by do_io.
+;
+; Drive 8's extension is a stub that only keeps its requests. Its idle
+; routine is where the test goes on: the event loop, and do_io, call it
+; when there is nothing else to do. An ending by force starts the stack
+; again and goes back to the loop, so there the test starts it too.
+;
+; Exits with 0 when every check passes, or with the number of the first
+; check that failed.
+;
+; links: desk sound clip main fullscreen app seg timer dos library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error shared deskzp settings
+
+        .include "hw.inc"
+        .include "event.inc"
+        .include "view.inc"
+        .include "window.inc"
+        .include "commands.inc"
+        .include "controls.inc"
+        .include "settings.inc"
+        .include "memory.inc"
+        .include "request.inc"
+        .include "tag.inc"
+        .include "o65.inc"
+        .include "app.inc"
+
+        .export _main, load_file, load_segment
+        .import _exit
+        .import mem_init, mem_new_block, mem_dispose_block, mem_new_handle
+        .import desk_setup, desk_put, desk_run, desk_menus, settings_boot
+        .import app_start, app_quit, app_break, app_stop, app_tag_hi, open_window
+        .import window_class, frame_class
+        .import window_init, window_handle_event, window_set_state
+        .import group_change_bounds, group_valid, view_shutdown, view_draw
+        .import timer_set, every, cursor_start, cursor_stop, cursor_view, pending
+        .import message_box, queue_put, queue_flush, post_command, the_desktop
+        .import begin_io, do_io, io_queue, io_drop, io_reply, io_take_reply
+        .import io_lo, io_hi, idle_chain, o65_load
+        .importzp o65_want
+        .importzp r0, r1, self, target, event
+
+TEST_HEAP       = $9400
+TEST_END        = $BC00
+OWNER           = OWNER_FIRST_APP       ; the application's: the first slot
+SHELL           = OWNER_FIRST_APP + APPS_MAX - 1 ; a shell's, so none is started
+
+        .segment "ZEROPAGE"
+
+src:        .res 2              ; the reading routine's place in the file
+app:        .res 2              ; the application, in the heap
+p:          .res 2
+
+        .segment "BSS"
+
+check:      .res 1
+calls:      .res 1              ; how often the application was called when it
+                                ; may not be any more
+over:       .res 1              ; not 0: it may not
+quits:      .res 1              ; how often its quit was called
+strays:     .res 1              ; and the shell's routine
+save_y:     .res 1
+left:       .res 2              ; the bytes the reading routine still gives
+size:       .res 2              ; measure's
+largest:    .res 2              ; what could be had after the first ending
+drive:      .res 4              ; the requests the drive has (io_queue)
+at_once:    .res 1              ; not 0: it does them at once
+buffer:     .res 4
+other_view: .res VIEW_SIZE
+
+        .segment "DATA"
+
+next:       jmp     $0000       ; where the test goes on, once idle
+
+; Requests of no application: one with a reply, one as the kernel has to
+; read files.
+other:      REQUEST 8, 2, IO_READ, buffer, 4, other_view
+kernels:    REQUEST 8, 2, IO_READ, buffer, 4, 0
+
+        .segment "RODATA"
+
+libone:     .incbin "libone_p.o65"
+libone_end:
+widgetone:  .incbin "widgetone.o65"
+widgetone_end:
+
+no_settings: .byte  "64S", 0
+app_name:   .byte   "APP", 0
+question:   .byte   "?", 0
+title:      .byte   " App ", 0
+return_key: .byte   EV_KEY_DOWN, KEY_RETURN, 0, 0
+a_command:  .byte   EV_COMMAND, CM_USER, 0, 0
+
+; The application, copied into its block: its tag, its window's class, its
+; window and its request.
+image:
+            .byte   $36, $34, API_VERSION, KIND_APPLICATION, 1
+            .word   0, app_init, app_quits
+            .byte   "APP", 0, "WIDGETONE", 0, 0
+I_CLASS     = * - image
+            .word   app_draw, app_event, app_state
+            .word   app_bounds, app_valid, app_shutdown
+I_WINDOW    = * - image
+            WINDOW  4, 3, 20, 8, title, 1, WF_ALL
+I_REQUEST   = * - image
+            REQUEST 8, 2, IO_READ, buffer, 4, 0
+IMAGE_SIZE  = * - image
+            .assert IMAGE_SIZE < 256, error, "it is copied with Y"
+
+        .segment "CODE"
+
+; Fails unless the byte at address is value.
+.macro EXPECT address, value
+        inc     check
+        lda     address
+        cmp     #<(value)
+        beq     :+
+        jmp     fail
+:
+.endmacro
+
+; Fails unless C is clear.
+.macro EXPECT_CC
+        inc     check
+        bcc     :+
+        jmp     fail
+:
+.endmacro
+
+; Runs the event loop, on a new stack, until it is idle; the test goes on
+; after this then, on the loop's stack.
+.macro RUN
+        .local  on
+        ldy     #<on
+        ldx     #>on
+        jmp     run
+on:
+.endmacro
+
+; Calls a routine that does not come back; goes on after this once idle.
+.macro ONTO routine
+        .local  on
+        ldy     #<on
+        sty     next + 1
+        ldy     #>on
+        sty     next + 2
+        jsr     routine
+        jmp     fail                    ; it came back
+on:
+.endmacro
+
+; Ends the application by force, as RUN/STOP+RESTORE does; goes on after
+; this once idle.
+.macro BREAK
+        .local  on
+        inc     over
+        ldy     #<on
+        sty     next + 1
+        ldy     #>on
+        sty     next + 2
+        ldy     #OWNER
+        jmp     app_break
+on:
+.endmacro
+
+; Starts the application, and runs the loop until it is idle.
+.macro START
+        lda     #0
+        sta     over
+        sta     quits
+        lda     #<app_name
+        ldx     #>app_name
+        ldy     #8
+        jsr     app_start
+        EXPECT_CC
+        RUN
+.endmacro
+
+; Hands the drive a request; it has it from then on.
+.macro BEGIN request
+        lda     #<request
+        ldx     #>request
+        jsr     begin_io
+.endmacro
+
+; ------------------------------------------------------------------------
+; Runs the checks.
+; ------------------------------------------------------------------------
+_main:
+        lda     #0
+        sta     check
+        lda     #<TEST_HEAP
+        sta     r0
+        lda     #>TEST_HEAP
+        sta     r0 + 1
+        lda     #<TEST_END
+        sta     r1
+        lda     #>TEST_END
+        sta     r1 + 1
+        jsr     mem_init
+        jsr     queue_flush
+
+        ; The drive, and where the test goes on.
+        lda     #<(take_request - 1)
+        sta     io_lo
+        lda     #>(take_request - 1)
+        sta     io_hi
+        lda     #<(next - 1)
+        sta     idle_chain
+        lda     #>(next - 1)
+        sta     idle_chain + 1
+
+        lda     #<no_settings
+        ldx     #>no_settings
+        jsr     settings_boot
+        jsr     desk_setup
+        jsr     desk_put
+        lda     #<shell_command
+        sta     r1
+        lda     #>shell_command
+        sta     r1 + 1
+        lda     #0
+        tax
+        ldy     #SHELL
+        jsr     desk_menus
+
+        ; Asked to quit: its quit called once, nothing left. What can be
+        ; had of the heap then is what must be there after each ending.
+        START
+        ldy     #OWNER
+        jsr     app_quit
+        RUN
+        EXPECT  quits, 1
+        jsr     measure
+        lda     size
+        sta     largest
+        lda     size + 1
+        sta     largest + 1
+        jsr     nothing_left
+
+        ; Its last window closed.
+        START
+        jsr     window_to_self
+        lda     #CM_CLOSE
+        jsr     post_command
+        RUN
+        EXPECT  quits, 1
+        jsr     nothing_left
+
+        ; A quit for an application that is not there does nothing.
+        ldy     #OWNER + 2
+        jsr     app_quit
+        RUN
+        jsr     nothing_left
+
+        ; Asked to quit with a request at the drive: that goes too.
+        START
+        jsr     app_request
+        jsr     begin_io
+        ldy     #OWNER
+        jsr     app_quit
+        RUN
+        jsr     nothing_left
+
+        ; By force, the loop idle.
+        START
+        BREAK
+        jsr     nothing_left
+
+        ; With its quit asked for, but not come round.
+        START
+        ldy     #OWNER
+        jsr     app_quit
+        BREAK
+        EXPECT  quits, 0
+        jsr     nothing_left
+
+        ; With an event in the queue: it was for it, not for who is next.
+        START
+        lda     #<a_command
+        ldx     #>a_command
+        jsr     queue_put
+        BREAK
+        EXPECT  strays, 0
+        jsr     nothing_left
+
+        ; With a request at the drive: it goes; one of no application
+        ; stays, whichever came first.
+        START
+        BEGIN   other
+        jsr     app_request
+        jsr     begin_io
+        BREAK
+        jsr     only_other
+        jsr     nothing_left
+        START
+        jsr     app_request
+        jsr     begin_io
+        BEGIN   other
+        BREAK
+        jsr     only_other
+        jsr     nothing_left
+
+        ; With a reply waiting for its window.
+        START
+        jsr     app_request
+        jsr     io_reply
+        BREAK
+        jsr     nothing_left
+
+        ; While do_io waits: for its request, and for the kernel's.
+        START
+        jsr     app_request
+        ONTO    do_io
+        BREAK
+        jsr     nothing_left
+        START
+        lda     #<kernels
+        ldx     #>kernels
+        ONTO    do_io
+        BREAK
+        jsr     nothing_left
+
+        ; Once do_io is done its request is as any other, and stays.
+        START
+        inc     at_once
+        lda     #<kernels
+        ldx     #>kernels
+        jsr     do_io
+        php
+        inc     check
+        plp
+        beq     :+                      ; IO_OK
+        jmp     fail
+:       dec     at_once
+        BEGIN   kernels
+        BREAK
+        EXPECT  drive, <kernels
+        EXPECT  drive + 1, >kernels
+        lda     #0
+        sta     drive + 1
+        jsr     nothing_left
+
+        ; With a dialog open.
+        START
+        lda     #<question
+        sta     r1
+        lda     #>question
+        sta     r1 + 1
+        lda     #MB_OK
+        ONTO    message_box
+        BREAK
+        jsr     nothing_left
+
+        ; Ended by the system: a message box says why once it is gone, and
+        ; RETURN closes that.
+        START
+        inc     over
+        lda     #STOP_NO_ROOM
+        ldy     #OWNER
+        sty     save_y
+        ldy     #<@box
+        sty     next + 1
+        ldy     #>@box
+        sty     next + 2
+        ldy     save_y
+        jmp     app_stop
+@box:
+        EXPECT  app_tag_hi, 0
+        lda     #<@closed
+        sta     next + 1
+        lda     #>@closed
+        sta     next + 2
+        lda     #<return_key
+        ldx     #>return_key
+        jmp     queue_put               ; and back to the box
+@closed:
+        jsr     nothing_left
+
+        ; And it starts as before.
+        START
+        ldy     #OWNER
+        jsr     app_quit
+        RUN
+        EXPECT  quits, 1
+        jsr     nothing_left
+
+        lda     #0
+        tax
+        jmp     _exit
+
+fail:
+        lda     check
+        ldx     #0
+        jmp     _exit
+
+; ------------------------------------------------------------------------
+; RUN's: goes on at Y (low byte) and X once the loop is idle.
+; ------------------------------------------------------------------------
+run:
+        sty     next + 1
+        stx     next + 2
+        ldx     #$FF
+        txs
+        jmp     desk_run
+
+; ------------------------------------------------------------------------
+; Checks that nothing of the application is left: called when it may not
+; be, its slot, timer, cursor, an event put back, a request, a reply, a
+; view beside the desktop's background, memory (its libraries' users too,
+; as one in use would stay).
+; ------------------------------------------------------------------------
+nothing_left:
+        EXPECT  calls, 0
+        EXPECT  app_tag_hi, 0
+        EXPECT  every, 0
+        EXPECT  cursor_view + 1, 0
+        EXPECT  pending, 0
+        EXPECT  drive + 1, 0
+        jsr     io_take_reply
+        EXPECT_CC
+        lda     the_desktop
+        sta     p
+        lda     the_desktop + 1
+        sta     p + 1
+        ldy     #G_CURRENT + 1
+        EXPECT  {(p),y}, 0
+        ldy     #G_FIRST
+        lda     (p),y
+        tax
+        iny
+        lda     (p),y
+        sta     p + 1
+        stx     p
+        ldy     #V_NEXT + 1
+        EXPECT  {(p),y}, 0
+        jsr     measure
+        inc     check
+        lda     size
+        cmp     largest
+        bne     @less
+        lda     size + 1
+        cmp     largest + 1
+        bne     @less
+        rts
+@less:
+        jmp     fail
+
+; ------------------------------------------------------------------------
+; Checks that other is the one request at the drive, and takes it out.
+; ------------------------------------------------------------------------
+only_other:
+        EXPECT  drive, <other
+        EXPECT  drive + 1, >other
+        EXPECT  drive + 2, <other
+        EXPECT  drive + 3, >other
+        EXPECT  other + RQ_NEXT + 1, 0
+        lda     #0
+        sta     drive + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the largest block to be had, unused libraries thrown away for it,
+; in steps of 16 bytes: size.
+; ------------------------------------------------------------------------
+measure:
+        lda     #<(TEST_END - TEST_HEAP)
+        sta     size
+        lda     #>(TEST_END - TEST_HEAP)
+        sta     size + 1
+@try:
+        lda     size
+        sec
+        sbc     #16
+        sta     size
+        bcs     @new
+        dec     size + 1
+@new:
+        lda     size
+        ldx     size + 1
+        ldy     #OWNER_MAIN
+        jsr     mem_new_block
+        bcs     @try
+        jmp     mem_dispose_block
+
+; ------------------------------------------------------------------------
+; Gives the application's window as self, and its request in A/X.
+; ------------------------------------------------------------------------
+window_to_self:
+        lda     app
+        clc
+        adc     #I_WINDOW
+        sta     self
+        lda     app + 1
+        adc     #0
+        sta     self + 1
+        rts
+app_request:
+        lda     app + 1
+        tax
+        lda     app
+        clc
+        adc     #I_REQUEST
+        bcc     @done
+        inx
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; The drive's extension: keeps a request, or does it at once; drops those
+; of an application that ends (X 0).
+; ------------------------------------------------------------------------
+take_request:
+        ldy     #<drive
+        sty     r1
+        ldy     #>drive
+        sty     r1 + 1
+        cpx     #0
+        beq     @drop
+        ldy     at_once
+        bne     @reply
+        jmp     io_queue
+@drop:
+        jmp     io_drop
+@reply:
+        jmp     io_reply
+
+; ------------------------------------------------------------------------
+; The application's routines. All but its init and quit are its window's,
+; and none is called when it may not be (over).
+; ------------------------------------------------------------------------
+app_init:
+        jsr     window_to_self
+        jsr     window_init
+        lda     #100
+        ldx     #0
+        ldy     #OWNER
+        jsr     mem_new_handle
+        lda     self
+        ldx     self + 1
+        ldy     #50
+        jsr     timer_set
+        jsr     cursor_start
+        lda     self
+        ldx     self + 1
+        ldy     #OWNER
+        jmp     open_window
+
+app_quits:
+        inc     quits
+        rts
+
+; The shell's, for commands no window took.
+shell_command:
+        inc     strays
+        rts
+
+app_draw:
+        jsr     note
+        jmp     view_draw
+app_event:
+        jsr     note
+        jmp     window_handle_event
+app_state:
+        jsr     note
+        jmp     window_set_state
+app_bounds:
+        jsr     note
+        jmp     group_change_bounds
+app_valid:
+        jsr     note
+        jmp     group_valid
+app_shutdown:
+        jsr     note
+        jsr     cursor_stop
+        jmp     view_shutdown
+
+; Counts a call when there should be none. Keeps A, X and Y.
+note:
+        pha
+        lda     over
+        beq     @done
+        inc     calls
+@done:
+        pla
+        rts
+
+; ------------------------------------------------------------------------
+; The stub of file.s's load_file: the application, or one of the libraries
+; with the o65 loader.
+;
+; @param r1  its name
+; @param A   the kind it must be
+; @param Y   the owner of its memory
+; @return C  set when it could not be read; else A/X its text
+; ------------------------------------------------------------------------
+load_file:
+        sta     o65_want
+        sty     save_y
+        ldy     #0
+        lda     (r1),y
+        cmp     #'A'
+        beq     @application
+        ldx     #0
+        cmp     #'W'
+        beq     @library
+        ldx     #4
+@library:
+        lda     files,x
+        sta     src
+        lda     files + 1,x
+        sta     src + 1
+        lda     files + 2,x
+        sta     left
+        lda     files + 3,x
+        sta     left + 1
+        lda     #<read_file
+        ldx     #>read_file
+        ldy     save_y
+        jsr     o65_load
+        lda     #WANT_ANY               ; keeps C
+        sta     o65_want
+        rts
+
+@application:
+        lda     #IMAGE_SIZE
+        ldx     #0
+        ldy     save_y
+        jsr     mem_new_block
+        bcs     @done
+        sta     app
+        stx     app + 1
+        ldy     #IMAGE_SIZE
+@byte:
+        dey
+        lda     image,y
+        sta     (app),y
+        tya
+        bne     @byte
+
+        ; Its window's class, and the window its request replies to.
+        lda     #I_CLASS
+        ldy     #I_WINDOW + V_CLASS
+        jsr     @address
+        lda     #I_WINDOW
+        ldy     #I_REQUEST + RQ_REPLY
+        jsr     @address
+        lda     app
+        ldx     app + 1
+        clc
+@done:
+        rts
+
+; Stores the address of the application's byte A at its byte Y.
+@address:
+        clc
+        adc     app
+        sta     (app),y
+        iny
+        lda     app + 1
+        adc     #0
+        sta     (app),y
+        rts
+
+load_segment:
+        sec
+        rts
+
+; The reading routine: the next byte at src; C set after the last.
+read_file:
+        lda     left
+        ora     left + 1
+        sec
+        beq     @end
+        sty     save_y
+        ldy     #0
+        lda     (src),y
+        pha
+        inc     src
+        bne     @count
+        inc     src + 1
+@count:
+        lda     left
+        bne     @low
+        dec     left + 1
+@low:
+        dec     left
+        ldy     save_y
+        pla
+        clc
+@end:
+        rts
+
+        .segment "RODATA"
+
+files:      .word   widgetone, widgetone_end - widgetone
+            .word   libone, libone_end - libone
