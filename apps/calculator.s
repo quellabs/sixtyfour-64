@@ -46,7 +46,7 @@ LINE_MAX        = 2 * DIGITS_MAX + 5 ; "-2147483648 * -2147483648 ="
 
         .segment "DATA"
 
-window:     WINDOW_OF calc_class, 9, 4, 20, 14, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+window:     WINDOW_OF calc_class, 9, 4, 20, 14, title, WF_MOVE | WF_CLOSE, 0, 0
 history:    STATIC_TEXT 2, 2, DISPLAY_W, 1, said
 display:    STATIC_TEXT 2, 3, DISPLAY_W, 1, shown
 pad:        PAD 0, 0, 7

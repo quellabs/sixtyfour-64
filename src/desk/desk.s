@@ -41,7 +41,7 @@ desk_program: GROUP desk_class, 0, 0, 40, 25, SF_VISIBLE | SF_SELECTED | SF_FOCU
 menu_bar:   VIEW  menu_bar_class, 0, 0, 40, 1, SF_VISIBLE, OF_PRE_PROCESS, EV_MOUSE_DOWN | EV_KEY_DOWN
 desktop:    GROUP group_class,   0, 1, 40, 24, SF_VISIBLE, OF_SELECTABLE, $FF
 background: VIEW  background_class, 0, 0, 40, 24, SF_VISIBLE, 0, 0
-about:      WINDOW 9, 8, 22, 6, about_title, 0, WF_MOVE | WF_CLOSE, 0
+about:      WINDOW 9, 8, 22, 6, about_title, WF_MOVE | WF_CLOSE, 0
 about_text: STATIC_TEXT 2, 2, 18, 2, about_lines
 
         .segment "RODATA"

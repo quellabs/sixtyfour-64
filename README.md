@@ -68,7 +68,7 @@ pressed again.
 | F1 | the menu bar; cursor keys, RETURN to choose, RUN/STOP to close |
 | C=+letter | an item's shortcut: C=+W close, C=+O open |
 | C=+cursor key | select text (`NOTEPAD`) or cells (`CALC64`); C=+X, C=+C, C=+V cut, copy, paste |
-| C=+1 to C=+9 | bring that window forward |
+| C=+1 to C=+9 | bring the window with that number in its frame forward |
 | ← / SHIFT+← | the next or previous control in a dialog |
 | RETURN / RUN/STOP | a dialog's default button, or cancel |
 

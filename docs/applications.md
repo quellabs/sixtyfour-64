@@ -172,16 +172,23 @@ and the events it takes; a control's or window's own fields follow. The
 macros declare them in `DATA`:
 
 ```asm
-window:     WINDOW_OF calc_class, 9, 4, 20, 13, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+window:     WINDOW_OF calc_class, 9, 4, 20, 13, title, WF_MOVE | WF_CLOSE, 0, 0
 display:    STATIC_TEXT 2, 2, 15, 1, shown
 key7:       BUTTON 2, 4, 3, t7, CM_KEY + 7, 0
 ```
 
 `WINDOW_OF` takes the class, the place and size (on the desktop), the
-title, the number C=+number brings forward (1 to 9, or 0), the `WF_`
-flags (move, size, zoom, close), the menu list (0 for the desk's) and
-the command set (0 to leave the one in force). Places of the views in
-a window are counted from its top left corner, frame included.
+title, the `WF_` flags (move, size, zoom, close), the menu list (0 for
+the desk's) and the command set (0 to leave the one in force). Places of
+the views in a window are counted from its top left corner, frame
+included.
+
+The system numbers the windows. As a window opens it gets the lowest
+number from 1 to 9 that no window on the desktop has; its frame shows
+it, and C= with that number brings the window forward. A window that
+closes gives its number up, and one that opens while all nine are taken
+has none. The number is in the window's record while it is open
+(`W_NUMBER`, 0 for none); dialogs have none.
 
 A window is put together before it is opened: `self` the window,
 `window_init` puts its frame in; then each view, in tab order, goes in
@@ -581,7 +588,7 @@ anything, blocks may have moved too.
 | `upper` | A a character | A in capitals, if a letter |
 | `text_length` | r1 a text ending in 0 | A its length; keeps X |
 | **Applications and the shell** | | |
-| `open_window` **R** | A/X the window, Y the owner | |
+| `open_window` **R** | A/X the window, Y the owner | on the desktop in front, with its number |
 | `app_quit` | Y the owner | ends it, when its windows agree |
 | `app_start` **R** | A/X a name, Y the drive it is on | starts that application; C failed |
 | `app_open` **R** | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |

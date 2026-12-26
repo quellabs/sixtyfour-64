@@ -64,7 +64,7 @@ cancel_text:    .byte "Cancel", 0
 
         .segment "DATA"
 
-dialog:     WINDOW_OF fd_class, 2, 2, 36, 20, 0, 0, WF_MOVE | WF_CLOSE
+dialog:     WINDOW_OF fd_class, 2, 2, 36, 20, 0, WF_MOVE | WF_CLOSE
 name_label: LABEL  2, 2, 5, name_text, name_input
 name_input: INPUT_LINE 8, 2, 18, FD_NAME_MAX
 files_label: LABEL 2, 4, 18, files_text, files

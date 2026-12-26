@@ -58,7 +58,7 @@ TAG_AT          = 28
 
         .segment "DATA"
 
-window:     WINDOW_OF ext_class, 5, 2, 30, 19, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+window:     WINDOW_OF ext_class, 5, 2, 30, 19, title, WF_MOVE | WF_CLOSE, 0, 0
 head:       STATIC_TEXT 2, 2, 26, 1, head_text
 list:       LIST_BOX LIST_X, 4, LIST_W, LIST_H, bar, 0, draw_line
 bar:        SCROLL_BAR LIST_X + LIST_W, 4, 1, LIST_H, 0

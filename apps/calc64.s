@@ -136,7 +136,7 @@ CM_CALC_QUIT    = CM_USER + 4
 
         .segment "DATA"
 
-window:     WINDOW_OF calc_class, 0, 0, 40, 24, title, 0, WF_ALL, file_list, commands
+window:     WINDOW_OF calc_class, 0, 0, 40, 24, title, WF_ALL, file_list, commands
 input:      VIEW   input_class, 1, 1, 38, 1, SF_VISIBLE, 0, EV_MOUSE_DOWN, GF_GROW_HI_X
 sheet:      VIEW   sheet_class, 1, 2, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND, GF_GROW_SIZE
 decimal_name    = need_1        ; the tag's names

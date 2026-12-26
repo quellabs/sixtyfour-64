@@ -468,7 +468,9 @@ call_entry:
 
 ; ------------------------------------------------------------------------
 ; Puts an application's window on the desktop in front, every command
-; enabled in its command set if it has one (jump table). Keeps self.
+; enabled in its command set if it has one (jump table). The window gets
+; its number: the lowest from 1 to 9 that no window on the desktop has,
+; or none when all nine are taken. Keeps self; changes r0 and r1.
 ;
 ; @param A  the window, put together (window_init), low byte (X high byte)
 ; @param Y  its application's owner, as init got it
@@ -479,6 +481,34 @@ open_window:
         tya
         ldy     #W_OWNER
         sta     (target),y
+
+        ; Its number is tried in its own record, which is not on the
+        ; desktop yet. A group there is a window (owns_target).
+        lda     #0
+@number:
+        clc
+        adc     #1
+        cmp     #10
+        bcc     @try
+        lda     #0                      ; all nine are taken
+@try:
+        ldy     #W_NUMBER
+        sta     (target),y
+        beq     @numbered
+        jsr     desk_first
+        beq     @numbered
+@view:
+        ldy     #V_OPTIONS
+        lda     (r0),y
+        bpl     @next                   ; no group
+        ldy     #W_NUMBER
+        lda     (r0),y
+        cmp     (target),y
+        beq     @number                 ; taken: the next one, from A
+@next:
+        jsr     r0_next
+        bne     @view
+@numbered:
 
         ldy     #W_COMMANDS
         lda     (target),y

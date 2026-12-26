@@ -22,7 +22,7 @@ FIRST           = 7             ; the data's first number
 
         .segment "DATA"
 
-window:     WINDOW 8, 14, 24, 5, no_room, 0, WF_MOVE | WF_CLOSE, 0
+window:     WINDOW 8, 14, 24, 5, no_room, WF_MOVE | WF_CLOSE, 0
 from:       STATIC_TEXT 2, 2, 20, 1, name
 
         .segment "RODATA"

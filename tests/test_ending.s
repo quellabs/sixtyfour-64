@@ -122,7 +122,7 @@ I_CLASS     = * - image
             .word   app_draw, app_event, app_state
             .word   app_bounds, app_valid, app_shutdown
 I_WINDOW    = * - image
-            WINDOW  4, 3, 20, 8, title, 1, WF_ALL
+            WINDOW  4, 3, 20, 8, title, WF_ALL
 I_REQUEST   = * - image
             REQUEST 8, 2, IO_READ, buffer, 4, 0
 I_HOOK      = * - image         ; it needs no address in itself

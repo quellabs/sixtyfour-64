@@ -34,7 +34,7 @@ SHIFTED_SPACE   = $A0
 
         .segment "DATA"
 
-window:     WINDOW 4, 2, 32, 20, title, 0, WF_ALL, window_list
+window:     WINDOW 4, 2, 32, 20, title, WF_ALL, window_list
 listing:    VIEW   directory_class, 1, 1, 30, 18, SF_VISIBLE, 0, 0, GF_GROW_SIZE
             .word  reading
 
