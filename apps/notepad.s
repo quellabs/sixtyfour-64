@@ -3,7 +3,8 @@
 ; write a SEQ file, asking for its name and drive in the file dialog
 ; (FILEDLG); Quit Notepad ends it. Edit: Cut, Copy and Paste, with the
 ; desktop's clipboard. Before the window closes or the system quits, it
-; offers to save changes.
+; offers to save changes. A document FILER opens (document.inc) is read as
+; File's Open reads one.
 ;
 ; quit has nothing to do: the system removes the window and frees its
 ; memory. The file's name is kept in the window's title.
@@ -27,6 +28,7 @@
         .include "filedlg.inc"
         .include "scrollbar.inc"
         .include "clipboard.inc"
+        .include "document.inc"
 
 TEXT_SIZE       = 3072          ; the most the memo holds, a multiple of GROW
 GROW            = 256           ; the text's handle grows by this
@@ -128,6 +130,7 @@ not_written:    .byte "The file could not be written.", 0
         .segment "BSS"
 
 owner:      .res 1
+document:   .res 1              ; init's: the drive of one to open, or 0
 commands:   .res 32             ; the window's command set
 named:      .res 1              ; the name's length; 0: none yet
 missing:    .res 1              ; 1 when open_name found no such file
@@ -140,12 +143,14 @@ command:    .res NAME_MAX + 7   ; the open command: "@0:", name, ",S,W"
 
 ; ------------------------------------------------------------------------
 ; Starts Notepad: builds its window, finds the file dialog and opens the
-; window.
+; window, and the document it is started with.
 ;
 ; @param A  its owner
+; @param X  the drive of a document, its name in doc_name; 0: none
 ; ------------------------------------------------------------------------
 init:
         sta     owner
+        stx     document
 
         ; The window, with the memo current.
         lda     #<window
@@ -179,7 +184,12 @@ init:
         lda     #<window
         ldx     #>window
         ldy     owner
-        jmp     open_window
+        jsr     open_window
+        lda     document
+        beq     @none
+        jmp     open_document
+@none:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Puts a view into self.
@@ -616,6 +626,8 @@ no_name:
 notepad_handle_event:
         jsr     window_handle_event
         lda     event + EVENT_TYPE
+        cmp     #EV_BROADCAST
+        beq     told
         cmp     #EV_COMMAND
         bne     quit
         lda     event + EVENT_COMMAND
@@ -636,6 +648,44 @@ notepad_handle_event:
 ; ------------------------------------------------------------------------
 quit:
         rts
+
+; ------------------------------------------------------------------------
+; A broadcast to the window (self): CM_APP_OPEN with Notepad's owner brings
+; it forward and opens the document, once the changes are saved or let go.
+; ------------------------------------------------------------------------
+told:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_APP_OPEN
+        bne     quit
+        lda     event + EVENT_INFO
+        cmp     owner
+        bne     quit
+        lda     event + EVENT_INFO + 1
+        pha
+        jsr     clear_event
+        jsr     select
+        lda     #CM_CLOSE
+        jsr     notepad_valid
+        pla
+        bcs     quit
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Reads the document in doc_name into the memo.
+;
+; @param A  its drive
+; ------------------------------------------------------------------------
+open_document:
+        jsr     set_drive
+        ldx     #$FF
+@char:
+        inx
+        lda     doc_name,x
+        sta     name,x
+        bne     @char
+        stx     named
+        .assert NAME_MAX = DOC_NAME_MAX, error
+        beq     read_named              ; always
 
 ; ------------------------------------------------------------------------
 ; File, Quit Notepad.
@@ -681,8 +731,7 @@ notepad_valid:
 
 ; ------------------------------------------------------------------------
 ; File, Open: asks for a name and reads that file into the memo, once the
-; changes are saved or let go. A file not read, or only in part, does not
-; give the text its name: Save would write over it.
+; changes are saved or let go.
 ; ------------------------------------------------------------------------
 open_file:
         lda     #CM_CLOSE
@@ -691,7 +740,15 @@ open_file:
         lda     #<open_title
         ldx     #>open_title
         jsr     ask_name
-        bcs     @done
+        bcc     read_named
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the file named into the memo. One not read, or only in part, does
+; not give the text its name: Save would write over it.
+; ------------------------------------------------------------------------
+read_named:
         ldx     #0
         lda     #'R'
         jsr     open_name

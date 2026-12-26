@@ -5223,9 +5223,9 @@ is that they work together, above all on documents.
 | The notes | Now | Left |
 |---|---|---|
 | Applications' life: states, cleaning up, a reason for the end | loading, running and ending; all an application has goes with its owner; the user is told why (*Robustness*) | suspended: *Swapping applications*. Named states only when that needs them |
-| Talking to each other | the clipboard; broadcasts to the desktop's windows; `app_open`, which starts an application or tells the running one, with **one byte** | a document handed over (below). Messages between two applications: when two need them |
-| Services outside the applications | the clipboard, settings, file dialogs, starting programs, libraries | documents to applications (below); printing (*Printing: open*). No notification service: a message box does |
-| Documents | file dialogs. `FILER` starts USR files, and does nothing with a document | the largest gap (below) |
+| Talking to each other | the clipboard; broadcasts to the desktop's windows; `app_open`, which starts an application or tells the running one, with one byte, and a document's name beside it (built, below) | Messages between two applications: when two need them |
+| Services outside the applications | the clipboard, settings, file dialogs, starting programs, libraries, documents to applications (below) | printing (*Printing: open*). No notification service: a message box does |
+| Documents | file dialogs; `FILER` opens a document in its application (built, below) | |
 | Requests that do not wait | `begin_io`, queues, `CM_IO_DONE`, errors, time limits, dropping those of a program that ends | **no application uses it:** all wait in `do_io`, and everything stands still. Dropping one request |
 | Seeing the system | `MEMMAP`: memory and the REU by owner, libraries' users (*Seeing it*) | requests out |
 
@@ -5245,7 +5245,7 @@ application that made it, or tells the running one. It needs:
 - the applications' part: opening a file they did not ask for, with
   unsaved work in the window, as their Open does.
 
-The design is below, *Opening a document*.
+Built: *Opening a document*, below.
 
 **2. Loading and saving without standing still,** with what is there:
 first `NOTEPAD`, as its files are small and its code is short. The window
@@ -5256,18 +5256,18 @@ other applications go on; the file comes no sooner, rather later.
 **Not wanted** (the notes agree): permissions, protected processes, users,
 a manager of services.
 
-**Order, a proposal:** *Robustness* first, then opening documents, which
-shows most, then loading and saving in the background. The rest when
+**Order, a proposal:** *Robustness* first, then opening documents (built),
+then loading and saving in the background. The rest when
 something needs it.
 
 ### Opening a document
 
-(A design of 2026-12-26; the user said yes to it, with the three choices
-at the end as proposed.)
+(Designed and built 2026-12-26, with the three choices at the end as
+proposed.)
 
 A double click, SPACE or File, Open on a SEQ file in `FILER` opens it in
 the application that made it: started if it does not run, told if it does.
-A USR file starts as now, and a PRG or REL file does nothing, as now.
+A USR file starts as before, and a PRG or REL file does nothing.
 
 **Which application: the file says so.** A document begins with a line of
 its own: `64:`, the file name of its application, a space and the version
@@ -5276,11 +5276,11 @@ of the format, then RETURN.
     64:CALC64 1
     A1 123.45
 
-`CALC64` writes such a line already, without the `64:`; it gets those
-three characters. A file that begins otherwise is plain text, and goes to
-`NOTEPAD`. So there is no table to keep, in `SETTINGS` or anywhere: a new
-application's documents open the day it is on the disk, and a file copied,
-renamed or brought from another disk still knows what it is. `64` is how
+`CALC64` wrote such a line already, without the `64:`. A file that begins
+otherwise is plain text, and goes to `NOTEPAD`. So there is no table to
+keep, in `SETTINGS` or anywhere: a new application's documents open the
+day it is on the disk, and a file copied, renamed or brought from another
+disk still knows what it is. `64` is how
 the system's other files begin too; the character after it is the kind
 in a file of `RECORDS`' (`S` in `SETTINGS`), so `:` is a kind no such file
 may have.
@@ -5296,28 +5296,32 @@ Not chosen:
 
 **What it costs:** `FILER` opens the file, reads its first 20 bytes (the
 three characters, a name of 16, the space) and closes it, before the
-application opens it again. How long that takes on a 1541 is to be
-measured. When it turns out slow, the type could decide more; not before.
+application opens it again. On a 1541 in VICE the application is known
+after 2 to 3 seconds (102 to 151 frames from the double click); the
+document is shown some 4 seconds after it when `NOTEPAD` runs, and 13 when
+`NOTEPAD` has to be read too.
 
-**The name handed over.** `app_open` keeps its one byte, which becomes the
+**The name handed over.** `app_open` keeps its one byte, which is the
 document's drive (8 to 11, 16; never 0). The name goes in a variable
-applications share, `open_name`, 17 bytes at `$071F`, in the main
-program's room after `clip_type`, where nothing is yet:
+applications share, `doc_name`, 17 bytes at `$071F`, in the main program's
+room after `clip_type`:
 
 1. `FILER` copies the file's name there and calls `app_open` with the
    application's name and the drive;
 2. a new application gets the drive in X in its `init`, as `FILER` does
-   now; a running one gets `CM_APP_OPEN` with its owner and the drive;
-3. the application copies the name at once, before any call that may run
-   others' code, and opens the file.
+   when the shell opens a drive; a running one gets `CM_APP_OPEN` with its
+   owner and the drive;
+3. the application asks about unsaved work, takes the name and reads the
+   file.
 
-It is a copy, so it does not matter that loading the application may move
-memory, or what `FILER` does to its directory afterwards. All of it
-happens within `app_open`, so no second document can come between. The
+All of it happens within `app_open`, and the question is a dialog, which
+keeps every other window from getting events; so no second document can
+come between, and `doc_name` may be read after the question. It is a copy,
+so it does not matter that loading the application may move memory. The
 desktop needs no code for it, and the jump table no entry. Only a caller
-that wants a document opened writes `open_name`; the shell's call to
+that wants a document opened writes `doc_name`; the shell's call to
 `FILER` stays as it is. An application that opens no documents ignores the
-argument, as it does today.
+argument.
 
 **In the application** (`NOTEPAD` and `CALC64`), its Open in two parts:
 asking for a name, and reading the file named. The second serves both.
@@ -5348,29 +5352,29 @@ asking for a name, and reading the file named. The second serves both.
 - *Too many applications, no memory*: the messages there are.
 - *A full-screen application runs*: `FILER` gets no events then.
 
-**To look at while building:** the stack. `FILER`'s handler calls
-`app_open`, which calls `NOTEPAD`'s handler, which opens a message box
-with a loop of its own and then writes to a drive: deeper than anything
-today, perhaps. It is measured at its deepest, in VICE; when too little is
-left, the application notes the name at `CM_APP_OPEN` and opens the file
-from a command it posts itself, once `FILER` has returned.
+**The stack.** `FILER`'s handler calls `app_open`, which calls
+`NOTEPAD`'s handler, which opens a dialog with a loop of its own and then
+writes to a drive. Measured in VICE, the stack painted before: 55 of its
+256 bytes are left at the deepest, an unnamed text saved through the file
+dialog before the document is read. The same from the system menu's Quit
+leaves 113. `CALC64` told of a sheet leaves 73 when it asks, more when it
+works out the formulas. That is enough, but the guides say to keep what
+runs there shallow. Were it to become too little, the application would
+note the document and open it from a command it posts itself.
 
-**The parts:** `sdk/sixtyfour.inc` and `shared.s` (`open_name`); `FILER`
-(the first bytes, the application's name out of them); `NOTEPAD` and
-`CALC64` (Open in two parts, `init`, `CM_APP_OPEN`; the first line); the
-guides, `spreadsheet.md` and the docs site. By guess some 150 bytes in
-`FILER` and 60 in each of the other two, none in the system. Sheets saved
-before are not read any more, until their first line gets its `64:` in
-`NOTEPAD`.
+**What it costs in bytes,** in the files as packed: `FILER` 158, `NOTEPAD`
+56, `CALC64` 50; nothing in the system. Sheets saved before are not read
+any more, until their first line gets its `64:` in `NOTEPAD`.
 
-**Tests.** `test_filer`: a first line of each shape (a sheet, a text, an
-empty file, one shorter than 20 bytes, a name of 16 characters and one too
-long, no space after it), and what `app_open` then gets. `test_notepad`
-and `test_calc64`: started with a document and without; told of one with
-the text changed, for each answer; a file that is not there; an owner that
-is not theirs. In VICE: both applications, running and not, from drive 8,
-from another and from the RAM disk; RUN/STOP+RESTORE while the question is
-open; the stack; the time on a 1541.
+**Tests.** `test_filer`: first lines of each shape, and what `app_open` and
+`doc_name` then get. `test_notepad` and `test_calc64_open`: started with a
+document and without; told of one with changes, for each answer; a file
+that is not there; another's owner. In VICE, both applications: started
+and told, and Yes at the question (No and Cancel with `NOTEPAD`); from
+drive 8, from a second 1541 and (`NOTEPAD`) from the RAM disk; a file whose application is not on the disk;
+`CALC64` ended with RUN/STOP+RESTORE while its question was open, after
+which `FILER` opened another document in `NOTEPAD`. Not tested: real
+drives, a disk changed in between.
 
 **The user's choices:**
 

@@ -38,6 +38,8 @@ desk_color      = $071C         ; its colour, for a view that lies on the deskto
 desk_border     = $071D         ; and the screen's border's (settings.inc)
 clip_type       = $071E         ; what is in the clipboard: CLIP_, 0 when it is
                                 ; empty (clipboard.inc)
+doc_name        = $071F         ; 17: the file app_open's drive goes with,
+                                ; ending in 0 (document.inc)
 
 ; Each jump table entry's address, under its routine's name: the
 ; kernel's, then the desktop's.

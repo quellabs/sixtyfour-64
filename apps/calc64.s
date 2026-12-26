@@ -24,7 +24,8 @@
 ; counts, so a band entered twice (a formula's range in its own band) is
 ; unlocked only when left twice. Nothing stays entered between events.
 ; The File menu reads and writes the sheet as a SEQ file, one line per
-; cell, on the drive chosen in the file dialog (drive 8 at first).
+; cell, on the drive chosen in the file dialog (drive 8 at first); FILER
+; opens one in it by its first line (document.inc).
 
         .include "sixtyfour.inc"
         .include "rect.inc"
@@ -39,6 +40,7 @@
         .include "controls.inc"
         .include "filedlg.inc"
         .include "decimal.inc"
+        .include "document.inc"
 
 COLUMNS         = 26            ; A to Z
 ROWS            = 255           ; 1 to 255
@@ -172,12 +174,14 @@ result_at:      .byte 0, 7, 14, 21, 21, 0 ; by function: its accumulator
 two56:          .byte $43, $25, $60, 0, 0, 0, 0 ; 256
 errors:         .byte "#DIV/0", 0, "#OVER", 0, "#VALUE", 0, "#CYCLE", 0
 error_at:       .byte 0, 7, 13, 20
-magic:          .byte "CALC64 1", 0
-MAGIC_LEN       = 8
+magic:          .byte DOC_MARK, "CALC64 1", 0
+MAGIC_LEN       = 11
+        .assert * - magic = MAGIC_LEN + 1, error, "MAGIC_LEN is magic's length"
 
         .segment "BSS"
 
 owner:      .res 1              ; init's: the owner the system gave
+document:   .res 1              ; and the drive of a document to open, or 0
 commands:   .res 32             ; the window's command set
 ; The window's title: " ", then the file's name, or " Untitled".
 title:      .res NAME_MAX + 2
@@ -305,12 +309,15 @@ line_len:   .res 1
 
 ; ------------------------------------------------------------------------
 ; Starts CALC64: points the JMPs at DECIMAL's and FILEDLG's entries (the
-; system loaded both for the tag), empties the sheet, opens the window.
+; system loaded both for the tag), empties the sheet, opens the window,
+; and the document it is started with.
 ;
 ; @param A  its owner
+; @param X  the drive of a document, its name in doc_name; 0: none
 ; ------------------------------------------------------------------------
 init:
         sta     owner
+        stx     document
         lda     #<decimal_name
         ldx     #>decimal_name
         jsr     lib_find
@@ -347,7 +354,12 @@ init:
         lda     #<window
         ldx     #>window
         ldy     owner
-        jmp     open_window
+        jsr     open_window
+        lda     document
+        beq     @none
+        jmp     open_document
+@none:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Empties the sheet, without a name: the title says Untitled.
@@ -414,6 +426,8 @@ empty_sheet:
 calc_handle_event:
         jsr     window_handle_event
         lda     event + EVENT_TYPE
+        cmp     #EV_BROADCAST
+        beq     told
         cmp     #EV_COMMAND
         bne     @done
         lda     event + EVENT_COMMAND
@@ -434,6 +448,28 @@ calc_handle_event:
 menu_routines:                          ; less 1, for rts
         .word   new_sheet - 1, open_file - 1, save_file - 1, save_as - 1
         .word   quit_calc - 1
+
+; ------------------------------------------------------------------------
+; A broadcast to the window (self): CM_APP_OPEN with CALC64's owner brings
+; it forward and opens the document, once the changes are saved or let go.
+; ------------------------------------------------------------------------
+told:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_APP_OPEN
+        bne     @done
+        lda     event + EVENT_INFO
+        cmp     owner
+        bne     @done
+        lda     event + EVENT_INFO + 1
+        pha
+        jsr     clear_event
+        jsr     select
+        jsr     ask_save
+        pla
+        bcs     @done
+        jmp     open_document
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; File, Quit Calc64: ends it, when its window agrees (calc_valid).
@@ -3522,7 +3558,7 @@ dec_entry:
         jmp     dec_jump
 
 ; ========================================================================
-; The file: a line "CALC64 1", then a line a cell: its address, a space,
+; The file: a line "64:CALC64 1", then a line a cell: its address, a space,
 ; what it holds as it would be typed.
 ; ========================================================================
 
@@ -3536,7 +3572,30 @@ open_file:
         lda     #<open_title
         ldx     #>open_title
         jsr     ask_name
-        bcs     @done
+        bcc     read_named
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the document in doc_name into the sheet.
+;
+; @param A  its drive
+; ------------------------------------------------------------------------
+open_document:
+        jsr     set_drive
+        ldx     #$FF
+@char:
+        inx
+        lda     doc_name,x
+        sta     name,x
+        bne     @char
+        .assert NAME_MAX = DOC_NAME_MAX, error
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Reads the file named into the sheet.
+; ------------------------------------------------------------------------
+read_named:
         ldx     #0
         lda     #'R'
         jsr     open_name
@@ -3581,8 +3640,6 @@ open_file:
         ldx     #>not_found
 @box:
         jmp     error_box
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Reads the open file a block at a time, and its lines into cells.
@@ -3660,7 +3717,7 @@ read_char:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Checks the first line: "CALC64 1".
+; Checks the first line: "64:CALC64 1".
 ;
 ; @return io_failed  2 when it is not that
 ; ------------------------------------------------------------------------

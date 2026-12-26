@@ -102,6 +102,7 @@ quit_item:  .byte CM_QUIT, 'q', <quit_text, >quit_text ; the system menu's last
 ;
 ; @param A  the name, ending in 0, low byte (X high byte)
 ; @param Y  the argument: what to open, as the application understands
+;           (a document's drive, its name in doc_name: sdk/document.inc)
 ; @return C  set when it could not be started
 ; ------------------------------------------------------------------------
 app_open:

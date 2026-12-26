@@ -65,7 +65,7 @@ wanted: .res 2                          ; t_shows's text
 
 ; The file: its first line, ROWS_IN rows of cells, the SUM and COUNT.
 file:
-        .byte   "CALC64 1", KEY_RETURN
+        .byte   "64:CALC64 1", KEY_RETURN
         .repeat ROWS_IN, row
         .repeat COLUMNS - 1, col
         .byte   .sprintf("%c%d %d", 'A' + col, row + 1, row + 1), KEY_RETURN
