@@ -494,6 +494,7 @@ t_shows_row:
         sta     text_at
         jsr     find
         bne     @none
+        lda     #COL_W - 1
         jsr     cell_text
         jsr     end_text
         jsr     leave_band

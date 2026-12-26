@@ -30,17 +30,18 @@ Decided (user):
 - The drawing in CALC64 itself; a `GRID` widget once a second program
   needs one.
 
-Later: column widths and decimals, copy and paste with references moved
-(`$`), inserting and deleting rows and columns, the other functions,
-CSV export, `GRID`.
+Later: column widths and decimals, inserting and deleting rows and
+columns, the other functions, CSV export, `GRID`.
 
 Order of work: `DECIMAL` and its tests (built: `libraries/decimal.s`,
 `sdk/decimal.inc`, `tests/test_decimal.s`, 38 checks); the sheet with
 numbers and text, loading and saving (built: `apps/calc64.s`, checked
 in VICE: typing, moving and scrolling, saving, a new sheet, opening a
 sheet of more than one disk block); formulas and recalculation (built:
-`apps/calc64.s`, with `tests/test_calc64.s`, 156 cases); a VICE test
-with a small budget.
+`apps/calc64.s`, with `tests/test_calc64.s`, 156 cases); selecting and
+the Edit menu, with references moved and `$` (built: `apps/calc64.s`,
+with `tests/test_calc64_clip.s`, 173 checks, and checked in VICE;
+`plan.md`, *The clipboard*); a VICE test with a small budget.
 
 The sheet as built: one column width (8), the cell's address and what it
 holds on the top line (the input line, a view of its own), the column
@@ -69,6 +70,30 @@ of none 0. `(` may nest five deep. A file is a SEQ file of lines:
 `C3 =SUM(C1:C2)`, the `'` only when needed); formulas' values are not saved
 but worked out after loading, and a formula line that does not read
 loads as text.
+
+Selecting and the Edit menu as built: the cells between an anchor and
+the cell cursor are selected and shown reversed, one cell when the two
+are the same. C= with a cursor key moves the cursor alone, and so does
+dragging the mouse; past an edge of the cells shown the sheet scrolls. A
+cursor key alone or a click takes the anchor along. DEL empties all that
+is selected. Edit has Cut (C=+X), Copy (C=+C) and Paste (C=+V). Copy
+puts the cells in the clipboard twice: as text for every program (what
+each cell shows, a number in full, a TAB between the cells of a row up
+to its last filled one, a RETURN after each row), and as they were typed
+for CALC64 itself. Paste starts at the first cell selected. A block of
+CALC64's own replaces the cells it covers, and each formula's references
+move as far as the formula did: `=A1+B1` a row down is `=A2+B2`. A `$`
+before the letter or the number keeps that part (`=$A$1+A$2+$A2`), which
+is all it does: the formula works out the same. A reference that would
+leave the sheet becomes `#REF` in the formula; that reads as a reference
+with no cell, and the formula's error is `#REF`. After a Cut the
+references stay as they were. Text from another program goes in as if
+typed, a line a row and a TAB the next column; an empty piece empties
+its cell. A paste that would pass the sheet's edge, or that holds a
+piece or a moved formula of more than 30 characters, is refused whole
+with a message. While typing, the three commands are the input line's:
+Copy and Cut take the whole line, Paste puts the clipboard's first line,
+up to a TAB, in at the text cursor as far as it fits.
 
 ## What it does
 
@@ -173,7 +198,10 @@ Only cells with something in them take memory (a sparse sheet).
 - **A range** is walked once in the sorted records, from its first
   corner (either corner may be typed first). `COUNT` counts in 16
   bits, so all 6630 cells of a sheet count right.
-- Later, for copying formulas: references relative, `$` parts absolute.
+- **References are relative when a formula is copied,** `$` parts
+  absolute (`$A$1`, `A$1`, `$A1`): a paste reads the formula once more
+  and writes each reference anew, moved. `#REF` stands for one that left
+  the sheet.
 
 ## Recalculation
 
@@ -231,8 +259,8 @@ compares and two adds.
    division, text both ways, the edges of the range).
 4. `GRID` and a sheet that holds only numbers and text; load and save.
 5. Formulas, the functions, recalculation, the errors.
-6. Formats, copy and paste with references moved, insert and delete of
-   rows and columns, CSV export.
+6. Formats, copy and paste with references moved (built), insert and
+   delete of rows and columns, CSV export.
 7. A VICE test: a household budget typed in, saved, loaded, changed.
 
 ## Decisions (step 0)

@@ -498,10 +498,11 @@ function Pack-O65([string]$o65, [switch]$PackRest, [switch]$Always) {
 }
 
 # Links an o65 program, with its icon when there is an .icn of its name
-# beside its source, and a copy of its tag first; packed when asked.
+# beside its source, and a copy of its tag first; packed when asked, its
+# relocation tables too with -PackRest.
 # -KeepOptions leaves ld65's options in its header (for the tests, as the
 # loader skips them).
-function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$KeepOptions, [string]$Include = (Split-Path $src)) {
+function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$PackRest, [switch]$KeepOptions, [string]$Include = (Split-Path $src)) {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', $Include, '-o', $obj, $src)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
     if (-not $KeepOptions) {
@@ -513,7 +514,7 @@ function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, 
     }
     Add-TagOption $out
     if ($Pack) {
-        Pack-O65 $out -PackRest
+        Pack-O65 $out -PackRest:$PackRest
     }
 }
 
@@ -622,9 +623,13 @@ foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -Error
 
 # The applications, the libraries and the widgets, each on the disk as a
 # USR file of its name, like the extensions; they are read by name, not
-# listed. All are packed, their relocation tables too (they load once
-# the boot loader is gone); the extensions are not (yet): the extension
-# manager reads their kind from the header, where packing sets bit 7.
+# listed. All are packed. The libraries and the widgets pack their
+# relocation tables too. The applications keep them plain, as the main
+# program does: an application is read while others run, and unpacking
+# its tables takes a block of their size meanwhile (3 KiB for CALC64),
+# which is the room that runs out first. The extensions are not packed
+# (yet): the extension manager reads their kind from the header, where
+# packing sets bit 7.
 $apps = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s')
 $libraries = @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
     @(Get-ChildItem (Join-Path $root 'widgets') -Filter '*.s')
@@ -632,7 +637,7 @@ $shared = @()                   # the libraries and widgets, for the disk
 foreach ($src in $apps + $libraries) {
     $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
     $app = Join-Path $build ($src.BaseName.ToLower() + '.app')
-    Build-Program $src.FullName $obj $app -Pack
+    Build-Program $src.FullName $obj $app -Pack -PackRest:($src.DirectoryName -ne $apps[0].DirectoryName)
     # Its segments: the sources in the folder of its name, in their names'
     # order from segment 1 (1_load.s, 2_save.s), which each one's SEGMENT
     # says too. They see the application's own includes.

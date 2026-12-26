@@ -9,6 +9,23 @@
 ; holds a DECIMAL number; a formula, typed with = first; or text:
 ; anything that does not read as a number, or starts with '.
 ;
+; The cells between the cursor and the anchor are selected, one when they
+; are the same, and drawn reversed. A cursor key or a click takes the
+; anchor along; a cursor key with C= held, or dragging the mouse, moves
+; the cursor alone; typing puts the anchor at the cursor. DEL empties
+; what is selected. The Edit menu copies it to the desktop's clipboard
+; (docs/plan.md, "The clipboard"): as text for everyone, the cells' values
+; with a TAB between cells and a RETURN after each row; then CALC64's own
+; part, the block's first and last cell, whether it was cut, and a line a
+; cell as in a file. Paste puts CALC64's own part in from the first cell
+; selected, the formulas' references moved as far as the block moved (a
+; part after a $ stays, as in $A$1; one that ends up off the sheet is
+; #REF; after a cut they all stay); another program's text goes in as if
+; typed, a line a row and a TAB the next column. What does not fit is
+; refused whole. While typing, the three work on the input line: Copy and
+; Cut take all of it, Paste puts the clipboard's first line in at the text
+; cursor, as far as it fits.
+;
 ; A formula is kept as its text (in capitals, without spaces), with its
 ; value and how it came out (ok or an error). After a change to a cell
 ; only the formulas that depend on it are worked out again (recalc_cell);
@@ -41,6 +58,7 @@
         .include "filedlg.inc"
         .include "decimal.inc"
         .include "document.inc"
+        .include "clipboard.inc"
 
 COLUMNS         = 26            ; A to Z
 ROWS            = 255           ; 1 to 255
@@ -59,6 +77,13 @@ BANDS           = (ROWS + BAND_ROWS - 1) / BAND_ROWS
 BAND_DEPTH      = 4             ; bands entered at once, at most
 NO_BAND         = $FF           ; cur_band when none is entered
 QUEUE           = 32            ; cells changed waiting to be followed
+TAB             = 9             ; parts the cells of a row in the clipboard
+OWN_HEAD        = 5             ; the clipboard's own part's head: the
+                                ; block's first row and column, its last,
+                                ; and 1 when it was cut
+SCRATCH         = TEXT_MAX - 7  ; text's last characters, past any
+                                ; formula: a reference written anew
+        .assert SCRATCH > EDIT_MAX + 2, error, "moved_ref's room"
 NAME_MAX        = 16            ; a file name's characters
 DEVICE          = 8             ; the drive at first; then the file's
                                 ; (open_rq's, set_drive)
@@ -86,6 +111,8 @@ ERR_DIV0        = DEC_ERR_DIV0  ; #DIV/0
 ERR_OVER        = DEC_ERR_OVER  ; #OVER
 ERR_VALUE       = 3             ; #VALUE: text where a number is needed
 ERR_CYCLE       = 4             ; #CYCLE
+ERR_REF         = 5             ; #REF: a reference that was moved off the
+                                ; sheet
 STALE           = $80           ; out of date
 
 ; The functions, in the order of their names (names).
@@ -104,13 +131,14 @@ CM_CALC_QUIT    = CM_USER + 4
 
         .segment "TAG"
 
-        APPLICATION 1, init, quit, "CALC64", "DECIMAL", "FILEDLG"
+        .define APP_NAME "CALC64"
+        APPLICATION 1, init, quit, APP_NAME, "DECIMAL", "FILEDLG"
 
         .segment "DATA"
 
 window:     WINDOW_OF calc_class, 0, 0, 40, 24, title, 0, WF_ALL, file_list, commands
 input:      VIEW   input_class, 1, 1, 38, 1, SF_VISIBLE, 0, EV_MOUSE_DOWN, GF_GROW_HI_X
-sheet:      VIEW   sheet_class, 1, 2, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN, GF_GROW_SIZE
+sheet:      VIEW   sheet_class, 1, 2, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND, GF_GROW_SIZE
 decimal_name    = need_1        ; the tag's names
 dialog_name     = need_2
 
@@ -119,6 +147,16 @@ dialog_name     = need_2
 dec_to_text:    jmp     $0000
 dec_jump:       jmp     $0000
 fd_run:         jmp     $0000
+
+; What scan gives each cell of its range to: take_cell, but another
+; routine while the cells selected are copied or emptied (each_selected).
+cell_do:        jmp     take_cell
+; emit's: where the next byte goes; while only counting, how many there
+; were. take's: where the next byte comes from.
+emit_to:        sta     $FFFF
+                rts
+take_from:      lda     $FFFF
+                rts
 
 ; open_rq's length is set at each opening (its high byte stays 0).
 open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
@@ -138,8 +176,8 @@ input_class:
         .word   input_draw, input_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
-file_list:  .byte 1
-            .word file_menu
+file_list:  .byte 2
+            .word file_menu, edit_menu
 file_menu:  .word file_title
             .byte 6
             ITEM  CM_NEW, 'n', new_text
@@ -148,6 +186,13 @@ file_menu:  .word file_title
             ITEM  CM_SAVE_AS, 0, save_as_text
             SEPARATOR
             ITEM  CM_CALC_QUIT, 0, quit_text
+edit_menu:  .word edit_title
+            .byte COMMANDS_EDIT
+            ITEM  CM_CUT, 'x', cut_text
+            ITEM  CM_COPY, 'c', copy_text
+            ITEM  CM_PASTE, 'v', paste_text
+COMMANDS_EDIT = 3
+        .assert CM_COPY = CM_CUT + 1 && CM_PASTE = CM_CUT + 2, error, "edit_command's order"
 
 file_title:     .byte "File", 0
 new_text:       .byte "New", 0
@@ -155,6 +200,10 @@ open_text:      .byte "Open...", 0
 save_text:      .byte "Save", 0
 save_as_text:   .byte "Save as...", 0
 quit_text:      .byte "Quit Calc64", 0
+edit_title:     .byte "Edit", 0
+cut_text:       .byte "Cut", 0
+copy_text:      .byte "Copy", 0
+paste_text:     .byte "Paste", 0
 open_title:     .byte " Open ", 0
 save_as_title:  .byte " Save as ", 0
 untitled:       .byte " Untitled", 0
@@ -169,11 +218,16 @@ no_room:        .byte "There is not enough memory.", 0
 not_all:        .byte "There is not enough memory", KEY_RETURN
                 .byte "for the whole sheet.", 0
 not_formula:    .byte "That is not a formula.", 0
+no_fit:         .byte "It does not fit on the sheet here.", 0
+too_long:       .byte "A cell takes 30 characters at most.", 0
+        .assert EDIT_MAX = 30, error, "too_long's text"
+app_name:       .byte APP_NAME, 0
 names:          .byte "SUM(MAX(MIN(COUNT(AVG(", 0
 result_at:      .byte 0, 7, 14, 21, 21, 0 ; by function: its accumulator
 two56:          .byte $43, $25, $60, 0, 0, 0, 0 ; 256
 errors:         .byte "#DIV/0", 0, "#OVER", 0, "#VALUE", 0, "#CYCLE", 0
-error_at:       .byte 0, 7, 13, 20
+ref_text:       .byte "#REF", 0
+error_at:       .byte 0, 7, 13, 20, ref_text - errors
         .define MAGIC .concat(DOC_MARK, "CALC64 1")
 magic:          .byte MAGIC, 0
 MAGIC_LEN       = .strlen(MAGIC)
@@ -231,6 +285,10 @@ still:      .res 1              ; pass's: formulas still out of date in
 new_size:   .res 2              ; resize's: the size asked for
 cur_row:    .res 2              ; the cell cursor, from 0: row, column
 cur_col     = cur_row + 1
+anc_row:    .res 2              ; the anchor: the cells from it to the
+anc_col     = anc_row + 1       ; cursor are selected
+sel_lo:     .res 4              ; what is selected (select_box): its first
+sel_hi      = sel_lo + 2        ; row and column, and its last
 top_row:    .res 2              ; the first row and column shown
 left_col    = top_row + 1
 vis_rows:   .res 2              ; how many are shown
@@ -242,7 +300,15 @@ editing:    .res 1              ; 1 while the input line is typed into
 edited:     .res 1              ; 1 once its text was changed since
 whole:      .res 1              ; 1 when the cells shown may have changed
 drawn_top:  .res 2              ; top_row and left_col as last drawn,
-drawn_row:  .res 1              ; and the cursor's row
+drawn_lo:   .res 4              ; and what was selected then (as sel_lo)
+drawn_hi    = drawn_lo + 2
+sides:      .res 1              ; refresh's: not 0 when the columns
+                                ; selected changed
+show_row:   .res 1              ; and the row it is at,
+rows_left:  .res 1              ; with the rows still to look at
+extend:     .res 1              ; key's: not 0 when C= is held
+outside:    .res 1              ; mouse_cell's: not 0 when the mouse is not
+                                ; over a cell shown
 clip_r:     .res RECT_SIZE      ; sheet_draw's: the part drawn
 part_r:     .res RECT_SIZE      ; refresh's: a row to draw again
 edit_len:   .res 1
@@ -267,6 +333,7 @@ count:      .res 2              ; the records' length
 row:        .res 1              ; the row of the view being drawn
 col:        .res 1              ; the column, from the first shown
 look:       .res 1              ; the cell's REVERSED bit
+limit:      .res 1              ; cell_text's: the most characters
 ; A formula's record data while it is entered: its value and status,
 ; then its text, which is in text.
 formula:    .res DEC_SIZE + 1
@@ -282,9 +349,9 @@ depth:      .res 1              ; the ( open
 status:     .res 1              ; 0, or the first error
 blocked:    .res 1              ; not 0 when a cell needed is out of date
 func:       .res 1              ; the function (F_), or F_REF
-lo_row:     .res 2              ; a range's first row and column
+lo_row:     .res 4              ; a range's first row and column
 lo_col      = lo_row + 1
-hi_row:     .res 2              ; and its last
+hi_row      = lo_row + 2        ; and its last
 hi_col      = hi_row + 1
 acc_sum:    .res DEC_SIZE       ; a range's sum, largest, smallest and
 acc_max:    .res DEC_SIZE       ; count (result_at)
@@ -296,6 +363,33 @@ vstack:     .res (2 * MAX_DEPTH + 3) * DEC_SIZE
 cur_at:     .res 2              ; recalc's: the formula being worked out
 mode:       .res 1              ; pass's
 progress:   .res 1              ; not 0 when a pass worked one out
+
+; The clipboard.
+cut:        .res 1              ; 1 while cells are cut, not copied
+counting:   .res 1              ; bit 7: emit only counts
+text_len:   .res 4              ; the clipboard's text's bytes,
+own_len     = text_len + 2      ; and its own part's
+from_at:    .res 2              ; paste's: where the text is
+to_come:    .res 2              ; take's: the bytes still to come
+ours:       .res 1              ; not 0 when CALC64's own part is pasted
+putting:    .res 1              ; 0 while what is pasted is checked, 1
+                                ; while it is put in
+why:        .res 2              ; why it is refused: a text (high byte 0:
+                                ; it is not)
+head:       .res OWN_HEAD       ; the own part's head
+delta:      .res 2              ; how far the block moved: rows, columns,
+delta_hi:   .res 2              ; as 16 bits each
+out_row:    .res 2              ; copy's: the cell its text is at
+out_col     = out_row + 1
+shifting:   .res 1              ; not 0 while a formula's references are
+                                ; moved (move_refs)
+fixed:      .res 2              ; reference's: not 0 when the row, the
+                                ; column has a $ before it
+bad:        .res 1              ; not 0 when a corner of a range is #REF
+flen:       .res 1              ; move_refs': the formula's length,
+copied:     .res 1              ; its characters written anew so far,
+ref_end:    .res 1              ; and where the reference being moved ends
+upto:       .res 1              ; copy_to's
 
 ; The file.
 io_buf:     .res IO_SIZE
@@ -409,6 +503,8 @@ empty_sheet:
         lda     #0
         sta     cur_row
         sta     cur_col
+        sta     anc_row
+        sta     anc_col
         sta     top_row
         sta     left_col
         sta     editing
@@ -555,8 +651,8 @@ draw_window:
         sta     drawn_top
         lda     left_col
         sta     drawn_top + 1
-        lda     cur_row
-        sta     drawn_row
+        jsr     select_box
+        jsr     keep_drawn
         lda     #<window
         ldx     #>window
         jmp     draw_view_of
@@ -566,14 +662,16 @@ draw_window:
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
-; Works out how many rows and columns of cells the view shows.
+; Works out how many rows and columns of cells the sheet's view shows, and
+; what is selected. The view's own size is read, whichever view self is:
+; the input line, as wide, measures with it, and a drag goes on measured
+; after the input line was drawn.
 ; ------------------------------------------------------------------------
 measure:
-        ldy     #V_W
-        lda     (self),y
+        jsr     select_box
+        lda     sheet + V_W
         sta     width
-        iny
-        lda     (self),y
+        lda     sheet + V_H
         sec
         sbc     #TOP_ROWS
         sta     vis_rows
@@ -858,8 +956,8 @@ draw_row_number:
 
 ; ------------------------------------------------------------------------
 ; Puts one cell into the buffer: numbers right-aligned, text left, cut
-; to the column; reversed for the cursor. at is the first record at or
-; after it, and moves past it.
+; to the column; reversed when it is selected. at is the first record at
+; or after it, and moves past it.
 ;
 ; @param want_row, want_col  the cell
 ; @param col                 its column, from the first shown
@@ -867,12 +965,16 @@ draw_row_number:
 draw_cell:
         lda     #0
         sta     look
-        lda     want_row
-        cmp     cur_row
-        bne     @look
-        lda     want_col
-        cmp     cur_col
-        bne     @look
+        ldx     #1                      ; the column, then the row: within
+@within:                                ; what is selected?
+        lda     want_row,x
+        cmp     sel_lo,x
+        bcc     @look
+        lda     sel_hi,x
+        cmp     want_row,x
+        bcc     @look
+        dex
+        bpl     @within
         lda     #REVERSED
         sta     look
         jsr     column_at
@@ -887,6 +989,7 @@ draw_cell:
         bne     @done                   ; not this cell's record
         lda     #0
         sta     text_at
+        lda     #COL_W - 1
         jsr     cell_text
         jsr     end_text
         jsr     next_at
@@ -909,8 +1012,8 @@ draw_cell:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives a cell's colour: the cursor's is light blue while the sheet does
-; not have the focus.
+; Gives a cell's colour: a selected one's is light blue while the sheet
+; does not have the focus.
 ;
 ; @return X  the colour. Keeps A.
 ; ------------------------------------------------------------------------
@@ -929,13 +1032,16 @@ cell_colour:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the text a cell shows into text, in the column's width less one:
-; a formula shows its value or its error.
+; Puts the text a cell shows into text: a formula shows its value or its
+; error.
 ;
 ; @param at  its record
+; @param A   the most characters of a text, and a number's width: the
+;            column's less one, or EDIT_MAX for all of it
 ; @return kind  its kind
 ; ------------------------------------------------------------------------
 cell_text:
+        sta     limit
         jsr     at_to_r3
         ldy     #REC_KIND
         lda     (r3),y
@@ -948,11 +1054,11 @@ cell_text:
         lda     (r3),y
         bne     @error
 @number:
-        lda     #COL_W - 1
+        lda     limit
         jmp     number_text
 
 @error:                                 ; out of date shows as #CYCLE
-        cmp     #ERR_CYCLE + 1
+        cmp     #ERR_REF + 1
         bcc     @known
         lda     #ERR_CYCLE
 @known:
@@ -970,9 +1076,9 @@ cell_text:
 @text:
         iny                             ; REC_LEN
         lda     (r3),y
-        cmp     #COL_W - 1
+        cmp     limit
         bcc     @length
-        lda     #COL_W - 1
+        lda     limit
 @length:
         tax
         ldy     #REC_DATA
@@ -1203,8 +1309,9 @@ end_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws the window again when the focus changes (the cursor's colour),
-; and starts or stops the text cursor's blinking.
+; When the focus changes: what is selected is drawn again (its colour),
+; the text cursor's blinking starts or stops, and the Edit menu's
+; commands are set.
 ;
 ; @param A  the SF_ bit
 ; @param X  0 to clear it, else set it
@@ -1215,6 +1322,9 @@ sheet_set_state:
         pla
         cmp     #SF_FOCUSED
         bne     @done
+        jsr     set_commands
+        lda     #$FF                    ; no column: all that is selected
+        sta     drawn_hi + 1            ; counts as changed
         jmp     refresh
 @done:
         rts
@@ -1224,7 +1334,7 @@ sheet_set_state:
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
-; The sheet's events: a click or a key.
+; The sheet's events: a click, a key, or one of the Edit menu's commands.
 ; ------------------------------------------------------------------------
 sheet_handle_event:
         jsr     view_handle_event
@@ -1233,41 +1343,30 @@ sheet_handle_event:
         cmp     #EV_MOUSE_DOWN
         beq     click
         cmp     #EV_KEY_DOWN
-        beq     key
+        bne     @command
+        jmp     key
+@command:
+        cmp     #EV_COMMAND
+        bne     @done
+        jmp     edit_command
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; A click on a cell: what is typed goes in, and the cursor goes there.
+; A click on a cell: what is typed goes in, and the cursor and the anchor
+; go there. While the button is held the cursor follows the mouse, so the
+; cells from the one clicked are selected; past an edge the sheet scrolls.
+; Of moves waiting in a row only the last counts.
 ; ------------------------------------------------------------------------
 click:
-        jsr     mouse_rel
-        lda     rel_y
-        sec
-        sbc     #TOP_ROWS
-        bcc     @taken
-        clc
-        adc     top_row
-        bcs     @taken
-        cmp     #ROWS
-        bcs     @taken
-        sta     want_row
-
-        lda     rel_x
-        sec
-        sbc     #HEAD_W
-        bcc     @taken
-        lsr
-        lsr
-        lsr
-        cmp     vis_cols
-        bcs     @taken
-        adc     left_col
-        cmp     #COLUMNS
-        bcs     @taken
-        pha
+        jsr     mouse_cell
+        lda     outside
+        bne     @taken
 
         ; The cell clicked, kept: commit asks for the cursor's own. The
         ; cursor stays when what is typed did not go in.
+        lda     want_col
+        pha
         lda     want_row
         pha
         jsr     commit
@@ -1278,21 +1377,109 @@ click:
         bne     @draw
         stx     cur_row
         sta     cur_col
+        jsr     anchor_here
+        jsr     refresh
+@drag:
+        jsr     get_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_UP
+        beq     @taken
+        and     #EV_MOUSE_MOVE | EV_MOUSE_AUTO
+        beq     @drag
+        jsr     queue_peek
+        bcs     @last
+        and     #EV_MOUSE_MOVE | EV_MOUSE_AUTO
+        bne     @drag
+@last:
+        jsr     mouse_cell
+        lda     want_row
+        cmp     cur_row
+        bne     @moved
+        lda     want_col
+        cmp     cur_col
+        beq     @drag
+@moved:
+        lda     want_row
+        sta     cur_row
+        lda     want_col
+        sta     cur_col
+        jsr     into_sight
+        jsr     refresh
+        jmp     @drag
 @draw:
         jsr     refresh
 @taken:
         jmp     clear_event
 
 ; ------------------------------------------------------------------------
+; Gives the cell the mouse is over. Past an edge of the cells shown it is
+; the cell one further that way, within the sheet, so that dragging there
+; scrolls.
+;
+; @return want_row, want_col  the cell
+; @return outside             not 0 when the mouse is not over a cell shown
+; ------------------------------------------------------------------------
+mouse_cell:
+        jsr     mouse_rel
+        lda     #0
+        sta     outside
+        tax                             ; the row
+        lda     rel_y
+        sec
+        sbc     #TOP_ROWS
+        jsr     @axis
+        lda     rel_x                   ; the column: 8 characters each
+        sec
+        sbc     #HEAD_W
+        bmi     @column
+        lsr
+        lsr
+        lsr
+        .assert COL_W = 8, error, "mouse_cell's columns"
+@column:
+        ldx     #1
+        ; fall through
+
+        ; A: how many cells from the first shown, below 0 when before it.
+@axis:
+        cmp     #$80
+        bcc     @forth
+        inc     outside
+        lda     top_row,x
+        beq     @set                    ; the first: none before it
+        sbc     #1                      ; C set
+        bcs     @set                    ; always
+@forth:
+        cmp     vis_rows,x
+        bcc     @shown
+        inc     outside
+        lda     vis_rows,x              ; one past the last shown
+@shown:
+        clc
+        adc     top_row,x
+        bcs     @last
+        cmp     last,x
+        bcc     @set
+@last:
+        lda     last,x
+@set:
+        sta     want_row,x
+        rts
+
+; ------------------------------------------------------------------------
 ; A key: while typing first those edit_key takes, then those in
-; key_codes, or a character typed. With C= they are the menus'. The
-; first MOVES of key_routines put in what is typed first.
+; key_codes, or a character typed. The first MOVES of key_routines put in
+; what is typed first, and take the anchor along. With C= held the cursor
+; keys (the first ARROWS) move the cursor alone, which selects; the other
+; keys are the menus' then.
 ; ------------------------------------------------------------------------
 key:
         lda     event + EVENT_MODS
         and     #MOD_CBM
-        bne     @done
+        sta     extend
         lda     event + EVENT_CODE
+        ldx     extend
+        bne     @keys
         ldx     editing
         beq     @keys
         jsr     edit_key
@@ -1306,6 +1493,8 @@ key:
         bpl     @find
 
         ; A character to type.
+        ldx     extend
+        bne     @done
         cmp     #' '
         bcc     @done
         cmp     #$7F
@@ -1314,13 +1503,19 @@ key:
         jmp     @taken
 
 @routine:
+        ldy     extend
+        beq     @may
+        cpx     #ARROWS
+        bcs     @done
+@may:
         jsr     @call
 @taken:
         jsr     refresh
         jmp     clear_event
 
         ; The routine's address is pushed, for rts to go to; a move only
-        ; once what is typed went in.
+        ; once what is typed went in, and before it anchor_here's, to go
+        ; to after it, unless C= is held.
 @call:
         cpx     #MOVES
         bcs     @go
@@ -1331,6 +1526,12 @@ key:
         tax
         lda     editing                 ; still typing: it did not
         bne     @done
+        lda     extend
+        bne     @go
+        lda     #>(anchor_here - 1)
+        pha
+        lda     #<(anchor_here - 1)
+        pha
 @go:
         txa
         asl
@@ -1340,6 +1541,17 @@ key:
         lda     key_routines,y
         pha
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the anchor at the cursor: its cell alone is selected. Keeps A and
+; Y.
+; ------------------------------------------------------------------------
+anchor_here:
+        ldx     cur_row
+        stx     anc_row
+        ldx     cur_col
+        stx     anc_col
         rts
 
 ; ------------------------------------------------------------------------
@@ -1418,12 +1630,40 @@ key_stop:
         rts
 
 ; ------------------------------------------------------------------------
-; DEL when not typing: clears the cell.
+; DEL when not typing: empties what is selected. One cell's formulas are
+; followed from it; after more, all are worked out.
 ; ------------------------------------------------------------------------
 key_delete:
+        lda     cur_row
+        cmp     anc_row
+        bne     clear_selected
+        lda     cur_col
+        cmp     anc_col
+        bne     clear_selected
         jsr     want_cursor
         jsr     clear_cell
         jmp     recalc_cell
+
+; ------------------------------------------------------------------------
+; Empties the cells selected, and works all the formulas out again.
+; ------------------------------------------------------------------------
+clear_selected:
+        lda     #<clear_at
+        ldx     #>clear_at
+        jsr     each_selected
+        lda     #1
+        sta     changed
+        jmp     recalc
+
+; ------------------------------------------------------------------------
+; scan's, for clear_selected: removes the record at at. The next one is
+; at at then, so it goes on from there, not through scan's next_at.
+; ------------------------------------------------------------------------
+clear_at:
+        jsr     remove_record
+        pla
+        pla
+        jmp     scan_cell
 
 ; ------------------------------------------------------------------------
 ; F1: typing starts with what the cell holds, the text cursor at its end.
@@ -1464,9 +1704,11 @@ type_char:
         jmp     insert_char
 
 ; ------------------------------------------------------------------------
-; Starts typing, the text from its first character shown. Keeps A.
+; Starts typing, the text from its first character shown; the cursor's
+; cell alone is selected. Keeps A.
 ; ------------------------------------------------------------------------
 start_edit:
+        jsr     anchor_here
         ldx     #0
         stx     edit_first
         stx     edited
@@ -1659,7 +1901,9 @@ refresh:
         jsr     target_call
 
         ; All of it when cells may have changed or it scrolled; else the
-        ; cursor's row as drawn and its row now, and the input line.
+        ; input line, and the rows shown where what is selected changed:
+        ; those selected before or now but not both, and those selected
+        ; both times when its columns are others.
         lda     whole
         bne     @all
         lda     top_row
@@ -1667,17 +1911,99 @@ refresh:
         bne     @all
         lda     left_col
         cmp     drawn_top + 1
-        bne     @all
-        lda     drawn_row
+        beq     @rows
+@all:
+        jmp     draw_window
+@rows:
+        jsr     select_box
+        ldx     #0
+        lda     drawn_lo + 1
+        cmp     sel_lo + 1
+        bne     @others
+        lda     drawn_hi + 1
+        cmp     sel_hi + 1
+        beq     @sides
+@others:
+        inx
+@sides:
+        stx     sides
+        lda     vis_rows
+        beq     @shown                  ; a window too low for a row
+        sta     rows_left
+        lda     top_row
+        sta     show_row
+@row:
+        ldy     #0                      ; 1: it was selected, 2: it is now
+        lda     show_row
+        cmp     drawn_lo
+        bcc     @now
+        lda     drawn_hi
+        cmp     show_row
+        bcc     @now
+        iny
+@now:
+        lda     show_row
+        cmp     sel_lo
+        bcc     @which
+        lda     sel_hi
+        cmp     show_row
+        bcc     @which
+        iny
+        iny
+@which:
+        tya
+        beq     @next
+        cmp     #3
+        bne     @draw
+        lda     sides
+        beq     @next
+@draw:
+        lda     show_row
         jsr     draw_sheet_row
-        lda     cur_row
-        sta     drawn_row
-        jsr     draw_sheet_row
+@next:
+        inc     show_row
+        beq     @shown                  ; past the last row there can be
+        dec     rows_left
+        bne     @row
+@shown:
+        jsr     keep_drawn
         lda     #<input
         ldx     #>input
         jmp     draw_view_of
-@all:
-        jmp     draw_window
+
+; ------------------------------------------------------------------------
+; Keeps what is selected as it is drawn now, for refresh.
+; ------------------------------------------------------------------------
+keep_drawn:
+        ldx     #3
+@copy:
+        lda     sel_lo,x
+        sta     drawn_lo,x
+        dex
+        bpl     @copy
+        rts
+
+; ------------------------------------------------------------------------
+; Works out what is selected: sel_lo to sel_hi, the cells between the
+; cursor and the anchor.
+; ------------------------------------------------------------------------
+select_box:
+        ldx     #1
+@axis:
+        lda     cur_row,x
+        sta     sel_lo,x
+        sta     sel_hi,x
+        lda     anc_row,x
+        cmp     cur_row,x
+        bcc     @first
+        sta     sel_hi,x
+        bcs     @next                   ; always
+@first:
+        sta     sel_lo,x
+@next:
+        dex
+        bpl     @axis
+        rts
 
 ; ------------------------------------------------------------------------
 ; Draws a row of the sheet again, all its width.
@@ -1746,6 +2072,7 @@ input_event:
 key_codes:
         .byte   KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_RETURN
 MOVES = * - key_codes
+ARROWS = 4                              ; the cursor keys come first
         .byte   KEY_STOP, KEY_DELETE, KEY_F1
 KEYS = * - key_codes
 key_routines:                           ; less 1, for rts
@@ -2959,6 +3286,8 @@ factor:
 ; Reads a reference at pos: both corners of the range are that cell.
 ; ------------------------------------------------------------------------
 read_corner:
+        lda     #0
+        sta     bad
         jsr     reference
         ldx     #1
 @copy:
@@ -2982,14 +3311,55 @@ close:
 
 ; ------------------------------------------------------------------------
 ; Reads a reference at pos into want_row and want_col, else it is not a
-; formula.
+; formula. A $ may come before its letter and before its number (fixed):
+; that part stays when the formula is pasted elsewhere. While one is
+; (shifting), the reference is written anew, moved (moved_ref). #REF,
+; which such a move leaves for a reference off the sheet, reads as one
+; with no cell (bad) and is the formula's error.
 ; ------------------------------------------------------------------------
 reference:
         ldx     pos
-        jsr     read_address
+        lda     #0
+        sta     fixed
+        sta     fixed + 1
+        lda     text,x
+        cmp     #'#'
+        beq     @lost
+        cmp     #'$'
+        bne     @column
+        inc     fixed + 1
+        inx
+@column:
+        jsr     read_column
         bcs     fail
+        lda     text,x
+        cmp     #'$'
+        bne     @row
+        inc     fixed
+        inx
+@row:
+        jsr     read_row
+        bcs     fail
+        lda     shifting
+        beq     @read
+        jsr     moved_ref
+@read:
         stx     pos
         rts
+@lost:
+        ldy     #0
+@name:
+        lda     text,x
+        cmp     ref_text,y
+        bne     fail
+        inx
+        iny
+        cpy     #4
+        bne     @name
+        stx     pos
+        inc     bad
+        lda     #ERR_REF
+        jmp     set_error
 
 ; ------------------------------------------------------------------------
 ; Not a formula: back to evaluate's caller, however deep it is.
@@ -3096,7 +3466,10 @@ range_value:
         bpl     @clear
         sta     counted
         sta     counted + 1
+        lda     bad                     ; #REF: no cell is read
+        bne     @read
         jsr     scan
+@read:
         lda     func
         cmp     #F_COUNT
         beq     @count
@@ -3254,17 +3627,22 @@ match_function:
 ; @return C  set when there is none
 ; ------------------------------------------------------------------------
 read_address:
-        lda     text,x
-        jsr     upper
-        sec
-        sbc     #'A'
-        cmp     #COLUMNS
-        bcs     @done
-        sta     want_col
+        jsr     read_column
+        bcs     column_read
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Reads a row's number in text: 1 to 255.
+;
+; @param X  where
+; @return want_row  the row, from 0
+; @return X  past it
+; @return C  set when there is none
+; ------------------------------------------------------------------------
+read_row:
         lda     #0
         sta     want_row
 @digit:
-        inx
         lda     text,x
         sec
         sbc     #'0'
@@ -3283,7 +3661,8 @@ read_address:
         adc     size
         bcs     @done
         sta     want_row
-        bcc     @digit
+        inx
+        bcc     @digit                  ; always
 @end:
         lda     want_row                ; 1 to 255
         beq     @none
@@ -3293,6 +3672,26 @@ read_address:
 @none:
         sec
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; Reads a column's letter in text: A to Z (a small letter too).
+;
+; @param X  where
+; @return want_col  the column, from 0
+; @return X  past it
+; @return C  set when there is none
+; ------------------------------------------------------------------------
+read_column:
+        lda     text,x
+        jsr     upper
+        sec
+        sbc     #'A'
+        cmp     #COLUMNS
+        bcs     column_read
+        sta     want_col
+        inx
+column_read:
         rts
 
 ; ------------------------------------------------------------------------
@@ -3329,8 +3728,9 @@ take_range:
         rts
 
 ; ------------------------------------------------------------------------
-; Goes through the cells of the range lo_row..hi_row that are not empty
-; (take_cell), a band at a time, each entered meanwhile.
+; Goes through the cells of the range lo_row..hi_row that are not empty,
+; a band at a time, each entered meanwhile: each is given to cell_do
+; (take_cell, unless each_selected set another), at and r3 its record.
 ; ------------------------------------------------------------------------
 scan:
         lda     collect                 ; only the ranges: no cell read
@@ -3345,11 +3745,11 @@ scan:
         bpl     @from
         lda     lo_row
         sta     scan_row
-@band:
+scan_band:
         lda     scan_row
         jsr     enter_band
         jsr     find                    ; from lo_row: a later band's first
-@cell:
+scan_cell:
         jsr     at_end
         beq     @left
         jsr     at_to_r3
@@ -3364,10 +3764,10 @@ scan:
         lda     hi_col
         cmp     (r3),y
         bcc     @next
-        jsr     take_cell
+        jsr     cell_do
 @next:
         jsr     next_at
-        jmp     @cell
+        jmp     scan_cell
 @left:
         jsr     leave_band
         lda     scan_row                ; the next band's first row
@@ -3378,7 +3778,7 @@ scan:
         sta     scan_row
         lda     hi_row
         cmp     scan_row
-        bcs     @band
+        bcs     scan_band
 @done:
         rts
 
@@ -3556,6 +3956,762 @@ dec_entry:
         adc     #0
         sta     dec_jump + 2
         jmp     dec_jump
+
+; ========================================================================
+; The Edit menu: what is selected to the clipboard, and back.
+; ========================================================================
+
+; ------------------------------------------------------------------------
+; Cut, Copy or Paste, for the cells selected, or while typing for the
+; input line. Cut takes away only what was copied.
+; ------------------------------------------------------------------------
+edit_command:
+        lda     event + EVENT_COMMAND
+        sec
+        sbc     #CM_CUT
+        cmp     #COMMANDS_EDIT
+        bcs     no_command
+        pha
+        jsr     clear_event
+        pla
+        cmp     #CM_PASTE - CM_CUT
+        beq     @paste
+        eor     #1                      ; 1 for Cut, 0 for Copy
+        sta     cut
+        jsr     copy
+        bcs     @shown
+        lda     cut
+        beq     @shown
+        lda     editing
+        beq     @cells
+        lda     #0                      ; the line is empty
+        sta     edit_len
+        sta     edit_pos
+        lda     #1
+        sta     edited
+        bne     @shown                  ; always
+@cells:
+        jsr     key_delete
+        jmp     @shown
+@paste:
+        jsr     paste
+@shown:
+        jsr     set_commands            ; Paste, once there is something
+        jmp     refresh
+no_command:
+        rts
+
+; ------------------------------------------------------------------------
+; Enables Cut and Copy while the sheet has the focus (something is always
+; selected), Paste when the clipboard has text too, and disables them
+; otherwise. The command set is the active window's.
+; ------------------------------------------------------------------------
+set_commands:
+        ldx     #COMMANDS_EDIT - 1
+@command:
+        txa
+        pha
+        clc
+        adc     #CM_CUT
+        tay
+        lda     sheet + V_STATE
+        and     #SF_FOCUSED
+        beq     @off
+        cpy     #CM_PASTE
+        bne     @on
+        lda     clip_type
+        cmp     #CLIP_TEXT
+        bne     @off
+@on:
+        tya
+        jsr     enable_command
+        jmp     @next
+@off:
+        tya
+        jsr     disable_command
+@next:
+        pla
+        tax
+        dex
+        bpl     @command
+        rts
+
+; ------------------------------------------------------------------------
+; Copies to the clipboard: what produce gives, first only counted, then
+; written into the new clipboard, which then takes the old one's place.
+;
+; @return C  set when there was no room for it (a box said so)
+; ------------------------------------------------------------------------
+copy:
+        lda     #0
+        sta     emit_to + 1
+        sta     emit_to + 2
+        lda     #$80
+        sta     counting
+        jsr     produce
+        lda     emit_to + 1             ; after the text: the own part
+        sec
+        sbc     text_len
+        sta     r0
+        lda     emit_to + 2
+        sbc     text_len + 1
+        sta     r0 + 1
+        lda     text_len
+        ldx     text_len + 1
+        ldy     #CLIP_TEXT
+        jsr     clip_new
+        bcs     @full
+        adc     #CL_DATA                ; C clear
+        sta     emit_to + 1
+        txa
+        adc     #0
+        sta     emit_to + 2
+        lsr     counting
+        jsr     produce
+        jsr     clip_done
+        clc
+        rts
+@full:
+        lda     #<no_room
+        ldx     #>no_room
+        jmp     error_box               ; C set
+
+; ------------------------------------------------------------------------
+; Gives what is copied to emit. While typing: the input line, as text.
+; Else the cells selected: as text their values, a TAB before each cell
+; of a row but the first, up to the last one filled, and a RETURN after
+; each row; then the own part: its head, and a line a cell as in a file.
+;
+; @return text_len  where the text ended (its length, while counting)
+; ------------------------------------------------------------------------
+produce:
+        lda     editing
+        beq     @cells
+        ldx     #0
+@typed:
+        cpx     edit_len
+        beq     text_ends
+        lda     edit,x
+        jsr     emit
+        inx
+        bne     @typed
+@cells:
+        lda     sel_lo
+        sta     out_row
+        lda     sel_lo + 1
+        sta     out_col
+        lda     #<text_cell
+        ldx     #>text_cell
+        jsr     each_selected
+        ldx     sel_hi                  ; the rows after the last cell
+        inx
+        txa
+        jsr     rows_to
+        jsr     text_ends
+        ldx     #0
+@head:
+        lda     sel_lo,x
+        jsr     emit
+        inx
+        cpx     #OWN_HEAD - 1
+        bne     @head
+        lda     cut
+        jsr     emit
+        lda     #<own_cell
+        ldx     #>own_cell
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives each filled cell selected to a routine, in order, as scan does:
+; at and r3 its record, its band entered. The routine keeps want_row and
+; want_col.
+;
+; @param A  the routine, low byte (X high byte)
+; ------------------------------------------------------------------------
+each_selected:
+        sta     cell_do + 1
+        stx     cell_do + 2
+        ldx     #3
+@box:
+        lda     sel_lo,x
+        sta     lo_row,x
+        dex
+        bpl     @box
+        jsr     scan
+        lda     #<take_cell
+        sta     cell_do + 1
+        lda     #>take_cell
+        sta     cell_do + 2
+        rts
+
+; ------------------------------------------------------------------------
+; Notes where the text ends.
+; ------------------------------------------------------------------------
+text_ends:
+        lda     emit_to + 1
+        sta     text_len
+        lda     emit_to + 2
+        sta     text_len + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Counts a byte of what is copied, or writes it into the clipboard and
+; counts it. Keeps X, Y and r0 to r3.
+;
+; @param A  the byte
+; ------------------------------------------------------------------------
+emit:
+        bit     counting
+        bmi     @count
+        jsr     emit_to
+@count:
+        inc     emit_to + 1
+        bne     @done
+        inc     emit_to + 2
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; A cell selected, as text: the rows before it ended, a TAB for each
+; column up to its own, then what it shows, in full.
+;
+; @param at, r3  its record
+; ------------------------------------------------------------------------
+text_cell:
+        ldy     #REC_ROW
+        lda     (r3),y
+        jsr     rows_to
+@tab:
+        ldy     #REC_COL
+        lda     (r3),y
+        cmp     out_col
+        beq     @there
+        lda     #TAB
+        jsr     emit
+        inc     out_col
+        bne     @tab                    ; always
+@there:
+        lda     #0
+        sta     text_at
+        lda     #EDIT_MAX
+        jsr     cell_text
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives text's characters to emit.
+; ------------------------------------------------------------------------
+emit_text:
+        ldx     #0
+@char:
+        cpx     text_at
+        beq     @done
+        lda     text,x
+        jsr     emit
+        inx
+        bne     @char
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Ends the rows of the text up to a row with a RETURN each; the column
+; is the block's first again.
+;
+; @param A  the row to get to: out_row or after
+; ------------------------------------------------------------------------
+rows_to:
+        cmp     out_row
+        beq     @done
+        pha
+        lda     #KEY_RETURN
+        jsr     emit
+        inc     out_row
+        lda     sel_lo + 1
+        sta     out_col
+        pla
+        bne     rows_to                 ; always: a row after another
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; A cell selected, for the own part: its line as in a file.
+;
+; @param at  its record
+; ------------------------------------------------------------------------
+own_cell:
+        jsr     record_line
+        jsr     emit_text
+        lda     #KEY_RETURN
+        bne     emit                    ; always
+
+; ------------------------------------------------------------------------
+; Edit, Paste. While typing: the clipboard's first line, up to a TAB, in
+; at the text cursor, as far as it fits. Else from the first cell
+; selected: all of it is checked first (walk), then the cells CALC64's
+; own block covers are emptied, and it is put in; the formulas are worked
+; out once, at the end. What is refused says why once the clipboard is
+; closed.
+; ------------------------------------------------------------------------
+paste:
+        lda     clip_type
+        cmp     #CLIP_TEXT
+        beq     @text
+        rts
+@text:
+        jsr     clip_open
+        bcc     @open
+        lda     #<no_room
+        ldx     #>no_room
+        jmp     error_box
+@open:
+        sta     r0
+        stx     r0 + 1
+        clc
+        adc     #CL_DATA
+        sta     from_at
+        txa
+        adc     #0
+        sta     from_at + 1
+        ldy     #CL_OWN + 1             ; the text's length, the own part's
+@length:
+        lda     (r0),y
+        sta     text_len - CL_LENGTH,y
+        dey
+        bne     @length
+        .assert CL_LENGTH = 1 && CL_OWN = 3, error, "paste's lengths"
+        sty     ours
+        sty     putting
+        sty     why + 1
+        ldy     #CL_FROM - 1            ; CALC64's own, with an own part?
+@name:
+        iny
+        lda     (r0),y
+        cmp     app_name - CL_FROM,y
+        bne     @other
+        cmp     #0
+        bne     @name
+        lda     own_len
+        ora     own_len + 1
+        beq     @other
+        inc     ours
+@other:
+        lda     editing
+        beq     @cells
+        jsr     rewind
+@typed:
+        jsr     take
+        bcs     @close
+        cmp     #' '
+        bcc     @close                  ; the line's end, or a TAB
+        cmp     #$7F
+        bcs     @typed
+        jsr     insert_char
+        jmp     @typed
+
+@cells:
+        jsr     walk
+        bcs     @no
+        lda     ours
+        beq     @put
+        lda     #<clear_at              ; sel_hi is the block's last cell
+        ldx     #>clear_at              ; here (walk)
+        jsr     each_selected
+@put:
+        inc     putting
+        jsr     walk
+        bcc     @close
+@no:
+        sta     why
+        stx     why + 1
+@close:
+        jsr     clip_close
+        lda     putting
+        beq     @said
+        sta     changed
+        jsr     recalc
+@said:
+        ldx     why + 1
+        beq     @done
+        lda     why
+        jmp     error_box
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points take at the clipboard's text.
+; ------------------------------------------------------------------------
+rewind:
+        lda     from_at
+        sta     take_from + 1
+        lda     from_at + 1
+        sta     take_from + 2
+        lda     text_len
+        sta     to_come
+        lda     text_len + 1
+        sta     to_come + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Takes the next byte of the clipboard's part being read. Keeps X and Y.
+;
+; @return A  the byte
+; @return C  set when there are no more
+; ------------------------------------------------------------------------
+take:
+        lda     to_come
+        bne     @low
+        lda     to_come + 1
+        beq     @none
+        dec     to_come + 1
+@low:
+        dec     to_come
+        jsr     take_from
+        inc     take_from + 1
+        bne     @taken
+        inc     take_from + 2
+@taken:
+        clc
+        rts
+@none:
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Goes through what is pasted, a cell at a time (piece), from the first
+; cell selected: checking it, or putting it in (putting).
+;
+; Another program's text: a line a row, a TAB the next column; a piece
+; is as if typed, an empty one empties its cell. Past the sheet's edge,
+; or longer than EDIT_MAX, a piece is refused.
+;
+; CALC64's own part: its head says how large the block is (it must fit;
+; sel_hi becomes its last cell here) and how far it moved (delta); then
+; each line is a cell, that far on, its formula's references moved
+; unless it was cut.
+;
+; @return C  set when it is refused: A/X the text that says why
+; ------------------------------------------------------------------------
+walk:
+        jsr     rewind
+        ldx     #1
+@first:
+        lda     sel_lo,x
+        sta     want_row,x
+        dex
+        bpl     @first
+        inx
+        stx     edit_len
+        lda     ours
+        bne     @own
+
+@char:
+        jsr     take
+        bcs     @end
+        cmp     #TAB
+        beq     @cell
+        cmp     #KEY_RETURN
+        beq     @cell
+        ldx     edit_len
+        cpx     #EDIT_MAX
+        bcs     @long
+        sta     edit,x
+        inc     edit_len
+        bne     @char                   ; always
+@cell:
+        pha
+        jsr     piece
+        pla
+        bcs     @refused
+        ldx     #1                      ; a TAB: the next column
+        cmp     #TAB
+        beq     @on
+        lda     sel_lo + 1              ; a RETURN: the next row, from the
+        sta     want_col                ; first column
+        dex
+@on:
+        lda     want_row,x              ; past the edge it stays there
+        cmp     last,x
+        beq     @step
+        bcs     @char
+@step:
+        inc     want_row,x
+        bne     @char                   ; always
+@end:
+        lda     edit_len                ; a last line without its end
+        beq     @none
+        jmp     piece
+@none:
+        clc
+@refused:
+        rts
+@long:
+        lda     #<too_long
+        ldx     #>too_long
+        rts                             ; C set
+
+@own:
+        lda     take_from + 1           ; past the text
+        clc
+        adc     text_len
+        sta     take_from + 1
+        lda     take_from + 2
+        adc     text_len + 1
+        sta     take_from + 2
+        lda     own_len
+        sta     to_come
+        lda     own_len + 1
+        sta     to_come + 1
+        ldx     #0
+@head:
+        jsr     take
+        sta     head,x
+        inx
+        cpx     #OWN_HEAD
+        bne     @head
+        ldx     #1
+@axis:
+        lda     sel_lo,x                ; how far it moved
+        sec
+        sbc     head,x
+        sta     delta,x
+        lda     #0
+        sbc     #0
+        sta     delta_hi,x
+        lda     head + 2,x              ; its last cell here
+        sec
+        sbc     head,x
+        clc
+        adc     sel_lo,x
+        bcs     @off
+        cmp     last,x
+        beq     @fits
+        bcs     @off
+@fits:
+        sta     sel_hi,x
+        dex
+        bpl     @axis
+
+@line:
+        ldx     #0
+@byte:
+        jsr     take
+        bcs     @all
+        cmp     #KEY_RETURN
+        beq     @whole
+        cpx     #TEXT_MAX - 1
+        bcs     @byte
+        sta     text,x
+        inx
+        bne     @byte                   ; always
+@whole:
+        lda     #0
+        sta     text,x
+        jsr     line_parts
+        bcs     @line
+        ldx     #1
+@move:
+        lda     want_row,x
+        clc
+        adc     delta,x
+        sta     want_row,x
+        dex
+        bpl     @move
+        lda     head + OWN_HEAD - 1     ; cut: its references as they were
+        bne     @as_is
+        lda     edit
+        cmp     #'='
+        bne     @as_is
+        jsr     move_refs
+        bcc     @as_is
+        jmp     @long
+@as_is:
+        jsr     piece
+        bcc     @line
+        rts
+@all:
+        clc
+        rts
+@off:
+        lda     #<no_fit
+        ldx     #>no_fit
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; A piece of what is pasted, in edit, for the cell want_row, want_col:
+; checked to be on the sheet, or put in as if typed (putting). edit is
+; empty for the next one.
+;
+; @return C  set when it is refused: A/X the text that says why
+; ------------------------------------------------------------------------
+piece:
+        lda     putting
+        bne     @put
+        ldx     #1
+@on:
+        lda     last,x
+        cmp     want_row,x
+        bcc     @off
+        dex
+        bpl     @on
+        bmi     @done                   ; always
+@off:
+        lda     #<no_fit
+        ldx     #>no_fit
+        sec
+        rts
+@put:
+        ldx     edit_len
+        lda     #0
+        sta     edit,x
+        jsr     enter_text
+        bcc     @done
+        lda     #<no_room
+        ldx     #>no_room
+        rts                             ; C set
+@done:
+        lda     #0
+        sta     edit_len
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Moves a formula's references as far as it moved itself (delta): =A1+B1
+; a row down is =A2+B2. It is read into text, then read once more while
+; each reference is written anew into edit (moved_ref), with what is
+; between them. What does not read as a formula stays as it is.
+;
+; @param edit    the formula, ending in 0
+; @return edit, edit_len  it, moved
+; @return C      set when it is longer than EDIT_MAX now
+; ------------------------------------------------------------------------
+move_refs:
+        jsr     read_formula
+        bcs     @as_is
+        lda     text_at
+        sta     flen
+        lda     #0
+        sta     edit_len
+        sta     copied
+        inc     shifting
+        jsr     refs_of_text
+        dec     shifting
+        ldy     flen
+        jsr     copy_to
+        lda     edit_len
+        cmp     #EDIT_MAX + 1
+        rts
+@as_is:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; A reference read while a formula is moved: what came before it goes
+; into edit, then the reference, its row and its column moved by delta
+; unless a $ fixes them; or #REF when that is off the sheet. It is made
+; in text's last characters (SCRATCH), past the formula.
+;
+; @param pos   where it starts
+; @param X     where it ends (kept)
+; @param want_row, want_col, fixed  as read
+; ------------------------------------------------------------------------
+moved_ref:
+        stx     ref_end
+        ldy     pos
+        jsr     copy_to
+        ldx     #1
+@axis:
+        lda     fixed,x
+        bne     @next
+        lda     want_row,x
+        clc
+        adc     delta,x
+        tay
+        lda     delta_hi,x
+        adc     #0
+        bne     @off
+        tya
+        cmp     last,x
+        beq     @on
+        bcs     @off
+@on:
+        sta     want_row,x
+@next:
+        dex
+        bpl     @axis
+        lda     #SCRATCH
+        sta     text_at
+        lda     fixed + 1
+        jsr     @dollar
+        lda     want_col
+        clc
+        adc     #'A'
+        jsr     put_char
+        lda     fixed
+        jsr     @dollar
+        ldx     want_row
+        inx
+        txa
+        jsr     put_decimal
+        ldx     #SCRATCH
+@new:
+        cpx     text_at
+        bcs     @done
+        lda     text,x
+        jsr     out_char
+        inx
+        bne     @new                    ; always
+@off:
+        ldx     #0
+@lost:
+        lda     ref_text,x
+        beq     @done
+        jsr     out_char
+        inx
+        bne     @lost                   ; always
+@done:
+        ldx     ref_end
+        stx     copied
+        rts
+@dollar:
+        beq     @none
+        lda     #'$'
+        jmp     put_char
+@none:
+        rts
+
+; ------------------------------------------------------------------------
+; Copies the formula in text into edit, from where it was copied to
+; (copied) up to a place.
+;
+; @param Y  the place
+; ------------------------------------------------------------------------
+copy_to:
+        sty     upto
+        ldx     copied
+@char:
+        cpx     upto
+        bcs     @done
+        lda     text,x
+        jsr     out_char
+        inx
+        bne     @char                   ; always
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Adds a character to the formula written anew in edit; past its room
+; they are only counted. Keeps X.
+;
+; @param A  the character
+; ------------------------------------------------------------------------
+out_char:
+        ldy     edit_len
+        cpy     #EDIT_MAX + 1
+        bcs     @count
+        sta     edit,y
+@count:
+        inc     edit_len
+        rts
 
 ; ========================================================================
 ; The file: a line "64:CALC64 1", then a line a cell: its address, a space,
@@ -3740,12 +4896,30 @@ check_magic:
 ; contents. Other lines are skipped.
 ; ------------------------------------------------------------------------
 read_line:
+        jsr     line_parts
+        bcs     @done
+        jsr     enter_text
+        bcc     @done
+        lda     #3                      ; no memory: the rest not read
+        sta     io_failed
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Takes a cell's line in text apart: the address, a space, then the
+; contents.
+;
+; @return want_row, want_col  the cell
+; @return edit, edit_len      what it holds, as typed, ending in 0
+; @return C                   set when it is not a cell's line
+; ------------------------------------------------------------------------
+line_parts:
         ldx     #0
         jsr     read_address
         bcs     @done
         lda     text,x
         cmp     #' '
-        bne     @done
+        bne     @other
         inx
         ldy     #0
 @copy:
@@ -3760,11 +4934,11 @@ read_line:
         sta     edit,y
 @copied:
         sty     edit_len
-        jsr     enter_text
-        bcc     @done
-        lda     #3                      ; no memory: the rest not read
-        sta     io_failed
+        clc
 @done:
+        rts
+@other:
+        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -3864,11 +5038,11 @@ write_sheet:
         jmp     flush
 
 ; ------------------------------------------------------------------------
-; Writes one record's line: its address, a space, what it holds.
+; Puts a record's line into text: its address, a space, what it holds.
 ;
 ; @param at  the record
 ; ------------------------------------------------------------------------
-write_record:
+record_line:
         lda     #0
         sta     text_at
         jsr     at_to_r3
@@ -3880,7 +5054,15 @@ write_record:
         jsr     put_address
         lda     #' '
         jsr     put_char
-        jsr     put_contents
+        jmp     put_contents
+
+; ------------------------------------------------------------------------
+; Writes one record's line.
+;
+; @param at  the record
+; ------------------------------------------------------------------------
+write_record:
+        jsr     record_line
         ldx     #0
 @char:
         cpx     text_at

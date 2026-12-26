@@ -476,6 +476,7 @@ t_run:
         pla
         cmp     #'s'
         bne     @holds
+        lda     #COL_W - 1
         jsr     cell_text
         jmp     @made_text
 @holds:
