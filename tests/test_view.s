@@ -27,6 +27,7 @@
         .import enable_command, disable_command, command_enabled
         .import enable_all_commands, msg_info, queue_flush, queue_put
         .import full_paint_area
+        .import draw_view, dirty, dirty_count
         .importzp r0
 
 ID = V_HELP                     ; a logging view's number
@@ -197,6 +198,7 @@ _main:
         jsr     command_checks
         jsr     modal_checks
         jsr     move_checks
+        jsr     mark_checks
         lda     #0
         tax
         rts
@@ -339,6 +341,37 @@ move_checks:
 
 new_bounds:
         .byte   5, 6, 15, 11
+
+; ------------------------------------------------------------------------
+; 30-35: a view to be drawn again marks its own cells and no more; one
+; with a shadow the shadow's column and row too, as does one whose shadow
+; has just been taken away. leaf5 is at (11,11) on the screen, 5 by 1.
+; ------------------------------------------------------------------------
+mark_checks:
+        SELF    leaf5
+        jsr     @mark
+        EXPECT_WORD dirty + 0, $0B0B
+        EXPECT_WORD dirty + 2, $0C10
+
+        lda     #SF_VISIBLE | SF_SHADOW
+        sta     leaf5 + V_STATE
+        jsr     @mark
+        EXPECT_WORD dirty + 0, $0B0B
+        EXPECT_WORD dirty + 2, $0D11
+
+        lda     #0
+        sta     dirty_count
+        lda     #SF_SHADOW              ; taken away, through its class
+        ldx     #0
+        ldy     #CLASS_SET_STATE
+        jsr     call_method
+        EXPECT_STATE leaf5, SF_SHADOW, 0
+        EXPECT_WORD dirty + 2, $0D11
+        rts
+@mark:
+        lda     #0
+        sta     dirty_count
+        jmp     draw_view
 
 ; ------------------------------------------------------------------------
 ; Puts a key in the queue, as key_frame would.

@@ -551,7 +551,9 @@ paint_done:
 ;
 ; Before the draw it sets clip to where self may write: the part being
 ; drawn, cut to self and each of its owners, all of which must be
-; visible. And it fills the front list.
+; visible. And it fills the front list. A view that one in front hides
+; in all of clip is not drawn: a window behind another costs the part
+; being drawn no row.
 ; ------------------------------------------------------------------------
 paint:
         ldy     #V_STATE
@@ -651,6 +653,27 @@ paint:
         jsr     rect_intersect
         jsr     rect_empty
         bcs     @in_front
+
+        ; One whose body covers all of clip hides self there: every cell
+        ; would be left, so self is not drawn at all. Cut to clip, its
+        ; rectangle (with the shadow's place) is then clip itself, and
+        ; clip ends before the shadow's column and row.
+        ldy     #RECT_SIZE - 1
+@same:
+        lda     vrect,y
+        cmp     clip,y
+        bne     @listed
+        dey
+        bpl     @same
+        ldx     front_count
+        lda     front_bx,x              ; neither is below 0 here
+        cmp     clip + RECT_BX
+        bcc     @listed
+        lda     front_by,x
+        cmp     clip + RECT_BY
+        bcc     @listed
+        rts
+@listed:
         inc     front_count
         bne     @in_front               ; always
 

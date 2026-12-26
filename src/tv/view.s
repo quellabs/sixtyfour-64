@@ -308,8 +308,8 @@ view_set_state:
 
         cmp     #SF_VISIBLE
         beq     shown
-        cmp     #SF_SHADOW
-        beq     draw_view
+        cmp     #SF_SHADOW              ; its place is drawn again, taken
+        beq     shadow_view             ; or given
         cmp     #SF_FOCUSED
         bne     no_reset
 
@@ -325,15 +325,28 @@ view_set_state:
         jmp     message_owner
 
 ; ------------------------------------------------------------------------
-; Marks self for redrawing, with its shadow's place whether it has one or
-; not (TView::drawView). Changes r0; keeps X.
+; Marks self for redrawing, with its shadow's place if it has one
+; (TView::drawView): a view without one marks its own cells and no more,
+; so that drawing it draws no view beside it. Changes r0; keeps X.
+;
+; shadow_view marks the shadow's place whenever A has SF_SHADOW, as when
+; the shadow has just been taken away.
 ; ------------------------------------------------------------------------
 draw_view:
+        ldy     #V_STATE
+        lda     (self),y
+shadow_view:
+        and     #SF_SHADOW
+        sta     has_shadow              ; waits in the code below
         txa
         pha
         jsr     self_rect
+shadow_test:
+        lda     #0                      ; not 0 with a shadow
+        beq     @plain
         inc     vrect + RECT_BX
         inc     vrect + RECT_BY
+@plain:
         lda     #<vrect
         sta     r0
         lda     #>vrect
@@ -342,6 +355,8 @@ draw_view:
         pla
         tax
         rts
+
+has_shadow = shadow_test + 1            ; draw_view's: the operand there
 
 ; ------------------------------------------------------------------------
 ; Selects self (TView::select): put in front if it has OF_TOP_SELECT, else

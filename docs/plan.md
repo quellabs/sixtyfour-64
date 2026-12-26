@@ -4441,6 +4441,48 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     the frame's once, in order; the main program ended and started again
     leaves each hook in once.
 
+  Hidden views are not drawn, and a view marks its own cells
+  (2026-12-26, the user's call after the size pass below found it):
+  with NOTEPAD open over FILER's window, each blink of the cursor took
+  some 22 frames to draw, longer than the 20 between two blinks, so the
+  desktop never idled and a key typed showed up to 22 frames later.
+  Drawing one blink now takes 4 frames, and a key shows in the frame
+  after it: 26 keys, each typed when the last had shown, take 25 frames
+  in all where they took 535. A key that comes while a blink is being
+  drawn shows 4 or 5 frames later.
+  - **`paint` does not draw a view that one in front hides** in all of
+    the part it may write in (`clip`): the front list is being made
+    there anyway, and a view in it whose body covers `clip` ends the
+    work. Before, the view's draw filled and wrote every row, and
+    `write_row` left every cell out: FILER's window, the desktop under
+    both and NOTEPAD's frame were drawn so for each blink. What reaches
+    the screen is the same.
+  - **`draw_view` marks the shadow's column and row only for a view
+    that has a shadow.** It marked them for every view, so a memo drawn
+    again took the scroll bar and the frame beside it along. Taking a
+    shadow away or giving one (`SF_SHADOW` through the class) still
+    marks them either way.
+  - **A window sized past its own top left corner keeps the smallest
+    size.** `follow` compared the new size unsigned, so a negative one
+    passed and the window was gone from the screen.
+  - DESKTOP is 48 bytes larger for it (33 in `draw.s`, 13 in `view.s`, 2
+    in `window.s`), and its file 13,497 bytes packed: 54 blocks, one
+    more than after the size pass.
+  - Checked: test_draw (a view behind another's body is not drawn; one
+    the part reaches past, or under the shadow's column or row, is) and
+    test_view (which cells a view marks, with a shadow, without one and
+    when it is taken away); test_demo takes 6,266,797 cycles under
+    sim65, where it took 7,841,532. In VICE the round of 37 screens,
+    compared cell by cell with their colours, differs from before the
+    size pass only in DESKTOP's size in the directory and in where the
+    blinking cursor is in its turn; a button pressed, dragged off and
+    let go gives the same cells as before; a window sized with the
+    pointer left of and above it is 12 by 4.
+  - Left as it is: a blink still draws the whole memo to change one
+    cell, 4 frames in every 20. Marking only the cursor's cell needs
+    the view to say where its cursor is, and the memo to leave out the
+    rows that are not drawn.
+
   A DESKTOP size pass (2026-12-26): 1,094 bytes of its code (12,338 to
   11,244: 835 of the low part's, 259 of the part above it), 14 of
   constant data and 34 of variables: 1,142 bytes less in memory. The
@@ -4494,16 +4536,17 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     into NOTEPAD show after 530 frames in all (535). Not checked:
     RUN/STOP+RESTORE in VICE (test_ending covers it), and nothing on a
     real C64.
-  - Found on the way, as before the pass and not changed:
-    - **The blink of NOTEPAD's cursor keeps the desktop drawing.** The
-      blink marks the whole memo, and drawing that part through all the
-      views takes some 22 frames with FILER's window behind it: longer
-      than the 20 between two changes. So the desktop never idles while
-      the memo has the cursor, and a key typed shows only when the
-      drawing under way is done, up to 22 frames later.
-    - **A window sized past its own top left corner disappears:**
-      `follow` compares the new size with the smallest one unsigned, so
-      a negative size passes, and dropping the outline there leaves the
+  - Found on the way, as before the pass, and put right after it
+    (above):
+    - **The blink of NOTEPAD's cursor kept the desktop drawing.** The
+      blink marked the whole memo, and drawing that part through all the
+      views took some 22 frames with FILER's window behind it: longer
+      than the 20 between two changes. So the desktop never idled while
+      the memo had the cursor, and a key typed showed only when the
+      drawing under way was done, up to 22 frames later.
+    - **A window sized past its own top left corner disappeared:**
+      `follow` compared the new size with the smallest one unsigned, so
+      a negative size passed, and dropping the outline there left the
       window with it.
 
   A seventh kernel size pass (2026-12-26): 166 bytes of the high area

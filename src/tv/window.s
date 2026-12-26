@@ -537,8 +537,10 @@ follow:
         adc     #1
         sec
         sbc     outline + RECT_AX,x
+        bmi     @small                  ; the pointer is before the corner
         cmp     min_size,x
         bcs     @big
+@small:
         lda     min_size,x
 @big:
         clc
