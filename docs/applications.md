@@ -106,6 +106,17 @@ memory is given back, by owner. `quit` needs to give back nothing the
 owner holds; it has only to let go of what the system cannot know
 about.
 
+Two things of the kernel's have no owner, so nothing gives them back when
+an application ends, least of all by force, when `quit` is not called.
+An application leaves them alone:
+
+- **Frame hooks** (`frame_hook`): the interrupt would go on calling a
+  routine in memory given back. What must happen now and then is done at
+  `CM_TIMER`.
+- **`lib_use` for a library**: it would keep its user, and its memory, for
+  ever. An application names the libraries it needs in its tag. Code it
+  needs only sometimes goes in segments, which end with it.
+
 ## The zero page and registers
 
 The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`): the
