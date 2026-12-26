@@ -196,8 +196,10 @@ asked:
 ; next interrupt's end; otherwise ignored. When it still stands noted, no
 ; interrupt came since (a program that hangs with them off): on to
 ; MAIN_NMI from here. The keyboard's row is put back, as the IRQ may have
-; been scanning it.
+; been scanning it. nmi_ignore is beside it, on the same page (nmi_hold).
 ; ------------------------------------------------------------------------
+nmi_ignore:
+        rti
 nmi:
         cld
         pha
@@ -216,7 +218,6 @@ nmi:
         sta     nmi_asked
 nmi_none:
         pla
-nmi_ignore:
         rti
 
 ; ------------------------------------------------------------------------

@@ -1,6 +1,9 @@
 ; Unit test of the frame hooks (src/kernel/frame.s), run under sim65:
 ; hooks put in and taken out, which round calls which, and the first of
-; the list (the system's own) kept when programs' are forgotten.
+; the list (the system's own) kept when programs' are forgotten. Those
+; in an owner's memory taken out, the others kept in their order: the
+; stand-in for mem_owner_of gives hook_a and hook_c one owner, hook_b
+; another, and hook_d none.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -12,7 +15,12 @@
         .export _main
         .import _exit
         .import frame_hook, frame_unhook, hooks_run, hooks_forget
-        .import hook_count, hooks_kept
+        .import hook_count, hook_lo, hook_hi, hooks_kept, hooks_end
+        .export mem_owner_of
+        .importzp r0, r1
+
+T_OWNER         = 20
+T_OTHER         = 21
         .import HOOKS_MAX:absolute
 
         .segment "BSS"
@@ -21,6 +29,7 @@ check:  .res 1                  ; the number of the check running
 calls_a: .res 1                 ; how often each hook was called
 calls_b: .res 1
 calls_c: .res 1
+calls_d: .res 1
 round_b: .res 1                 ; the round hook_b got in A
 
         .segment "CODE"
@@ -33,6 +42,14 @@ round_b: .res 1                 ; the round hook_b got in A
         beq     :+
         jmp     fail
 :
+.endmacro
+
+; Puts a hook in.
+.macro PUT hook, rounds
+        lda     #<hook
+        ldx     #>hook
+        ldy     #rounds
+        jsr     frame_hook
 .endmacro
 
 ; ------------------------------------------------------------------------
@@ -95,15 +112,18 @@ _main:
         jsr     frame_hook
         pla
         tay
-        bcs     fail_8
-        dey
+        bcc     :+
+        jmp     fail_8
+:       dey
         bne     @fill
         inc     check
         lda     #<hook_c
         ldx     #>hook_c
         ldy     #HOOK_FRAME
         jsr     frame_hook
-        bcc     fail
+        bcs     :+
+        jmp     fail
+:
 
         ; 9: forgetting takes them all out.
         jsr     hooks_forget
@@ -127,8 +147,69 @@ _main:
         EXPECT  calls_b, 4
         EXPECT  calls_c, 1
 
+        ; 13-: an owner's: first, two in a row, and last, the system's own
+        ; among those left.
+        lda     #0
+        sta     hooks_kept
+        jsr     hooks_forget
+        PUT     hook_a, HOOK_BOTH
+        PUT     hook_d, HOOK_BOTH
+        PUT     hook_c, HOOK_FRAME
+        PUT     hook_a, HOOK_BOTH
+        PUT     hook_b, HOOK_FRAME
+        PUT     hook_c, HOOK_BOTH
+        ldy     #T_OWNER + 2            ; one without any
+        jsr     hooks_end
+        EXPECT  hook_count, 6
+        ldy     #T_OWNER
+        jsr     hooks_end
+        EXPECT  hook_count, 2
+        EXPECT  hook_lo, <hook_d
+        EXPECT  hook_hi, >hook_d
+        EXPECT  hook_lo + 1, <hook_b
+        EXPECT  hook_hi + 1, >hook_b
+        lda     #1                      ; and their rounds came along
+        jsr     hooks_run
+        EXPECT  calls_b, 4
+        EXPECT  calls_d, 1
+        lda     #0
+        jsr     hooks_run
+        EXPECT  calls_b, 5
+        EXPECT  calls_d, 2
+        EXPECT  calls_c, 1
+
+        ; The last ones taken out, and none there.
+        ldy     #T_OTHER
+        jsr     hooks_end
+        EXPECT  hook_count, 1
+        jsr     hooks_forget
+        ldy     #T_OWNER
+        jsr     hooks_end
+        EXPECT  hook_count, 0
+
         lda     #0
         tax
+        rts
+
+; The stand-in: r0 and r1 changed, as the real one does.
+mem_owner_of:
+        sta     r0
+        stx     r1
+        cpx     #>hook_d
+        bne     @owned
+        cmp     #<hook_d
+        beq     @none
+@owned:
+        cmp     #<hook_b
+        clc
+        bne     @first
+        lda     #T_OTHER
+        rts
+@first:
+        lda     #T_OWNER
+        rts
+@none:
+        sec
         rts
 
 fail_8:
@@ -145,6 +226,10 @@ fail:
 ; ------------------------------------------------------------------------
 hook_a:
         inc     calls_a
+        rts
+
+hook_d:
+        inc     calls_d
         rts
 
 hook_b:

@@ -2,7 +2,8 @@
 ; real desktop, allocator, libraries and requests (src/io/io.s): however
 ; it ends, nothing of it is left. One application, made in the heap by the
 ; stub load_file below, that needs WIDGETONE (and that LIBONE), opens a
-; window, sets a timer, blinks the cursor and has a handle, is ended:
+; window, sets a timer, blinks the cursor, and has a handle and two frame
+; hooks, is ended:
 ; asked to, by force (RUN/STOP+RESTORE: app_break), and by the system
 ; (app_stop); with the event loop idle, a dialog open, and requests
 ; waiting for the drive, done but not told of, or waited for by do_io.
@@ -18,7 +19,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: desk sound clip main fullscreen app seg timer dos library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error shared deskzp settings
+; links: owner desk sound clip main fullscreen app seg timer dos library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error shared deskzp settings
 
         .include "hw.inc"
         .include "event.inc"
@@ -37,7 +38,7 @@
         .export _main, load_file, load_segment
         .import _exit
         .import mem_init, mem_new_block, mem_dispose_block, mem_new_handle
-        .import mem_dispose_owner, lib_end
+        .import lib_use, lib_release, lib_users, heard
         .import desk_setup, desk_put, desk_run, desk_menus, settings_boot
         .import app_start, app_quit, app_break, app_stop, app_tag_hi, open_window
         .import window_class, frame_class
@@ -48,6 +49,7 @@
         .import begin_io, do_io, io_queue, io_drop, io_reply, io_take_reply
         .import io_lo, io_hi, idle_chain, o65_load
         .importzp o65_want
+        .import frame_hook, hook_count, hook_lo, hook_hi, hooks_run
         .import end_asked, nmi_asked, nmi_again, sound_follow
         .importzp r0, r1, self, target, event, ticks
 
@@ -69,6 +71,7 @@ calls:      .res 1              ; how often the application was called when it
                                 ; may not be any more
 over:       .res 1              ; not 0: it may not
 quits:      .res 1              ; how often its quit was called
+hooked:     .res 1              ; how often its hooks were called
 strays:     .res 1              ; and the shell's routine
 save_y:     .res 1
 left:       .res 2              ; the bytes the reading routine still gives
@@ -98,6 +101,8 @@ widgetone_end:
 
 no_settings: .byte  "64S", 0
 app_name:   .byte   "APP", 0
+widgetone_name: .byte "WIDGETONE", 0
+libone_name: .byte  "LIBONE", 0
 question:   .byte   "?", 0
 title:      .byte   " App ", 0
 return_key: .byte   EV_KEY_DOWN, KEY_RETURN, 0, 0
@@ -108,7 +113,11 @@ a_command:  .byte   EV_COMMAND, CM_USER, 0, 0
 image:
             .byte   $36, $34, API_VERSION, KIND_APPLICATION, 1
             .word   0, app_init, app_quits
-            .byte   "APP", 0, "WIDGETONE", 0, 0
+            .byte   "APP", 0
+I_WIDGETONE = * - image
+            .byte   "WIDGETONE", 0, 0
+I_LIBONE    = * - image
+            .byte   "LIBONE", 0
 I_CLASS     = * - image
             .word   app_draw, app_event, app_state
             .word   app_bounds, app_valid, app_shutdown
@@ -116,6 +125,12 @@ I_WINDOW    = * - image
             WINDOW  4, 3, 20, 8, title, 1, WF_ALL
 I_REQUEST   = * - image
             REQUEST 8, 2, IO_READ, buffer, 4, 0
+I_HOOK      = * - image         ; it needs no address in itself
+            inc     hooked
+            rts
+I_HOOK_2    = * - image
+            inc     hooked
+            rts
 IMAGE_SIZE  = * - image
             .assert IMAGE_SIZE < 256, error, "it is copied with Y"
 
@@ -137,6 +152,15 @@ IMAGE_SIZE  = * - image
         bcc     :+
         jmp     fail
 :
+.endmacro
+
+; Fails unless the library has so many users.
+.macro EXPECT_USERS name, many
+        lda     #<name
+        ldx     #>name
+        jsr     lib_users
+        sta     save_y
+        EXPECT  save_y, many
 .endmacro
 
 ; Runs the event loop, on a new stack, until it is idle; the test goes on
@@ -220,8 +244,10 @@ on:
         lda     #0
         sta     over
         sta     quits
+        sta     hooked
         jsr     start_app
         EXPECT_CC
+        EXPECT  hooked, 2
         RUN
 .endmacro
 
@@ -264,6 +290,10 @@ _main:
         jsr     settings_boot
         jsr     desk_setup
         jsr     desk_put
+        lda     #<strays_hook           ; one in no application's memory: stays
+        ldx     #>strays_hook
+        ldy     #HOOK_BOTH
+        jsr     frame_hook
         lda     #<shell_command
         sta     r1
         lda     #>shell_command
@@ -418,12 +448,53 @@ _main:
         lda     cut
         beq     :+
         jmp     fail
-:       ldy     #OWNER
-        jsr     lib_end
-        ldy     #OWNER
-        jsr     mem_dispose_owner
+:       BREAK                           ; its slot has no application yet
+        jsr     nothing_left
         START
         BREAK
+        jsr     nothing_left
+
+        ; Libraries it took while it ran: one its tag names is no use more,
+        ; LIBONE is one beside WIDGETONE's; each given back at its end, by
+        ; force and not.
+        START
+        jsr     take_both
+        EXPECT_USERS widgetone_name, 1
+        EXPECT_USERS libone_name, 2
+        BREAK
+        EXPECT_USERS widgetone_name, 0
+        EXPECT_USERS libone_name, 0
+        jsr     nothing_left
+        START
+        jsr     take_both
+        ldy     #OWNER
+        jsr     app_quit
+        RUN
+        EXPECT_USERS libone_name, 0
+        jsr     nothing_left
+
+        ; The one its tag names given back early, twice, with another user
+        ; (the system's): that one's use stays, at its end too.
+        START
+        lda     #<widgetone_name
+        ldx     #>widgetone_name
+        jsr     lib_use
+        EXPECT_CC
+        EXPECT_USERS widgetone_name, 2
+        lda     #I_WIDGETONE
+        jsr     in_app
+        jsr     lib_release
+        EXPECT_USERS widgetone_name, 1
+        lda     #I_WIDGETONE
+        jsr     in_app
+        jsr     lib_release
+        EXPECT_USERS widgetone_name, 1
+        BREAK
+        EXPECT_USERS widgetone_name, 1
+        lda     #<widgetone_name
+        ldx     #>widgetone_name
+        jsr     lib_release
+        EXPECT_USERS widgetone_name, 0
         jsr     nothing_left
 
         ; RUN/STOP+RESTORE in its own code: at once.
@@ -440,6 +511,55 @@ _main:
         jsr     sound_follow
         KEYS
         EXPECT  end_asked, 0
+
+        ; The keys in its frame hook, with interrupts off, while it is not
+        ; the active one: nothing when the hook does well (it goes on), its
+        ; end when it hangs: the next raster interrupt waits.
+        START
+        lda     #0
+        sta     heard
+        sta     hooked
+        sta     VIC_IRQ
+        lda     #>(@well - 1)
+        pha
+        lda     #<(@well - 1)
+        pha
+        jmp     keys_in_hook
+@well:
+        EXPECT  hooked, 1
+        EXPECT  end_asked, 0
+        inc     check
+        lda     app_tag_hi
+        bne     :+                      ; still there
+        jmp     fail
+:        inc     VIC_IRQ
+        ENDS    @hung
+        jmp     keys_in_hook
+@hung:
+        jsr     nothing_left
+
+        ; The same in the system's code: not its doing.
+        START
+        lda     #0
+        sta     heard
+        lda     #>@system
+        pha
+        lda     #<@system
+        pha
+        sei
+        php
+        clc
+        jmp     MAIN_NMI
+@system:
+        lda     #0
+        sta     VIC_IRQ
+        cli
+        inc     check
+        lda     app_tag_hi
+        bne     :+
+        jmp     fail
+:       BREAK
+        jsr     nothing_left
 
         ; In the system's: later. An interrupt there again changes nothing;
         ; one in its code ends it.
@@ -595,6 +715,13 @@ run:
 ; as one in use would stay).
 ; ------------------------------------------------------------------------
 nothing_left:
+        EXPECT  hook_count, 1
+        EXPECT  hook_lo, <strays_hook
+        EXPECT  hook_hi, >strays_hook
+        lda     #0
+        sta     hooked
+        jsr     hooks_run
+        EXPECT  hooked, 0
         EXPECT  calls, 0
         EXPECT  app_tag_hi, 0
         EXPECT  every, 0
@@ -726,6 +853,14 @@ app_init:
         ldy     #50
         jsr     timer_set
         jsr     cursor_start
+        lda     #I_HOOK
+        ldy     #HOOK_FRAME
+        jsr     app_hook
+        lda     #I_HOOK_2
+        ldy     #HOOK_BOTH
+        jsr     app_hook
+        lda     #0
+        jsr     hooks_run
         lda     self
         ldx     self + 1
         ldy     #OWNER
@@ -733,6 +868,50 @@ app_init:
 
 app_quits:
         inc     quits
+        rts
+
+; Puts in the hook at the application's byte A, in the rounds Y.
+app_hook:
+        jsr     in_app
+        jmp     frame_hook
+
+; Gives the address of the application's byte A in A/X.
+in_app:
+        ldx     app + 1
+        clc
+        adc     app
+        bcc     :+
+        inx
+:       rts
+
+; The application takes the library its tag names, and LIBONE twice.
+take_both:
+        lda     #I_WIDGETONE
+        jsr     @take
+        lda     #I_LIBONE
+        jsr     @take
+        lda     #I_LIBONE
+@take:
+        jsr     in_app
+        jsr     lib_use
+        EXPECT_CC
+        rts
+
+; RUN/STOP+RESTORE at the start of its hook, interrupts off.
+keys_in_hook:
+        lda     #I_HOOK
+        jsr     in_app
+        tay
+        txa
+        pha
+        tya
+        pha
+        sei
+        php
+        clc
+        jmp     MAIN_NMI
+
+strays_hook:
         rts
 
 ; The shell's, for commands no window took.

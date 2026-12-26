@@ -274,7 +274,7 @@ nmi_again:
         jmp     MAIN_NMI
 
 ; ------------------------------------------------------------------------
-; Forgets the requests of a program that ends (jump table), before its
+; Forgets the requests of a program that ends (owner_end), before its
 ; memory goes: the replies waiting, and what the storage extensions hold.
 ;
 ; The one do_io waited for goes too, whoever made it (the kernel, reading

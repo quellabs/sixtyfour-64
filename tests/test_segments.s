@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/clear_zp library file o65 decrunch memory kext zp
+; links: ../tests/clear_zp owner library file o65 decrunch memory kext zp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -15,9 +15,10 @@
         .include "segment.inc"
 
         .export _main, do_io, dos_status, ext_has_kind, kxt_load
+        .export hooks_end, io_end
         .import _exit, clear_zp
-        .import load_file, lib_use, lib_release, lib_end, lib_find
-        .import mem_init, mem_new_block, mem_dispose_block, mem_dispose_owner
+        .import load_file, lib_use, lib_release, lib_users, owner_end, lib_find
+        .import mem_init, mem_new_block, mem_dispose_block
         .importzp r0, r1
 
 TEST_HEAP = $8000
@@ -275,14 +276,44 @@ changed_checks:
 ; be had.
 ; ------------------------------------------------------------------------
 end_checks:
-        ; 34-36
+        ; 34-42: the application takes LIBONE too, by its name in its own
+        ; memory. The segment that needs it given back leaves it that, and
+        ; the end takes back both.
+        lda     #16
+        ldx     #0
+        ldy     #APP
+        jsr     mem_new_block
+        EXPECT_CC
+        sta     to_free
+        stx     to_free + 1
+        sta     p
+        stx     p + 1
+        ldy     #6
+@name:
+        lda     libone_name,y
+        sta     (p),y
+        dey
+        bpl     @name
+        lda     to_free
+        ldx     to_free + 1
+        ldy     #DRIVE
+        sty     SYSTEM_DRIVE
+        jsr     lib_use
+        EXPECT_CC
+        lda     #2
+        jsr     use
+        EXPECT_CC
+        jsr     users_libone
+        EXPECT_A 2
+        lda     #2
+        jsr     release
+        jsr     users_libone
+        EXPECT_A 1
         lda     #2
         jsr     use
         EXPECT_CC
         ldy     #APP
-        jsr     lib_end
-        ldy     #APP
-        jsr     mem_dispose_owner
+        jsr     owner_end
         lda     #<ALL_ROOM
         ldx     #>ALL_ROOM
         ldy     #OWNER_MAIN
@@ -297,7 +328,7 @@ end_checks:
 ; A drive that reads by name only: read over what is before.
 ; ------------------------------------------------------------------------
 name_checks:
-        ; 37-43
+        ; The checks after those.
         lda     #0
         sta     by_place
         sta     places
@@ -377,6 +408,16 @@ table_to_p:
         iny
         lda     (r1),y
         sta     p + 1
+        rts
+
+users_libone:
+        lda     #<libone_name
+        ldx     #>libone_name
+        jmp     lib_users
+
+; Of owner_end, not tested here.
+hooks_end:
+io_end:
         rts
 
 find_libone:

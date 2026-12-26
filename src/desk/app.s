@@ -29,6 +29,8 @@
         .include "hw.inc"
         .include "app.inc"
 
+STATUS_I        = %00000100     ; interrupts off, in a status on the stack
+
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
@@ -44,10 +46,10 @@
         .import set_state_of, draw_view, clear_event, put_event
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, desk_run, default_menus
-        .import use_list, release_list, skip_name, send_message
+        .import use_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
         .import timer_forget, timers_free, full_end, full_owner
-        .import lib_end, io_end, seg_forget, clip_forget
+        .import owner_end, hooks_end, seg_forget, clip_forget
         .import pending, queue_flush, cursor_forget, reset_current
         .import first_to_target, desk_open, select_target, desk_shell
 
@@ -738,6 +740,8 @@ end_app:
 remove_app:
         lda     owner
         jsr     full_end                ; before anything is drawn
+        ldy     owner                   ; nor may its hooks draw any more
+        jsr     hooks_end
         lda     owner
         cmp     desk_owner
         bne     @not_desk
@@ -768,20 +772,10 @@ remove_app:
         jsr     remove_owned_views
         jsr     clip_forget
 
-        ; Its segments forgotten, and its widgets released while its tag
-        ; is there to name them.
         jsr     owner_slot
         jsr     seg_forget
         ldy     owner
-        jsr     io_end
-        ldy     owner
-        jsr     lib_end
-        jsr     tag_name_to_r1
-        ldy     #0
-        jsr     skip_name
-        jsr     release_list
-        ldy     owner
-        jsr     mem_dispose_owner
+        jsr     owner_end
         jsr     owner_slot
         lda     #0
         sta     app_tag_hi,x
@@ -1000,6 +994,11 @@ next_item:
 ; is called. The keys once more, not just RESTORE bouncing, and it ends
 ; wherever that is.
 ;
+; In the code of any application with interrupts off, it is that one that
+; ends, at once: when the next raster interrupt waits already, half a frame
+; later at least, it hangs there, in a frame hook most likely, and nothing
+; else goes on, ticks neither.
+;
 ; @param C  clear: the keys; set: called again
 ; ------------------------------------------------------------------------
 app_nmi:
@@ -1009,6 +1008,23 @@ app_nmi:
         tya
         pha
         bcs     @look
+        tsx
+        lda     $0104,x                 ; the status, under Y, X and A
+        and     #STATUS_I
+        beq     @asked
+        lda     VIC_IRQ
+        lsr                             ; the raster's
+        bcc     @asked
+        ldy     #APPS_MAX - 1
+@hangs:
+        lda     app_tag_hi,y
+        beq     @other
+        jsr     in_its_code
+        bcc     @end_y
+@other:
+        dey
+        bpl     @hangs
+@asked:
         lda     end_asked
         bne     @once_more
         lda     heard
@@ -1026,8 +1042,10 @@ app_nmi:
 @look:
         lda     end_asked
         beq     @go_on                  ; it ended meanwhile
+        and     #OWNER_FIRST_APP - 1
+        tay
         jsr     in_its_code
-        bcc     @end
+        bcc     @end_y
         pla
         tay
         pla
@@ -1040,9 +1058,12 @@ app_nmi:
         sbc     asked_at
         cmp     #BOUNCE
         bcc     @look
-@end:
         ldy     end_asked
-        bne     app_break               ; always
+@end_y:
+        tya
+        ora     #OWNER_FIRST_APP        ; a slot, or its owner
+        tay
+        jmp     app_break
 @go_on:
         pla
         tay
@@ -1052,20 +1073,20 @@ app_nmi:
         rti
 
 ; ------------------------------------------------------------------------
-; Tells whether the interrupt came in the code of the application end_asked: in
-; the block its tag starts, whose size is in front of it. (mem_owner_of is
+; Tells whether the interrupt came in the code of an application: in the
+; block its tag starts, whose size is in front of it. (mem_owner_of is
 ; not for an interrupt.) Its segments' code counts as the system's.
 ;
-; @return C  clear when it did
+; @param Y  its slot
+; @return C  clear when it did. Keeps Y.
 ; ------------------------------------------------------------------------
 in_its_code:
+        tya
+        pha
         lda     r0
         pha
         lda     r0 + 1
         pha
-        lda     end_asked
-        and     #OWNER_FIRST_APP - 1
-        tay
         lda     app_tag_lo,y
         sec
         sbc     #HEADER
@@ -1074,14 +1095,14 @@ in_its_code:
         sbc     #0
         sta     r0 + 1
 
-        ; The address, past r0, our return address, Y, X, A and the status:
-        ; less the block's, below its size?
+        ; The address, past r0, Y, our return address, Y, X, A and the
+        ; status: less the block's, below its size?
         tsx
-        lda     $0109,x
+        lda     $010A,x
         sec
         sbc     r0
         pha                             ; no variable: an NMI may come here too
-        lda     $010A,x
+        lda     $010B,x
         sbc     r0 + 1
         tax
         pla
@@ -1094,6 +1115,8 @@ in_its_code:
         sta     r0 + 1
         pla
         sta     r0
+        pla
+        tay
         rts
 
 ; ------------------------------------------------------------------------
@@ -1147,15 +1170,15 @@ take_out:
         jsr     remove_modal
         jsr     remove_app
 
-        ; What a program was given that was still being loaded: the memory
-        ; of each slot without one.
+        ; What a program was given that was still being loaded: all that
+        ; each slot without one has.
         ldy     #OWNER_FIRST_APP + APPS_MAX - 1
 @slot:
         lda     app_tag_hi - OWNER_FIRST_APP,y
         bne     @next
         tya
         pha
-        jsr     mem_dispose_owner
+        jsr     owner_end
         pla
         tay
 @next:
@@ -1238,6 +1261,8 @@ app_stop:
         jsr     make_stopped
         lda     owner                   ; its characters may not be letters
         jsr     full_end
+        ldy     owner                   ; it may have stopped in a frame hook
+        jsr     hooks_end
 
         ; The error page, interrupts on (the keys come through them).
         cli

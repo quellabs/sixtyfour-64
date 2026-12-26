@@ -98,7 +98,9 @@
         ; Segments (src/io/library.s, segment.inc), from API_VERSION 20.
         ; Otherwise they are used as libraries are: lib_use, lib_find and
         ; lib_release take a segment's name (SEGMENT_NAME).
-        J       lib_end                 ; Y an owner: its segments forgotten, before its memory goes
+
+        ; The end of a program (src/kernel/owner.s).
+        J       owner_end               ; Y an owner: all it has taken back: hooks, requests, segments, libraries, memory
 
         ; Events (src/kernel/events.s, event.inc), from API_VERSION 21: keys
         ; going down and up and a held key's repeat, put in each frame, and
@@ -108,8 +110,8 @@
         J       queue_put               ; A/X an event's 4 bytes: put at the end, from
                                         ; a frame hook too; C full (uses no zero page)
         J       queue_flush             ; the events waiting forgotten
-        J       io_end                  ; Y an owner: its requests forgotten, before its memory goes
-        J       io_drop                 ; r1 a queue: those io_end is about taken out (for extensions)
+        J       hooks_end               ; Y an owner: its frame hooks taken out, for when owner_end is too late
+        J       io_drop                 ; r1 a queue: those owner_end is about taken out (for extensions)
         J       nmi_later               ; MAIN_NMI's way out: call it again, C set, a moment later
         J       nmi_hold                ; RESTORE does nothing until nmi_free is called (for
         J       nmi_free                ; extensions, for some ms at most); both change A
