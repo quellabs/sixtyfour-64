@@ -57,6 +57,21 @@ an application's for the desktop's applications): what an owner has is
 given back together. Give back what is no longer needed
 with `mem_dispose_block` or `mem_dispose_handle`.
 
+**When blocks move.** The system moves a handle's block, or throws it away
+or sends it to the REU when it may, only inside a call that needs memory:
+never in the interrupt, nor while a program's own code runs. The jump
+tables' lists mark those calls **M**. An address read from a handle that is
+not locked holds until the next of them, and no longer:
+
+- The calls that ask for memory are not the only ones. A call to a drive
+  is one too, as opening a file to read it fast takes a buffer: so
+  `do_io`, `dos_status`, `dos_command`, and whatever reads or writes a
+  file.
+- `mem_lock` moves others only when the block it locks was out in the REU
+  and has to come back. The address it gives holds until `mem_unlock`.
+- Giving memory back, `mem_unlock` and `begin_io` move nothing.
+- A library's entry may do any of this, unless its include file says not.
+
 A main program that needs memory at a fixed place (a bank for the
 VIC-II, a screen, a character set) takes it with `mem_reserve` (A/X the
 address, Y pages), best first, before much is loaded: what is moveable
@@ -330,19 +345,20 @@ is `jsr open_window` either way. Entries are only added at the end of a
 table, raising `API_VERSION`; a file built for an older table keeps
 working, back to `API_OLDEST`: an older file is refused.
 
-**The kernel's** (`$0400`):
+**The kernel's** (`$0400`). **M** marks a call that may move or throw away
+the blocks of handles that are not locked ("Memory"):
 
 | Entry | Takes | Gives |
 |---|---|---|
 | **Memory** (each changes r0 to r3) | | |
-| `mem_new_block` | A/X size, Y owner | A/X the block; C no room |
+| `mem_new_block` **M** | A/X size, Y owner | A/X the block; C no room |
 | `mem_dispose_block` | A/X the block | |
-| `mem_new_handle` | A/X size, Y owner | A/X the handle; C no room |
+| `mem_new_handle` **M** | A/X size, Y owner | A/X the handle; C no room |
 | `mem_dispose_handle` | A/X the handle | |
-| `mem_reallocate` | A/X new size, r1 the handle | a new block, what it held lost; C no room |
-| `mem_lock`, `mem_unlock` | A/X the handle | |
+| `mem_reallocate` **M** | A/X new size, r1 the handle | a new block, what it held lost; C no room |
+| `mem_lock` **M**, `mem_unlock` | A/X the handle | |
 | `mem_purgeable`, `mem_unpurgeable` | A/X the handle | |
-| `mem_compact` | | |
+| `mem_compact` **M** | | |
 | `mem_largest` | | A/X the largest free block |
 | `mem_dispose_owner` | Y an owner | all its blocks and handles given back |
 | `mem_owner_of` | A/X an address | A its block's owner; C in none |
@@ -352,23 +368,23 @@ working, back to `API_OLDEST`: an older file is refused.
 | `input_port1` | | A control port 1's lines |
 | **Requests and drives** | | |
 | `begin_io` | A/X the request | |
-| `do_io` | A/X the request | A its result |
+| `do_io` **M** | A/X the request | A its result |
 | `io_reply` | A/X the request (for extensions) | |
 | `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
 | `io_take_reply` | | C set when a reply waits: A/X its request |
 | `io_end` | Y an owner | its requests forgotten, at the drives and the replies waiting: before `mem_dispose_owner` |
 | `io_drop` | r1 a queue (for extensions, when `begin_io` is called with X 0) | the requests `io_end` is about taken out; changes r0 to r2 |
-| `ext_idle` | | a piece of the extensions' work done |
+| `ext_idle` **M** | | a piece of the extensions' work done |
 | `drive_known` | A a device | C clear when a drive answered at start |
-| `dos_status` | A a drive | r1 its status as text; C an error |
-| `dos_command` | A a drive, r1 the command, Y its length | as `dos_status` |
+| `dos_status` **M** | A a drive | r1 its status as text; C an error |
+| `dos_command` **M** | A a drive, r1 the command, Y its length | as `dos_status` |
 | **Programs and libraries** (also `widget_find`, ...) | | |
-| `load_file` | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
+| `load_file` **M** | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
-| `lib_use` | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
+| `lib_use` **M** | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
 | `lib_release` | A/X the name | |
 | `lib_users` | A/X the name | A how many users it has; C not in memory |
-| `use_list` | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
+| `use_list` **M** | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
 | `lib_end` | Y an owner | its segments forgotten, the libraries they need given back: before `mem_dispose_owner` |
@@ -395,11 +411,17 @@ working, back to `API_OLDEST`: an older file is refused.
 | `input_read` | | A across, Y down (signed, since the last call), X the `BUTTON_` bits |
 | **The screen and sprites** (from `API_VERSION` 7) | | |
 | `video_mode` | A a `VM_` mode, X the bank (0 to 3), Y `VIDEO_MEMORY` | C not a mode or bank |
-| `mem_reserve` | A/X an address, Y pages | A/X it, a fixed block of `OWNER_MAIN`; C something fixed there, or not in the heap |
+| `mem_reserve` **M** | A/X an address, Y pages | A/X it, a fixed block of `OWNER_MAIN`; C something fixed there, or not in the heap |
 | `sprite_take` | A a sprite (0 to 7) or `SPRITE_ANY` | A the sprite; C taken |
 | `sprite_give` | A a sprite | free, and off |
 | **Memory** (from `API_VERSION` 9) | | |
-| `mem_set_size` | A/X new size, r1 the handle | what it holds kept (as much as fits); grown where it is if the blocks after it are free, else moved, unless locked; C no room, the handle as it was |
+| `mem_set_size` **M** | A/X new size, r1 the handle | what it holds kept (as much as fits); grown where it is if the blocks after it are free, else moved, unless locked; C no room, the handle as it was |
+| `mem_swappable` | A/X the handle (not code) | its block may wait in expansion memory while room is short |
+| `mem_unswappable` **M** | A/X the handle | no longer, and its block back first if it was out |
+| **Kernel extensions** | | |
+| `kext_find` | A a kind (`KIND_MEMORY`, `KIND_SOUND`) | A/X its entry table, Y the version of its entries; C none |
+| `device_take` | A a device (in an extension's start only) | its requests go to the extension; C taken, or not one |
+| `device_message` | A a drive (in an extension's start only) | A/X what it said at the start; C it did not answer |
 | **Events** | | |
 | `queue_get` | | the oldest event, in `event`; C none |
 | `queue_peek` | | A the next event's type; C none |
