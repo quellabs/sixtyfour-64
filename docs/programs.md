@@ -242,8 +242,10 @@ the first without a copy. `LIB_ENTRY` points a JMP of the program's at
 an entry; `WIDGET_CLASS` puts one of a widget's classes in a view's
 class field. How each is used is in its include file:
 `sdk/directory.inc`, `sdk/scrollbar.inc`, `sdk/listbox.inc`,
-`sdk/filedlg.inc`. A program may also take one while it runs with
-`lib_use` and give it back with `lib_release`. `widget_find`,
+`sdk/filedlg.inc`. A main program may also take one while it runs with
+`lib_use` and give it back with `lib_release`; an application names all
+it needs in its tag ([Applications](applications.md), "Starting and
+ending"). `widget_find`,
 `widget_use`, `widget_release` and `WIDGET_ENTRY` are the same under
 their older names.
 

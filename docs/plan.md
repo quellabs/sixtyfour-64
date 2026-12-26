@@ -4987,13 +4987,12 @@ RUN/STOP+RESTORE and a crash did not: they ended it wherever it was
    made invisible and taken out, the cursor is forgotten, the view in
    front made current. (Simpler than calling it once, and only not when it
    stops again; nothing is lost, as all it has goes by its owner.)
-5. **What the system does not know an owner of** (open): a library taken
-   with `lib_use` while running keeps its user for ever, and a frame hook
-   would call memory given back. No application does either today; the
-   guides allow the first.
-   *To do:* the rule first, in the guides (name libraries in the tag, no
-   frame hooks in an application). Counting them by owner only when a
-   program needs it.
+5. **What the system does not know an owner of** (a rule in the guides):
+   a library taken with `lib_use` while running keeps its user for ever,
+   and a frame hook would call memory given back. No application does
+   either, and the guides now say so: an application names its libraries
+   in the tag, puts code it needs only sometimes in segments, and has no
+   frame hooks. To be relaxed: *Hooks and libraries given back*, below.
 
 **Tests:** `test_ending`, over the real `app.s`, allocator, libraries and
 requests: an application asked to quit, its window closed, ended by force
@@ -5005,6 +5004,59 @@ segment in use, the clipboard open, handles in the REU, which
 `test_segments`, `test_clip` and `test_swap` end an owner with. In VICE,
 with and without an REU: `NOTEPAD` ended while saving, in a dialog and at a
 BRK, then started and saving again.
+
+### Hooks and libraries given back
+
+(Talked over with the user on 2026-12-26; not built. Until it is, the
+rule of hole 5 stands in the guides.) An application may have frame hooks
+and take libraries while it runs, once the system gives back what is left
+of them at every ending, forced or not.
+
+**No destructor.** The user's first thought was a routine of the
+application's that the kernel calls when it ends. At a normal ending
+`quit` is that already. At a forced one the application's code cannot be
+trusted: it may be overwritten, its variables half changed, and a routine
+that hangs would stop the ending itself (hole 4). So the system does it,
+from what it knows.
+
+- **Frame hooks.** The routine's address tells whose it is
+  (`mem_owner_of`), so no table is needed. The hooks in an application's
+  memory are taken out before that memory is given back; in a forced
+  ending first of all, as the interrupt goes on calling them.
+- **Libraries.** The kernel only counts users, so it has to remember who
+  took what with `lib_use`: a byte for each of the 12 libraries, a bit in
+  it for each of the 6 application slots. The return address tells who
+  asks, as in `seg_call`. An application holds a library at most once this
+  way, besides what its tag names. The ending releases those whose bit is
+  set, with the tag's.
+- **Giving back early** stays possible, and is worth it: `frame_unhook`
+  and `lib_release`, the second clearing the bit. A `lib_release` of a
+  library the application did not take is ignored; now it lowers the
+  count, and the library can be thrown away while in use.
+- **Not from a hook:** it runs in the interrupt, perhaps while the heap or
+  the libraries' list is being changed. It sets a flag, and the
+  application calls `lib_release` in its event handling.
+
+**What the guides then say:**
+
+- *Libraries:* the tag names what the application cannot work without. It
+  then starts whole or not at all, with the system's message; its own
+  drive is looked on as well as the system's; and the entries' addresses
+  stay good to its end. `lib_use` is for what it can do without for now,
+  something large and seldom needed, such as printing: a wait for the
+  disk, on the system drive only, that may fail, for memory that is free
+  the rest of the time.
+- *Frame hooks:* allowed, but short, as they hold up the pointer and every
+  other application; `CM_TIMER` where that will do. An application with
+  one has to stay in memory (*Swapping applications*).
+
+**Order:** the hooks can be done at any time, being small; the libraries
+when a program needs it.
+
+**Tests:** `test_ending`: an application with hooks in both rounds, with a
+library taken while running, one of them also in its tag, and one given
+back early, ended in each way; another application's hooks and libraries
+kept. `test_library`: a release of what was not taken.
 
 ### The NMI held off
 
@@ -5193,6 +5245,8 @@ application that made it, or tells the running one. It needs:
 - the applications' part: opening a file they did not ask for, with
   unsaved work in the window, as their Open does.
 
+The design is below, *Opening a document*.
+
 **2. Loading and saving without standing still,** with what is there:
 first `NOTEPAD`, as its files are small and its code is short. The window
 must refuse to close and its text to change meanwhile, and a request of
@@ -5205,6 +5259,127 @@ a manager of services.
 **Order, a proposal:** *Robustness* first, then opening documents, which
 shows most, then loading and saving in the background. The rest when
 something needs it.
+
+### Opening a document
+
+(A design of 2026-12-26; the user said yes to it, with the three choices
+at the end as proposed.)
+
+A double click, SPACE or File, Open on a SEQ file in `FILER` opens it in
+the application that made it: started if it does not run, told if it does.
+A USR file starts as now, and a PRG or REL file does nothing, as now.
+
+**Which application: the file says so.** A document begins with a line of
+its own: `64:`, the file name of its application, a space and the version
+of the format, then RETURN.
+
+    64:CALC64 1
+    A1 123.45
+
+`CALC64` writes such a line already, without the `64:`; it gets those
+three characters. A file that begins otherwise is plain text, and goes to
+`NOTEPAD`. So there is no table to keep, in `SETTINGS` or anywhere: a new
+application's documents open the day it is on the disk, and a file copied,
+renamed or brought from another disk still knows what it is. `64` is how
+the system's other files begin too; the character after it is the kind
+in a file of `RECORDS`' (`S` in `SETTINGS`), so `:` is a kind no such file
+may have.
+
+Not chosen:
+
+- *by type, one application each*: `NOTEPAD` and `CALC64` both save SEQ,
+  and the word processor would be a third;
+- *by an ending of the name*: it takes some of the 16 characters, and a
+  user who forgets it, or renames the file, loses the link;
+- *`CALC64 1` as it is, without `64:`*: a text whose first line is
+  `CHAPTER 1` would ask for an application `CHAPTER`.
+
+**What it costs:** `FILER` opens the file, reads its first 20 bytes (the
+three characters, a name of 16, the space) and closes it, before the
+application opens it again. How long that takes on a 1541 is to be
+measured. When it turns out slow, the type could decide more; not before.
+
+**The name handed over.** `app_open` keeps its one byte, which becomes the
+document's drive (8 to 11, 16; never 0). The name goes in a variable
+applications share, `open_name`, 17 bytes at `$071F`, in the main
+program's room after `clip_type`, where nothing is yet:
+
+1. `FILER` copies the file's name there and calls `app_open` with the
+   application's name and the drive;
+2. a new application gets the drive in X in its `init`, as `FILER` does
+   now; a running one gets `CM_APP_OPEN` with its owner and the drive;
+3. the application copies the name at once, before any call that may run
+   others' code, and opens the file.
+
+It is a copy, so it does not matter that loading the application may move
+memory, or what `FILER` does to its directory afterwards. All of it
+happens within `app_open`, so no second document can come between. The
+desktop needs no code for it, and the jump table no entry. Only a caller
+that wants a document opened writes `open_name`; the shell's call to
+`FILER` stays as it is. An application that opens no documents ignores the
+argument, as it does today.
+
+**In the application** (`NOTEPAD` and `CALC64`), its Open in two parts:
+asking for a name, and reading the file named. The second serves both.
+
+- *In `init`*, with X not 0: the window opened first, then the file read,
+  so that a message about the file has its window behind it. The window
+  stays, Untitled, when the file could not be read.
+- *At `CM_APP_OPEN`* with its owner: it takes the event, brings its window
+  forward (`select`), and asks about unsaved work as Open does (its
+  `valid` with `CM_CLOSE`). At Cancel, or a save that failed, the old
+  document stays, with its name and drive.
+- One window, so one document: the new one takes the old one's place. The
+  document that is open already is no exception: it is read again.
+
+**When it goes wrong:**
+
+- *The application's file is not there*: `app_open`'s message, as for any
+  application that cannot start. With one drive this will happen: the
+  application is read from the system drive, and the user's disk is in it.
+  Started first, from the system's disk, the application then opens
+  documents from any disk, as it runs already. Asking for the disk, as a
+  segment does, would mean two changes of disk for each document; it can
+  be added when it is missed.
+- *The document's disk was changed*: `FILER` shows the drive's error when
+  it looks at the first bytes, as for its other work.
+- *A newer format*: `64:CALC64 2` starts `CALC64`, which says it is not
+  a sheet it knows, as now.
+- *Too many applications, no memory*: the messages there are.
+- *A full-screen application runs*: `FILER` gets no events then.
+
+**To look at while building:** the stack. `FILER`'s handler calls
+`app_open`, which calls `NOTEPAD`'s handler, which opens a message box
+with a loop of its own and then writes to a drive: deeper than anything
+today, perhaps. It is measured at its deepest, in VICE; when too little is
+left, the application notes the name at `CM_APP_OPEN` and opens the file
+from a command it posts itself, once `FILER` has returned.
+
+**The parts:** `sdk/sixtyfour.inc` and `shared.s` (`open_name`); `FILER`
+(the first bytes, the application's name out of them); `NOTEPAD` and
+`CALC64` (Open in two parts, `init`, `CM_APP_OPEN`; the first line); the
+guides, `spreadsheet.md` and the docs site. By guess some 150 bytes in
+`FILER` and 60 in each of the other two, none in the system. Sheets saved
+before are not read any more, until their first line gets its `64:` in
+`NOTEPAD`.
+
+**Tests.** `test_filer`: a first line of each shape (a sheet, a text, an
+empty file, one shorter than 20 bytes, a name of 16 characters and one too
+long, no space after it), and what `app_open` then gets. `test_notepad`
+and `test_calc64`: started with a document and without; told of one with
+the text changed, for each answer; a file that is not there; an owner that
+is not theirs. In VICE: both applications, running and not, from drive 8,
+from another and from the RAM disk; RUN/STOP+RESTORE while the question is
+open; the stack; the time on a 1541.
+
+**The user's choices:**
+
+1. *The first line* names the application.
+2. *A SEQ file without such a line* opens in `NOTEPAD`. Binary files are
+   SEQ files too; `NOTEPAD` shows those as nonsense, but changes nothing
+   unless the user saves.
+3. *One drive*: the message, and the application started first; no box
+   that asks for the disks.
 
 ## Risks
 
