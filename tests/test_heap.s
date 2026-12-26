@@ -17,14 +17,39 @@
         .export _main
         .import _exit
         .import units, init_table, dma, entries, kext_take
-        .import mem_init, mem_fixed_high, mem_new_handle, mem_new_code
-        .import mem_new_block, mem_dispose_handle, mem_dispose_block
-        .import mem_lock, mem_unlock, mem_set_size, mem_compact
-        .import mem_swappable, mem_unswappable, mem_purgeable
-        .import mem_dispose_owner, mem_reallocate, mem_largest
+        .import mem_init, mem_fixed_high, mem_new_code, mem_compact
+        .import mem_swappable, mem_unswappable, mem_purgeable, mem_largest
+
+; With DEBUG (test_heap_debug.s) the calls the debug build wraps go through
+; their wrappers, as the jump table's do.
+.macro CALLS name
+        .ifdef DEBUG
+        .import .ident(.concat("dbg_", .string(name)))
+name    = .ident(.concat("dbg_", .string(name)))
+        .else
+        .import name
+        .endif
+.endmacro
+        CALLS   mem_new_handle
+        CALLS   mem_new_block
+        CALLS   mem_dispose_handle
+        CALLS   mem_dispose_block
+        CALLS   mem_lock
+        CALLS   mem_unlock
+        CALLS   mem_set_size
+        CALLS   mem_dispose_owner
+        CALLS   mem_reallocate
+        .ifdef DEBUG
+        .export error_halt, owner_end   ; stand-ins
+        .import wrapped_back
+        .endif
         .importzp r0, r1
 
+        .ifdef DEBUG                    ; (each call checks the heap twice)
+ROUNDS          = 800
+        .else
 ROUNDS          = 1400
+        .endif
         .ifndef SEED
 SEED            = $ACE1         ; (another: -D SEED=)
         .endif
@@ -33,7 +58,11 @@ FAKE            = $4000         ; the stand-in's memory
 FAKE_UNITS      = 4
 TEST_HEAP       = $3400
 TEST_END        = TEST_HEAP + $0B00
+        .ifdef DEBUG                    ; owners that need no program
+OWNER           = OWNER_LIBRARY
+        .else
 OWNER           = 20            ; the even slots'; the odd ones' the next
+        .endif
 
 ; A slot's state.
 S_USED          = $01
@@ -75,6 +104,7 @@ new_hi: .res 1
 next:   .res 1                  ; the last fill byte given
 left:   .res 2
 stash:  .res 1
+stops:  .res 1                  ; with DEBUG: how often mem_lock was stopped
 
         .segment "CODE"
 
@@ -146,6 +176,12 @@ round:
         lda     rounds
         ora     rounds + 1
         bne     round
+        .ifdef DEBUG                    ; mem_lock was stopped at least once
+        lda     stops
+        bne     :+
+        FAIL    12
+:
+        .endif
         lda     #0
         tax
         jmp     _exit
@@ -156,9 +192,27 @@ failed:
 broken:
         FAIL    9
 
+        .ifdef DEBUG
+; The kernel's error_halt: the debug build's heap check found the heap
+; broken. owner_end is wrapped too; nothing here calls it.
+error_halt:
+        FAIL    10
+owner_end:
+        rts
+        .endif
+
 ; mem_lock found no room: it is stopped where it called. The block is
-; still out; go on (the stack was started again).
+; still out; go on (the stack was started again). With DEBUG the address
+; given must be the test's own call, not the wrapper's.
 stopped:
+        .ifdef DEBUG
+        cmp     #<(wrapped_back - 3)
+        bne     :+
+        cpx     #>(wrapped_back - 3)
+        bne     :+
+        FAIL    11
+:       inc     stops
+        .endif
         jmp     round
 
 ; ------------------------------------------------------------------------

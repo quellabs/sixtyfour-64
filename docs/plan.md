@@ -5211,7 +5211,7 @@ filer.
 ## Robustness
 
 Planned 2026-12-26; the ending of an application (holes 1 to 4, and the
-test) built the same day. From an outside review of the
+test) and the debug build built the same day. From an outside review of the
 architecture (ChatGPT's, brought by the user), each point held against the
 code: what was there already is under *Already there* below, what is left
 is this. No new mechanism for its own sake: it makes what there is hold
@@ -5416,19 +5416,50 @@ a save: the program started, the file right to the byte.
 
 *Risks* has had the idea since the start: the system moves every block that
 may move at every allocation, so an address kept too long fails at once
-instead of some day. To be built as a switch of `build.ps1` (`-Debug`),
-nothing of it in the usual build:
+instead of some day. Built as a switch of `build.ps1` and `run.ps1`
+(`-Debug`, which assembles the kernel with `DEBUG`); nothing of it is in
+the usual build, which is the same byte for byte. The guide for programs
+has what a programmer sees of it (`docs/programs.md`, *Memory*).
 
-- **`allocate` always compacts first,** and purges what may be purged.
-- **The heap is checked** after each call that changes it: the blocks one
-  after the other up to its end, known kinds, each handle's block and
-  master pointer naming each other, no owner without a program. A fault
-  stops the system at once, with the caller's address. `tests/test_heap.s`
-  has this check, for the allocator alone.
-- **In VICE** the same can be read from outside, through the monitor, and
-  costs the C64 nothing; first to be tried, as the kernel has little room.
+- **Every block that may move, moves** before each allocation (`shake`,
+  `memory.s`). Compacting first, as was planned, is not enough: once the
+  heap is compact it moves nothing, so most allocations would leave every
+  block where it was. Each handle's block that is not locked and does not
+  stay is copied to other free room instead, and marked (`BF_MOVED`) so a
+  round moves it once; what it leaves is filled with `$FF`. Before that,
+  whatever may be purged is purged and whatever may go to the REU goes.
+  Nothing is compacted there: after a move that could put a block back
+  where it was. A block with no other room to go to stays.
+- **The heap is checked** before and after each call that changes it
+  (`debug.s`). The jump table sends ten entries through a wrapper
+  (`debug.inc`): `mem_new_block`, `mem_dispose_block`, `mem_new_handle`,
+  `mem_dispose_handle`, `mem_reallocate`, `mem_set_size`, `mem_lock`,
+  `mem_unlock`, `mem_dispose_owner`, `owner_end`. Six checks: the groups
+  of master pointers, the blocks one after the other up to the heap's end,
+  known kinds and flags, each handle's block and master pointer naming
+  each other, as many of the one as of the other, no owner without code.
+  A fault stops the system with the error page: the check, the block, the
+  caller's address, and whether the heap was whole before the call (so
+  whether the call broke it or something written since the last one).
+- **Room.** The debug kernel is some 950 bytes larger and leaves 77 bytes
+  of the high area. That is why the entries that only set a flag
+  (`mem_set_purgeable` and the like) are not wrapped, why owners are told
+  apart by their low five bits, and why a master pointer is not checked
+  to lie in a group. `mem_owner_of` must stay unwrapped: the NMI asks it
+  while the heap may be half changed.
+- **In VICE**, reading the same from outside through the monitor was to be
+  tried first, for the room. It was not: moving the blocks has to be in
+  the kernel anyway, the room was there, and a check in the kernel gives
+  the caller's address on any emulator and on the C64 itself.
 - Moving applications' code (*Risks*) is not part of it: code stays where
   it is (`BF_STAYS`).
+- **Tests:** `tests/test_debug.s` (blocks move with their contents, each
+  check fails on a heap broken for it, the page names the right call) and
+  `tests/test_heap_debug.s` (the allocator's stress test through the
+  wrappers). In VICE the debug build ran the desktop, `FILER`, `CALC64`,
+  `NOTEPAD` (typing, copying and pasting, Save as), `MEMMAP` and
+  `MINESWEEPER` without a fault, and showed the page for a heap broken by
+  hand.
 
 ### What the calls promise
 
@@ -5494,8 +5525,8 @@ changed.
 
 1. The test of ending an application, with holes 1, 3 and 4 (built).
 2. The NMI (hole 2) (built).
-3. The debug build, before `CALC64`'s copying and pasting: that is where
-   much is allocated with addresses at hand.
+3. The debug build (built), before `CALC64`'s copying and pasting: that
+   is where much is allocated with addresses at hand.
 4. `MEMMAP` (built). The guides' marks (built).
 
 ## Idea: applications that work together
@@ -5691,7 +5722,8 @@ drives, a disk changed in between.
   across a call that allocates, without locking it, works until the day
   the block moves. Debug builds of the system can move every unlocked
   block on every allocation, so such a mistake shows at once, as Apple's
-  developer tools did on the Mac. Planned in *Robustness*.
+  developer tools did on the Mac. Built: *Robustness*, "A build that shows
+  mistakes".
 - **Code addresses kept in variables.** An application that keeps the
   address of one of its routines in a variable breaks when its code
   moves. Debug builds can move every application's code between every

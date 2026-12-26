@@ -13,7 +13,10 @@
 # kernel starts (decision 1 of step 10): DESKTOP, or one of the programs
 # in programs (all are written to the disk). -Splash names the boot
 # loader's splash, a folder in boot: when not given, the main program's
-# own (boot/<main>), else plain (boot/plain).
+# own (boot/<main>), else plain (boot/plain). -Debug builds the kernel
+# that shows mistakes (docs/plan.md, "A build that shows mistakes"): it
+# moves every block that may move at every allocation, and checks the
+# heap round every call that changes it.
 #
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
@@ -22,6 +25,7 @@
 
 param(
     [switch]$Test,
+    [switch]$Debug,
     [string]$Main = 'DESKTOP',
     [string]$Splash = ''
 )
@@ -284,7 +288,11 @@ Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\settings.cfg'), '-o', $settings,
     (Join-Path $build 'settings_file.o'))
 
 # Assemble every source: the kernel's (src\kernel, src\io) and the
-# desktop's (src\tv, src\desk).
+# desktop's (src\tv, src\desk); with -Debug, DEBUG is defined for them.
+$defines = @()
+if ($Debug) {
+    $defines = @('-D', 'DEBUG')
+}
 $objects = @()
 $deskObjects = @()
 $sources = @{}                  # each source of the system by its name, for the tests
@@ -294,8 +302,8 @@ foreach ($src in Get-ChildItem (Join-Path $root 'src') -Filter '*.s' -Recurse) {
     }
     $sources[$src.BaseName] = $src.FullName
     $obj = Join-Path $build ($src.BaseName + '.o')
-    Invoke-Tool $ca65 @('-g', '-I', $include, '-I', $sdk, '-I', $kernelExo,
-        '-I', $build, '-o', $obj, $src.FullName)
+    Invoke-Tool $ca65 (@('-g', '-I', $include, '-I', $sdk, '-I', $kernelExo,
+        '-I', $build, '-o', $obj) + $defines + @($src.FullName))
     if (@('tv', 'desk') -contains $src.Directory.Name) {
         $deskObjects += $obj
     } else {
@@ -676,12 +684,15 @@ Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd81', $d81,
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
     '-write', $settings, 'settings,s') + $extensions + $shared) | Out-Null
-Write-Host ("built $d64 (system $((Get-Item $prg).Length) bytes, packed " +
+$what = if ($Debug) { 'the debug build, system' } else { 'system' }
+Write-Host ("built $d64 ($what $((Get-Item $prg).Length) bytes, packed " +
     "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
     "$((Get-Item $loader).Length))")
 
 # The unit tests: each tests\test_*.s, linked with the sources its
 # "; links:" line names, under sim65; a test passes when it exits with 0.
+# A "; defines:" line names symbols to assemble it and those sources with
+# (DEBUG: the debug build's allocator).
 if ($Test) {
     # The programs the tests load, each as build\<name>.o65, with ld65's
     # options, which the loader must skip.
@@ -758,10 +769,17 @@ if ($Test) {
                     throw "$name links $_, which is no source in src"
                 }
             }
+        $defined = @()
+        $defs = Select-String -Path $testFile.FullName -Pattern '^; defines:(.*)$' |
+            Select-Object -First 1
+        if ($defs) {
+            $defs.Matches[0].Groups[1].Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) |
+                ForEach-Object { $defined += @('--asm-define', $_) }
+        }
         Invoke-Tool $cl65 (@('-t', 'sim6502', '-C', (Join-Path $root 'cfg\test.cfg'),
             '--asm-include-dir', $include, '--asm-include-dir', $sdk,
-            '--asm-include-dir', $kernelExo, '--bin-include-dir', $build,
-            '-o', $exe, $testFile.FullName, (Join-Path $root 'tests\clear_bss.s')) + $linked)
+            '--asm-include-dir', $kernelExo, '--bin-include-dir', $build) + $defined +
+            @('-o', $exe, $testFile.FullName, (Join-Path $root 'tests\clear_bss.s')) + $linked)
         # At most 200 million cycles: a test that hangs (a modal loop waiting
         # for events it never gets) fails instead of running on.
         & $sim65 -x 200000000 $exe

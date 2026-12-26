@@ -6,9 +6,24 @@
 
         .include "tag.inc"
 
+; The debug build (debug.inc) goes to the entries that change the heap
+; through their wrappers, dbg_ and the name (debug.s).
+        .ifdef DEBUG
+        .include "debug.inc"
+.macro ENTRY name
+        .import .ident(.concat("dbg_", .string(name)))
+.ident(.concat("wrapped_", .string(name))) = 1
+.endmacro
+        HEAP_ENTRIES
+        .endif
+
 .macro J name
+        .ifdef .ident(.concat("wrapped_", .string(name)))
+        jmp     .ident(.concat("dbg_", .string(name)))
+        .else
         .import name
         jmp     name
+        .endif
 .endmacro
 
         .import nmi_ignore
