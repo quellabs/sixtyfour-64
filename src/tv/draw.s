@@ -22,6 +22,7 @@
         .import buf_code, buf_color, buf_at     ; shared.s
         .export write_row, view_origin, origin_x, origin_y, clip_of
         .export self_rect, vrect, paint, paint_area, full_paint_area
+        .export owner_x                 ; owner_y after it (window.s)
         .export full_screen
         .export outline, invert_outline, row_low, row_high
 
@@ -127,26 +128,20 @@ full_paint_area:
 ; @param r0  where to put the rectangle
 ; ------------------------------------------------------------------------
 clip_of:
-        ldy     #RECT_AX
-        lda     clip + RECT_AX
-        sec
-        sbc     origin_x
-        sta     (r0),y
-        ldy     #RECT_AY
-        lda     clip + RECT_AY
-        sec
-        sbc     origin_y
-        sta     (r0),y
-        ldy     #RECT_BX
-        lda     clip + RECT_BX
-        sec
-        sbc     origin_x
-        sta     (r0),y
+        .assert RECT_AX = 0 && RECT_AY = 1 && RECT_BX = 2 && RECT_BY = 3, error
         ldy     #RECT_BY
-        lda     clip + RECT_BY
+@corner:
+        lda     clip,y                  ; a row,
         sec
         sbc     origin_y
         sta     (r0),y
+        dey
+        lda     clip,y                  ; then a column
+        sec
+        sbc     origin_x
+        sta     (r0),y
+        dey
+        bpl     @corner
         rts
 
 ; ------------------------------------------------------------------------
@@ -155,13 +150,12 @@ clip_of:
 ; @param A  the screen code
 ; @param X  its colour
 ; @param Y  how many
+; @return A  the colour
 ; ------------------------------------------------------------------------
 buf_fill:
-        cpy     #0
-        beq     @done
         sty     count
-
         ldy     buf_at
+        bpl     @next                   ; always: the buffer is short
 @cell:
         sta     buf_code,y
         pha
@@ -169,11 +163,11 @@ buf_fill:
         sta     buf_color,y
         pla
         iny
+@next:
         dec     count
-        bne     @cell
+        bpl     @cell
         sty     buf_at
-        txa                             ; A the colour, as it always was
-@done:
+        txa
         rts
 
 ; ------------------------------------------------------------------------
@@ -557,7 +551,9 @@ paint_done:
 ;
 ; Before the draw it sets clip to where self may write: the part being
 ; drawn, cut to self and each of its owners, all of which must be
-; visible. And it fills the front list.
+; visible. And it fills the front list. A view that one in front hides
+; in all of clip is not drawn: a window behind another costs the part
+; being drawn no row.
 ; ------------------------------------------------------------------------
 paint:
         ldy     #V_STATE
@@ -657,6 +653,27 @@ paint:
         jsr     rect_intersect
         jsr     rect_empty
         bcs     @in_front
+
+        ; One whose body covers all of clip hides self there: every cell
+        ; would be left, so self is not drawn at all. Cut to clip, its
+        ; rectangle (with the shadow's place) is then clip itself, and
+        ; clip ends before the shadow's column and row.
+        ldy     #RECT_SIZE - 1
+@same:
+        lda     vrect,y
+        cmp     clip,y
+        bne     @listed
+        dey
+        bpl     @same
+        ldx     front_count
+        lda     front_bx,x              ; neither is below 0 here
+        cmp     clip + RECT_BX
+        bcc     @listed
+        lda     front_by,x
+        cmp     clip + RECT_BY
+        bcc     @listed
+        rts
+@listed:
         inc     front_count
         bne     @in_front               ; always
 

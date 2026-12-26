@@ -1,16 +1,18 @@
-; The parts of the screen waiting to be redrawn: up to four rectangles. A
-; new part joins a waiting one when the rectangle holding both has no
-; more cells than the two apart (they overlap or share a side), or, when
-; four are waiting, the one that wastes fewest cells.
+; The parts of the screen waiting to be redrawn, which view.s's redraw
+; paints: up to four rectangles. A new part joins a waiting one when the
+; rectangle holding both has no more cells than the two apart (they
+; overlap or share a side), or, when four are waiting, the one that
+; wastes fewest cells.
 
         .include "rect.inc"
         .include "view.inc"
 
-        .export mark_dirty, redraw, root_view, dirty, dirty_count
+        .export mark_dirty, mark_new, new_part
+        .export dirty, dirty_count
 
-        .importzp r0, r1, self
+        .importzp r0, r1
         .import rect_intersect, rect_union, rect_empty, rect_area
-        .import paint, paint_area, full_paint_area, full_screen
+        .import full_screen
 
 PARTS = 4
 
@@ -18,7 +20,6 @@ PARTS = 4
 
 dirty:       .res PARTS * RECT_SIZE
 dirty_count: .res 1
-root_view:   .res 2             ; the view redraw paints: the root of all
 
 new_part:    .res RECT_SIZE
 joined:      .res RECT_SIZE     ; a waiting part and the new one together
@@ -58,7 +59,8 @@ no_part:                                ; mark_dirty's way out
         rts
 
 ; ------------------------------------------------------------------------
-; Asks for a part of the screen to be redrawn.
+; Asks for a part of the screen to be redrawn; mark_new for the part in
+; new_part.
 ;
 ; @param r0  the part, in screen coordinates
 ; ------------------------------------------------------------------------
@@ -69,6 +71,7 @@ mark_dirty:
         sta     new_part,y
         dey
         bpl     @copy
+mark_new:
 
         ; Only what is on the screen.
         jsr     point_at_new_part
@@ -125,26 +128,24 @@ mark_dirty:
         jsr     rect_area
         sec
         sbc     waste
-        sta     waste
+        tay                             ; the waste: Y, and X its high byte
         txa
         sbc     waste+1
-        sta     waste+1
+        tax
         bmi     @merge
-        ora     waste
+        bne     @some
+        tya
         beq     @merge
-
+@some:
         ; The best yet if its waste is less than best_waste.
-        lda     waste
-        cmp     best_waste
-        lda     waste+1
+        cpy     best_waste
+        txa
         sbc     best_waste+1
         bcs     @next
+        sty     best_waste
+        stx     best_waste+1
         lda     part
         sta     best
-        lda     waste
-        sta     best_waste
-        lda     waste+1
-        sta     best_waste+1
 @next:
         lda     part
         clc
@@ -191,45 +192,4 @@ mark_dirty:
         cpy     #RECT_SIZE
         bne     @store
         inc     dirty_count
-        rts
-
-; ------------------------------------------------------------------------
-; Redraws each waiting part by painting the root view into it, and
-; empties the list. Keeps self.
-; ------------------------------------------------------------------------
-redraw:
-        PUSH_SELF
-        lda     #0
-@part:
-        sta     part
-        tax
-        lda     dirty_count
-        asl     a
-        asl     a
-        cmp     part
-        beq     @done
-
-        ldy     #0
-@copy:
-        lda     dirty,x
-        sta     paint_area,y
-        inx
-        iny
-        cpy     #RECT_SIZE
-        bne     @copy
-        txa                             ; the next part's offset
-        pha
-
-        lda     root_view
-        sta     self
-        lda     root_view+1
-        sta     self+1
-        jsr     paint
-        pla
-        bne     @part                   ; always
-
-@done:
-        POP_SELF
-        jsr     full_paint_area
-        sta     dirty_count             ; A is 0
         rts

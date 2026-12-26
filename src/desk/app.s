@@ -36,14 +36,14 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .export app_load, app_run, app_open, error_box
         .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
         .export end_asked
-        .export desktop_to_self, pop_self, active_owner, slot_name_to_r1
+        .export active_owner, slot_name_to_r1, arrow_again
 
         .import pointer_set
         .importzp r0, r1, r2, self, target, event, vector, ticks
         .import nmi_later, heard        ; the kernel's; sound.s
         .import load_file, system_crash
         .import mem_dispose_owner, message_box, remove
-        .import set_state_of, draw_view, clear_event, put_event
+        .import set_state_of, draw_view, clear_event, put_command
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, skip_name, send_message
@@ -51,7 +51,9 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .import timer_forget, timers_free, full_end, full_owner
         .import owner_end, hooks_end, seg_forget, clip_forget
         .import pending, queue_flush, cursor_forget, reset_current
-        .import first_to_target, desk_open, select_target, desk_shell
+        .import desk_open, select_target, desk_shell, with_desktop
+        .import pop_self, each_view, target_method  ; view.s, group.s
+        .import desk_first, r0_next     ; menu.s
 
 NAME_MAX        = 16
 BOUNCE          = 15            ; frames in which RESTORE again is the same press
@@ -61,8 +63,7 @@ BOUNCE          = 15            ; frames in which RESTORE again is the same pres
 desk_owner: .byte 0             ; the shell's owner, which never ends; or 0
 desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
                                 ; (a JMP: no jmp (abs) across a page)
-kept_state: .byte $FF           ; the V_STATE bits remove_owned_views leaves:
-                                ; all but SF_VISIBLE in an ending by force
+
 
         .segment "BSS"
 
@@ -71,9 +72,9 @@ app_tag_hi: .res APPS_MAX       ; high byte of 0 when the slot is free
 owner:      .res 1              ; the application being started or ended
 argument:   .res 1              ; init gets it in X: app_open's, or 0
 app_drive:  .res 1              ; the drive the application is read from
-saved_event: .res EVENT_SIZE    ; post's
+
 cannot:     .res 2 * NAME_MAX + 48 ; the message when one cannot start
-crash_at:   .res 2              ; app_brk's: where the BRK was
+
 end_asked:  .res 1              ; app_nmi's: the application to end, or 0
 asked_at:   .res 1              ; ticks when it was asked
 
@@ -88,10 +89,15 @@ no_file_text: .byte KEY_RETURN, "Its file could not be read.", 0
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
 out_text:   .byte KEY_RETURN, "has been ended.", 0
-hex_digits: .byte "0123456789ABCDEF"
+
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
-quit_item:  .byte CM_QUIT, 'q', <quit_text, >quit_text ; the system menu's last
+last_items: .byte 0, 0, 0, 0    ; the system menu's last: a line, and Quit
+            .byte CM_QUIT, 'q', <quit_text, >quit_text
+
+        ; owns_target and active_owner take a group by its options' sign,
+        ; and the state before them.
+        .assert OF_GROUP = $80 && V_OPTIONS = V_STATE + 1, error
 
         .segment "HICODE"
 
@@ -126,13 +132,12 @@ app_open:
         sta     r1
         lda     argument
         sta     r1 + 1
-        PUSH_SELF
-        jsr     desktop_to_self
+        jsr     with_desktop            ; the rest with self the desktop
         lda     #EV_BROADCAST
         ldx     #CM_APP_OPEN
         jsr     send_message
         clc
-        jmp     pop_self
+        rts
 
 ; ------------------------------------------------------------------------
 ; Loads the application named from a drive and calls its init, or says
@@ -145,10 +150,9 @@ app_open:
 ; ------------------------------------------------------------------------
 app_start:
         pha
-        lda     #0
-        sta     argument
         lda     full_owner
         bne     no_start
+        sta     argument                ; 0: none
         pla
 start_it:
         jsr     app_load
@@ -231,8 +235,12 @@ app_load:
         lda     #POINTER_BUSY
         jsr     pointer_set             ; keeps Y and r1
         jsr     read_app
+        ; fall through
 
-        ; The arrow again, A, X and C kept.
+; ------------------------------------------------------------------------
+; Gives the pointer the arrow's shape again, A, X, Y and the flags kept.
+; ------------------------------------------------------------------------
+arrow_again:
         php
         pha
         txa
@@ -448,16 +456,15 @@ call_entry:
         lda     app_tag_hi,x
         sta     r0 + 1
         lda     (r0),y
-        sta     vector
+        sta     @call + 1
         iny
         lda     (r0),y
-        sta     vector + 1
+        sta     @call + 2
         lda     owner
         ldx     argument                ; init's, from app_open
-        jsr     @call
-        jmp     pop_self
 @call:
-        jmp     (vector)
+        jsr     $0000                   ; the entry
+        jmp     pop_self
 
 ; ------------------------------------------------------------------------
 ; Puts an application's window on the desktop in front, every command
@@ -477,9 +484,8 @@ open_window:
         lda     (target),y
         sta     r1
         iny
-        lda     (target),y
-        sta     r1 + 1
-        ora     r1
+        lda     (target),y              ; 0 only for none: no set is in
+        sta     r1 + 1                  ; page 0
         beq     @open
         ldy     #31
         lda     #$FF
@@ -509,40 +515,8 @@ app_window_closed:
 ; ------------------------------------------------------------------------
 app_quit:
         lda     #CM_APP_QUIT
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Puts a command in front of the coming events, an owner as its info.
-; Keeps event.
-;
-; @param A  the command
-; @param Y  the owner
-; ------------------------------------------------------------------------
-post:
-        ldx     #EVENT_SIZE - 1
-@save:
-        pha
-        lda     event,x
-        sta     saved_event,x
-        pla
-        dex
-        bpl     @save
-
-        sta     event + EVENT_COMMAND
-        sty     event + EVENT_INFO
-        lda     #0
-        sta     event + EVENT_INFO + 1
-        lda     #EV_COMMAND
-        sta     event + EVENT_TYPE
-        jsr     put_event
-
-        ldx     #EVENT_SIZE - 1
-@restore:
-        lda     saved_event,x
-        sta     event,x
-        dex
-        bpl     @restore
-        rts
+        ldx     #0                      ; the command in front of the coming
+        jmp     put_command             ; events, the owner as its info
 
 ; ------------------------------------------------------------------------
 ; The shell gives the desk's menus (jump table), shown while no window
@@ -564,72 +538,48 @@ desk_menus:
         jmp     build_menu              ; now without the shell
 
 ; ------------------------------------------------------------------------
-; Moves self to the view a field of self points at.
+; Asks each window of the application owner whether it may be quit (valid
+; with CM_QUIT). Keeps self.
 ;
-; @param Y  the field: G_FIRST or V_NEXT
-; @return Z  set when there is none (self is then 0)
+; @return C  set when one refuses
 ; ------------------------------------------------------------------------
-next_link:
-        lda     (self),y
-        tax
-        iny
-        lda     (self),y
-        sta     self + 1
-        stx     self
-        ora     self
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether self is a window of the application owner.
-;
-; @return Z  set when it is
-; ------------------------------------------------------------------------
-owns_self:
-        ldy     #V_OPTIONS
-        lda     (self),y
-        and     #OF_GROUP
-        beq     @no
-        ldy     #W_OWNER
-        lda     (self),y
-        cmp     owner
-        rts
-@no:
-        lda     #1                      ; Z clear
-        rts
+refuses:
+        jsr     with_desktop            ; the rest with self the desktop,
+        jsr     each_view               ; for each view until one refuses
+        jsr     owns_target
+        bcc     not_owned               ; on to the next
+        lda     #CM_QUIT
+        ldy     #CLASS_VALID
+        jmp     target_method
 
 ; ------------------------------------------------------------------------
 ; Finds an application's frontmost window on the desktop. Keeps self.
 ;
 ; @param A  its owner, put in owner
-; @return target  the window; C set when it has none
+; @return target  the window; C clear when it has none (target is then 0)
 ; ------------------------------------------------------------------------
 first_window:
         sta     owner
-        PUSH_SELF
-        jsr     desktop_to_self
-        ldy     #G_FIRST
-@link:
-        jsr     next_link
-        sec
-        beq     pop_self                ; none
-        jsr     owns_self
-        beq     @found
-        ldy     #V_NEXT
-        bne     @link
-@found:
-        lda     self
-        sta     target
-        lda     self + 1
-        sta     target + 1
-        clc
+        jsr     with_desktop            ; the rest with self the desktop,
+        jsr     each_view               ; for each view until one is its
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Takes self back from the stack (POP_SELF) and returns, flags kept but
-; N and Z: the tail of routines that keep self.
+; Tells whether target is a window of the application owner.
+;
+; @return C  set when it is
 ; ------------------------------------------------------------------------
-pop_self:
-        POP_SELF
+owns_target:
+        ldy     #V_OPTIONS
+        lda     (target),y
+        bpl     @no                     ; no group
+        ldy     #W_OWNER
+        lda     (target),y
+        cmp     owner
+        beq     not_owned               ; its: with C set
+@no:
+        clc
+not_owned:                              ; also refuses' and ask_to_end's
         rts
 
 ; ------------------------------------------------------------------------
@@ -667,7 +617,7 @@ app_handle_event:
         jsr     clear_event
         txa
         jsr     first_window
-        bcs     @done
+        bcc     @done
         jmp     select_target
 @ended:
         jsr     clear_event
@@ -675,16 +625,15 @@ app_handle_event:
         cmp     desk_owner              ; the shell is not ended when its
         beq     @done                   ; windows close
         jsr     first_window            ; owner the application
-        bcs     end_app                 ; it has no windows left
+        bcc     end_app                 ; it has no windows left
         rts
 @quit:
-        jsr     clear_event
         jsr     active_owner
-        bne     ask_to_end
-        rts
+        tax
 @app_quit:
-        jsr     clear_event
+        jsr     clear_event             ; keeps X
         txa
+        beq     not_owned               ; no application is active
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -695,26 +644,10 @@ app_handle_event:
 ; ------------------------------------------------------------------------
 ask_to_end:
         cmp     desk_owner              ; the shell is not quit
-        bne     @ask
-        rts
-@ask:
+        beq     not_owned
         sta     owner
-        PUSH_SELF
-        jsr     desktop_to_self
-        ldy     #G_FIRST
-@link:
-        jsr     next_link
-        beq     @agreed
-        jsr     owns_self
-        bne     @next
-        lda     #CM_QUIT
-        METHOD  CLASS_VALID
-        bcs     pop_self                ; refused
-@next:
-        ldy     #V_NEXT
-        bne     @link
-@agreed:
-        POP_SELF
+        jsr     refuses
+        bcs     not_owned
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -724,14 +657,12 @@ ask_to_end:
 end_app:
         jsr     owner_slot
         lda     app_tag_hi,x
-        beq     @gone                   ; ended already
+        beq     not_owned               ; ended already
         lda     #POINTER_ARROW          ; whatever shape it left
         jsr     pointer_set
         ldy     #TAG_QUIT
         jsr     call_entry
-        jmp     remove_app
-@gone:
-        rts
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Ends the application owner without calling it: removes its windows,
@@ -744,28 +675,24 @@ remove_app:
         jsr     hooks_end
         lda     owner
         cmp     desk_owner
-        bne     @not_desk
+        bne     @window
 
-        ; Forgets the shell's menus and routine (its high byte is the one
-        ; looked at), as its code is removed.
+        ; Forgets the shell's menus and routine (the high byte of each is
+        ; the one looked at), as its code is removed.
         lda     #0
         sta     desk_owner
         sta     desk_handler + 2
-        sta     default_menus
         sta     default_menus + 1
-@not_desk:
-        PUSH_SELF
+
+        ; Its windows, each time the frontmost that is left: taken off
+        ; the desktop, then told.
 @window:
         lda     owner
         jsr     first_window
-        bcs     @memory
-        jsr     desktop_to_self
-        jsr     remove
-        lda     target
-        sta     self
-        lda     target + 1
-        sta     self + 1
-        METHOD  CLASS_SHUTDOWN
+        bcc     @memory
+        jsr     desk_remove
+        ldy     #CLASS_SHUTDOWN
+        jsr     target_method
         jmp     @window
 
 @memory:
@@ -785,116 +712,75 @@ remove_app:
         bne     @not_asked
         sta     end_asked               ; as asked
 @not_asked:
-        jsr     build_menu
-        jmp     pop_self
+        jmp     build_menu
+
+; ------------------------------------------------------------------------
+; Takes target off the desktop. Keeps self and target.
+; ------------------------------------------------------------------------
+desk_remove:
+        jsr     with_desktop            ; the rest with self the desktop
+        jmp     remove
+
+; ------------------------------------------------------------------------
+; Removes every modal view from the desktop (dialogs a broken application
+; left running). Keeps self.
+; ------------------------------------------------------------------------
+remove_modal:
+        jsr     with_desktop            ; the rest with self the desktop,
+        jsr     each_view               ; for each view
+        ldy     #V_STATE
+        lda     (target),y
+        and     #SF_MODAL               ; A is SF_MODAL if it is
+        beq     not_removed
+        ldx     #0
+        jsr     set_state_of
+        jmp     remove_it
 
 ; ------------------------------------------------------------------------
 ; Removes from the desktop every view in the memory of the application
 ; owner (the shell's drive icons), as its memory is about to go. In an
 ; ending by force its windows too: made invisible first (kept_state), so
-; that taking them out calls nothing of theirs. Changes self, target and
-; r0 to r2.
+; that taking them out calls nothing of theirs. Keeps self; changes
+; target and r0 to r2.
 ; ------------------------------------------------------------------------
 remove_owned_views:
-        jsr     desktop_to_self
-@first:
-        jsr     first_to_target
-        beq     @done
-@view:
+        jsr     with_desktop            ; the rest with self the desktop,
+        jsr     each_view               ; for each view
         lda     target
         ldx     target + 1
         jsr     mem_owner_of
-        bcs     @next
+        bcs     not_removed
         cmp     owner
-        bne     @next
+        bne     not_removed
         ldy     #V_STATE
         lda     (target),y
-        and     kept_state
+keep_bits:
+        and     #$FF                    ; kept_state
         sta     (target),y
+remove_it:
         jsr     remove
-        jmp     @first                  ; the list changed: from the start
-@next:
-        jsr     next_target
-        bne     @view
-@done:
+not_removed:
+        clc                             ; on to the next
         rts
 
-; ------------------------------------------------------------------------
-; Removes every modal view from the desktop (dialogs a broken application
-; left running).
-; ------------------------------------------------------------------------
-remove_modal:
-        jsr     desktop_to_self
-        jsr     first_to_target
-        beq     @done
-@view:
-        ldy     #V_STATE
-        lda     (target),y
-        and     #SF_MODAL
-        bne     @modal
-        jsr     next_target
-        bne     @view
-@done:
-        rts
-@modal:
-        lda     #SF_MODAL
-        ldx     #0
-        jsr     set_state_of
-        jsr     remove
-        jmp     remove_modal
-
-; ------------------------------------------------------------------------
-; Moves target to the view behind it.
-;
-; @return Z  set when there is none (target is then 0)
-; ------------------------------------------------------------------------
-next_target:
-        ldy     #V_NEXT
-        lda     (target),y
-        tax
-        iny
-        lda     (target),y
-        sta     target + 1
-        stx     target
-        ora     target
-        rts
-
-; ------------------------------------------------------------------------
-; Points self at the desktop.
-; ------------------------------------------------------------------------
-desktop_to_self:
-        lda     the_desktop
-        sta     self
-        lda     the_desktop + 1
-        sta     self + 1
-        rts
+; The V_STATE bits remove_owned_views leaves: all but SF_VISIBLE in an
+; ending by force.
+kept_state = keep_bits + 1
 
 ; ------------------------------------------------------------------------
 ; Finds the owner of the frontmost selected application window (one under
-; a modal dialog stays selected). Uses only r0.
+; a modal dialog stays selected). Uses only r0; changes X and Y.
 ;
 ; @return A  its owner; Z set when there is none
 ; ------------------------------------------------------------------------
 active_owner:
-        lda     the_desktop
-        sta     r0
-        lda     the_desktop + 1
-        sta     r0 + 1
-        ldy     #G_FIRST
-@link:
-        lda     (r0),y
-        tax
-        iny
-        lda     (r0),y
-        sta     r0 + 1
-        stx     r0
-        ora     r0
+        jsr     desk_first
         beq     @done
+@view:
         ldy     #V_OPTIONS
         lda     (r0),y
-        and     #OF_GROUP
-        beq     @next
-        ldy     #V_STATE
+        bpl     @next                   ; no group
+        dey                             ; V_STATE
         lda     (r0),y
         and     #SF_SELECTED
         beq     @next
@@ -902,8 +788,8 @@ active_owner:
         lda     (r0),y
         bne     @done
 @next:
-        ldy     #V_NEXT
-        bne     @link
+        jsr     r0_next
+        bne     @view                   ; else none: A is 0
 @done:
         rts
 
@@ -913,77 +799,57 @@ active_owner:
 ; then Quit; and draws the bar. Changes r1.
 ; ------------------------------------------------------------------------
 build_menu:
-        lda     #<(system_menu + MENU_ITEMS + 2 * ITEM_SIZE)
-        sta     r0
-        lda     #>(system_menu + MENU_ITEMS + 2 * ITEM_SIZE)
-        sta     r0 + 1
-        lda     #2                      ; About and its line
-        sta     system_menu + MENU_COUNT
-
-        ldx     #0
+        .assert ITEM_COMMAND = 0 && ITEM_KEY = 1 && ITEM_TEXT = 2, error
+        .assert ITEM_SIZE = 4, error
+        .assert MENU_ITEMS + ITEMS_MAX * ITEM_SIZE < 256, error
+        ldy     #MENU_ITEMS + 2 * ITEM_SIZE     ; where the next item goes:
+        ldx     #0                              ; after About and its line
 @slot:
         lda     app_tag_hi,x
         beq     @next
         txa
-        clc
-        adc     #OWNER_FIRST_APP
+        ora     #OWNER_FIRST_APP        ; the slot is below it
         cmp     desk_owner
         beq     @next
-        jsr     slot_name_to_r1
+        jsr     slot_name_to_r1         ; keeps X and Y
         txa
         clc
         adc     #CM_APP_FIRST
-        ldy     #ITEM_COMMAND
-        sta     (r0),y
+        sta     system_menu,y           ; its command,
+        iny
         lda     #0
+        sta     system_menu,y           ; no key,
         iny
-        sta     (r0),y
-        lda     r1                      ; the tag's name
+        lda     r1                      ; and the tag's name
+        sta     system_menu,y
         iny
-        sta     (r0),y
         lda     r1 + 1
+        sta     system_menu,y
         iny
-        sta     (r0),y
-        jsr     next_item
 @next:
         inx
         cpx     #APPS_MAX
         bcc     @slot
 
         ; A line after the applications, if there are any; then Quit.
-        lda     system_menu + MENU_COUNT
-        cmp     #3
-        bcc     @quit
-        ldy     #ITEM_SIZE - 1
-        lda     #0
-@line:
-        sta     (r0),y
-        dey
-        bpl     @line
-        jsr     next_item
-@quit:
-        ldy     #ITEM_SIZE - 1
-@item:
-        lda     quit_item,y
-        sta     (r0),y
-        dey
-        bpl     @item
-        inc     system_menu + MENU_COUNT
-        jmp     redraw_menu_bar
+        ldx     #0
+        cpy     #MENU_ITEMS + 2 * ITEM_SIZE + 1
+        bcs     @last
+        ldx     #ITEM_SIZE              ; Quit alone
+@last:
+        lda     last_items,x
+        sta     system_menu,y
+        iny
+        inx
+        cpx     #2 * ITEM_SIZE
+        bne     @last
 
-; ------------------------------------------------------------------------
-; Moves r0 to the next item, and counts the one written.
-; ------------------------------------------------------------------------
-next_item:
-        lda     r0
-        clc
-        adc     #ITEM_SIZE
-        sta     r0
-        bcc     @count
-        inc     r0 + 1
-@count:
-        inc     system_menu + MENU_COUNT
-        rts
+        tya                             ; the items written: C is set
+        sbc     #MENU_ITEMS
+        lsr     a
+        lsr     a
+        sta     system_menu + MENU_COUNT
+        jmp     redraw_menu_bar
 
 ; ------------------------------------------------------------------------
 ; RUN/STOP+RESTORE, when an interrupt ends (irq.s): ends the active window's
@@ -1156,10 +1022,9 @@ go_on:
 ; ------------------------------------------------------------------------
 take_out:
         jsr     timers_free
-        lda     #0
+        jsr     cursor_forget           ; leaves A 0
         sta     pending
         jsr     queue_flush             ; keys meant for it, or for the error page
-        jsr     cursor_forget
         lda     #POINTER_ARROW
         jsr     pointer_set
         lda     #$FF ^ SF_VISIBLE
@@ -1185,8 +1050,6 @@ take_out:
         dey
         cpy     #OWNER_FIRST_APP
         bcs     @slot
-        jsr     desktop_to_self
-        jsr     reset_current
         lda     root_view
         sta     self
         lda     root_view + 1
@@ -1197,7 +1060,16 @@ take_out:
         jsr     draw_view
         jsr     redraw_menu_bar
         cli
-        rts
+        jsr     with_desktop            ; the rest with self the desktop
+        jmp     reset_current
+
+; ------------------------------------------------------------------------
+; app_brk's way out when the BRK was in no application's memory.
+; ------------------------------------------------------------------------
+system_broken:
+        lda     crash_at
+        ldx     crash_at + 1
+        jmp     system_crash
 
 ; ------------------------------------------------------------------------
 ; A BRK, called by the kernel on a new stack (irq.s). In an application's
@@ -1216,30 +1088,18 @@ app_brk:
         stx     crash_at + 1
 
         jsr     mem_owner_of
-        bcs     @system
+        bcs     system_broken
         cmp     #OWNER_FIRST_APP
-        bcc     @system
-        pha
-        lda     crash_at
-        sta     r0
-        lda     crash_at + 1
-        sta     r0 + 1
-        ldy     #0
-        lda     (r0),y
-        beq     @why                    ; a BRK: STOP_FAULT
-        lda     #STOP_NO_ROOM
-@why:
-        tax
-        pla
+        bcc     system_broken
         tay
-        txa
+brk_byte:
+        lda     $FFFF                   ; the byte at crash_at
         .assert STOP_FAULT = 0, error, "a BRK's byte is STOP_FAULT"
-        jmp     app_stop
+        beq     app_stop                ; a BRK: STOP_FAULT
+        lda     #STOP_NO_ROOM
+        ; fall through
 
-@system:
-        lda     crash_at
-        ldx     crash_at + 1
-        jmp     system_crash
+crash_at = brk_byte + 1                 ; app_brk's: where the BRK was
 
 ; ------------------------------------------------------------------------
 ; Ends an application that cannot go on, from anywhere, saying why: on
@@ -1354,8 +1214,11 @@ add_hex:
         pla
 @digit:
         and     #$0F
-        tax
-        lda     hex_digits,x
+        cmp     #10
+        bcc     @figure
+        adc     #'A' - '9' - 2          ; C set: a letter
+@figure:
+        adc     #'0'                    ; C clear
         sta     cannot,y
         iny
         rts

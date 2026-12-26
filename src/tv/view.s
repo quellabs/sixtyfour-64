@@ -11,22 +11,33 @@
         .export view_draw, fill_view, view_handle_event, view_set_state
         .export view_change_bounds, view_valid, view_shutdown
         .export draw_view, draw_part, contains_mouse, clear_event, select, make_first
-        .export move_to, owner_to_self
+        .export mouse_rel
         .export blank_row, fill_row, write_first_row, write_row_x, mark_end
-        .export with_view, with_field, with_owner
+        .export with_view, with_field, with_owner, target_with_owner
+        .export with_target, pop_self, rel_inside, redraw, root_view
 
         .importzp r0, self, vector, target, event
         .import buf_at, buf_fill, write_row, self_rect, vrect, view_origin
         .import origin_x, mark_dirty    ; origin_y after origin_x
+        .import new_part, mark_new      ; dirty.s
+        .import dirty, dirty_count
+        .import paint, paint_area, full_paint_area
+        .import rel_x                   ; shared.s; rel_y after it
         .import link_front, unlink, reset_current, set_current, message_owner
 
         .segment "RODATA"
 
+        ; view_handle_event and select shift the options out.
+        .assert V_OPTIONS = V_STATE + 1, error
+        .assert OF_SELECTABLE = 1 && OF_TOP_SELECT = 2, error
+        ; draw_part takes the column's origin for a rectangle's even bytes.
+        .assert RECT_AX = 0 && RECT_BX = 2 && RECT_SIZE = 4, error
+
         .segment "BSS"
 
-new_place:  .res RECT_SIZE      ; move_to's rectangle
 bounds:     .res RECT_SIZE      ; view_change_bounds' copy of it
 mark_end:   .res 1              ; fill_row's: self's width (controls.s)
+root_view:  .res 2              ; the view redraw paints: the root of all
 
         .segment "CODE"
 
@@ -98,20 +109,21 @@ fill_view:
 ;
 ; @param A  the screen code (fill_row)
 ; @param X  its colour (fill_row)
+; @return A  0
 ; ------------------------------------------------------------------------
 blank_row:
         lda     #' '
         ldx     #COLOR_LIGHTBLUE
 fill_row:
         pha
-        lda     #0
-        sta     buf_at
+        jsr     @start                  ; Y the width
+        pla
+        jsr     buf_fill
+@start:
         ldy     #V_W
         lda     (self),y
         sta     mark_end
         tay
-        pla
-        jsr     buf_fill
         lda     #0
         sta     buf_at
         rts
@@ -128,21 +140,6 @@ write_row_x:
         lda     #0
         jmp     write_row
 
-; ------------------------------------------------------------------------
-; Points self at its owner. Changes A, X and Y.
-;
-; @return Z  set when there is none (self is then 0)
-; ------------------------------------------------------------------------
-owner_to_self:
-        ldy     #V_OWNER
-        lda     (self),y
-        tax
-        iny
-        lda     (self),y
-        sta     self+1
-        stx     self
-        ora     self
-        rts
 
 ; ------------------------------------------------------------------------
 ; Gives self a new place and size (TView::changeBounds), redrawing both
@@ -168,50 +165,21 @@ view_change_bounds:
 
         jsr     draw_view
 
-        ; The row and height, then the column and width.
-        ldx     #1
-        ldy     #V_Y
-@axis:
-        lda     bounds + RECT_AX,x
+        ; The height and the width (a far edge less the near one), then
+        ; the row and the column.
+        ldx     #RECT_SIZE - 1
+        ldy     #V_H
+@edge:
+        lda     bounds,x
+        cpx     #RECT_BX
+        bcc     @put
+        sbc     bounds - RECT_BX,x      ; C is set
+@put:
         sta     (self),y
-        iny
-        iny
-        lda     bounds + RECT_BX,x
-        sec
-        sbc     bounds + RECT_AX,x
-        sta     (self),y
-        dey
-        dey
         dey
         dex
-        bpl     @axis
+        bpl     @edge
         jmp     draw_view
-
-; ------------------------------------------------------------------------
-; Moves self in its owner, keeping its size, through its class's
-; change_bounds. Changes r0.
-;
-; @param A  the column
-; @param X  the row
-; ------------------------------------------------------------------------
-move_to:
-        sta     new_place + RECT_AX
-        stx     new_place + RECT_AY
-        clc
-        ldy     #V_W
-        adc     (self),y
-        sta     new_place + RECT_BX
-        txa
-        clc
-        ldy     #V_H
-        adc     (self),y
-        sta     new_place + RECT_BY
-        lda     #<new_place
-        sta     r0
-        lda     #>new_place
-        sta     r0+1
-        ldy     #CLASS_CHANGE_BOUNDS
-        jmp     call_method
 
 ; ------------------------------------------------------------------------
 ; Agrees to every command (TView::valid).
@@ -230,34 +198,50 @@ view_shutdown:
         rts
 
 ; ------------------------------------------------------------------------
+; Sets rel_x and rel_y to the mouse in event, from self's top left: the
+; row, then the column. rel_y follows rel_x (shared.s), as origin_y does
+; origin_x (draw.s).
+; ------------------------------------------------------------------------
+mouse_rel:
+        .if EVENT_ROW <> EVENT_COLUMN + 1
+        .error "mouse_rel needs the row after the column"
+        .endif
+        jsr     view_origin
+        ldx     #1
+@axis:
+        lda     event + EVENT_COLUMN,x
+        sec
+        sbc     origin_x,x
+        sta     rel_x,x
+        dex
+        bpl     @axis
+        rts
+
+; ------------------------------------------------------------------------
 ; Tells whether the mouse event in event is over self (mouseInView): the
-; column, then the row. origin_y must follow origin_x (draw.s).
+; row, then the column. It is when the mouse in self (mouse_rel, which
+; this sets) is below self's size, unsigned: left of it or above it, it
+; is past any size. rel_inside tells it of rel_x and rel_y as they are.
 ;
 ; @return C  set when it is
 ; ------------------------------------------------------------------------
 contains_mouse:
-        .if EVENT_ROW <> EVENT_COLUMN + 1 || V_H <> V_W + 1
-        .error "contains_mouse needs the row after the column"
+        .if V_H <> V_W + 1
+        .error "contains_mouse needs the height after the width"
         .endif
-        jsr     view_origin
-        ldx     #0
-        ldy     #V_W
+        jsr     mouse_rel
+rel_inside:
+        ldx     #1
+        ldy     #V_H
 @axis:
-        lda     event + EVENT_COLUMN,x
-        LESS_SIGNED {origin_x,x}
-        bmi     @out
-        lda     origin_x,x
-        clc
-        adc     (self),y
-        sta     origin_x,x
-        lda     event + EVENT_COLUMN,x
-        LESS_SIGNED {origin_x,x}
-        bpl     @out
-        iny
-        inx
-        cpx     #2
-        bcc     @axis
-        rts                             ; C set by the cpx: it is
+        lda     rel_x,x
+        cmp     (self),y
+        bcs     @out
+        dey
+        dex
+        bpl     @axis
+        sec
+        rts
 @out:
         clc
 handle_done:
@@ -275,10 +259,10 @@ view_handle_event:
         lda     (self),y
         and     #SF_SELECTED | SF_DISABLED
         bne     handle_done
-        ldy     #V_OPTIONS
+        iny                             ; V_OPTIONS
         lda     (self),y
-        and     #OF_SELECTABLE
-        beq     handle_done
+        lsr     a                       ; OF_SELECTABLE
+        bcc     handle_done
 
         jsr     select
         ldy     #V_OPTIONS
@@ -324,8 +308,8 @@ view_set_state:
 
         cmp     #SF_VISIBLE
         beq     shown
-        cmp     #SF_SHADOW
-        beq     draw_view
+        cmp     #SF_SHADOW              ; its place is drawn again, taken
+        beq     shadow_view             ; or given
         cmp     #SF_FOCUSED
         bne     no_reset
 
@@ -341,15 +325,28 @@ view_set_state:
         jmp     message_owner
 
 ; ------------------------------------------------------------------------
-; Marks self for redrawing, with its shadow's place whether it has one or
-; not (TView::drawView). Changes r0; keeps X.
+; Marks self for redrawing, with its shadow's place if it has one
+; (TView::drawView): a view without one marks its own cells and no more,
+; so that drawing it draws no view beside it. Changes r0; keeps X.
+;
+; shadow_view marks the shadow's place whenever A has SF_SHADOW, as when
+; the shadow has just been taken away.
 ; ------------------------------------------------------------------------
 draw_view:
+        ldy     #V_STATE
+        lda     (self),y
+shadow_view:
+        and     #SF_SHADOW
+        sta     has_shadow              ; waits in the code below
         txa
         pha
         jsr     self_rect
+shadow_test:
+        lda     #0                      ; not 0 with a shadow
+        beq     @plain
         inc     vrect + RECT_BX
         inc     vrect + RECT_BY
+@plain:
         lda     #<vrect
         sta     r0
         lda     #>vrect
@@ -359,6 +356,8 @@ draw_view:
         tax
         rts
 
+has_shadow = shadow_test + 1            ; draw_view's: the operand there
+
 ; ------------------------------------------------------------------------
 ; Selects self (TView::select): put in front if it has OF_TOP_SELECT, else
 ; made its owner's current view.
@@ -366,11 +365,10 @@ draw_view:
 select:
         ldy     #V_OPTIONS
         lda     (self),y
-        and     #OF_SELECTABLE
-        beq     no_reset
-        lda     (self),y
-        and     #OF_TOP_SELECT
-        bne     make_first
+        lsr     a                       ; OF_SELECTABLE
+        bcc     no_reset
+        lsr     a                       ; OF_TOP_SELECT
+        bcs     make_first
 
         jsr     target_with_owner
         lda     #SELECT_NORMAL
@@ -381,11 +379,9 @@ select:
 ; redraws it, and resets the owner's current view.
 ; ------------------------------------------------------------------------
 make_first:
-        ldy     #V_PREV
-        lda     (self),y
-        iny
-        ora     (self),y
-        beq     reset_if_selectable     ; in front already
+        ldy     #V_PREV + 1
+        lda     (self),y                ; 0 only for none: no view is in
+        beq     reset_if_selectable     ; page 0. In front already
 
         jsr     front_in_owner
 shown:                                  ; also view_set_state's
@@ -399,8 +395,8 @@ shown:                                  ; also view_set_state's
 reset_if_selectable:
         ldy     #V_OPTIONS
         lda     (self),y
-        and     #OF_SELECTABLE
-        beq     no_reset
+        lsr     a                       ; OF_SELECTABLE
+        bcc     no_reset
         jsr     with_owner
         jmp     reset_current
 no_reset:
@@ -418,13 +414,18 @@ front_in_owner:
 ; ------------------------------------------------------------------------
 ; Runs the code after the JSR to it as a subroutine with self pointing at
 ; another view, and then returns to the caller's caller with self as it
-; was; that code's C comes back. With no view (0), the code is skipped
-; and C comes back clear. Changes A, X, Y and vector.
+; was; that code's A and C come back, and Z as for that A. With no view
+; (0), the code is skipped and C comes back clear. Changes X, Y and
+; vector, and A before the code.
 ;
 ; target_with_owner first sets target to self; with_owner and with_field
 ; take self's owner, or the view pointer at offset Y of self; with_view
-; the view in A (low) and X (high).
+; the view in A (low) and X (high); with_target the view in target.
 ; ------------------------------------------------------------------------
+with_target:
+        lda     target
+        ldx     target+1
+        jmp     with_view
 target_with_owner:
         lda     self
         sta     target
@@ -433,12 +434,11 @@ target_with_owner:
 with_owner:
         ldy     #V_OWNER
 with_field:
-        lda     (self),y
-        pha
         iny
         lda     (self),y
         tax
-        pla
+        dey
+        lda     (self),y
 with_view:
         tay
         pla                             ; the code's place, less 1
@@ -446,20 +446,30 @@ with_view:
         pla
         sta     vector+1
         txa
-        beq     @none                   ; no view is in page 0
+        beq     with_none               ; no view is in page 0
         PUSH_SELF
         sty     self
         stx     self+1
-        jsr     @call
+        jsr     with_call
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Takes self back from the stack (POP_SELF) and returns, A and C kept and
+; Z as for A: the tail of routines that keep self. Changes X.
+; ------------------------------------------------------------------------
+pop_self:
+        tax
         POP_SELF
+        txa
         rts
-@call:
+
+with_call:
         lda     vector+1
         pha
         lda     vector
         pha
         rts
-@none:
+with_none:
         clc
         rts
 
@@ -471,31 +481,52 @@ with_view:
 ; @param r0  the part: a rectangle in self's coordinates
 ; ------------------------------------------------------------------------
 draw_part:
+        jsr     view_origin             ; keeps r0
         ldy     #RECT_SIZE - 1
-@copy:
+@edge:
+        tya                             ; to the screen: the column's
+        and     #1                      ; origin, or the row's
+        tax
         lda     (r0),y
-        sta     part,y
+        clc
+        adc     origin_x,x
+        sta     new_part,y
         dey
-        bpl     @copy
-        jsr     view_origin             ; to the screen
-        ldx     #RECT_AY
-@axis:
-        lda     part + RECT_AX,x
-        clc
-        adc     origin_x,x
-        sta     part + RECT_AX,x
-        lda     part + RECT_BX,x
-        clc
-        adc     origin_x,x
-        sta     part + RECT_BX,x
-        dex
-        bpl     @axis
-        lda     #<part
-        sta     r0
-        lda     #>part
-        sta     r0+1
-        jmp     mark_dirty
+        bpl     @edge
+        jmp     mark_new
 
-        .segment "BSS"
-part:   .res RECT_SIZE                  ; draw_part's, on the screen
-        .segment "CODE"
+; ------------------------------------------------------------------------
+; Redraws each waiting part (dirty.s) by painting the root view into it,
+; the first first, and empties the list; a part a draw asks for meanwhile
+; is painted too when it comes after. Keeps self.
+; ------------------------------------------------------------------------
+redraw:
+        .assert RECT_SIZE = 4, error
+        lda     root_view
+        ldx     root_view+1
+        jsr     with_view               ; the rest with self the root view
+        lda     #0
+@part:
+        cmp     dirty_count
+        bcs     @done
+        pha                             ; the part's number
+        asl     a
+        asl     a
+        tax
+        ldy     #0
+@copy:
+        lda     dirty,x
+        sta     paint_area,y
+        inx
+        iny
+        cpy     #RECT_SIZE
+        bne     @copy
+        jsr     paint                   ; keeps self
+        pla
+        clc
+        adc     #1
+        bne     @part                   ; always
+@done:
+        jsr     full_paint_area
+        sta     dirty_count             ; A is 0
+        rts

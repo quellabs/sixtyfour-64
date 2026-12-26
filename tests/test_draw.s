@@ -55,6 +55,7 @@ class:  .word   draw_filled
 
 check:  .res 1
 rows:   .res 1
+draws:  .res 1                  ; the draws called since it was last read
 
         .segment "CODE"
 
@@ -79,6 +80,29 @@ rows:   .res 1
         beq     :+
         jmp     fail
 :
+.endmacro
+
+; Sets the part being drawn.
+.macro PAINT_AREA ax, ay, bx, by
+        lda     #ax
+        sta     paint_area + RECT_AX
+        lda     #ay
+        sta     paint_area + RECT_AY
+        lda     #bx
+        sta     paint_area + RECT_BX
+        lda     #by
+        sta     paint_area + RECT_BY
+.endmacro
+
+; Fails the test unless that many draws were called since the last time.
+.macro EXPECT_DRAWS count
+        inc     check
+        lda     draws
+        cmp     #count
+        beq     :+
+        jmp     fail
+:       lda     #0
+        sta     draws
 .endmacro
 
 ; Fails the test unless dirty part number index is the rectangle given.
@@ -168,6 +192,52 @@ _main:
         EXPECT_CELL 2, 1, 'c', COLOR_LIGHTBLUE
         EXPECT_CELL 2, 2, 'c' | REVERSED, COLOR_BLACK
 
+        ; 19-21: a view is not drawn where one in front hides it: the
+        ; part being drawn is the front view's body.
+        lda     #2
+        sta     front + V_X
+        lda     #'d'
+        sta     back + FILL_CODE
+        lda     #0
+        sta     draws
+        PAINT_AREA 2, 1, 6, 3
+        jsr     paint_root
+        EXPECT_DRAWS 1
+        EXPECT_CELL 2, 1, 'f', COLOR_WHITE
+        EXPECT_CELL 5, 2, 'f', COLOR_WHITE
+
+        ; 22-23: it is drawn when the part reaches the shadow's column,
+        PAINT_AREA 2, 1, 7, 3
+        jsr     paint_root
+        EXPECT_DRAWS 2
+        EXPECT_CELL 6, 2, 'd' | REVERSED, COLOR_BLACK
+
+        ; 24-25: or its row,
+        PAINT_AREA 3, 2, 6, 4
+        jsr     paint_root
+        EXPECT_DRAWS 2
+        EXPECT_CELL 3, 3, 'd' | REVERSED, COLOR_BLACK
+
+        ; 26-27: or past the front view, at its left here.
+        PAINT_AREA 1, 1, 6, 3
+        jsr     paint_root
+        EXPECT_DRAWS 2
+        EXPECT_CELL 1, 1, 'd', COLOR_LIGHTBLUE
+
+        ; 28-30: with no shadow, the column after it is the back view's.
+        lda     #SF_VISIBLE
+        sta     front + V_STATE
+        PAINT_AREA 2, 1, 6, 3
+        jsr     paint_root
+        EXPECT_DRAWS 1
+        PAINT_AREA 2, 1, 7, 3
+        jsr     paint_root
+        EXPECT_DRAWS 2
+        EXPECT_CELL 6, 2, 'd', COLOR_LIGHTBLUE
+        lda     #SF_VISIBLE | SF_SHADOW
+        sta     front + V_STATE
+        jsr     full_paint_area
+
         jsr     rect_checks
         jsr     dirty_checks
         jsr     outline_checks
@@ -187,7 +257,7 @@ fail:
 ; asked, never by its own bit 7.
 ; ------------------------------------------------------------------------
 text_checks:
-        ; 34-36: its length, the plain one, the reversed one.
+        ; 46-48: its length, the plain one, the reversed one.
         lda     #0
         sta     buf_at
         lda     #<name
@@ -216,7 +286,7 @@ text_checks:
 ; Checks intersecting and joining rectangles with negative corners.
 ; ------------------------------------------------------------------------
 rect_checks:
-        ; 19-20: (-5,-5)-(5,5) and (0,0)-(10,10) meet in (0,0)-(5,5) and
+        ; 31-32: (-5,-5)-(5,5) and (0,0)-(10,10) meet in (0,0)-(5,5) and
         ; join into (-5,-5)-(10,10).
         jsr     set_rects
         jsr     point_at_rects
@@ -240,7 +310,7 @@ rect_checks:
         cmp     #10
         bne     @fail
 
-        ; 21: (5,0)-(5,10) is empty.
+        ; 33: (5,0)-(5,10) is empty.
         inc     check
         lda     #5
         sta     rect_a + RECT_AX
@@ -301,13 +371,13 @@ outline_checks:
         sta     outline + RECT_BY
         jsr     invert_outline
 
-        ; 28-31: the corner, the edges on the screen, not the inside.
+        ; 40-43: the corner, the edges on the screen, not the inside.
         EXPECT_CELL 37, 22, ' ' | REVERSED, 0
         EXPECT_CELL 39, 22, ' ' | REVERSED, 0
         EXPECT_CELL 37, 24, ' ' | REVERSED, 0
         EXPECT_CELL 38, 23, ' ', 0
 
-        ; 32-33: again, and all is back.
+        ; 44-45: again, and all is back.
         jsr     invert_outline
         EXPECT_CELL 37, 22, ' ', 0
         EXPECT_CELL 37, 24, ' ', 0
@@ -317,14 +387,14 @@ outline_checks:
 ; Checks how parts wait: apart, together, and at most four.
 ; ------------------------------------------------------------------------
 dirty_checks:
-        ; 22: overlapping by a corner wastes cells: two parts.
+        ; 34: overlapping by a corner wastes cells: two parts.
         lda     #0
         sta     dirty_count
         MARK    0, 0, 10, 10
         MARK    5, 5, 15, 15
         EXPECT_COUNT 2
 
-        ; 23-24: side by side wastes none: one part holding both.
+        ; 35-36: side by side wastes none: one part holding both.
         lda     #0
         sta     dirty_count
         MARK    0, 0, 10, 10
@@ -332,7 +402,7 @@ dirty_checks:
         EXPECT_COUNT 1
         EXPECT_PART 0, 0, 0, 20, 10
 
-        ; 25: five far apart: still four.
+        ; 37: five far apart: still four.
         lda     #0
         sta     dirty_count
         MARK    0, 0, 1, 1
@@ -342,13 +412,13 @@ dirty_checks:
         MARK    0, 20, 1, 21
         EXPECT_COUNT 4
 
-        ; 26: off the screen: nothing.
+        ; 38: off the screen: nothing.
         lda     #0
         sta     dirty_count
         MARK    50, 50, 60, 60
         EXPECT_COUNT 0
 
-        ; 27: cut to the screen.
+        ; 39: cut to the screen.
         MARK    35, 20, 50, 30
         EXPECT_PART 0, 35, 20, 40, 25
         rts
@@ -422,6 +492,7 @@ call_method:
 ; A test view's draw: every row filled with its code and colour.
 ; ------------------------------------------------------------------------
 draw_filled:
+        inc     draws
         lda     #0
         sta     rows
 @row:

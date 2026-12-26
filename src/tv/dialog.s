@@ -17,11 +17,14 @@
         .import window_handle_event, window_set_state, window_init, for_self
         .import view_draw, view_shutdown, group_change_bounds, group_valid
         .import message, msg_info, end_modal, exec_view, insert
-        .import clear_event, desktop_to_self, select_target, full_owner
+        .import clear_event, with_desktop, select_target, full_owner
+        .import with_view
         .import static_text_class, button_class, frame_class
 
         .segment "RODATA"
 
+        ; dialog_handle_event shifts the state to find SF_MODAL.
+        .assert SF_MODAL = $40, error
 
 BUTTONS = 3
 BUTTON_W = 9                    ; a button's width, and the room between two
@@ -65,7 +68,6 @@ box_text:       STATIC_TEXT 3, 2, 24, 1, 0
 box_button1:    BUTTON 0, 0, BUTTON_W, ok_text, CM_OK, BF_DEFAULT
 box_button2:    BUTTON 0, 0, BUTTON_W, cancel_text, CM_CANCEL, 0
 box_button3:    BUTTON 0, 0, BUTTON_W, no_text, CM_NO, 0
-box_made:       .byte 0         ; the views are inserted
 
 BUTTON_SIZE = box_button2 - box_button1
 .if box_button3 - box_button2 <> BUTTON_SIZE
@@ -126,31 +128,11 @@ message_box:
         bcs     @char                   ; always
 @measured:
 
-        ; The first time, the box's views are inserted.
-        lda     box_made
+        ; The first time, when its frame is in no group yet, the box's
+        ; views are inserted.
+        lda     box + W_FRAME + V_OWNER + 1
         bne     @made
-        inc     box_made
-        PUSH_SELF
-        lda     #<box
-        sta     self
-        lda     #>box
-        sta     self+1
-        jsr     window_init
-        ldx     #0
-@insert:
-        lda     views_low,x
-        sta     target
-        lda     views_high,x
-        sta     target+1
-        txa
-        pha
-        jsr     insert
-        pla
-        tax
-        inx
-        cpx     #1 + BUTTONS
-        bne     @insert
-        POP_SELF
+        jsr     make_box
 @made:
 
         ; Where the buttons shown end, where their commands start, and
@@ -293,15 +275,35 @@ dialog_run:
         and     #$FF ^ (SF_SELECTED | SF_FOCUSED | SF_ACTIVE)
         sta     (target),y
 
-        PUSH_SELF
-        jsr     desktop_to_self
-        jsr     exec_view
-        tax
-        POP_SELF
-        txa
-        rts
+        jsr     with_desktop            ; the rest with self the desktop;
+        jmp     exec_view               ; its A comes back
 @cancel:
         lda     #CM_CANCEL
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the message box together: its frame, then its text and buttons.
+; Keeps self.
+; ------------------------------------------------------------------------
+make_box:
+        lda     #<box
+        ldx     #>box
+        jsr     with_view               ; the rest with self the box
+        jsr     window_init
+        ldx     #0
+@insert:
+        lda     views_low,x
+        sta     target
+        lda     views_high,x
+        sta     target+1
+        txa
+        pha
+        jsr     insert
+        pla
+        tax
+        inx
+        cpx     #1 + BUTTONS
+        bne     @insert
         rts
 
 ; ------------------------------------------------------------------------
@@ -316,8 +318,10 @@ dialog_handle_event:
         lda     event + EVENT_COMMAND
         cmp     #CM_CLOSE
         bne     @window
-        jsr     is_modal
-        beq     @window
+        ldy     #V_STATE
+        lda     (self),y
+        asl     a
+        bpl     @window                 ; not SF_MODAL
         jsr     for_self
         bne     @window
         lda     #CM_CANCEL
@@ -358,21 +362,12 @@ dialog_handle_event:
         bcs     @done
 @end:
         tax
-        jsr     is_modal
-        beq     @done
+        ldy     #V_STATE
+        lda     (self),y
+        asl     a
+        bpl     @done                   ; not SF_MODAL
         jsr     clear_event             ; keeps X
         txa
         jmp     end_modal
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether self runs modally. Keeps X.
-;
-; @return Z  clear when it does
-; ------------------------------------------------------------------------
-is_modal:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_MODAL
         rts

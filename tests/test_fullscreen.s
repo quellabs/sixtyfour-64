@@ -14,6 +14,7 @@
         .export _main
         .export lib_use, lib_release, sprite_give, open_window, app_quit
         .export error_box, pointer_set, look_set, enable_all_commands
+        .export arrow_again
         .exportzp self
         .import _exit
         .import screen_take, full_end, full_owner
@@ -193,4 +194,5 @@ error_box:
         inc     errors
         sec
 pointer_set:
+arrow_again:                            ; app.s's: keeps the flags
         rts

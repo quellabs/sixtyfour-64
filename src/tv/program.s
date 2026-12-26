@@ -8,6 +8,7 @@
         .include "request.inc"
 
         .export get_event, put_event, post_command, message, message_owner, msg_info
+        .export put_command
         .export enable_command, disable_command, command_enabled
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
@@ -24,6 +25,17 @@
         .import sound_follow            ; sound.s
         .import insert, remove, set_current, set_state_of
         .import with_view, with_owner, clear_event      ; view.s
+        .import with_target
+        .import self_to_target, link_to_target  ; group.s
+        .export bits
+
+        .segment "RODATA"
+
+        ; end_modal shifts a view's state to find SF_MODAL.
+        .assert SF_MODAL = $40, error
+
+; A byte with bit n set, for n 0 to 7 (command_bit; cluster.s).
+bits:   .byte   1, 2, 4, 8, 16, 32, 64, 128
 
 COMMAND_SET_SIZE = 32           ; a bit for each of the 256 commands
 
@@ -32,16 +44,13 @@ BLINK = 20                      ; frames between changes of the cursor
         .segment "BSS"
 
 cursor_view:    .res 2          ; the view whose cursor blinks, or 0
-blink_from:     .res 2          ; ticks at the last change
+blink_from:     .res 1          ; ticks at the last change, its low byte
 
 command_set:      .res COMMAND_SET_SIZE
 commands_changed: .res 1        ; not 0 once the set changed
 pending:          .res 1        ; not 0 when put_event left one
 pending_event:    .res EVENT_SIZE
 msg_info:         .res 2        ; message's info, both ways
-msg_type:         .res 1
-msg_command:      .res 1
-result:           .res 1        ; exec_view's
 
         .segment "CODE"
 
@@ -130,7 +139,7 @@ get_event:
 
 ; ------------------------------------------------------------------------
 ; Shows the blinking cursor of self, which has the focus, on at first.
-; Keeps self.
+; Keeps self and X.
 ; ------------------------------------------------------------------------
 cursor_start:
         lda     self
@@ -147,12 +156,10 @@ cursor_start:
 blink_now:
         lda     ticks
         sta     blink_from
-        lda     ticks+1
-        sta     blink_from + 1
         rts
 
 ; ------------------------------------------------------------------------
-; Stops the blinking cursor, if it is self's. Keeps self.
+; Stops the blinking cursor, if it is self's. Keeps self and X.
 ; ------------------------------------------------------------------------
 cursor_stop:
         lda     cursor_view
@@ -165,6 +172,8 @@ cursor_stop:
 
 ; ------------------------------------------------------------------------
 ; Stops the blinking cursor, whosever it is.
+;
+; @return A  0
 ; ------------------------------------------------------------------------
 cursor_forget:
         lda     #0
@@ -177,9 +186,9 @@ cursor_kept:
 ; view through the dirty parts, so a view in front is never drawn over.
 ; Keeps self.
 ;
-; The frames since the last change are counted in 16 bits, unsigned, so a
-; long wait without idling (a disk read) only makes the next change come
-; at once.
+; The frames since the last change are counted in a byte, unsigned, so
+; after a long wait without idling (a disk read) the next change comes
+; within a blink's time.
 ; ------------------------------------------------------------------------
 blink:
         lda     cursor_view + 1
@@ -187,14 +196,9 @@ blink:
         lda     ticks
         sec
         sbc     blink_from
-        tax
-        lda     ticks+1
-        sbc     blink_from + 1
-        bne     @change                 ; 256 frames or more
-        cpx     #BLINK
+        cmp     #BLINK
         bcc     @done                   ; not yet
 
-@change:
         lda     cursor_on
         eor     #1
         sta     cursor_on
@@ -214,15 +218,26 @@ blink:
 ; @param A  the command
 ; ------------------------------------------------------------------------
 post_command:
-        sta     event + EVENT_COMMAND
-        lda     #EV_COMMAND
-        sta     event + EVENT_TYPE
-        lda     self
-        sta     event + EVENT_INFO
-        lda     self+1
-        sta     event + EVENT_INFO + 1
-        jsr     put_event
+        ldy     self
+        ldx     self+1
+        jsr     put_command
         jmp     clear_event
+
+; ------------------------------------------------------------------------
+; Makes a command the next event get_event gives, and leaves event as it
+; is.
+;
+; @param A  the command
+; @param Y  its info, low byte (X high byte)
+; ------------------------------------------------------------------------
+put_command:
+        sta     pending_event + EVENT_COMMAND
+        sty     pending_event + EVENT_INFO
+        stx     pending_event + EVENT_INFO + 1
+        lda     #EV_COMMAND
+        sta     pending_event + EVENT_TYPE
+        .assert EV_COMMAND <> 0, error
+        bne     put_pending             ; always
 
 ; ------------------------------------------------------------------------
 ; Makes the event in event the next one get_event gives (putEvent).
@@ -234,6 +249,7 @@ put_event:
         sta     pending_event,x
         dex
         bpl     @copy
+put_pending:
         lda     #1
         sta     pending
         rts
@@ -268,26 +284,25 @@ send_message:
 ; @return C        set when the receiver took the event
 ; ------------------------------------------------------------------------
 message:
-        sta     msg_type
-        stx     msg_command
-        lda     self
-        ora     self+1
-        bne     @send
+        .assert EVENT_SIZE = 4, error
+        tay                             ; the type
+        lda     self+1                  ; 0 only for none: no view is in
+        bne     @send                   ; page 0
         clc
         rts
 
 @send:
-        ldx     #EVENT_SIZE - 1
-@save:
-        lda     event,x
+        lda     event + 3               ; event, kept: its last byte first
         pha
-        dex
-        bpl     @save
+        lda     event + 2
+        pha
+        lda     event + 1
+        pha
+        lda     event
+        pha
 
-        lda     msg_type
-        sta     event + EVENT_TYPE
-        lda     msg_command
-        sta     event + EVENT_COMMAND
+        sty     event + EVENT_TYPE
+        stx     event + EVENT_COMMAND
         lda     msg_info
         sta     event + EVENT_INFO
         lda     msg_info + 1
@@ -322,13 +337,14 @@ message:
 ; @param A  the command
 ; ------------------------------------------------------------------------
 message_owner:
-        sta     msg_command
+        sta     @command + 1
         lda     self
         sta     msg_info
         lda     self+1
         sta     msg_info + 1
         jsr     with_owner              ; the rest with self the owner
-        ldx     msg_command
+@command:
+        ldx     #0                      ; the command
         lda     #EV_BROADCAST
         jmp     message
 
@@ -348,13 +364,7 @@ command_bit:
         pla
         and     #7
         tay
-        lda     #1
-@shift:
-        dey
-        bmi     @done
-        asl     a
-        bne     @shift
-@done:
+        lda     bits,y
         rts
 
 ; ------------------------------------------------------------------------
@@ -484,30 +494,23 @@ execute:
 ; ------------------------------------------------------------------------
 end_modal:
         pha                             ; the command
-        lda     self
-        ldx     self+1
+        jsr     self_to_target
 @view:
-        sta     target
-        stx     target+1
-        ora     target+1
         beq     @done                   ; none is modal
         ldy     #V_STATE
         lda     (target),y
-        and     #SF_MODAL
-        bne     @found
-        ldy     #V_OWNER + 1
-        lda     (target),y
-        tax
-        dey
-        lda     (target),y
-        jmp     @view
+        asl     a
+        bmi     @found                  ; SF_MODAL
+        ldy     #V_OWNER
+        jsr     link_to_target
+        bne     @view                   ; else none is modal
+@done:
+        pla
+        rts
 @found:
         pla
         ldy     #G_END
         sta     (target),y
-        rts
-@done:
-        pla
         rts
 
 ; Where exec_view keeps what it puts back, from the stack pointer after
@@ -579,32 +582,21 @@ exec_view:
         tsx
         lda     F_OWNER + 1,x
         bne     @run
-        jsr     insert
+        jsr     insert                  ; not selectable: target stays
 
 @run:
-        LOAD_TARGET F_VIEW
-        PUSH_SELF
-        lda     target
-        sta     self
-        lda     target+1
-        sta     self+1
-        jsr     execute
-        sta     result
-        POP_SELF
+        jsr     @modal                  ; target is still the view
+        tay
 
-        ; Out of self again, if it was put in.
+        ; Out of self again, if it was put in; then its state and options
+        ; as they were, self's current view, the command set and the stack.
         LOAD_TARGET F_VIEW              ; leaves X the stack pointer
+        tya
+        sta     F_VIEW + 1,x            ; the command: the last one pulled
         lda     F_OWNER + 1,x
         bne     @back
         jsr     remove
 @back:
-
-        ; Restores the current view, the view's state and options, the
-        ; command set and the stack.
-        LOAD_TARGET F_CURRENT
-        lda     #SELECT_LEAVE
-        jsr     set_current
-        LOAD_TARGET F_VIEW
         lda     #SF_MODAL
         ldx     #0
         jsr     set_state_of
@@ -612,6 +604,9 @@ exec_view:
         lda     F_OPTIONS,x
         ldy     #V_OPTIONS
         sta     (target),y
+        LOAD_TARGET F_CURRENT
+        lda     #SELECT_LEAVE
+        jsr     set_current
 
         ldx     #COMMAND_SET_SIZE - 1
 @set:
@@ -621,7 +616,9 @@ exec_view:
         bpl     @set
         jsr     note_change
         .repeat 7
-        pla
+        pla                             ; the last: the command
         .endrepeat
-        lda     result
         rts
+@modal:
+        jsr     with_target             ; the rest with self the view
+        jmp     execute
