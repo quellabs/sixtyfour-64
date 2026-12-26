@@ -124,9 +124,11 @@ the desktop's (`self`, `target`, `vector`):
 
 `$70` to `$FF` the system leaves alone, but every application, widget and
 library may use the same bytes: a value there is lost when the handler
-returns, and at any call that may run another's code, such as a widget's
-or a library's entry, a dialog, or drawing a view
-([the whole layout](zero-page.md)).
+returns, and at any call that may run another's code: a widget's or a
+library's entry, and the calls marked **R** in the jump table's list
+([the whole layout](zero-page.md)). `draw_view`, `draw_view_of` and
+`draw_part` are none: they only note what to draw, and the event loop
+draws it later.
 
 `r0` to `r3` may be used inside a handler, but are not kept between
 events, nor across calls into the system: a value needed after a call
@@ -233,6 +235,27 @@ open, or while it still handles the one before. Asked for every frame,
 they come as fast as the application handles them: with one short line
 drawn again each time, some 22 a second.
 
+**How long an event lasts:**
+
+- The queue holds only keys and the mouse, 63 events. Once it is full, new
+  ones are lost.
+- `event` is yours until your handler returns, or gets events itself: after
+  a dialog or a message box (`dialog_run`, `message_box`, `error_box`,
+  `exec_view`), and after `get_event`, another event is there. Keep what
+  you need of it first. `send_message` and `message_owner` put it back.
+- The info of a command or a broadcast may be an address: the button that
+  sent it, a request, a view. It is good while you handle the event. Do not
+  keep it, as what it points at may go afterwards.
+- `put_event` has room for one event. A second takes its place, and the
+  system uses the same room: for the command of a button, a menu item or a
+  window's close box, and for `app_quit`. So put back at most one, and
+  call neither `app_quit` nor anything that presses a button after it. If
+  its info is an address, that must still be good when your handler has
+  returned.
+- When an application is ended by force (RUN/STOP+RESTORE, a crash), the
+  events waiting and the one put back are forgotten, whoever they were
+  for.
+
 ## Menus
 
 The menu bar shows the active window's menus (`W_MENU`), or the desk's
@@ -337,7 +360,9 @@ write.
 Memory is the kernel's ([Writing programs for the kernel](programs.md),
 "Memory"). Take it with the application's owner (`init`'s A): it is all
 given back when the application ends. Give back what is no longer
-needed with `mem_dispose_block` or `mem_dispose_handle`.
+needed with `mem_dispose_block` or `mem_dispose_handle`. The address of a
+handle's block that is not locked holds until the next call marked **M** or
+**R** in the jump tables' lists.
 
 ## The clipboard
 
@@ -444,31 +469,38 @@ is `jsr open_window` either way; entries are only added at the end.
 "Keeps self" is the rule for the view routines; where a routine takes
 `self`, set it first.
 
+**M** marks a call that may move or throw away the blocks of handles that
+are not locked. **R** marks one that may run the code of views, or of other
+programs: what is in `$70` to `$FF` is lost, and as that code may do
+anything, blocks may have moved too.
+
 **The desktop's** (`$0500`); its first two entries, `app_nmi` and
 `app_brk`, are the kernel's to call (RUN/STOP+RESTORE, a BRK):
 
 | Entry | Takes | Gives |
 |---|---|---|
 | **Views and groups** | | |
-| `call_method` | Y a `CLASS_` entry, A and X its arguments | as the method gives |
-| `insert` | `target` the view, `self` the group | |
-| `remove` | `target` the view, `self` the group | |
-| `select` | `self`: made current in its owner | |
-| `select_next` | A 0 forwards, else backwards | |
+| `call_method` **R** | Y a `CLASS_` entry, A and X its arguments | as the method gives |
+| `insert` **R** | `target` the view, `self` the group | |
+| `remove` **R** | `target` the view, `self` the group | |
+| `select` **R** | `self`: made current in its owner | |
+| `select_next` **R** | A 0 forwards, else backwards | |
 | `draw_view` | `self` drawn again (changes r0) | |
 | `draw_view_of` | A/X a view | drawn again; `self` kept, `target` changed |
 | `target_call` | A/X a routine | called with `self` = `target`; `self` kept |
 | `clear_event` | | the event taken |
 | `put_event` | | `event` the next one again |
-| `view_draw` ... `group_valid` | the desktop's class routines, for classes of programs' own | |
+| `view_draw`, `view_change_bounds`, `view_valid`, `view_shutdown` | the desktop's class routines, for classes of programs' own | |
+| `view_handle_event` **R**, `view_set_state` **R** | the same | |
+| `group_handle_event` **R**, `group_set_state` **R**, `group_change_bounds` **R**, `group_valid` **R** | the same | |
 | **Windows and dialogs** | | |
-| `window_init` | `self` the window: its frame put in | |
-| `window_handle_event`, `window_set_state` | window class routines | |
-| `dialog_run` | A/X the dialog | A the command it ended with |
-| `message_box` | r1 the text, A `MB_` bits | A the command |
-| `error_box` | A/X a text | shown with OK as an error; C set |
+| `window_init` **R** | `self` the window: its frame put in | |
+| `window_handle_event` **R**, `window_set_state` **R** | window class routines | |
+| `dialog_run` **R** | A/X the dialog | A the command it ended with |
+| `message_box` **R** | r1 the text, A `MB_` bits | A the command |
+| `error_box` **R** | A/X a text | shown with OK as an error; C set |
 | `end_modal` | A the command `self`'s modal view ends with | |
-| `exec_view` | `target` run modally in `self` | A its command |
+| `exec_view` **R** | `target` run modally in `self` | A its command |
 | **Commands and events** | | |
 | `enable_command`, `disable_command` | A the command | |
 | `command_enabled` | A the command | C set when it is |
@@ -476,34 +508,36 @@ is `jsr open_window` either way; entries are only added at the end.
 | `save_commands` | r1 where to (32 bytes) | |
 | `load_commands` | r1 the set (32 bytes) | |
 | `cursor_start`, `cursor_stop` | `self`'s blinking cursor | |
-| `get_event` | | the next event, in `event` |
-| `send_message` | A type, X command, r1 info | sent to `self` at once |
-| `message_owner` | A a command | broadcast to `self`'s owner, `self` the info |
+| `get_event` **R** | | the next event, in `event` |
+| `send_message` **R** | A type, X command, r1 info | sent to `self` at once |
+| `message_owner` **R** | A a command | broadcast to `self`'s owner, `self` the info |
 | `timer_set` (from `API_VERSION` 16) | A/X a view, Y frames (0: stop) | `CM_TIMER` that often; C no application's view |
 | `settings_use` (from `API_VERSION` 18) | A/X a settings file as `REC_READ` gives it | the desktop's pattern, its colour and the border used from now on |
-| `screen_take` (from `API_VERSION` 19) | A/X a `FULL_WINDOW`, Y the owner init got | the screen but the menu bar is the application's; C not (it said why, and the application ends) |
+| `screen_take` **R** (from `API_VERSION` 19) | A/X a `FULL_WINDOW`, Y the owner init got | the screen but the menu bar is the application's; C not (it said why, and the application ends) |
 | **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |
 | `write_row` | A column, X row, Y cells | the buffer into `self` |
 | `mouse_rel` | | `rel_x`, `rel_y`: the mouse in `self` |
+| `draw_part` | r0 a part of `self`, in its coordinates | drawn again |
+| `clip_of` | r0 where to; in a view's draw only | the part of `self` being drawn |
 | `upper` | A a character | A in capitals, if a letter |
 | `text_length` | r1 a text ending in 0 | A its length; keeps X |
 | **Applications and the shell** | | |
-| `open_window` | A/X the window, Y the owner | |
+| `open_window` **R** | A/X the window, Y the owner | |
 | `app_quit` | Y the owner | ends it, when its windows agree |
-| `app_start` | A/X a name, Y the drive it is on | starts that application; C failed |
-| `app_open` | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |
+| `app_start` **R** | A/X a name, Y the drive it is on | starts that application; C failed |
+| `app_open` **R** | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |
 | `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
-| `desk_add` | `target` a view | put on the desktop, in front of what is there |
+| `desk_add` **R** | `target` a view | put on the desktop, in front of what is there |
 | **The clipboard** (from `API_VERSION` 22) | | |
-| `clip_new` | A/X the text's bytes, r0 the own part's, Y the type | A/X a new one's header, to write the data after; C no room |
+| `clip_new` **M** | A/X the text's bytes, r0 the own part's, Y the type | A/X a new one's header, to write the data after; C no room |
 | `clip_done` | | the new one takes the old one's place |
-| `clip_open` | | A/X the header, to read from; C empty, or no room |
+| `clip_open` **M** | | A/X the header, to read from; C empty, or no room |
 | `clip_close` | | read: it may move again |
 | **Segments** | | |
-| `seg_call` | `SEG_CALL segment, n` | as the entry gives |
-| `seg_hold` | A the segment's number | kept in memory, with its variables |
+| `seg_call` **R** | `SEG_CALL segment, n` | as the entry gives |
+| `seg_hold` **R** | A the segment's number | kept in memory, with its variables |
 | `seg_let_go` | | the one held no longer |
 | **The pointer** (from `API_VERSION` 8) | | |
 | `pointer_set` | A a `POINTER_` shape (`POINTER_OWN`: r1 its 63 bytes) | shown at once, until changed; changes A and X |

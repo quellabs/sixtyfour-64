@@ -5094,18 +5094,29 @@ nothing of it in the usual build:
 ### What the calls promise
 
 The guides give each entry's arguments and results, how it fails, and the
-rule for registers. Two things they leave to be guessed:
+rule for registers. Two things they left to be guessed are written down now
+(built 2026-12-26, in the guides and on the documentation site):
 
-- **Which calls may move memory.** The memory calls are listed; the ones
-  that allocate inside are not: `clip_new`, `clip_open`, `lib_use`,
-  `use_list`, `seg_call`, `app_start`, `load_file`. And which run other
-  programs' code (`get_event`, `exec_view`, `message_box`, `send_message`,
-  drawing), after which `$70` to `$FF` is lost too. A mark for each in the
-  jump tables' lists.
-- **An event's life,** in one place: the system puts only keys and the
-  mouse in the queue, with no pointers; a command's or broadcast's info may be a
-  pointer, good only while it is handled; one event can be put back, and a
-  second takes its place; what a forced ending does to it (above).
+- **Marks in the jump tables' lists.** **M**: the call may move or throw
+  away the blocks of handles that are not locked. **R**: it may run the
+  code of views, or of other programs, after which `$70` to `$FF` is lost
+  and blocks may have moved too.
+- **An event's life,** in one place: what is in the queue, how long `event`
+  and an address in its info are good, the one place for an event put
+  back, which the system uses too, and what a forced ending does.
+
+The marks come from the sources: which entries reach `mem_compact`, and
+which a class's routine or an application's. That gave more than was known:
+
+- **A call to a drive may move memory:** `IEC` takes a block's buffer
+  (256 bytes) when it opens a file fast. So `do_io`, `ext_idle`,
+  `dos_status` and `dos_command` have an M. No program had an address of
+  an unlocked block across one.
+- **`mem_lock`** has one, for a block that has to come back from the REU.
+- **Drawing** has none: `draw_view` only notes the place, and the event loop
+  draws.
+
+A new entry gets its marks with its line in the lists.
 
 ### Seeing it
 
@@ -5146,7 +5157,7 @@ changed.
 2. The NMI (hole 2) (built).
 3. The debug build, before `CALC64`'s copying and pasting: that is where
    much is allocated with addresses at hand.
-4. `MEMMAP` (built). The guides' marks.
+4. `MEMMAP` (built). The guides' marks (built).
 
 ## Idea: applications that work together
 
