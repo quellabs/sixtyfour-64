@@ -31,7 +31,10 @@
         .export mem_init, mem_new_block, mem_dispose_block
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
-        .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_from
+        .export mem_purgeable, mem_unpurgeable, mem_dispose_owner, mem_dispose_owners
+        .export owned                   ; io.s's, frame.s's
+        .export owner_to_end, owners_to_end, owners_go ; owner.s's, frame.s's
+        .export first_owner, last_owner ; kext.s's, library.s's: the owners that end
         .export mem_swappable, mem_unswappable
         .export mem_compact, mem_largest, mem_grow, mem_owner_of, mem_reserve
         .export mem_grow_fixed, mem_grow_down
@@ -70,7 +73,6 @@ master:     .res 2              ; header's order, for take)
         .assert H_OWNER = H_FLAGS + 1 && H_MASTER = H_FLAGS + 2, error, "take writes the header from kind on"
 
 req_owner:  .res 1              ; a caller's owner
-req_last:   .res 1              ; mem_dispose_owner's: the last owner to go
 lead:       .res 2              ; fits': the room before a page starts
 block_size  = r3                ; copy_down's
 best:       .res 2              ; the block purge_one or find_high found
@@ -737,28 +739,18 @@ place_of_r1:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives back every block and handle of the owners from one on, when
-; another main program takes over. Not from OWNER_SYSTEM, whose blocks
-; hold the master pointers.
+; Gives back every block and handle of an owner (jump table), as when an
+; application quits; mem_dispose_owners those of the owners from one to
+; another ($FF: from it on, when another main program takes over). Not for
+; OWNER_SYSTEM, whose blocks hold the master pointers.
 ;
-; @param Y  the first owner
-; ------------------------------------------------------------------------
-mem_dispose_from:
-        lda     #$FF
-        .byte   $24                     ; bit zp: skips the tya
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Gives back every block and handle of an owner, as when an application
-; quits. Not for OWNER_SYSTEM.
-;
-; @param Y  the owner
+; @param Y  the owner; mem_dispose_owners: the first, A the last
 ; ------------------------------------------------------------------------
 mem_dispose_owner:
         tya
-dispose:
-        sta     req_last
-        sty     req_owner
+mem_dispose_owners:
+        jsr     owners_to_end
+owners_go:                              ; owner_end's: they are noted already
         jsr     kexts_ended             ; what KEXTs hold for them too
 
         ; Their handles, purged ones and those out too.
@@ -802,66 +794,96 @@ dispose:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether an owner is one of req_owner to req_last.
+; Notes the owners that end, for owner_wanted: one (owner_to_end), or from
+; one to another. They stay noted until the next are: owner_end notes them
+; once, and all that takes back what they have asks owned or owner_wanted,
+; whatever an extension told of the end does meanwhile.
+;
+; @param Y  the owner, or the first; owners_to_end: A the last ($FF: every
+;           one from the first on)
+; ------------------------------------------------------------------------
+owner_to_end:
+        tya
+owners_to_end:
+        sty     first_owner
+        sta     last_owner
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether an address is in the memory of an owner that ends. For
+; what is taken back before the memory itself: hooks, requests. Keeps r2
+; and r3.
+;
+; @param A  the address, low byte (X high byte)
+; @return C  clear when it is
+; ------------------------------------------------------------------------
+owned:
+        jsr     mem_owner_of
+        bcs     owner_done
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Tells whether an owner is one of those that end: first_owner to
+; last_owner, written here by owners_to_end.
 ;
 ; @param A  the owner
 ; @return C  clear when it is (A changed)
 ; ------------------------------------------------------------------------
 owner_wanted:
-        cmp     req_owner
+first_owner = * + 1
+        cmp     #0                      ; the first, written elsewhere
         bcc     not_found
-        clc                             ; A - req_last - 1: borrows when
-        sbc     req_last                ; at most req_last
+        clc                             ; A - the last - 1: borrows when
+last_owner  = * + 1
+        sbc     #0                      ; at most the last, written elsewhere
+owner_done:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds whose block an address is in. A block of size 0 or running past
-; the heap ends the walk: the heap may be broken when this is asked.
+; Finds whose block an address is in. The heap may be broken when this is
+; asked: a block of size 0 or running past 64 KiB ends the walk, and no
+; block has what is past where the heap ever ends (the kernel). Keeps r2
+; and r3.
 ;
 ; @param A  the address, low byte (X high byte)
 ; @return A  the block's owner; C set when the address is in no block
 ; ------------------------------------------------------------------------
 mem_owner_of:
         jsr     set_r1
+        .assert <HEAP_END = 0, error, "mem_owner_of compares HEAP_END's high byte"
+        cpx     #>HEAP_END
+        bcs     not_found               ; past the heap
+        cmp     heap_start
+        txa
+        sbc     heap_start + 1
+        bcc     not_found               ; below the heap
         jsr     first_block
 @block:
-        jsr     end_of_r0
-        bcs     not_found
-        tay                             ; the block's end in X and Y
-        txa
-        sbc     heap_end                ; C clear: end - heap_end - 1
-        tya
-        sbc     heap_end + 1
-        bcs     not_found               ; past the heap
-
-        ; Before the block's end: in this one, as the ones before it ended
-        ; at or before the address.
-        txa
-        clc
-        sbc     r1
-        tya
-        sbc     r1 + 1
-        bcs     @found
         ldy     #H_SIZE + 1
         lda     (r0),y
         dey
         ora     (r0),y
         beq     not_found               ; size 0
+        jsr     end_of_r0
+        bcs     not_found
+        tay                             ; the block's end in X and Y
+
+        ; Before the block's end: in this one, as the ones before it ended
+        ; at or before the address.
+        txa
+        sbc     r1                      ; C clear: end - address - 1
+        tya
+        sbc     r1 + 1
+        bcs     found
         jsr     next_block
         bcc     @block
-        rts                             ; past the last one: C set
-@found:
-        lda     r1
-        cmp     heap_start
-        lda     r1 + 1
-        sbc     heap_start + 1
-        bcc     not_found               ; below the heap
+not_found:                              ; owner_wanted's too: past the last one
+        sec
+        rts
+found:
         ldy     #H_OWNER
         lda     (r0),y
         clc
-        rts
-not_found:                              ; owner_wanted's too
-        sec
         rts
 
 ; ------------------------------------------------------------------------

@@ -999,7 +999,7 @@ next_item:
 ; later at least, it hangs there, in a frame hook most likely, and nothing
 ; else goes on, ticks neither.
 ;
-; @param C  clear: the keys; set: called again
+; @param C  set: the keys; clear: called again
 ; ------------------------------------------------------------------------
 app_nmi:
         pha
@@ -1007,7 +1007,7 @@ app_nmi:
         pha
         tya
         pha
-        bcs     @look
+        bcc     @look
         tsx
         lda     $0104,x                 ; the status, under Y, X and A
         and     #STATUS_I

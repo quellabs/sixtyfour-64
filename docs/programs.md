@@ -378,7 +378,7 @@ the blocks of handles that are not locked ("Memory"):
 | `io_reply` | A/X the request (for extensions) | |
 | `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
 | `io_take_reply` | | C set when a reply waits: A/X its request |
-| `io_drop` | r1 a queue (for extensions, when `begin_io` is called with X 0) | the requests `owner_end` is about taken out; changes r0 to r2 |
+| `io_drop` | r1 a queue (for extensions, when `begin_io` is called with X 0) | the requests `owner_end` is about taken out; changes r0 to r3 |
 | `ext_idle` **M** | | a piece of the extensions' work done |
 | `drive_known` | A a device | C clear when a drive answered at start |
 | `dos_status` **M** | A a drive | r1 its status as text; C an error |
@@ -395,7 +395,7 @@ the blocks of handles that are not locked ("Memory"):
 | **The end of a program** | | |
 | `owner_end` | Y an owner | all it has taken back: its frame hooks, requests, segments, the libraries it uses, its memory; changes r0 to r3 |
 | **RUN/STOP+RESTORE** | | |
-| `nmi_later` | jumped to by `MAIN_NMI` in place of its `rti` | `MAIN_NMI` called again, C set, when the next interrupt ends or `do_io` returns |
+| `nmi_later` | jumped to by `MAIN_NMI` in place of its `rti` | `MAIN_NMI`, which gets the keys with C set, called again with C clear when the next interrupt ends or `do_io` returns |
 | `nmi_hold` | (for extensions) | RESTORE does nothing until `nmi_free`, for timing to the cycle: some ms at most; changes A |
 | `nmi_free` | | ends `nmi_hold`; changes A |
 | **The error page** | | |

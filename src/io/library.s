@@ -50,11 +50,13 @@
         .export r1_past_y               ; error.s's too
 
         .importzp r0, r1, r2
+        .import first_owner             ; memory.s's: the owner that ends
         .import load_file, load_segment, seg_want
         .importzp o65_handle
         .import mem_lock, mem_unlock, set_flag
         .import mem_dispose_handle, mem_owner_of
-        .import r1_at_r0, set_r1        ; memory.s's
+        .import r1_at_r0, word_at_r1, set_r1 ; memory.s's
+        .import column_bit              ; keyboard.s's: a bit for each of 8
 
 WIDGETS_MAX     = 12            ; known at once, in use or purgeable
 
@@ -74,7 +76,9 @@ users:      .res WIDGETS_MAX    ; TAKING while its own widgets are being taken
 marks:      .res WIDGETS_MAX    ; the applications among them, a bit each (bit_of);
                                 ; says nothing when there are no users
 want_bit:   .res 1              ; the bit of who asks now; 0: only counted
-look_first: .res 1              ; use_list's drive to look on first, or 0
+look_first: .res 1              ; the drive to look on first, or 0: use_list's,
+                                ; or that of the program whose segment is
+                                ; taken (find); for all that a call needs
 
 TAKING          = $81           ; the first user's 1, and bit 7
 MARKED          = 8             ; the applications a byte has bits for
@@ -160,9 +164,8 @@ slot        = read_it + 1               ; the slot being read into
 ;            not be read, Y then why, as use_list gives it
 ; ------------------------------------------------------------------------
 lib_use:
-        jsr     whose
-        ldy     #0
-        sty     why
+        jsr     whose                   ; why 0, Y too
+        sty     look_first              ; the system drive alone
         jsr     use
         ldy     why
         rts
@@ -206,15 +209,9 @@ hold_new:
         pha
         tax
         jsr     tag_list
-        ldx     look_first
-        lda     want_owner              ; find's, still this one's
-        beq     @shared
-@seg_drive:
-        ldx     #0                      ; seg_drive, written by find
-@shared:
         ldy     #0                      ; the widget's uses, no application's
         sty     want_bit
-        jsr     take_names
+        jsr     take_list
         pla
         tax
         pla
@@ -222,8 +219,7 @@ hold_new:
         lda     #1                      ; taken (C kept)
         sta     users,x
         bcc     have
-        jsr     drop                    ; take_names gave back those it took
-seg_drive   = @seg_drive + 1            ; the drive find's segment's program is on
+        jsr     drop                    ; take_list gave back those it took
 refused:
         sec
         rts
@@ -252,13 +248,11 @@ lib_find:
 tables:
         ldy     #TAG_CLASSES
         jsr     r1_at_r0
-        iny
-        lda     (r0),y
-        pha
-        iny
+        ldy     #TAG_ENTRIES + 1
         lda     (r0),y
         tax
-        pla
+        dey
+        lda     (r0),y
         clc
 done:
         rts
@@ -362,20 +356,9 @@ name_hi     = read_from + 5
 ;            an O65_ error (O65_NO_ROOM: no memory for it), or 0
 ; ------------------------------------------------------------------------
 use_list:
-        txa
-        pha
-        jsr     whose_list
-        pla
-        tax
-take_names:                             ; for who want_bit says
-        lda     #0
-        sta     why
-        lda     look_first
-        pha
         stx     look_first
+        jsr     whose_list              ; why 0
         jsr     take_list
-        pla                             ; look_first as it was (C kept)
-        sta     look_first
 @failed:
         lda     #0                      ; the name that failed, both written
         ldx     #0                      ; by take_list
@@ -477,11 +460,11 @@ release_names:
 ; got is not known: those stay in use, as giving back too many would take
 ; one from who uses it.
 ;
-; @param Y  the owner
+; The owner is first_owner, the first of those owner_end ends: with more of
+; them (a main program's end), all the libraries are forgotten before.
 ; ------------------------------------------------------------------------
 lib_end:
-        sty     @owner + 1
-        tya
+        lda     first_owner
         clc
         jsr     bit_of
         sta     @bit + 1
@@ -490,8 +473,7 @@ lib_end:
         txa
         pha
         lda     slot_owner,x
-@owner:
-        cmp     #0                      ; the owner, written above
+        cmp     first_owner
         beq     @segment
 @bit:
         lda     #0                      ; its bit, written above
@@ -520,19 +502,19 @@ lib_end:
         pha
         tax
 @forget:
-        lda     #0
-        sta     users,x
+        lda     #0                      ; the slot empty: whose it was says
+        sta     users,x                 ; nothing then
         sta     handle_hi,x
-        sta     slot_owner,x
         beq     @next                   ; always
 
 ; ------------------------------------------------------------------------
 ; Notes in want_bit which application asks: the one whose memory the name
-; (or, whose_list, the list r1) is in.
+; (or, whose_list, the list r1) is in. What every call from a program
+; starts with: no read has failed yet (why).
 ;
 ; @param A  the name, low byte (X high byte)
-; @return A  the name still, low byte (X high byte), and r1 too. Changes Y
-;            and r0.
+; @return A  the name still, low byte (X high byte), and r1 too; Y 0.
+;            Changes r0.
 ; ------------------------------------------------------------------------
 whose_list:
         lda     r1
@@ -541,6 +523,8 @@ whose:
         jsr     mem_owner_of            ; r1 the address
         jsr     bit_of
         sta     want_bit
+        ldy     #0
+        sty     why
         lda     r1
         ldx     r1 + 1
         rts
@@ -557,12 +541,7 @@ bit_of:
         cmp     #MARKED
         bcs     @none
         tax
-        lda     #0
-        sec
-@shift:
-        rol
-        dex
-        bpl     @shift
+        lda     column_bit,x
         rts
 @none:
         lda     #0
@@ -572,10 +551,10 @@ bit_of:
 ; Points r1 at the list of widgets the widget in slot X needs, in its tag.
 ; ------------------------------------------------------------------------
 tag_list:
-        jsr     slot_tag                ; A r0's high byte
-        sta     r1 + 1
-        lda     r0
+        jsr     slot_tag                ; A r0's low byte
         sta     r1
+        lda     r0 + 1
+        sta     r1 + 1
         ldy     #TAG_WIDGET
         .byte   $2C                     ; bit abs: skips the ldy
         ; fall through
@@ -629,36 +608,30 @@ find:
         ; A segment: its table, from its program's tag; its name is then its
         ; number in seg_want, a 0 after it.
         sta     seg_want + 2
-        iny
-        lda     (r1),y
+        ldy     #2
+        jsr     word_at_r1              ; its program's tag
         sta     r0
-        iny
-        lda     (r1),y
-        sta     r0 + 1
-        ldy     #TAG_SEGMENTS + 1
-        lda     (r0),y
+        stx     r0 + 1
+        ldy     #TAG_SEGMENTS
+        jsr     r1_at_r0                ; (A the high byte)
         sta     seg_table + 1
         beq     @none
-        sta     r1 + 1
-        dey
-        lda     (r0),y
+        lda     r1
         sta     seg_table
-        sta     r1
-        ldy     #SG_DEVICE
-        lda     (r1),y
-        sta     seg_drive
+        ldy     #SG_DEVICE              ; what it needs is looked for on its
+        lda     (r1),y                  ; program's drive first
+        sta     look_first
         .assert SG_OWNER = SG_DEVICE + 1, error, "find reads the owner after the drive"
         iny
         lda     (r1),y
         tay
+@segment:
         lda     #<(seg_want + 2)
         ldx     #>(seg_want + 2)
         bne     @named                  ; always
 @none:
-        lda     #OWNER_SYSTEM           ; the program has none: no slot's
-        sta     want_owner              ; owner, and load_segment fails
-        sec
-        rts
+        ldy     #OWNER_SYSTEM           ; the program has none: no slot's
+        bne     @segment                ; owner, and load_segment fails (always)
 @shared:
         lda     r1                      ; (Y still 0: no one's)
 @named:
@@ -710,17 +683,15 @@ no_widget:                              ; slot_tag's too
 slot_tag:
         lda     handle_hi,x
         beq     no_widget
-        sta     r0 + 1
+        sta     r1 + 1
         lda     handle_lo,x
-        sta     r0
+        sta     r1
         ldy     #1
-        lda     (r0),y
+        lda     (r1),y
         beq     no_widget               ; purged: its master pointer is 0
-        pha
-        dey
-        lda     (r0),y
-        sta     r0
-        pla
         sta     r0 + 1
+        dey
+        lda     (r1),y
+        sta     r0
         clc
         rts

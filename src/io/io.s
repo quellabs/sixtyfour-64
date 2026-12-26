@@ -9,13 +9,13 @@
         .include "nmi.inc"
 
         .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
-        .export io_end, io_end_from, io_drop
-        .export nmi_later, nmi_asked, nmi_held, nmi_again
+        .export io_end, io_drop
+        .export nmi_later, nmi_asked, nmi_again
         .export io_lo, io_hi            ; ext.s's, filled at the start
 
         .import ext_idle
-        .import set_r1, mem_owner_of    ; memory.s's
-        .importzp r0, r1, r2
+        .import set_r1, owned           ; memory.s's
+        .importzp r0, r1, r2, r3
 
 DRIVE_FIRST     = 8
 DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
@@ -37,10 +37,8 @@ last:       .res 2              ; and the newest
 io_lo:      .res DRIVES
 io_hi:      .res DRIVES
 
-queue:      .res 2              ; io_drop's: the queue
-at:         .res 2              ; and the request looked at
-nmi_asked:  .res 1              ; not 0: MAIN_NMI is to be called (nmi.inc)
-nmi_held:   .res 1              ; not 0: but not yet, nor may the NMI come
+nmi_asked:  .res 1              ; not 0: MAIN_NMI is to be called (nmi.inc);
+                                ; not while the NMI is held off (irq.s)
 
         .segment "HICODE"
 
@@ -85,16 +83,25 @@ begin_io:
         ldy     #RQ_DEVICE
         lda     (r0),y
         jsr     drive_known             ; X the drive
-        bcs     @no_device
-        lda     io_hi,x                 ; its extension's begin_io, less 1,
-        pha                             ; on the stack: the rts goes there
+        bcs     no_device
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Goes to the begin_io of a drive's extension with r0 in A and X: the
+; request, or with a high byte of 0 none (io_end).
+;
+; @param X  the drive's place in io_lo and io_hi
+; ------------------------------------------------------------------------
+to_extension:
+        lda     io_hi,x                 ; its address less 1, on the stack: the
+        pha                             ; rts goes there
         lda     io_lo,x
         pha
         lda     r0
         ldx     r0+1
         rts
 
-@no_device:
+no_device:
         lda     #IO_NO_DEVICE                   ; r0 is still the request
         ldy     #RQ_ERROR
         sta     (r0),y
@@ -149,11 +156,7 @@ queue_r0:
         lda     (r1),y
         beq     @first
         ldy     #2
-        lda     (r1),y
-        sta     r2
-        iny
-        lda     (r1),y
-        sta     r2+1
+        jsr     r2_at_r1
         ldy     #RQ_NEXT
         lda     r0
         sta     (r2),y
@@ -173,6 +176,21 @@ queue_r0:
         lda     r0+1
         sta     (r1),y
 queue_done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points r2 at what a queue holds: its first request, or its last.
+;
+; @param r1  the queue
+; @param Y   0: the first; 2: the last
+; @return Z  set when its high byte is 0; Y one more
+; ------------------------------------------------------------------------
+r2_at_r1:
+        lda     (r1),y
+        sta     r2
+        iny
+        lda     (r1),y
+        sta     r2+1
         rts
 
 ; ------------------------------------------------------------------------
@@ -210,8 +228,8 @@ io_take_reply:
 ; ------------------------------------------------------------------------
         .assert IO_OK = 0, error, "do_io's Z is IO_OK"
 do_io:
-        sta     @request + 1
-        stx     @request + 2
+        sta     waited_for
+        stx     waited_for + 1
         jsr     begin_io
 @wait:
         ldy     #RQ_DONE
@@ -219,14 +237,17 @@ do_io:
         bne     @done
         jsr     ext_idle
         bcs     @wait                   ; always: ext_idle ends with C set
+@request:
+        lda     $FFFF,y                 ; the request, written above
+        rts
 @done:
         ldy     #RQ_ERROR
         jsr     @request
-        ldx     #0                      ; no longer waited for (request_ended)
-        stx     @request + 2
+        ldx     #0                      ; no longer waited for (io_drop)
+        stx     waited_for + 1
         ldx     nmi_asked
         bne     @asked
-        cmp     #IO_OK
+        tay                             ; Z by it
         rts
 
         ; MAIN_NMI put off: called as if the NMI came just after the caller's
@@ -237,60 +258,47 @@ do_io:
         bne     @status
         inc     $0102,x
 @status:
-        cmp     #IO_OK
+        tay
         php
         sei
-        jmp     nmi_again
-@request:
-        lda     $FFFF,y                 ; the request, written above
-        rts
+        ; fall through
 
 waited_for  = @request + 1              ; the request do_io waits for
 
 ; ------------------------------------------------------------------------
+; Calls MAIN_NMI as nmi_asked says, C set for the keys and clear when it
+; put that off itself: the stack as an NMI leaves it, interrupts off.
+; nmi_asked is 0 after it, with no variable but itself: an NMI may come
+; anywhere here (nmi.inc).
+; ------------------------------------------------------------------------
+        .assert NMI_KEYS = 3 && NMI_LATER = 1, error, "nmi_again's shifts"
+nmi_again:
+        lsr     nmi_asked
+        lsr     nmi_asked               ; NMI_KEYS' other bit into C
+        jmp     MAIN_NMI
+
+; ------------------------------------------------------------------------
 ; Puts MAIN_NMI off (jump table): it may jump here in place of its rti,
-; its registers back. It is called again, with C set, when the next
+; its registers back. It is called again, with C clear, when the next
 ; interrupt ends, and when do_io returns, as a program that only reads or
 ; writes is hardly ever interrupted in its own code.
 ; ------------------------------------------------------------------------
 nmi_later:
-        pha
-        lda     #NMI_LATER
-        sta     nmi_asked
-        pla
+        inc     nmi_asked               ; NMI_LATER
         rti
 
 ; ------------------------------------------------------------------------
-; Calls MAIN_NMI as nmi_asked says, C set when it put that off itself: the
-; stack as an NMI leaves it, interrupts off.
-; ------------------------------------------------------------------------
-nmi_again:
-        pha
-        lda     nmi_asked
-        asl                             ; NMI_LATER into C
-        lda     #0
-        sta     nmi_asked
-        pla
-        jmp     MAIN_NMI
-
-; ------------------------------------------------------------------------
-; Forgets the requests of a program that ends (owner_end), before its
+; Forgets the requests of the programs that end (owner_end), before their
 ; memory goes: the replies waiting, and what the storage extensions hold.
 ;
 ; The one do_io waited for goes too, whoever made it (the kernel, reading
 ; a file for the program): a program ended by force leaves do_io, as the
 ; stack is started again. One that ends otherwise has none.
 ;
-; io_end_from does so for the owners from Y to A.
-;
-; @param Y  the owner
+; The programs are the allocator's owners that end (owned, memory.s).
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
 io_end:
-        tya
-io_end_from:
-        sty     first_owner
-        sta     last_owner
         lda     #<first
         ldx     #>first
         jsr     set_r1
@@ -303,117 +311,76 @@ io_end_from:
         beq     @next
         txa
         pha
-        jsr     @tell
+        lda     #0
+        sta     r0+1
+        jsr     to_extension
         pla
         tax
 @next:
         dex
         bpl     @drive
         rts
-@tell:
-        lda     io_hi,x                 ; its address less 1: the rts goes there
-        pha
-        lda     io_lo,x
-        pha
-        ldx     #0
-        rts
 
 ; ------------------------------------------------------------------------
 ; Takes the requests that io_end is about out of a queue (jump table, for
-; extensions: only when begin_io is called with X 0).
+; extensions: only when begin_io is called with X 0): the one do_io waited
+; for, and those that are, or whose view to reply to is, in the memory of
+; an owner that ends.
 ;
 ; @param r1  the queue, as io_queue's
-; Changes r0 to r2.
+; Changes r0 to r3.
 ; ------------------------------------------------------------------------
 io_drop:
-        lda     r1
-        sta     queue
+        lda     r1                      ; the queue, in r3 from here
+        sta     r3
         lda     r1+1
-        sta     queue + 1
+        sta     r3+1
 
         ; The queue made empty; those that stay are put in it again.
-        ldy     #1
-        lda     (r1),y
-        tax
+        ldy     #0
+        jsr     r2_at_r1                ; the request looked at
+        beq     @done
         lda     #0
         sta     (r1),y
-        dey
-        lda     (r1),y
+
+        ; The one after it and its view wait on the stack: io_queue clears
+        ; the first, and r2.
+        .assert RQ_NEXT = RQ_REPLY + 2, error, "io_drop takes RQ_REPLY and RQ_NEXT as one"
 @request:
-        sta     at
-        stx     at + 1
-        txa
-        beq     @done
-        jsr     request_ended           ; C clear: it goes
-        lda     at
-        sta     r0
-        lda     at + 1
-        sta     r0+1
-        ldy     #RQ_NEXT                ; the one after it, before io_queue
-        lda     (r0),y                  ; clears that
+        ldy     #RQ_NEXT + 1
+@keep:
+        lda     (r2),y
         pha
-        iny
-        lda     (r0),y
-        pha
-        bcc     @next
-        lda     queue
-        ldx     queue + 1
-        jsr     set_r1
-        jsr     queue_r0
-@next:
+        dey
+        cpy     #RQ_REPLY
+        bcs     @keep
+        pla
+        tay
         pla
         tax
-        pla
-        jmp     @request
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether the request at is one io_end is about: do_io waited for
-; it, or it or the view it replies to is in the memory of one of the
-; owners.
-;
-; @return C  clear when it is. Changes r0 and r1.
-; ------------------------------------------------------------------------
-request_ended:
-        lda     at
-        ldx     at + 1
+        tya
+        jsr     owned                   ; its view's owner ends: it goes
+        bcc     @next
+        lda     r2
+        ldx     r2+1
         cpx     waited_for + 1
         bne     @owner
         cmp     waited_for
-        clc
-        beq     owner_done
+        beq     @next
 @owner:
-        jsr     owner_ended
-        bcc     owner_done
-        lda     at
-        sta     r0
-        lda     at + 1
-        sta     r0+1
-        ldy     #RQ_REPLY + 1
-        lda     (r0),y
-        tax
-        dey
-        lda     (r0),y
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Tells whether an address is in the memory of one of the owners.
-;
-; @param A  the address, low byte (X high byte)
-; @return C  clear when it is
-; ------------------------------------------------------------------------
-owner_ended:
-        jsr     mem_owner_of
-        bcs     owner_done
-first_owner = * + 1
-        cmp     #0                      ; the first owner, written by io_end
-        bcc     not_ended
-        clc                             ; A less the last less 1: C clear when
-last_owner  = * + 1
-        sbc     #0                      ; at most the last, written there too
-        rts
-not_ended:
-        sec
-owner_done:
+        jsr     owned
+        bcc     @next
+        lda     r3
+        ldx     r3+1
+        jsr     set_r1
+        lda     r2
+        ldx     r2+1
+        jsr     io_queue
+@next:
+        pla
+        sta     r2
+        pla
+        sta     r2+1
+        bne     @request
+@done:
         rts

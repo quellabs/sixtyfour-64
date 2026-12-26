@@ -3451,7 +3451,7 @@ in the REU, below.)
       their kind and their probe at the start, are the system's and
       never go, so the address holds.
       Entry 0 of every kind is the kernel's: when owners' memory goes
-      (`mem_dispose_owner`, `mem_dispose_from`) each KEXT is told and
+      (`mem_dispose_owner`, `mem_dispose_owners`) each KEXT is told and
       gives back what it holds for them, so no one else needs to know
       about expansion memory. A kind's entries are only added to at the
       end; the byte before the table is their version (`KEXT_TABLE`).
@@ -3612,7 +3612,7 @@ in the REU, below.)
       are 2, 3 and 16 to 31, the table's "more" byte $FF, and every
       unit the system holds (table, map, pool, large places, the RAM
       disk's) is `OWNER_SYSTEM` (1), which the kernel never ends: the
-      widest end (`mem_dispose_from`, a new main program) starts at
+      widest end (`mem_dispose_owners`, a new main program) starts at
       `OWNER_LIBRARY`. A program's swapped blocks lie in system units
       and go through its master pointers instead.
     - **CALC64 the first program to use it** (2026-12-21, the user's
@@ -4004,7 +4004,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     entries for the kernel go back to the kernel's own, the libraries
     are forgotten and the replies waiting (their variables are in
     `MAINBSS`, cleared then), all memory from `OWNER_LIBRARY` on is given back
-    (`mem_dispose_from`), the screen is set up as at start
+    (`mem_dispose_owners`), the screen is set up as at start
     (`screen_reset`), and it is read through requests, booted and run.
     New owners: `OWNER_LIBRARY` (2) for libraries and widgets, which
     were the system's, and `OWNER_MAIN` (3) for the main program.
@@ -4015,7 +4015,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - Checked in VICE: a `-Main HELLO` disk runs it, and after two keys
     shows run 3 (read again each time); the desktop's disk as before
     (the filer, the calculator, the notepad's dialog). Unit test:
-    `mem_dispose_from` keeps the system's block. The pointer still
+    `mem_dispose_owners` keeps the system's block. The pointer still
     shows over `HELLO`: it moves into `DESKTOP` in 10c.
 - **10c: frames and the screen.** `frame_wait`, frame hooks
   (`frame_hook`, `frame_unhook`; the kernel's interrupt stays as it
@@ -4391,6 +4391,84 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
   - Checked in VICE by tracing each entry: both rounds twice a frame,
     the frame's once, in order; the main program ended and started again
     leaves each hook in once.
+
+  A seventh kernel size pass (2026-12-26): 166 bytes of the high area
+  (161 of code, 5 of variables), 1,036 free in it after; it had 870 left
+  once the requests, hooks and libraries of an ending program and the
+  NMI were built. 1 byte fewer in the zero page, and none added. The
+  start code grew by 17 bytes; the file on the disk is 65 bytes smaller
+  packed. What programs see of it: `MAIN_NMI` gets the keys with C set
+  and the call it put off with C clear, where it was the other way
+  round.
+  - **Holding the NMI off** (`nmi_hold`, 40 bytes to 9): CIA 2's timer A
+    counts 1 and may cause an NMI from the start on (`cias_off`), so
+    `nmi_hold` only starts it. The timer's control register, read back,
+    is 0 at all other times: that is how the kernel knows of the hold,
+    with no variable (`nmi_held` is gone). The vector is left alone: the
+    NMI's handler does nothing while held, which it looks at after the
+    RUN/STOP key, so RESTORE alone takes no cycle more. The wait for the
+    timer's NMI is a call of its own `rts`, 12 cycles in 3 bytes.
+  - **`nmi_asked` taken out with two shifts,** no register kept:
+    `NMI_KEYS` is 3 and `NMI_LATER` 1, the second shift's carry says
+    which, and `nmi_later` is one `inc`. Keys that come between the two
+    shifts still give the keys' carry, and leave one call more asked: a
+    press is never lost there, nor taken for the call put off.
+  - **The owners that end are noted once,** with the allocator
+    (`owners_to_end`), in the operands of its own range check. `owned`
+    says whether an address is in their memory, for the hooks and the
+    requests; the libraries and the KEXTs read them there. `io.s`'s own
+    check with its two operands, `hooks_end`'s compare, the allocator's
+    `req_last` in the zero page and what `kexts_ended` kept are gone.
+    A main program's end is `owners_end` from `OWNER_LIBRARY` to `$FF`
+    once `MAINBSS` is cleared: `io_end_from` and `mem_dispose_from` are
+    gone (`mem_dispose_owners` takes the first and the last).
+  - **`io_drop`** keeps the queue in `r3` and the request in `r2`, puts
+    the request's view and the one after it on the stack in one loop,
+    and tells there what goes (`request_ended` and the variables `queue`
+    and `at` are gone); it changes `r3` too now, as `begin_io` may.
+    `io_end` reaches an extension the way `begin_io` does
+    (`to_extension`). `do_io` gives Z by a `tay`.
+  - **`mem_owner_of`** turns away what is below the heap, or past where
+    it ever ends, before it walks, looks at a size of 0 first, and steps
+    with `next_block`. A block that runs past the heap's end no longer
+    ends the walk: an address in it is its owner's.
+  - **`hooks_end`** keeps its place in an operand and starts again from
+    the last hook when it took one out.
+  - **Libraries** (42): `why` is cleared for every call where the asker
+    is found (`whose`); the drive to look on first is kept for a whole
+    call, `use_list`'s or the one `find` reads from a segment's program,
+    with nothing saved round the list (`take_names` and `seg_drive` are
+    gone); an application's bit comes from the keyboard's table of
+    bits; a program with no segments is looked for as any other, and
+    not found; `slot_tag` reads through `r1`; an empty slot keeps the
+    owner it had.
+  - The tests follow: `test_frame`, `test_kext`, `test_memory`,
+    `test_segments`, `test_library`, `test_ending`.
+  - Checked in VICE, driven through its monitor: the desktop starts, a
+    drive's window lists the disk, CALC64 loads through the fast loader
+    (a checkpoint at the NMI's handler shows the timer's NMI arriving in
+    `nmi_hold`, before its `rts`); `nmi_asked` written as the handler
+    does, the desktop puts it off and then ends CALC64, which loads
+    again and closes; with HELLO as the main program, a key ends it and
+    it starts again, three times. Not checked: RESTORE itself, which the
+    monitor cannot press (the handler reads the key as before), and
+    nothing on a real C64.
+  - Looked at and not done: `reset` (8 bytes, the guide's way to start
+    the C64 again); the `MAIN_NMI` call after `do_io` as if it came at
+    an `rts` of the kernel's (2 bytes: the desktop needs the caller's
+    address there); the owners that end kept in the allocator's zero
+    page (9 bytes: an extension that makes a handle when told of the end
+    would change them); `kext_find` with the versions in a table (the
+    table is as large as the gain). A search of the listings for
+    instructions that repeat found two runs of 9 bytes, one taken
+    (`r2_at_r1`); no code left in the high area is the start's alone.
+  - Entries no program calls (`mem_reallocate`, `mem_purgeable`,
+    `mem_unpurgeable`, `key_down` and others) stay: the plan counts on
+    them (purgeable memory as a cache, keys held for a game).
+  - What earlier passes left for the user to decide: another unpacker
+    and the character set under the I/O chips are declined (the user,
+    2026-12-26). The event queue stays at 64 events for now; the
+    desktop's pointer no longer fills it ("One move waiting at most").
 
   A sixth kernel size pass (2026-12-26): 203 bytes of the high area
   (199 of code, 1 of constant data, 3 of variables), 1,415 free in it
@@ -5099,7 +5177,8 @@ second press counts only 15 frames after the first.
 
 - **The kernel's part:** the NMI only notes the keys (`nmi_asked`), and the
   next interrupt, when it ends, goes to `MAIN_NMI` with the stack as it
-  found it. `nmi_later`, in place of its `rti`, has it called again, C set.
+  found it, C set. `nmi_later`, in place of its `rti`, has it called again,
+  C clear.
   With interrupts off nothing would come: the keys again then go there
   from the NMI itself.
 - **The desktop's part:** `app_nmi` looks at the address, and tells a
