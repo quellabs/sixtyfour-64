@@ -4974,12 +4974,8 @@ RUN/STOP+RESTORE and a crash do not: they end it wherever it is
    from it, `FILER` itself neither. Between two blocks all is well. It
    cannot be mended afterwards: the drive goes on by itself while the C64
    lets DATA go, so no one knows how far it is.
-   *To do:* the ending waits until the piece of work is done: `app_nmi`
-   notes that it is asked for, and `ext_idle`, the allocator and the
-   desktop's lists look at that when they are done. The same keys again,
-   while it waits, end the application at once, as the wait may be for a
-   drive that never answers. To be designed: where it is noted, and at
-   what cost.
+   *To do:* the ending waits for a safe moment (*The NMI held off*,
+   below: designed, not built).
 3. **The events for it stayed** (built). A quit asked for and not come
    round was carried out on an empty slot; and the keys in the queue, that
    which closed the error page too, went to the window that came forward:
@@ -5010,6 +5006,55 @@ segment in use, the clipboard open, handles in the REU, which
 `test_segments`, `test_clip` and `test_swap` end an owner with. In VICE,
 with and without an REU: `NOTEPAD` ended while saving, in a dialog and at a
 BRK, then started and saving again.
+
+### The NMI held off
+
+(Designed 2026-12-26, for hole 2; not built, the user's yes awaited.)
+
+**What is safe is told by where the NMI came,** so the allocator, the
+desktop's lists and the extensions need no flag of their own, and nothing
+is added to their work. The address it interrupted is on the stack:
+
+- **In an application's own memory** (`mem_owner_of`, owner 16 or above):
+  end the active one at once, as now. None of the system's work is half
+  done then: the allocator, the loader and the serial bus call no
+  application, and the desktop's lists are whole when it calls a view.
+  This is the usual hang: a loop in the application.
+- **Anywhere else:** the ending is asked for, and the interrupted work
+  goes on. It is done at the first of these:
+  - an interrupt (some 100 a second) that finds the application's code
+    running;
+  - `do_io` returning to the application: one that only reads and writes
+    in a loop spends almost no time in its own code;
+  - `get_event`, when it is called: an application waiting in a dialog,
+    or one that has nothing to do.
+
+**The same keys again** while it waits end the application at once,
+wherever that is, as now: the way out when the system itself does not come
+back. RESTORE bounces, so a second press counts only some 15 frames after
+the first. What it breaks then may stay broken, a drive in the middle of a
+block among it.
+
+- **The kernel's part:** a new entry, `nmi_later`, which `MAIN_NMI` may
+  jump to in place of its `rti`. The interrupt's end, and `do_io`'s, then
+  go to `MAIN_NMI` once more with the stack as an NMI leaves it, C set to
+  tell it from the keys (clear). A game may use it too. Some 50 bytes, and
+  a test and a branch in each interrupt.
+- **The desktop's part:** `app_nmi` looks at the address, asks to be
+  called later, and tells a second press by the time; `get_event` looks
+  at the same note. The application is chosen when it is done, not when
+  it is asked, as the windows' list may be half linked then; with none
+  active the note is dropped. Some 60 bytes.
+- **What changes for the user:** RUN/STOP+RESTORE while a program is
+  loaded waits for the end of the load, some seconds; the hourglass
+  stays meanwhile. Pressed again, it does not wait.
+- **What it does not cover:** a library's private state, when it was
+  calling an application or was itself cut short by a second press.
+- **Tests:** `test_ending`, the address given: in the application, in the
+  system then in the application, from `do_io`, from `get_event`, a
+  second press, a bounce, no window. In VICE, the keys at a sweep of
+  moments through a load, a save and a compaction: each time the
+  application gone, the drive read again, `FILER` starting.
 
 ### A build that shows mistakes
 
@@ -5069,10 +5114,57 @@ needs it, or a leak has to be found; no program of its own for it.
 ### Order
 
 1. The test of ending an application, with holes 1, 3 and 4 (built).
-2. The NMI (hole 2), once designed.
+2. The NMI (hole 2), designed above.
 3. The debug build, before `CALC64`'s copying and pasting: that is where
    much is allocated with addresses at hand.
 4. The guides' marks; `MEMMAP` when wanted.
+
+## Idea: applications that work together
+
+(Ideas, not decided: from design notes of ChatGPT's the user brought on
+2026-12-26, held against what there is. Each needs its own design and the
+user's yes.) Their main point: what makes several programs an environment
+is that they work together, above all on documents.
+
+**What the notes ask, and what there is:**
+
+| The notes | Now | Left |
+|---|---|---|
+| Applications' life: states, cleaning up, a reason for the end | loading, running and ending; all an application has goes with its owner; the user is told why (*Robustness*) | suspended: *Swapping applications*. Named states only when that needs them |
+| Talking to each other | the clipboard; broadcasts to the desktop's windows; `app_open`, which starts an application or tells the running one, with **one byte** | a document handed over (below). Messages between two applications: when two need them |
+| Services outside the applications | the clipboard, settings, file dialogs, starting programs, libraries | documents to applications (below); printing (*Printing: open*). No notification service: a message box does |
+| Documents | file dialogs. `FILER` starts USR files, and does nothing with a document | the largest gap (below) |
+| Requests that do not wait | `begin_io`, queues, `CM_IO_DONE`, errors, time limits, dropping those of a program that ends | **no application uses it:** all wait in `do_io`, and everything stands still. Dropping one request |
+| Seeing the system | `MEMMAP`: memory by owner | the REU by owner, libraries' users (*Seeing it*), and requests out |
+
+**1. Opening a document.** A double click on one in `FILER` starts the
+application that made it, or tells the running one. It needs:
+
+- *a name handed over*: a drive and a file name, in place of `app_open`'s
+  one byte; kept by the desktop until the application has taken it, as
+  the caller may go meanwhile;
+- *which application*: Commodore DOS has only SEQ, PRG, USR and REL, so
+  the type alone says too little when two applications save SEQ. To
+  settle: by the type with one application for each, by an ending of the
+  name, or by the file's first bytes (sure, but the file is opened to
+  look);
+- *where that is written down*: in each application's tag (only known
+  once it is read from the disk) or in the settings (`SETTINGS`);
+- the applications' part: opening a file they did not ask for, with
+  unsaved work in the window, as their Open does.
+
+**2. Loading and saving without standing still,** with what is there:
+first `NOTEPAD`, as its files are small and its code is short. The window
+must refuse to close and its text to change meanwhile, and a request of
+its own be dropped when the user cancels. On a 1541 the gain is that the
+other applications go on; the file comes no sooner, rather later.
+
+**Not wanted** (the notes agree): permissions, protected processes, users,
+a manager of services.
+
+**Order, a proposal:** *Robustness* first, then opening documents, which
+shows most, then loading and saving in the background. The rest when
+something needs it.
 
 ## Risks
 
