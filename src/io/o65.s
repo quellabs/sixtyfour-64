@@ -32,8 +32,8 @@
 ; part's end fails with nothing written; the stream must end at the
 ; part's end exactly. So a packed part is unpacked into a block of its
 ; own size, as a plain one is read, and a file fits where one of its size
-; lay before. A stream's table must give no sequence of MAX_SEQUENCE * 2
-; or more (table_made), so a sequence is 1 to 63 bytes.
+; lay before. A stream's table is not checked: whatever lengths it gives,
+; each is counted before it is written.
 
         .include "memory.inc"
         .include "tag.inc"
@@ -42,22 +42,15 @@
         .include "segment.inc"
 
         .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back
-        .export get_crunched_byte, get_literal, take_sequence, table_made ; decrunch.s's
+        .export get_crunched_byte, get_literal, take_sequence ; decrunch.s's
         .export o65_segments, seg_want
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want, o65_owner
 
         .import mem_new_code, mem_new_data, mem_new_block
         .import mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
-        .import tabl_bi, tabl_lo
         .importzp zp_len_lo             ; decrunch.s's: a sequence's length
         .import ext_has_kind
         .importzp r0, r1
-
-; The longest sequence build.ps1 lets exomizer copy (its -M): it must be
-; $MAX_SEQUENCE there, and at most 256 (decrunch.s). A table made for it
-; reaches less than twice that (at most 58 for 32), which build.ps1
-; checks for every stream.
-MAX_SEQUENCE    = 32
 
 ; The header's fields after the marker and version, as kept in head.
 O_MODE          = 0
@@ -120,7 +113,6 @@ o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 left:       .res 2              ; bytes still to copy, clear or unpack
 option      = left              ; the type of an option skipped, while left is free
 stack_at:   .res 1              ; the stack in read_header, to fail out
-got:        .res 1              ; table_made's bits
 
 ; start_part finds a part's segment from its length's field.
         .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
@@ -178,42 +170,6 @@ o65_load:
 @done:
         pla
         plp
-        rts
-
-; ------------------------------------------------------------------------
-; Checks the decruncher's table, called by it once that is made: every
-; length entry starts after the one before it, so none starts at 256 or
-; more (an entry of 8 bits or more leaves the next one's low byte as it
-; is, a sum past 255 makes it smaller; the entries' high bytes are gone
-; by now: decrunch.s), and the last, of fewer than 8 bits (bit 7 clear),
-; reaches less than MAX_SEQUENCE * 2, its bits the 1s after bit 7. Else it
-; fails (O65_BAD). It stands here for its branches to reach bad.
-;
-; @return X  0
-; ------------------------------------------------------------------------
-table_made:
-        ldx     #15
-@entry:
-        lda     tabl_lo - 1,x
-        cmp     tabl_lo,x
-        bcs     bad
-        dex
-        bne     @entry                  ; X 0 after it
-        lda     tabl_bi + 15
-        asl
-        bcs     bad
-        sta     got
-        lda     #1
-@bit:
-        asl     got
-        bcc     @counted
-        asl
-        bcc     @bit                    ; always: at most 7 bits
-@counted:
-        adc     tabl_lo + 15            ; C clear
-        bcs     bad
-        cmp     #MAX_SEQUENCE * 2
-        bcs     bad
         rts
 
 ; ------------------------------------------------------------------------
@@ -682,21 +638,24 @@ get_crunched_byte:
 ; ------------------------------------------------------------------------
 ; Counts a sequence off the part before the decruncher copies it: one that
 ; would go past the part's end fails (O65_BAD), unwritten. Its length is
-; 1 to 63 (table_made).
+; a byte, and 0 is 256: what the decruncher's loop copies for it. A
+; garbled table may give any.
 ;
-; @return X  the length. Keeps Y.
+; @return X  the length (0: 256). Keeps Y.
 ; ------------------------------------------------------------------------
 take_sequence:
+        ldx     zp_len_lo
+        beq     @page                   ; 256: a page off left
         lda     left
         sec
         sbc     zp_len_lo
         sta     left
         bcs     @fits
+@page:
         lda     left + 1
         beq     bad_far                 ; none left to borrow from
         dec     left + 1
 @fits:
-        ldx     zp_len_lo
         rts
 
 ; ------------------------------------------------------------------------

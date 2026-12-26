@@ -7,14 +7,13 @@
 ; build.ps1 puts the high bytes of the 16 length entries, which only the
 ; making of those entries reads (no length has a high byte here), where
 ; the low bytes of the last 16 entries are written after them.
-; build.ps1 packs with sequences of at most 32 bytes (exomizer's -M, the
-; loader's MAX_SEQUENCE), so it is built for none over 256: it keeps no
-; high byte of a length.
-; The loader checks a stream through calls build.ps1 puts in: its table,
-; once made (table_made, X 0 after it), and what it is about to write. A
-; literal comes from get_literal, and a sequence's length from
-; take_sequence (in X, as the ldx it stands for), each counted off the
-; part first: nothing is written past the part's end.
+; build.ps1 packs with sequences of at most 32 bytes (exomizer's -M), so
+; it is built for none over 256: it keeps no high byte of a length.
+; The loader checks what a stream is about to write, through two calls
+; build.ps1 puts in. A literal comes from get_literal, and a sequence's
+; length from take_sequence (in X, as the ldx it stands for; 0 is 256),
+; each counted off the part first: nothing is written past the part's
+; end, whatever the stream and its table say.
 
 UNPACK_ZP       = $10
 
@@ -24,11 +23,10 @@ LITERAL_SEQUENCES_NOT_USED = 1  ; exomizer's -c
 DONT_REUSE_OFFSET = 1           ; and -P 7
 
         .importzp r0
-        .import table_made, get_literal, take_sequence
+        .import get_literal, take_sequence
 
         .segment "HICODE"
         .include "exodecrunch.s"
 
-        .export tabl_bi, tabl_lo
         .exportzp zp_len_lo             ; take_sequence's: the length
         .assert tabl_hi + 16 = tabl_lo + 52 && * = tabl_hi + 52, error, "build.ps1's shorter table"

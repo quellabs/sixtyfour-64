@@ -82,6 +82,26 @@ rest_short_end:
 table_bad:  .incbin "spoilt_table.o65"
 table_bad_end:
 
+; Where packed_rest's three streams start in it (build.ps1): the text's,
+; the data's and the tables'.
+streams:    .incbin "packed_rest.at"
+garbled:    .byte 0, 2, 0, 0    ; the stream a round garbles: its place in streams
+
+; Garbling it (garbled_checks).
+ROUNDS      = 400               ; (some 170,000 cycles each, of the 200 million a test gets)
+FILE_SIZE   = packed_rest_end - packed_rest
+GUARD       = 16                ; bytes after the heap, watched
+GUARD_BYTE  = $A5
+
+        .segment "BSS"
+
+seed:   .res 2                  ; the random number
+rounds: .res 2                  ; still to go
+spoil:  .res 1                  ; bytes still to garble
+range:  .res 2                  ; a place is below it
+base:   .res 2                  ; the stream garbled, in buf
+buf:    .res (FILE_SIZE / 256 + 1) * 256        ; the file's copy, in whole pages
+
         .segment "DATA"
 
 ; Calls the routine whose address is written into it.
@@ -176,6 +196,7 @@ _main:
         jsr     spoilt_checks
         jsr     big_bss_checks
         jsr     exact_checks
+        jsr     garbled_checks
 
         lda     #0
         tax
@@ -549,6 +570,178 @@ exact_checks:
         ldx     o65_text + 1
         EXPECT_AX_VAR before
         jmp     heap_walk
+
+; ------------------------------------------------------------------------
+; Garbled streams: the sample packed with its tables, two bytes of it
+; changed, other ones each round, by a random number: in the table the
+; text's stream starts with, anywhere in the data's stream, or anywhere in
+; the text's. Whatever the loader makes of it (refused, or loaded with
+; wrong bytes and given back), the heap is whole after, all of it is free
+; again and the bytes after the heap are as they were: no stream, whatever
+; its table says, has the decruncher write past its part.
+; The relocation tables' stream is left as it is: the loader fixes what a
+; relocation table says (relocate), so a garbled one that unpacks to its
+; size may have it change bytes anywhere.
+; ------------------------------------------------------------------------
+garbled_checks:
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+        lda     #1                      ; the master pointers' group, which
+        ldx     #0                      ; stays once made, made first
+        ldy     #OWNER
+        jsr     mem_new_handle
+        jsr     mem_dispose_handle
+        jsr     mem_largest
+        sta     before
+        stx     before + 1
+
+        ldx     #GUARD - 1
+        lda     #GUARD_BYTE
+@guard:
+        sta     TEST_END,x
+        dex
+        bpl     @guard
+
+        lda     #<ROUNDS
+        sta     rounds
+        lda     #>ROUNDS
+        sta     rounds + 1
+        lda     #$E1
+        sta     seed
+        sta     seed + 1
+        inc     check                   ; 111: all the rounds
+
+@round:
+        ; A fresh copy of the file.
+        lda     #<packed_rest
+        sta     src
+        lda     #>packed_rest
+        sta     src + 1
+        lda     #<buf
+        sta     p
+        lda     #>buf
+        sta     p + 1
+        ldx     #FILE_SIZE / 256 + 1
+        ldy     #0
+@copy:
+        lda     (src),y
+        sta     (p),y
+        iny
+        bne     @copy
+        inc     src + 1
+        inc     p + 1
+        dex
+        bne     @copy
+
+        ; The round's two low bits: the text's stream (0, 2, 3) or the
+        ; data's (1), up to where the next one starts; of the text's only
+        ; its first 32 bytes (0), its table (26 bytes) among them.
+        lda     rounds
+        and     #3
+        tay
+        ldx     garbled,y
+        lda     streams + 2,x
+        sec
+        sbc     streams,x
+        sta     range
+        lda     streams + 3,x
+        sbc     streams + 1,x
+        sta     range + 1
+        lda     streams,x
+        clc
+        adc     #<buf
+        sta     base
+        lda     streams + 1,x
+        adc     #>buf
+        sta     base + 1
+        tya
+        bne     @whole
+        sta     range + 1
+        lda     #32
+        sta     range
+@whole:
+
+        lda     #2
+        sta     spoil
+@spoil:
+        jsr     random                  ; a place below 1024, and below range
+        lda     seed + 1
+        and     #3
+        tax
+        ldy     seed
+        tya
+        cmp     range
+        txa
+        sbc     range + 1
+        bcs     @spoil                  ; not below the range: another
+        tya
+        clc
+        adc     base
+        sta     p
+        txa
+        adc     base + 1
+        sta     p + 1
+        jsr     random
+        lda     seed
+        ldy     #0
+        sta     (p),y
+        dec     spoil
+        bne     @spoil
+
+        LOAD    buf, buf + FILE_SIZE, 0
+        bcs     @refused
+        jsr     o65_give_back
+@refused:
+        lda     check
+        pha
+        jsr     heap_walk               ; (counts itself: not here)
+        pla
+        sta     check
+        jsr     mem_largest
+        cmp     before
+        bne     @fail
+        cpx     before + 1
+        bne     @fail
+        ldx     #GUARD - 1
+@watched:
+        lda     TEST_END,x
+        cmp     #GUARD_BYTE
+        bne     @fail
+        dex
+        bpl     @watched
+
+        lda     rounds
+        bne     @more
+        dec     rounds + 1
+@more:
+        dec     rounds
+        lda     rounds
+        ora     rounds + 1
+        beq     @done
+        jmp     @round
+@done:
+        rts
+@fail:
+        jmp     fail
+
+; ------------------------------------------------------------------------
+; Makes seed the next random number: 8 steps of a shift register of 16
+; bits. Changes A and Y.
+; ------------------------------------------------------------------------
+random:
+        ldy     #8
+@bit:
+        lsr     seed + 1
+        ror     seed
+        bcc     @next
+        lda     seed + 1
+        eor     #$B4
+        sta     seed + 1
+@next:
+        dey
+        bne     @bit
+        rts
 
 ; ------------------------------------------------------------------------
 ; Gives the size of a block less its header.
