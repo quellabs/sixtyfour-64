@@ -38,7 +38,7 @@
         .include "tag.inc"
         .include "segment.inc"
 
-        .export lib_find, lib_use, lib_release
+        .export lib_find, lib_use, lib_release, lib_users
         .export use_list, release_list, skip_name
         .export lib_end, seg_table
         .export r1_past_y               ; error.s's too
@@ -236,6 +236,19 @@ tables:
         pla
         clc
 done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells how many users a widget has (jump table).
+;
+; @param A  its name, ending in 0, low byte (X high byte)
+; @return A  how many (0: it may be thrown away); C set when it is not in
+;            memory
+; ------------------------------------------------------------------------
+lib_users:
+        jsr     find
+        bcs     done
+        lda     users,x
         rts
 
 ; ------------------------------------------------------------------------

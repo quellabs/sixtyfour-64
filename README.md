@@ -41,7 +41,8 @@ memory, is off until turned on there, and needs `REU` on). `APPEARANCE`
 chooses the desktop's pattern, its colour and the border's. `MEMMAP` shows
 the memory as a map, in colours for whose each block is, and follows it as
 programs come and go; click a block, or go through them with the cursor
-keys, to see which program's it is, its size and whether it can move.
+keys, to see which program's it is, its size and whether it can move, a
+library's users, and what its owner has in the REU.
 
 `CALC64` is a spreadsheet of 26 columns and 255 rows, with decimal
 numbers and formulas (`=SUM(A1:A9)*2`; also `MAX`, `MIN`, `COUNT` and

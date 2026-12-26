@@ -77,12 +77,12 @@ byte:       .res 1              ; a byte copied alone
 unit:       .res 2              ; walk's: the unit visited,
 chunk:      .res 1              ; the table's page in buf,
 dirty:      .res 1              ; not 0: buf changed
-want:       .res 2              ; x_alloc's units; x_free's handle
+want:       .res 2              ; x_alloc's units; x_free's handle; x_owned's count
 owner:      .res 1              ; the owner
 run_start:  .res 2              ; x_alloc's: the free units found
 run_len:    .res 2
 mode:       .res 1              ; free_visit's: MODE_
-clearing:   .res 1              ; not 0: in a block being freed
+clearing:   .res 1              ; not 0: in a block being freed, or counted
 saves:      .res 9              ; probe_size's: the bytes it wrote over,
 banks:      .res 1              ; the bank it tries, and the one it puts
 undo:       .res 1              ; back (counted as saves are)
@@ -116,6 +116,7 @@ entries:
         jmp     x_look                  ; XM_LOOK
         jmp     x_in                    ; XM_IN
         jmp     x_drop                  ; XM_DROP
+        jmp     x_owned                 ; XM_OWNED
 
 ; ------------------------------------------------------------------------
 ; Is an REU there? Reading it is not enough (with nothing there a read
@@ -539,6 +540,57 @@ free_visit:
 @kept:
         clc
         rts
+
+; ------------------------------------------------------------------------
+; Counts the units an owner has (XM_OWNED): a loop of its own, as walk
+; takes half a second for the 4096 units of 16 MiB.
+;
+; @param Y  the owner
+; @return A  how many, low byte (X high byte); C clear
+; ------------------------------------------------------------------------
+x_owned:
+        sty     owner
+        lda     #0
+        sta     want
+        sta     want + 1
+        sta     clearing
+        sta     chunk
+@chunk:
+        lda     #CMD_FETCH
+        jsr     table_io
+        ldy     clearing                ; Y not 0: in a block of the owner's
+        ldx     #0
+@unit:
+        lda     buf,x
+        beq     @not                    ; OWNER_NONE
+        cmp     #MORE
+        beq     @more
+        cmp     owner
+        bne     @not
+        ldy     #1
+@more:
+        tya
+        beq     @next
+        inc     want
+        bne     @next
+        inc     want + 1
+        bne     @next                   ; always
+@not:
+        ldy     #0
+@next:
+        inx
+        cpx     units                   ; the low byte: 0 from 256 units on,
+        bne     @unit                   ; which are whole pages
+        sty     clearing
+        inc     chunk
+        lda     chunk
+        cmp     units + 1
+        bcc     @chunk
+        lda     want
+        ldx     want + 1
+        clc
+        rts
+        .assert OWNER_NONE = 0, error
 
 ; ------------------------------------------------------------------------
 ; Calls a routine for each unit's byte in the table, in order, a piece of

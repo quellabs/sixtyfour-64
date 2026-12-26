@@ -15,7 +15,7 @@
 
         .export _main, load_file, load_segment, ext_has_kind
         .import _exit, clear_zp
-        .import lib_find, lib_use, lib_release
+        .import lib_find, lib_use, lib_release, lib_users
         .import o65_load
         .importzp o65_want
         .import mem_init, mem_new_block, mem_dispose_block
@@ -150,6 +150,7 @@ _main:
         jsr     widget_checks
         jsr     refusal_checks
         jsr     purge_checks
+        jsr     users_checks
         lda     #0
         tax
         rts
@@ -266,6 +267,27 @@ purge_checks:
         EXPECT_A 2
         WITH    lib_find, libone_name
         EXPECT_CC
+        rts
+
+; ------------------------------------------------------------------------
+; How many users a library has (after purge_checks: WIDGETONE in use, and
+; LIBONE for it): the widgets needing it count, reading it does not.
+; ------------------------------------------------------------------------
+users_checks:
+        WITH    lib_users, widgetone_name
+        EXPECT_CC
+        EXPECT_A 1
+        WITH    lib_use, libone_name
+        WITH    lib_users, libone_name
+        EXPECT_A 2
+        WITH    lib_release, widgetone_name
+        WITH    lib_users, libone_name
+        EXPECT_A 1
+        WITH    lib_users, widgetone_name
+        EXPECT_CC                       ; still in memory
+        EXPECT_A 0
+        WITH    lib_users, nosuch_name
+        EXPECT_CS
         rts
 
 ; ------------------------------------------------------------------------

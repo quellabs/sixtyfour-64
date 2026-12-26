@@ -1373,7 +1373,7 @@ new_group:
         lda     #MP_GROUP_SIZE
         ldx     #0
         jsr     set_want
-        lda     #BK_FIXED | BF_LOCKED   ; not a plain one, so it stays low
+        lda     #BK_GROUP              ; not a plain one, so it stays low
         jsr     new_fixed
         bcs     @done
         jsr     set_r1

@@ -113,3 +113,4 @@
         J       nmi_later               ; MAIN_NMI's way out: call it again, C set, a moment later
         J       nmi_hold                ; RESTORE does nothing until nmi_free is called (for
         J       nmi_free                ; extensions, for some ms at most); both change A
+        J       lib_users               ; A/X a library's name: A its users; C not in memory

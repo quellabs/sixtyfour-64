@@ -22,6 +22,7 @@ T_FREE      = $A000
 T_FREE_2    = $A400
 T_SMALL     = $B000
 T_REST      = $B040
+T_GROUP     = T_FREE_2          ; at the end: a group of master pointers
 
         .segment "ROOM"         ; MAIN_ROOM: the desktop's jump table, then
         .res    CLASS_TABLE + 12 * 16 - MAIN_ROOM       ; the classes
@@ -30,6 +31,9 @@ T_REST      = $B040
 
 t_check:    .res 1
 t_draws:    .res 1
+t_units:    .res 1              ; expansion memory's free units
+t_count:    .res 1              ; the library's users
+t_asked:    .res 1              ; times XM_OWNED was asked
 t_master:   .res MP_SIZE
 t_lines:    .res INFO_ROWS * 40         ; what write_row wrote
 t_end:
@@ -122,6 +126,14 @@ _main:
         STAND_IN buf_fill, t_fill
         STAND_IN buf_text, t_text
         STAND_IN write_row, t_write
+        STAND_IN kext_find, t_find
+        STAND_IN lib_users, t_users
+        lda     #200
+        sta     t_units
+        lda     #1
+        sta     t_count
+        lsr     a
+        sta     t_asked
 
         ; The heap.
         ldx     #0
@@ -156,6 +168,7 @@ _main:
         sta     t_master + MP_ADDRESS + 1
 
         ; The cells, the system's block picked at first.
+        jsr     find_memory
         jsr     make_map
         CELL    $0000, C_NONE
         CELL    $0180, C_NONE
@@ -176,15 +189,19 @@ _main:
         EXPECT_WORD largest, HEAP_END - T_REST
         jsr     draw_info
         LINE    3, "Free 10176, largest block 6080"
-        LINE    4, "$0200-$7FFF, 32256 bytes"
-        LINE    5, "System"
-        LINE    6, "Fixed"
+        LINE    4, "REU 800 of 16000 KB free"
+        LINE    5, "$0200-$7FFF, 32256 bytes"
+        LINE    8, "In the REU: 4 KB taken"
+        EXPECT  t_asked, 1
+        LINE    6, "System"
+        LINE    7, "Fixed"
 
         ; The same again: nothing to draw.
         lda     #0
         sta     t_draws
         jsr     refresh
         EXPECT  t_draws, 0
+        EXPECT  t_asked, 1              ; nor to ask the REU's KEXT
 
         ; The blocks one by one.
         KEY     KEY_RIGHT
@@ -192,25 +209,34 @@ _main:
         EXPECT_WORD picked, T_LIBRARY
         CELL    HEAP_LOW, C_SYSTEM
         CELL    T_LIBRARY, C_LIBRARY | C_PICKED
-        LINE    5, "SHELF, its program"
-        LINE    6, "Stays, purgeable"
+        LINE    6, "SHELF, its program"
+        LINE    7, "Stays, purgeable, 1 user"
+        LINE    8, "In the REU: 8 KB taken"
+        lda     #0                      ; its users change: seen
+        sta     t_draws
+        sta     t_count
+        jsr     refresh
+        EXPECT  t_draws, 2
+        LINE    7, "Stays, purgeable, 0 users"
         KEY     KEY_RIGHT
-        LINE    5, "TESTER, its program"
-        LINE    6, "Stays, locked"
+        LINE    6, "TESTER, its program"
+        LINE    7, "Stays, locked"
+        LINE    8, "In the REU: 64 KB taken"
         KEY     KEY_RIGHT
-        LINE    5, "TESTER, its data"
-        LINE    6, "Fixed"
+        LINE    6, "TESTER, its data"
+        LINE    7, "Fixed"
         KEY     KEY_RIGHT
         EXPECT_WORD picked, T_FREE
-        LINE    4, "$A000-$AFFF, 4096 bytes"
-        LINE    5, "Free"
-        LINE    6, " "
+        LINE    5, "$A000-$AFFF, 4096 bytes"
+        LINE    6, "Free"
+        LINE    7, " "
+        LINE    8, " "
         KEY     KEY_RIGHT
         EXPECT_WORD picked, T_SMALL
         CELL    T_SMALL, C_FREE | C_STARTS | C_PICKED
-        LINE    4, "$B000-$B03F, 64 bytes"
-        LINE    5, "TESTER, its memory"
-        LINE    6, "Moves, locked, purgeable, swappable"
+        LINE    5, "$B000-$B03F, 64 bytes"
+        LINE    6, "TESTER, its memory"
+        LINE    7, "Moves, locked, purgeable, swappable"
         lda     #0
         sta     t_draws
         jsr     refresh                 ; its cell is no change
@@ -273,6 +299,45 @@ _main:
         jsr     refresh
         CELL    HEAP_END - 128, C_APPLICATION
 
+        ; Handles out in expansion memory: two of the picked block's owner,
+        ; one of the library's; one not in use does not count, nor does one
+        ; whose block is in the heap.
+        lda     #<(T_REST - T_SMALL)
+        sta     T_SMALL
+        ldx     #t_group_end - t_group - 1
+@group:
+        lda     t_group,x
+        sta     T_GROUP,x
+        dex
+        bpl     @group
+        CLICK   1, 11
+        KEY     KEY_LEFT
+        EXPECT_WORD picked, T_SMALL
+        EXPECT_WORD out_all, 3
+        EXPECT_WORD out, 2
+        LINE    4, "REU 800 of 16000 KB free, 3 out"
+        LINE    8, "In the REU: 64 KB taken, 2 out"
+        lda     #0
+        sta     t_draws
+        sta     T_GROUP + HEADER + GROUP_ENTRIES + MP_ADDRESS + 1
+        jsr     refresh                 ; one back: seen
+        EXPECT  t_draws, 2
+        EXPECT_WORD out_all, 2
+        EXPECT_WORD out, 1
+        lda     #199                    ; units taken: seen
+        sta     t_units
+        jsr     refresh
+        EXPECT  t_draws, 4
+        LINE    4, "REU 796 of 16000 KB free, 2 out"
+
+        ; Without expansion memory.
+        lda     #0
+        sta     xm_there
+        sta     t_asked
+        KEY     KEY_LEFT
+        LINE    4, "No expansion memory"
+        EXPECT  t_asked, 0
+
         lda     #0
         tax
         rts
@@ -283,6 +348,45 @@ t_fail:
         jmp     _exit
 
 t_nothing:
+        rts
+
+; The kernel's: the memory KEXT's entries, and a library's users.
+t_find:
+        lda     #<t_entries
+        ldx     #>t_entries
+        ldy     #XM_VERSION
+        clc
+        rts
+t_entries:
+        .res    3 * XM_SIZE
+        jmp     t_size
+        .res    3 * (XM_OWNED - XM_SIZE - 1)
+        jmp     t_owned
+t_size:
+        lda     #<4000
+        sta     r0
+        lda     #>4000
+        sta     r0 + 1
+        lda     t_units
+        ldx     #0
+        rts
+t_owned:
+        inc     t_asked
+        ldx     #0
+        tya                             ; owner 16 has 16 units
+        rts
+t_users:
+        sta     r0                      ; the name asked for is SHELF
+        stx     r0 + 1
+        ldy     #4
+        lda     (r0),y
+        cmp     #'F'
+        bne     @none
+        lda     t_count
+        clc
+        rts
+@none:
+        sec
         rts
 
 ; draw_view_of: draws what is under the map, and counts.
@@ -363,6 +467,23 @@ t_heap:
         BLOCK_AT T_SMALL, T_REST, BK_HANDLE | BF_LOCKED | BF_PURGEABLE | BF_SWAP, 16, t_master
         BLOCK_AT T_REST, HEAP_END, BK_FREE, 0, 0
 t_heap_end:
+
+; A group of master pointers, the first five in use or once in use, and a
+; free block to where the one before it ended.
+t_group:
+        .word   HEADER + MP_GROUP_SIZE
+        .byte   BK_GROUP, OWNER_SYSTEM
+        .word   0, 0
+        .byte   5, MP_OUT, 16, 0
+        .byte   0, MP_OUT, OWNER_LIBRARY, 1
+        .byte   6, MP_OUT, OWNER_NONE, 0
+        .byte   0, >T_SMALL, 16, 0
+        .byte   7, MP_OUT, 16, 0
+        .res    MP_GROUP_SIZE - GROUP_ENTRIES - 5 * MP_SIZE
+        .word   T_SMALL - T_GROUP - HEADER - MP_GROUP_SIZE
+        .byte   BK_FREE, OWNER_NONE
+        .word   0
+t_group_end:
 
 t_library_tag:
         .byte   "64", API_VERSION, KIND_LIBRARY, 1
