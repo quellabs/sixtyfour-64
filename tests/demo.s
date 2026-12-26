@@ -57,11 +57,11 @@ L_MAX    = 32
         .segment "DATA"
 
 
-window1:    WINDOW 4, 2, 20, 8, title1, 1, WF_ALL, edit_list, commands1
+window1:    WINDOW 4, 2, 20, 8, title1, WF_ALL, edit_list, commands1
 line1:      LINE   16, "Type here"
-window2:    WINDOW 14, 6, 22, 10, title2, 2, WF_ALL, window_list, commands2
+window2:    WINDOW 14, 6, 22, 10, title2, WF_ALL, window_list, commands2
 line2:      LINE   18, "Shadows on me"
-window3:    WINDOW 2, 12, 18, 8, title3, 3, WF_ALL, edit_list, commands3
+window3:    WINDOW 2, 12, 18, 8, title3, WF_ALL, edit_list, commands3
 line3:      LINE   14, "No Clear here"
 
 ; The test dialog: one of each control, the tab order as put in.
@@ -178,9 +178,12 @@ title1:     .byte " Window one ", 0
 title2:     .byte " Window two ", 0
 title3:     .byte " Window three ", 0
 
-; The windows, each with its line, back to front.
+; The windows, each with its line, back to front; and their numbers, which
+; the demo gives them as it puts them on the desktop itself (open_window
+; numbers an application's).
 windows:    .word window3, window2, window1
 lines:      .word line3, line2, line1
+numbers:    .byte 3, 2, 1
 WINDOWS = 3
 
         .segment "CODE"
@@ -234,6 +237,11 @@ put_window:
         sta     self+1
         txa
         pha
+        lsr     a
+        tay
+        lda     numbers,y
+        ldy     #W_NUMBER
+        sta     (self),y
         jsr     window_init
         pla
         tax

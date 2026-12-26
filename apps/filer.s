@@ -62,13 +62,14 @@ COPY_BLOCK      = 254           ; bytes copied at a time
 
         APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
-; A drive's window: its list box and scroll bar. Its number is the
-; window's (W_NUMBER) less 1. Every drive's opens at the same place.
+; A drive's window: its list box and scroll bar, then which drive window
+; it is (DRIVE_INDEX). Every drive's opens at the same place.
 .macro DRIVE_WINDOW number
-        WINDOW_OF filer_class, 1, 1, 26, 16, .ident(.sprintf("title%d", number)), number + 1, WF_ALL, menu_list, 0
+        WINDOW_OF filer_class, 1, 1, 26, 16, .ident(.sprintf("title%d", number)), WF_ALL, menu_list, 0
         LIST_BOX 1, 1, 23, 14, .ident(.sprintf("bar%d", number)), GF_GROW_SIZE, draw_size
 .ident(.sprintf("bar%d", number)):
         SCROLL_BAR 24, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
+        .byte   number
 .endmacro
 
         .segment "DATA"
@@ -79,8 +80,9 @@ window2:    DRIVE_WINDOW 2
 window3:    DRIVE_WINDOW 3
 window4:    DRIVE_WINDOW 4
 DRIVE_SIZE  = window1 - window0
-LIST        = DRIVE_SIZE - LISTBOX_SIZE - SCROLLBAR_SIZE        ; its list box
-BAR         = DRIVE_SIZE - SCROLLBAR_SIZE                       ; its bar
+DRIVE_INDEX = DRIVE_SIZE - 1                                    ; which one it is
+BAR         = DRIVE_INDEX - SCROLLBAR_SIZE                      ; its bar
+LIST        = BAR - LISTBOX_SIZE                                ; its list box
 
 ; The dialogs: a new name; a name and the drive to copy to. Both input
 ; lines lie within a page of name_input (file_to_input).
@@ -390,14 +392,12 @@ part_to_target:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets index to the drive window self is (its number less 1).
+; Sets index to the drive window self is.
 ; ------------------------------------------------------------------------
 self_to_index:
-        ldy     #W_NUMBER
+        ldy     #DRIVE_INDEX
         lda     (self),y
-        tax
-        dex
-        stx     index
+        sta     index
         rts
 
 ; ------------------------------------------------------------------------

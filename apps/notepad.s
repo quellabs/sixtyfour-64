@@ -51,7 +51,7 @@ CM_NOTEPAD_QUIT = CM_USER + 3
 
         .segment "DATA"
 
-window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, 5, WF_ALL, file_list, commands
+window:     WINDOW_OF notepad_class, 2, 3, 36, 18, title, WF_ALL, file_list, commands
 memo:       VIEW   text_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST, GF_GROW_SIZE
             .word  0, 0, 0, 0, 0, 0 ; no text yet
             .byte  0, 0

@@ -3,7 +3,9 @@
 ; The frame record follows the window's; window_init puts it in.
 
 W_TITLE         = GROUP_SIZE    ; 2: its title, ended by 0
-W_NUMBER        = GROUP_SIZE + 2 ; 1: 1 to 9, C=+number brings it forward; or 0
+W_NUMBER        = GROUP_SIZE + 2 ; 1: its number while open, 1 to 9, which
+                                 ; open_window gives it: C=+number brings
+                                 ; it forward; 0 for none
 W_FLAGS         = GROUP_SIZE + 3 ; 1: WF_ bits
 W_ZOOM          = GROUP_SIZE + 4 ; 4: its rectangle before it was zoomed
 W_MENU          = GROUP_SIZE + 8 ; 2: its menu list (menu.inc), or 0 for the default
@@ -29,8 +31,8 @@ WINDOW_EVENTS   = $FF           ; all: its views choose with their own masks
 
 ; Declares a window and its frame, not yet in a group: with a menu list
 ; and a command set of its own, if given.
-.macro WINDOW xx, yy, ww, hh, title, number, flags, menu, commands
-        WINDOW_OF window_class, xx, yy, ww, hh, title, number, flags, menu, commands
+.macro WINDOW xx, yy, ww, hh, title, flags, menu, commands
+        WINDOW_OF window_class, xx, yy, ww, hh, title, flags, menu, commands
 .endmacro
 
 ; Declares a full-screen application's window, for screen_take: all of the
@@ -57,10 +59,10 @@ WINDOW_EVENTS   = $FF           ; all: its views choose with their own masks
 .endmacro
 
 ; Declares a window of another class (a dialog's), as WINDOW.
-.macro WINDOW_OF class, xx, yy, ww, hh, title, number, flags, menu, commands
+.macro WINDOW_OF class, xx, yy, ww, hh, title, flags, menu, commands
         GROUP   class, xx, yy, ww, hh, SF_VISIBLE | SF_SHADOW, WINDOW_OPTIONS, WINDOW_EVENTS
         .word   title
-        .byte   number, flags
+        .byte   0, flags
         .byte   0, 0, 0, 0
         .ifblank menu
         .word   0

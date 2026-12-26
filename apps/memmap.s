@@ -73,7 +73,7 @@ number          = PROGRAM_ZP + 10       ; 2: put_number's
 
         .segment "DATA"
 
-window:     WINDOW 0, 0, WIDTH + 2, ROWS + INFO_ROWS + 2, title, 0, WF_MOVE | WF_CLOSE
+window:     WINDOW 0, 0, WIDTH + 2, ROWS + INFO_ROWS + 2, title, WF_MOVE | WF_CLOSE
 map:        VIEW map_class, 1, 1, WIDTH, ROWS, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST
 info:       VIEW info_class, 1, ROWS + 1, WIDTH, INFO_ROWS, SF_VISIBLE, 0, 0
 

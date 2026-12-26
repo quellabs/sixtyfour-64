@@ -39,7 +39,7 @@ PK_FIELD        = VIEW_SIZE     ; 1: what it chooses: SD_COLOR or SD_BORDER
 
         .segment "DATA"
 
-window:     WINDOW_OF look_class, 4, 1, 31, 15, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+window:     WINDOW_OF look_class, 4, 1, 31, 15, title, WF_MOVE | WF_CLOSE, 0, 0
 pattern_label: LABEL 2, 2, 8, pattern_text, grid
 grid:       VIEW    grid_class, 2, 3, SIDE, SIDE, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_MOUSE_MOVE | EV_KEY_DOWN
 color_label: LABEL 13, 2, 7, color_text, color

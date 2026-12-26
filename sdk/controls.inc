@@ -96,5 +96,5 @@ HOTKEY_OPTIONS  = OF_PRE_PROCESS | OF_POST_PROCESS
 
 ; A dialog: a window that moves and closes, without a number.
 .macro DIALOG xx, yy, ww, hh, title
-        WINDOW_OF dialog_class, xx, yy, ww, hh, title, 0, WF_MOVE | WF_CLOSE
+        WINDOW_OF dialog_class, xx, yy, ww, hh, title, WF_MOVE | WF_CLOSE
 .endmacro

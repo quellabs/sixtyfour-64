@@ -19,7 +19,7 @@ CELLS           = $C000 + 24 * 40 + 1   ; the screen's
 
         .segment "DATA"
 
-window:     WINDOW_OF class, 8, 14, 24, 5, title, 0, WF_MOVE | WF_CLOSE, 0, 0
+window:     WINDOW_OF class, 8, 14, 24, 5, title, WF_MOVE | WF_CLOSE, 0, 0
 
         .segment "RODATA"
 

@@ -281,6 +281,20 @@ Mac, and F2 to F8 are left to applications:
 Windows are moved and sized with the mouse only, and there is no key for
 the next window: a window comes forward by a click or C=+its number
 (user's decisions in step 4).
+
+The system numbers the windows (user's decision, 2026-12-26). An
+application's window gets the lowest number from 1 to 9 that no window
+on the desktop has as it opens (`open_window`), and gives it up as it
+closes; one that opens while all nine are taken has none, and neither
+have dialogs and the About window. Until then an application wrote the
+number into its window's declaration, as a Turbo Vision program passes
+it to `TWindow`. That fits one program that owns the desktop. Here
+`FILER` took 1 to 5 for its drives and `NOTEPAD` 5 for itself, so the
+RAM disk's window and `NOTEPAD`'s shared a key, and the applications
+that took none (`CALC64` among them) had no key at all. `FILER` knew a
+window's drive by its number; it keeps that in a byte of its own now.
+The window macros have no number any more. `tests/test_numbers.s`
+checks it (49 checks).
 As ← moves between controls, an input line takes the underscore as
 SHIFT+minus, which the keyboard table maps to it.
 
@@ -2227,8 +2241,9 @@ C= and a letter chooses a button first, where one has it.
      event; a drag draws the input line and goes on, so each move scrolled
      the sheet by a row. The sheet's own size is read now, whichever view
      is drawn (`measure`).
-   - `CALC64`'s window has no number, so no key brings it forward: the
-     system menu does.
+   - `CALC64`'s window had no number then, so no key brought it forward,
+     only the system menu: the system numbers the windows since (*The
+     menu bar, Lisa and Mac style*).
 4. The input lines.
 
 ### Left out, and later
