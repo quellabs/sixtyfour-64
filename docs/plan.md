@@ -608,6 +608,43 @@ size it has.
   release, where it was 63 within the first second; a window dragged,
   the menu, and the arrow of a list held go as before.
 
+### The cursor's blink in one cell (noted 2026-12-26, not built)
+
+A blink marks the whole view that has the cursor, to change one cell. For
+an input line or CALC64's line that is one row. For a memo it is all its
+rows: NOTEPAD's, 38 by 18, takes 4 frames to draw, in every 20 (measured
+in VICE; a zoomed one some 5, going by its size). Left for later (the
+user, 2026-12-26), until what it costs matters:
+
+- **A fifth of the main program's time** while a memo has the cursor and
+  nothing is typed. It is taken from what the idle round does: requests
+  moved on, replies delivered, the timers of other applications, which
+  may come up to 4 frames late. Not measured: how much longer a load or
+  a save takes with the cursor blinking; a fifth at most.
+- **A key that comes while a blink is being drawn** shows 4 or 5 frames
+  later, where it shows in the next frame otherwise. A run of keys is
+  not held up: each key starts the blink anew.
+
+What it takes:
+
+- **The view says where its cursor is:** a call of the desktop's, one
+  more entry in its jump table, with the cell in the view. `blink` then
+  marks that cell alone, as `draw_part` does. A view that does not say
+  has all of itself marked, as now, so the input line and CALC64 need
+  no change.
+- **The memo leaves out the rows that are not drawn** (`clip_of`). Its
+  draw makes every line and `write_row` drops those outside the part,
+  so with one cell marked it would still fill 18 rows. A line left out
+  must still be walked to its end, for the start of the next.
+- The same serves a key typed: the memo marks all of itself for each
+  key, 4 frames again. Marking the line that changed, when the text
+  does not move, draws one row.
+
+Looked at and not built, for any view: a row written faster. `buf_fill`
+takes 30 cycles a cell, and `put_cells` 38 after 14 to clear the mask;
+a view with nothing in front of it needs no mask. Going by the cycle
+counts, not measured, that is a quarter to a third of a row in sight.
+
 ### Full-screen applications (built 2026-12-23)
 
 (Talked over and built on 2026-12-23: `screen_take`, jump table, API 19,
@@ -4479,9 +4516,8 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     let go gives the same cells as before; a window sized with the
     pointer left of and above it is 12 by 4.
   - Left as it is: a blink still draws the whole memo to change one
-    cell, 4 frames in every 20. Marking only the cursor's cell needs
-    the view to say where its cursor is, and the memo to leave out the
-    rows that are not drawn.
+    cell, 4 frames in every 20 (*The cursor's blink in one cell*,
+    under *Applications*, says what it costs and what it takes).
 
   A DESKTOP size pass (2026-12-26): 1,094 bytes of its code (12,338 to
   11,244: 835 of the low part's, 259 of the part above it), 14 of
