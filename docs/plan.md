@@ -5,7 +5,8 @@ applications), the boot loader, the libraries (with packed programs),
 the REU and the RAM disk of step 9 and the split of step 10 (the kernel
 and the desktop apart) built; the spreadsheet (`docs/spreadsheet.md`) and
 the clipboard under way; step 8 (real hardware) and swapping applications
-(step 9) are plan. Each part says what of it is built.
+(step 9) are plan, and so is *Robustness*, from a review on 2026-12-26.
+Each part says what of it is built.
 
 An operating system for the real Commodore 64 whose user interface is
 Turbo Vision: a desktop with windows you can move, size, zoom and close,
@@ -4933,6 +4934,132 @@ code of its own, not a copy (its licence not checked).
 extension), a Telnet or IRC client, and fetching a URL to a file in the
 filer.
 
+## Robustness
+
+Planned 2026-12-26, nothing of it built. From an outside review of the
+architecture (ChatGPT's, brought by the user), each point held against the
+code: what was there already is under *Already there* below, what is left
+is this. No new mechanism for its own sake: it makes what there is hold
+when something goes wrong.
+
+### An application ended by force
+
+Closing and Quit wait until none of an application's code runs.
+RUN/STOP+RESTORE and a crash do not: they end it wherever it is
+(`app_break`, `app_stop`), which leaves these holes:
+
+1. **A request goes on after its application.** `do_io` is left, but
+   `IEC.KXT` keeps the request (`current`, or one in its queue) and works
+   on in the memory given back: a read writes the file's bytes there.
+   Shown in VICE on 2026-12-26: `NOTEPAD` ended while saving, its request
+   went on from 75 to all 500 bytes. A reply waiting for a view of the
+   application (`io.s`, `first`) is as stale.
+   *To do:* requests of an owner are dropped before its memory goes: the
+   storage extensions are told, as the KEXTs with an entry table are now
+   (`kexts_ended`), and let go of the bus and the drive's file; the
+   replies waiting are looked through too. A request lies in its program's
+   memory, so `mem_owner_of` says whose it is; its buffer may be another's.
+2. **The NMI can come in the middle of the system's own work:** in the
+   allocator while it cuts or moves blocks, in the desktop while it links
+   views, in the kernel while it reads a file or takes a library (one left
+   `TAKING` is refused from then on). Nothing holds it off (`app_nmi`). By
+   reading; not seen to happen.
+   *To do:* the ending waits until the system's lists are whole. To be
+   designed: where that is noted, at what cost in the kernel's high area,
+   and that a wait for a drive that never answers can still be ended, as
+   that is what the key is for.
+3. **The event put back stays** (`pending`, `program.s`). A quit asked for
+   by an application (`app_quit`) that is ended by force before it comes
+   round is then carried out on its empty slot: `end_app` calls the `quit`
+   of a tag that is not there. By reading.
+   *To do:* `take_out` forgets the event, and `CM_APP_QUIT` and
+   `CM_APP_ENDED` do nothing for a slot that is free.
+4. **The ending calls the application's own code:** its views' `set_state`
+   and `shutdown`, through classes in its memory. In one that wrote over
+   itself that may stop again, and the error page comes back each time. By
+   reading.
+   *To do:* a second stop of the same owner during its ending takes its
+   windows out without calling them.
+5. **What the system does not know an owner of:** a library taken with
+   `lib_use` while running keeps its user for ever, and a frame hook would
+   call memory given back. No application does either today; the guides
+   allow the first.
+   *To do:* the rule first, in the guides (name libraries in the tag, no
+   frame hooks in an application). Counting them by owner only when a
+   program needs it.
+
+**Tests:** nothing tests the ending of an application now, only its parts
+(the clipboard, the timer, swapped handles). One in `sim65` over the real
+`app.s`, allocator and libraries, that ends an application each way, and at
+each place: with a dialog open, a request out, a segment in use, handles in
+the REU, the clipboard open. After each, nothing of its owner is in the
+heap or the REU, no library has a user too many, and it starts again. The
+NMI itself in VICE, at many moments.
+
+### A build that shows mistakes
+
+*Risks* has had the idea since the start: the system moves every block that
+may move at every allocation, so an address kept too long fails at once
+instead of some day. To be built as a switch of `build.ps1` (`-Debug`),
+nothing of it in the usual build:
+
+- **`allocate` always compacts first,** and purges what may be purged.
+- **The heap is checked** after each call that changes it: the blocks one
+  after the other up to its end, known kinds, each handle's block and
+  master pointer naming each other, no owner without a program. A fault
+  stops the system at once, with the caller's address. `tests/test_heap.s`
+  has this check, for the allocator alone.
+- **In VICE** the same can be read from outside, through the monitor, and
+  costs the C64 nothing; first to be tried, as the kernel has little room.
+- Moving applications' code (*Risks*) is not part of it: code stays where
+  it is (`BF_STAYS`).
+
+### What the calls promise
+
+The guides give each entry's arguments and results, how it fails, and the
+rule for registers. Two things they leave to be guessed:
+
+- **Which calls may move memory.** The memory calls are listed; the ones
+  that allocate inside are not: `clip_new`, `clip_open`, `lib_use`,
+  `use_list`, `seg_call`, `app_start`, `load_file`. And which run other
+  programs' code (`get_event`, `exec_view`, `message_box`, `send_message`,
+  drawing), after which `$70` to `$FF` is lost too. A mark for each in the
+  jump tables' lists.
+- **An event's life,** in one place: the system puts only keys and the
+  mouse in the queue, with no pointers; a command's or broadcast's info may be a
+  pointer, good only while it is handled; one event can be put back, and a
+  second takes its place; what a forced ending does to it (above).
+
+### Seeing it
+
+`MEMMAP` shows every block, whose it is, whether it can move, what is free
+and the largest piece. Not to be seen: handles that are out in the REU,
+its units in use, and each library's users. To be added when the work above
+needs it, or a leak has to be found; no program of its own for it.
+
+### Already there, or not wanted
+
+- **Owners** for all memory, the REU's units, segments, timers, sound and
+  the screen, given back together; **failures undone** in loading (a list
+  of libraries is taken whole or not at all, `use_list`) and in swapping
+  (`tests/test_swap.s`).
+- **The allocator's rules** are written down and tested, with a stress test
+  that checks the heap after every one of its random calls.
+- **Libraries' dependencies:** a tag names what a library needs; it is
+  taken with it, given back with it, and a circle is refused.
+- **A segment** is never thrown away while it is called or held.
+- **A full queue** loses the new event.
+- **A stable ABI for older programs:** not wanted (the user).
+
+### Order
+
+1. The test of ending an application, with holes 1, 3 and 4: they are small
+   and the first is real.
+2. The NMI (hole 2), once designed.
+3. The debug build, before `CALC64`'s copying and pasting: that is where
+   much is allocated with addresses at hand.
+4. The guides' marks; `MEMMAP` when wanted.
+
 ## Risks
 
 - **Size.** 26.5 KiB for the system is tight for this much. Each step
@@ -4952,7 +5079,7 @@ filer.
   across a call that allocates, without locking it, works until the day
   the block moves. Debug builds of the system can move every unlocked
   block on every allocation, so such a mistake shows at once, as Apple's
-  developer tools did on the Mac.
+  developer tools did on the Mac. Planned in *Robustness*.
 - **Code addresses kept in variables.** An application that keeps the
   address of one of its routines in a variable breaks when its code
   moves. Debug builds can move every application's code between every
