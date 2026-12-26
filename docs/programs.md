@@ -371,6 +371,10 @@ working, back to `API_OLDEST`: an older file is refused.
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
 | `lib_end` | Y an owner | its segments forgotten, the libraries they need given back: before `mem_dispose_owner` |
+| **RUN/STOP+RESTORE** | | |
+| `nmi_later` | jumped to by `MAIN_NMI` in place of its `rti` | `MAIN_NMI` called again, C set, when the next interrupt ends or `do_io` returns |
+| `nmi_hold` | (for extensions) | RESTORE does nothing until `nmi_free`, for timing to the cycle: some ms at most; changes A |
+| `nmi_free` | | ends `nmi_hold`; changes A |
 | **The error page** | | |
 | `error_page` | A/X a text | shown until a key |
 | `error_halt` | A/X a text | shown, and the machine stopped |

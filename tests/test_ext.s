@@ -21,6 +21,7 @@
 
         .export _main, pointer_set
         .export timer_deliver, sound_follow ; none here
+        .export end_asked, app_break
         .import _exit, clear_zp
         .import o65_icons, o65_no_icons
         .import o65_load, ext_add, ext_start_all, hooks_run
@@ -666,4 +667,8 @@ pointer_set:
 
 timer_deliver:
 sound_follow:
+app_break:
         rts
+
+end_asked:
+        .byte   0

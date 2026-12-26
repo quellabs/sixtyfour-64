@@ -110,3 +110,6 @@
         J       queue_flush             ; the events waiting forgotten
         J       io_end                  ; Y an owner: its requests forgotten, before its memory goes
         J       io_drop                 ; r1 a queue: those io_end is about taken out (for extensions)
+        J       nmi_later               ; MAIN_NMI's way out: call it again, C set, a moment later
+        J       nmi_hold                ; RESTORE does nothing until nmi_free is called (for
+        J       nmi_free                ; extensions, for some ms at most); both change A

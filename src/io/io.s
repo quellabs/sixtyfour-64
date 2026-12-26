@@ -6,9 +6,11 @@
 
         .include "request.inc"
         .include "tag.inc"
+        .include "nmi.inc"
 
         .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
         .export io_end, io_end_from, io_drop
+        .export nmi_later, nmi_asked, nmi_held, nmi_again
         .export io_lo, io_hi            ; ext.s's, filled at the start
 
         .import ext_idle
@@ -37,6 +39,8 @@ io_hi:      .res DRIVES
 
 queue:      .res 2              ; io_drop's: the queue
 at:         .res 2              ; and the request looked at
+nmi_asked:  .res 1              ; not 0: MAIN_NMI is to be called (nmi.inc)
+nmi_held:   .res 1              ; not 0: but not yet, nor may the NMI come
 
         .segment "HICODE"
 
@@ -220,13 +224,54 @@ do_io:
         jsr     @request
         ldx     #0                      ; no longer waited for (request_ended)
         stx     @request + 2
+        ldx     nmi_asked
+        bne     @asked
         cmp     #IO_OK
         rts
+
+        ; MAIN_NMI put off: called as if the NMI came just after the caller's
+        ; jsr (whose address on the stack is one less).
+@asked:
+        tsx
+        inc     $0101,x
+        bne     @status
+        inc     $0102,x
+@status:
+        cmp     #IO_OK
+        php
+        sei
+        jmp     nmi_again
 @request:
         lda     $FFFF,y                 ; the request, written above
         rts
 
 waited_for  = @request + 1              ; the request do_io waits for
+
+; ------------------------------------------------------------------------
+; Puts MAIN_NMI off (jump table): it may jump here in place of its rti,
+; its registers back. It is called again, with C set, when the next
+; interrupt ends, and when do_io returns, as a program that only reads or
+; writes is hardly ever interrupted in its own code.
+; ------------------------------------------------------------------------
+nmi_later:
+        pha
+        lda     #NMI_LATER
+        sta     nmi_asked
+        pla
+        rti
+
+; ------------------------------------------------------------------------
+; Calls MAIN_NMI as nmi_asked says, C set when it put that off itself: the
+; stack as an NMI leaves it, interrupts off.
+; ------------------------------------------------------------------------
+nmi_again:
+        pha
+        lda     nmi_asked
+        asl                             ; NMI_LATER into C
+        lda     #0
+        sta     nmi_asked
+        pla
+        jmp     MAIN_NMI
 
 ; ------------------------------------------------------------------------
 ; Forgets the requests of a program that ends (jump table), before its

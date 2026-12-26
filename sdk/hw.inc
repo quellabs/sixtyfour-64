@@ -51,6 +51,8 @@ CIA1_ICR        = $DC0D
 ; CIA 2: the VIC bank, and the NMI.
 CIA2_PRA        = $DD00
 CIA2_DDRA       = $DD02
+CIA2_TIMER_A    = $DD04         ; 2: the kernel's nmi_hold's
+CIA2_CRA        = $DD0E
 CIA2_ICR        = $DD0D
 
 ; The character ROM's second set (lower and upper case), with the KERNAL

@@ -14,6 +14,7 @@
 
         .export _main, pointer_set
         .export timer_deliver, sound_follow ; none here
+        .export end_asked, app_break
         .import _exit
         .importzp self, target, event
         .import call_method, view_draw, view_handle_event
@@ -413,4 +414,8 @@ pointer_set:
 
 timer_deliver:
 sound_follow:
+app_break:
         rts
+
+end_asked:
+        .byte   0

@@ -997,8 +997,13 @@ read_block:
         bit     CIA2_PRA
         bvs     @heard                  ; CLK let go: not yet seen
         sty     CIA2_PRA
-        plp
 
+        ; The drive sends the block now: RESTORE would take cycles from the
+        ; bytes, and no program is to be ended before the last one.
+        jsr     nmi_hold
+        plp
+        lda     ticks
+        sta     waited
         jsr     byte_in
         sta     f_count
         beq     @ended
@@ -1022,8 +1027,11 @@ read_block:
         lda     f_got
         cmp     f_count
         bne     @byte
-        rts
+        jmp     nmi_free                ; RESTORE works again
 
+@silent:                                ; byte_in's: the drive stopped sending
+        pla
+        pla
 @failed:
         lda     #0
         sta     f_count
@@ -1034,7 +1042,8 @@ read_block:
         sta     f_state
         lda     f_ready
         sta     CIA2_PRA
-        rts
+        jmp     nmi_free                ; RESTORE works again
+silent = @silent
 
 ; ------------------------------------------------------------------------
 ; Reads a byte from the drive: waits for it to be ready, then, with
@@ -1054,7 +1063,10 @@ read_block:
 ; ------------------------------------------------------------------------
 byte_in:
         bit     CIA2_PRA
-        bvc     byte_in                 ; CLK held: the drive is busy
+        bvs     bi_line
+        jsr     out_of_patience         ; CLK held: the drive is busy
+        bcc     byte_in
+        bcs     silent                  ; always
 bi_line:
         sei
         lda     VIC_SPR0_Y
