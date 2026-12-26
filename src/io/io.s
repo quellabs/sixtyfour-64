@@ -8,10 +8,11 @@
         .include "tag.inc"
 
         .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
+        .export io_end, io_end_from, io_drop
         .export io_lo, io_hi            ; ext.s's, filled at the start
 
         .import ext_idle
-        .import set_r1                  ; memory.s's
+        .import set_r1, mem_owner_of    ; memory.s's
         .importzp r0, r1, r2
 
 DRIVE_FIRST     = 8
@@ -33,6 +34,9 @@ last:       .res 2              ; and the newest
 ; took the drive.
 io_lo:      .res DRIVES
 io_hi:      .res DRIVES
+
+queue:      .res 2              ; io_drop's: the queue
+at:         .res 2              ; and the request looked at
 
         .segment "HICODE"
 
@@ -213,6 +217,158 @@ do_io:
         bcs     @wait                   ; always: ext_idle ends with C set
 @done:
         ldy     #RQ_ERROR
+        jsr     @request
+        ldx     #0                      ; no longer waited for (request_ended)
+        stx     @request + 2
+        cmp     #IO_OK
+        rts
 @request:
         lda     $FFFF,y                 ; the request, written above
+        rts
+
+waited_for  = @request + 1              ; the request do_io waits for
+
+; ------------------------------------------------------------------------
+; Forgets the requests of a program that ends (jump table), before its
+; memory goes: the replies waiting, and what the storage extensions hold.
+;
+; The one do_io waited for goes too, whoever made it (the kernel, reading
+; a file for the program): a program ended by force leaves do_io, as the
+; stack is started again. One that ends otherwise has none.
+;
+; io_end_from does so for the owners from Y to A.
+;
+; @param Y  the owner
+; Changes r0 to r3.
+; ------------------------------------------------------------------------
+io_end:
+        tya
+io_end_from:
+        sty     first_owner
+        sta     last_owner
+        lda     #<first
+        ldx     #>first
+        jsr     set_r1
+        jsr     io_drop
+
+        ; Each drive's extension's begin_io, with no request (X 0).
+        ldx     #DRIVES - 1
+@drive:
+        lda     io_hi,x
+        beq     @next
+        txa
+        pha
+        jsr     @tell
+        pla
+        tax
+@next:
+        dex
+        bpl     @drive
+        rts
+@tell:
+        lda     io_hi,x                 ; its address less 1: the rts goes there
+        pha
+        lda     io_lo,x
+        pha
+        ldx     #0
+        rts
+
+; ------------------------------------------------------------------------
+; Takes the requests that io_end is about out of a queue (jump table, for
+; extensions: only when begin_io is called with X 0).
+;
+; @param r1  the queue, as io_queue's
+; Changes r0 to r2.
+; ------------------------------------------------------------------------
+io_drop:
+        lda     r1
+        sta     queue
+        lda     r1+1
+        sta     queue + 1
+
+        ; The queue made empty; those that stay are put in it again.
+        ldy     #1
+        lda     (r1),y
+        tax
+        lda     #0
+        sta     (r1),y
+        dey
+        lda     (r1),y
+@request:
+        sta     at
+        stx     at + 1
+        txa
+        beq     @done
+        jsr     request_ended           ; C clear: it goes
+        lda     at
+        sta     r0
+        lda     at + 1
+        sta     r0+1
+        ldy     #RQ_NEXT                ; the one after it, before io_queue
+        lda     (r0),y                  ; clears that
+        pha
+        iny
+        lda     (r0),y
+        pha
+        bcc     @next
+        lda     queue
+        ldx     queue + 1
+        jsr     set_r1
+        jsr     queue_r0
+@next:
+        pla
+        tax
+        pla
+        jmp     @request
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the request at is one io_end is about: do_io waited for
+; it, or it or the view it replies to is in the memory of one of the
+; owners.
+;
+; @return C  clear when it is. Changes r0 and r1.
+; ------------------------------------------------------------------------
+request_ended:
+        lda     at
+        ldx     at + 1
+        cpx     waited_for + 1
+        bne     @owner
+        cmp     waited_for
+        clc
+        beq     owner_done
+@owner:
+        jsr     owner_ended
+        bcc     owner_done
+        lda     at
+        sta     r0
+        lda     at + 1
+        sta     r0+1
+        ldy     #RQ_REPLY + 1
+        lda     (r0),y
+        tax
+        dey
+        lda     (r0),y
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Tells whether an address is in the memory of one of the owners.
+;
+; @param A  the address, low byte (X high byte)
+; @return C  clear when it is
+; ------------------------------------------------------------------------
+owner_ended:
+        jsr     mem_owner_of
+        bcs     owner_done
+first_owner = * + 1
+        cmp     #0                      ; the first owner, written by io_end
+        bcc     not_ended
+        clc                             ; A less the last less 1: C clear when
+last_owner  = * + 1
+        sbc     #0                      ; at most the last, written there too
+        rts
+not_ended:
+        sec
+owner_done:
         rts

@@ -108,3 +108,5 @@
         J       queue_put               ; A/X an event's 4 bytes: put at the end, from
                                         ; a frame hook too; C full (uses no zero page)
         J       queue_flush             ; the events waiting forgotten
+        J       io_end                  ; Y an owner: its requests forgotten, before its memory goes
+        J       io_drop                 ; r1 a queue: those io_end is about taken out (for extensions)

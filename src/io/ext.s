@@ -26,6 +26,7 @@
         .export ext_add, ext_start_all, ext_count, ext_tag
         .export ext_idle, device_ext, drive_message, device_take, device_message
         .export ext_start_over, ext_has_kind
+        .export idle_chain              ; for the tests
         .import kext_none
         .import io_lo, io_hi
 

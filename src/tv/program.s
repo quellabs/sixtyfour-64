@@ -11,10 +11,10 @@
         .export enable_command, disable_command, command_enabled
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
-        .export cursor_start, cursor_stop, send_message
+        .export cursor_start, cursor_stop, cursor_forget, send_message
         .import pointer_set
         .import cursor_on               ; shared.s
-        .export pending, io_deliver     ; for the tests
+        .export pending, io_deliver, cursor_view ; for the tests
 
         .importzp r1, self, target, event, ticks
         .import queue_get, redraw, dirty_count, call_method, draw_view
@@ -152,13 +152,19 @@ blink_now:
 cursor_stop:
         lda     cursor_view
         cmp     self
-        bne     @done
+        bne     cursor_kept
         lda     cursor_view + 1
         cmp     self+1
-        bne     @done
+        bne     cursor_kept
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Stops the blinking cursor, whosever it is.
+; ------------------------------------------------------------------------
+cursor_forget:
         lda     #0
         sta     cursor_view + 1
-@done:
+cursor_kept:
         rts
 
 ; ------------------------------------------------------------------------

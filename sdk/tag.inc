@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 22            ; the jump tables' version this system has
+API_VERSION     = 23            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -20,7 +20,8 @@ API_VERSION     = 22            ; the jump tables' version this system has
                                 ; settings_use; 19: screen_take; 20:
                                 ; TAG_SEGMENTS, segments; 21:
                                 ; queue_get, _peek, _put, _flush; 22:
-                                ; clip_new, _done, _open, _close)
+                                ; clip_new, _done, _open, _close; 23:
+                                ; io_end, io_drop)
 API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
                                 ; fields after TAG_SEGMENTS
 
@@ -80,7 +81,8 @@ TAG_HEAD        = 7             ; what the file's header has of its tag
 TAG_START       = 7             ; 2: start (storage: take its devices), or 0
 TAG_STOP        = 9             ; 2: stop, or 0
 TAG_PROBE       = 11            ; 2: is its hardware there? or 0
-TAG_BEGIN_IO    = 13            ; 2: a request, or 0
+TAG_BEGIN_IO    = 13            ; 2: a request (X 0: none, but io_drop the
+                                ; queues: a program ends), or 0
 TAG_IDLE        = 15            ; 2: a piece of a request's work, or 0
 TAG_INTERRUPT   = 17            ; 2: called each frame, or 0
 TAG_TABLE       = 19            ; 2: its entry table, for programs (a KEXT's), or 0

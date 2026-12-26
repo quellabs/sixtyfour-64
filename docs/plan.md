@@ -1350,7 +1350,7 @@ An extension's own fields, 16 bytes:
 | `start` | 2 | start; a storage extension takes its devices (`device_take`) |
 | `stop` | 2 | let it go (not called until unloading comes) |
 | `probe` | 2 | is its hardware there? may be 0 |
-| `begin_io` | 2 | a request (below); 0 for one no one sends requests to |
+| `begin_io` | 2 | a request (below), or with X 0 none: a program ends, `io_drop` its queue; 0 for one no one sends requests to |
 | `idle` | 2 | a piece of a request's work, when the system is idle; may be 0 |
 | `interrupt` | 2 | called from the IRQ each frame, or the NMI; may be 0 |
 
@@ -4936,7 +4936,8 @@ filer.
 
 ## Robustness
 
-Planned 2026-12-26, nothing of it built. From an outside review of the
+Planned 2026-12-26; the ending of an application (holes 1, 3 and 4, and
+the test) built the same day. From an outside review of the
 architecture (ChatGPT's, brought by the user), each point held against the
 code: what was there already is under *Already there* below, what is left
 is this. No new mechanism for its own sake: it makes what there is hold
@@ -4946,55 +4947,69 @@ when something goes wrong.
 
 Closing and Quit wait until none of an application's code runs.
 RUN/STOP+RESTORE and a crash do not: they end it wherever it is
-(`app_break`, `app_stop`), which leaves these holes:
+(`app_break`, `app_stop`), which left these holes:
 
-1. **A request goes on after its application.** `do_io` is left, but
-   `IEC.KXT` keeps the request (`current`, or one in its queue) and works
-   on in the memory given back: a read writes the file's bytes there.
-   Shown in VICE on 2026-12-26: `NOTEPAD` ended while saving, its request
-   went on from 75 to all 500 bytes. A reply waiting for a view of the
-   application (`io.s`, `first`) is as stale.
-   *To do:* requests of an owner are dropped before its memory goes: the
-   storage extensions are told, as the KEXTs with an entry table are now
-   (`kexts_ended`), and let go of the bus and the drive's file; the
-   replies waiting are looked through too. A request lies in its program's
-   memory, so `mem_owner_of` says whose it is; its buffer may be another's.
-2. **The NMI can come in the middle of the system's own work:** in the
-   allocator while it cuts or moves blocks, in the desktop while it links
-   views, in the kernel while it reads a file or takes a library (one left
-   `TAKING` is refused from then on). Nothing holds it off (`app_nmi`). By
-   reading; not seen to happen.
-   *To do:* the ending waits until the system's lists are whole. To be
-   designed: where that is noted, at what cost in the kernel's high area,
-   and that a wait for a drive that never answers can still be ended, as
-   that is what the key is for.
-3. **The event put back stays** (`pending`, `program.s`). A quit asked for
-   by an application (`app_quit`) that is ended by force before it comes
-   round is then carried out on its empty slot: `end_app` calls the `quit`
-   of a tag that is not there. By reading.
-   *To do:* `take_out` forgets the event, and `CM_APP_QUIT` and
-   `CM_APP_ENDED` do nothing for a slot that is free.
-4. **The ending calls the application's own code:** its views' `set_state`
-   and `shutdown`, through classes in its memory. In one that wrote over
-   itself that may stop again, and the error page comes back each time. By
-   reading.
-   *To do:* a second stop of the same owner during its ending takes its
-   windows out without calling them.
-5. **What the system does not know an owner of:** a library taken with
-   `lib_use` while running keeps its user for ever, and a frame hook would
-   call memory given back. No application does either today; the guides
-   allow the first.
+1. **A request went on after its application** (built). `do_io` was left,
+   but `IEC.KXT` worked on in the memory given back: `NOTEPAD` ended while
+   saving, its request went on from 75 to all 500 bytes. Ended while it
+   loaded a program, `FILER` could not be started again.
+   `io_end` (`io.s`, jump table) forgets an owner's requests before its
+   memory goes: among the replies waiting, and at the drives, by calling
+   each storage extension's `begin_io` with X 0; one that has a queue
+   calls `io_drop` on it. A request goes when it, or the view it replies
+   to, is in the owner's memory (`mem_owner_of`); and the one `do_io`
+   waited for, whoever made it (the kernel, reading a file), as the stack
+   is gone. `IEC` keeps the request it works on at the head of its queue,
+   lets go of the bus when that goes, and tells the drive when a file was
+   being read fast. The kernel's main program ends the same way.
+   The file on the disk stays as it is: one being saved is left open
+   (`*SEQ` in the directory), its blocks lost until the disk is validated.
+2. **The NMI can come in the middle of the system's own work** (open): in
+   the allocator while it cuts or moves blocks, in the desktop while it
+   links views, in the kernel while it takes a library (one left `TAKING`
+   is refused from then on), and in `IEC` while it reads a block fast.
+   Nothing holds it off (`app_nmi`). The last was shown in VICE on
+   2026-12-26: `FILER` ended while a block came (98 of its 254 bytes in),
+   the drive waits for ever to send the rest, and nothing more can be read
+   from it, `FILER` itself neither. Between two blocks all is well. It
+   cannot be mended afterwards: the drive goes on by itself while the C64
+   lets DATA go, so no one knows how far it is.
+   *To do:* the ending waits until the piece of work is done: `app_nmi`
+   notes that it is asked for, and `ext_idle`, the allocator and the
+   desktop's lists look at that when they are done. The same keys again,
+   while it waits, end the application at once, as the wait may be for a
+   drive that never answers. To be designed: where it is noted, and at
+   what cost.
+3. **The events for it stayed** (built). A quit asked for and not come
+   round was carried out on an empty slot; and the keys in the queue, that
+   which closed the error page too, went to the window that came forward:
+   SPACE started the file chosen in `FILER`, `NOTEPAD` once more after it
+   had crashed. An ending by force empties the queue and forgets the event
+   put back; `end_app` does nothing for a slot that is free.
+4. **The ending called the application's own code** (built), its views'
+   `set_state` and `shutdown`, through classes in its memory. An ending by
+   force calls nothing of it now, the first time either: its views are
+   made invisible and taken out, the cursor is forgotten, the view in
+   front made current. (Simpler than calling it once, and only not when it
+   stops again; nothing is lost, as all it has goes by its owner.)
+5. **What the system does not know an owner of** (open): a library taken
+   with `lib_use` while running keeps its user for ever, and a frame hook
+   would call memory given back. No application does either today; the
+   guides allow the first.
    *To do:* the rule first, in the guides (name libraries in the tag, no
    frame hooks in an application). Counting them by owner only when a
    program needs it.
 
-**Tests:** nothing tests the ending of an application now, only its parts
-(the clipboard, the timer, swapped handles). One in `sim65` over the real
-`app.s`, allocator and libraries, that ends an application each way, and at
-each place: with a dialog open, a request out, a segment in use, handles in
-the REU, the clipboard open. After each, nothing of its owner is in the
-heap or the REU, no library has a user too many, and it starts again. The
-NMI itself in VICE, at many moments.
+**Tests:** `test_ending`, over the real `app.s`, allocator, libraries and
+requests: an application asked to quit, its window closed, ended by force
+and by the system, with a dialog open, an event waiting, a request at the
+drive, answered, or waited for by `do_io`. After each, nothing of it is
+left and it starts again. Each fix taken out makes it fail (but forgetting
+the event put back, which the slot's check covers too). Not in it: a
+segment in use, the clipboard open, handles in the REU, which
+`test_segments`, `test_clip` and `test_swap` end an owner with. In VICE,
+with and without an REU: `NOTEPAD` ended while saving, in a dialog and at a
+BRK, then started and saving again.
 
 ### A build that shows mistakes
 
@@ -5053,8 +5068,7 @@ needs it, or a leak has to be found; no program of its own for it.
 
 ### Order
 
-1. The test of ending an application, with holes 1, 3 and 4: they are small
-   and the first is real.
+1. The test of ending an application, with holes 1, 3 and 4 (built).
 2. The NMI (hole 2), once designed.
 3. The debug build, before `CALC64`'s copying and pasting: that is where
    much is allocated with addresses at hand.

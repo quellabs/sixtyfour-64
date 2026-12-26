@@ -58,9 +58,9 @@ PATIENCE        = 250           ; ticks the other side may take to get ready
 
         .segment "BSS"
 
-first:      .res 2              ; the requests waiting, a queue: the oldest
+first:      .res 2              ; the requests, a queue: the one worked on
 last:       .res 2              ; and the newest (io_queue)
-current:    .res 2              ; the request being worked on, or 0
+was_first:  .res 2              ; drop's
 state:      .res 1              ; 0 before its device was called
 device:     .res 1
 secondary:  .res 1
@@ -126,39 +126,54 @@ start:
 ; ------------------------------------------------------------------------
 ; Takes a request (its begin_io): it waits its turn behind the others.
 ;
-; @param A  the request, low byte (X high byte)
+; @param A  the request, low byte (X high byte; 0: none, a program ends)
 ; ------------------------------------------------------------------------
 take_request:
         ldy     #<first
         sty     r1
         ldy     #>first
         sty     r1+1
+        cpx     #0
+        beq     drop
         jmp     io_queue
 
 ; ------------------------------------------------------------------------
-; Does a piece of the work (its idle): of the request being worked on, or of the
-; next one waiting.
+; Drops the requests of a program that ends. When the one worked on goes,
+; the bus is let go: a drive that was talking or listening forgets that at
+; the next ATN.
+;
+; @param r1  first
 ; ------------------------------------------------------------------------
-work:
-        lda     current + 1
-        bne     @work
-        lda     first + 1
-        beq     @done
-        sta     current + 1
-        sta     r0+1
+drop:
         lda     first
-        sta     current
-        sta     r0
-        ldy     #RQ_NEXT
-        lda     (r0),y
-        sta     first
-        iny
-        lda     (r0),y
-        sta     first + 1
+        sta     was_first
+        lda     first + 1
+        sta     was_first + 1
+        jsr     io_drop
+        lda     first
+        cmp     was_first
+        bne     @gone
+        lda     first + 1
+        cmp     was_first + 1
+        beq     @done
+@gone:
         lda     #0
         sta     state
         sta     pending
-@work:
+        lda     fast_device
+        beq     @release
+        jmp     fast_drop               ; its drive must be told
+@release:
+        jmp     release
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Does a piece of the work (its idle): of the queue's first request.
+; ------------------------------------------------------------------------
+work:
+        lda     first + 1
+        beq     @done
         jsr     current_r0
         ldy     #RQ_DEVICE
         lda     (r0),y
@@ -492,8 +507,15 @@ finish:
         pla
         ldy     #RQ_ERROR
         sta     (r0),y
+        ldy     #RQ_NEXT                ; the next one's turn
+        lda     (r0),y
+        sta     first
+        iny
+        lda     (r0),y
+        sta     first + 1
         lda     #0
-        sta     current + 1
+        sta     state
+        sta     pending
         lda     r0
         ldx     r0+1
         jmp     io_reply
@@ -502,9 +524,9 @@ finish:
 ; Points r0 at the request being worked on.
 ; ------------------------------------------------------------------------
 current_r0:
-        lda     current
+        lda     first
         sta     r0
-        lda     current + 1
+        lda     first + 1
         sta     r0+1
         rts
 
@@ -527,6 +549,7 @@ current_r0:
 ; not start, the usual IO_OPEN, UNIT_FAST taken away.
 ; ------------------------------------------------------------------------
 do_fast_open:
+        jsr     fast_drop               ; one left open by a program ended
         jsr     asks_places
         and     #UNIT_PLACE
         beq     @somewhere
@@ -1298,12 +1321,28 @@ fast_done:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Gives the block's buffer back.
+; Gives the block's buffer back, if there is one.
 ; ------------------------------------------------------------------------
 give_buffer:
         lda     f_buf
         ldx     f_buf + 1
+        beq     @none
+        ldy     #0
+        sty     f_buf + 1
         jmp     mem_dispose_block
+@none:
+        rts
+
+; ------------------------------------------------------------------------
+; Gives up the file read fast, if there is one: its drive is told to stop.
+; ------------------------------------------------------------------------
+fast_drop:
+        lda     fast_device
+        beq     give_buffer
+        lda     f_state
+        bne     fast_done               ; the drive is back in its DOS
+        jsr     stop_fast
+        jmp     fast_done
 
         .segment "RODATA"
 
