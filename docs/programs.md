@@ -85,9 +85,10 @@ kernel's raster interrupt calls itself, after its own work: in the
 frame's round (below the text area, `HOOK_FRAME`) or in both, the
 frame's and the one half a frame later (`HOOK_BOTH`), with the round in
 A (0 or 1). It runs in the interrupt: keep it short, never wait, and
-use no zero page the main loop uses. A main program's hooks, and its
-libraries', are taken out when it ends. A program gets no raster line
-of its own: no splits (docs/plan.md, "No raster splits").
+use no zero page the main loop uses. A main program's hooks are taken
+out when it ends; an application's when that ends
+([Applications](applications.md), "Starting and ending"). A program gets
+no raster line of its own: no splits (docs/plan.md, "No raster splits").
 
 ## Input and events
 
@@ -243,17 +244,17 @@ an entry; `WIDGET_CLASS` puts one of a widget's classes in a view's
 class field. How each is used is in its include file:
 `sdk/directory.inc`, `sdk/scrollbar.inc`, `sdk/listbox.inc`,
 `sdk/filedlg.inc`. A main program may also take one while it runs with
-`lib_use` and give it back with `lib_release`; an application names all
-it needs in its tag ([Applications](applications.md), "Starting and
+`lib_use` and give it back with `lib_release`; so may an application,
+with some care ([Applications](applications.md), "Starting and
 ending"). `widget_find`,
 `widget_use`, `widget_release` and `WIDGET_ENTRY` are the same under
 their older names.
 
 Libraries are counted: each program (and each library) that needs one is
-a user. While it has users its code is locked in memory; after the last
+a user, an application once, however often it takes it. While it has users its code is locked in memory; after the last
 it stays, purgeable, until the room is wanted, and is read again when
 asked for after it was thrown away. Its data is one block for every
-caller, not one each. Two rules follow for whoever writes a library:
+caller, not one each. Three rules follow for whoever writes a library:
 
 - A library taken into use again may still be in memory, with its
   variables as its last user left them, not as its file has them: it
@@ -262,6 +263,9 @@ caller, not one each. Two rules follow for whoever writes a library:
 - A library it uses may have been thrown away and read again at another
   address meanwhile: it finds it with `lib_find` each time, and keeps no
   address of another library's between calls.
+- It puts in no frame hook. It may be thrown away once no one uses it, and
+  the interrupt would go on calling it. A program that needs one puts in a
+  hook of its own, which may call the library.
 
 A library's tag is written with `LIBRARY version, entries, name, needs`,
 a widget's with `WIDGET version, classes, entries, name, needs`; their
@@ -299,9 +303,9 @@ needs`. Applications and main programs can have them.
   outlast the segment is kept there.
 - Nothing outside a segment may keep an address in it once it is given
   back.
-- Whoever ends a program calls `io_end` and `lib_end` with its owner
-  before giving its memory back. For the main program the kernel does all
-  of it.
+- Whoever ends a program calls `owner_end` with its owner, which forgets
+  its segments with all else it has. For the main program the kernel does
+  so.
 
 A drive that runs a 1541's DOS goes straight to a segment; on any other
 the file is read up to it, which takes as long as loading that much.
@@ -374,8 +378,7 @@ the blocks of handles that are not locked ("Memory"):
 | `io_reply` | A/X the request (for extensions) | |
 | `io_queue` | A/X a request, r1 a queue (4 bytes: first, last) | put at its end, linked by `RQ_NEXT`; changes r0, r2 |
 | `io_take_reply` | | C set when a reply waits: A/X its request |
-| `io_end` | Y an owner | its requests forgotten, at the drives and the replies waiting: before `mem_dispose_owner` |
-| `io_drop` | r1 a queue (for extensions, when `begin_io` is called with X 0) | the requests `io_end` is about taken out; changes r0 to r2 |
+| `io_drop` | r1 a queue (for extensions, when `begin_io` is called with X 0) | the requests `owner_end` is about taken out; changes r0 to r2 |
 | `ext_idle` **M** | | a piece of the extensions' work done |
 | `drive_known` | A a device | C clear when a drive answered at start |
 | `dos_status` **M** | A a drive | r1 its status as text; C an error |
@@ -384,12 +387,13 @@ the blocks of handles that are not locked ("Memory"):
 | `load_file` **M** | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
 | `lib_use` **M** | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
-| `lib_release` | A/X the name | |
+| `lib_release` | A/X the name | one user less; nothing for an application that does not have it |
 | `lib_users` | A/X the name | A how many users it has; C not in memory |
 | `use_list` **M** | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |
-| `lib_end` | Y an owner | its segments forgotten, the libraries they need given back: before `mem_dispose_owner` |
+| **The end of a program** | | |
+| `owner_end` | Y an owner | all it has taken back: its frame hooks, requests, segments, the libraries it uses, its memory; changes r0 to r3 |
 | **RUN/STOP+RESTORE** | | |
 | `nmi_later` | jumped to by `MAIN_NMI` in place of its `rti` | `MAIN_NMI` called again, C set, when the next interrupt ends or `do_io` returns |
 | `nmi_hold` | (for extensions) | RESTORE does nothing until `nmi_free`, for timing to the cycle: some ms at most; changes A |
@@ -406,6 +410,7 @@ the blocks of handles that are not locked ("Memory"):
 | `frame_wait` | | returns at the next frame |
 | `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (at least 8 fit) |
 | `frame_unhook` | A/X a routine | |
+| `hooks_end` | Y an owner | the hooks in its memory taken out, when that has to come before `owner_end`; changes r0 and r1 |
 | **Input** (from `API_VERSION` 6) | | |
 | `key_down` | A a key (row * 8 + column) | Z clear when it is down |
 | `key_char` | A a key, X the `MOD_` bits | A its code; Z `KEY_NONE` |

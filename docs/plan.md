@@ -1057,8 +1057,9 @@ Where it differs from the design above, this holds.
 - **The libraries' calls are the segments' too** (the user's idea):
   `lib_use`, `lib_find` and `lib_release` take a segment's name, its
   number and its program's tag (`SEGMENT_NAME`), and `lib_use` says why
-  it failed. One call is new, **`lib_end`**: it forgets an owner's
-  segments before its memory is given back.
+  it failed. One call is new, **`lib_end`** (now part of
+  `owner_end`): it forgets an owner's segments before its memory is given
+  back.
 - **A segment is an entry in the libraries' table** with an owner, its
   name its number; loading, counting, locking and purging are the
   libraries' code. The table has 12 entries (8 before).
@@ -4955,7 +4956,7 @@ RUN/STOP+RESTORE and a crash did not: they ended it wherever it was
    but `IEC.KXT` worked on in the memory given back: `NOTEPAD` ended while
    saving, its request went on from 75 to all 500 bytes. Ended while it
    loaded a program, `FILER` could not be started again.
-   `io_end` (`io.s`, jump table) forgets an owner's requests before its
+   `io_end` (`io.s`) forgets an owner's requests before its
    memory goes: among the replies waiting, and at the drives, by calling
    each storage extension's `begin_io` with X 0; one that has a queue
    calls `io_drop` on it. A request goes when it, or the view it replies
@@ -4987,12 +4988,10 @@ RUN/STOP+RESTORE and a crash did not: they ended it wherever it was
    made invisible and taken out, the cursor is forgotten, the view in
    front made current. (Simpler than calling it once, and only not when it
    stops again; nothing is lost, as all it has goes by its owner.)
-5. **What the system does not know an owner of** (a rule in the guides):
-   a library taken with `lib_use` while running keeps its user for ever,
-   and a frame hook would call memory given back. No application does
-   either, and the guides now say so: an application names its libraries
-   in the tag, puts code it needs only sometimes in segments, and has no
-   frame hooks. To be relaxed: *Hooks and libraries given back*, below.
+5. **What the system does not know an owner of** (built): a frame hook
+   would call memory given back, and a library taken with `lib_use` while
+   running kept its user for ever. The ending takes back both: *Hooks and
+   libraries given back*, below.
 
 **Tests:** `test_ending`, over the real `app.s`, allocator, libraries and
 requests: an application asked to quit, its window closed, ended by force
@@ -5007,10 +5006,9 @@ BRK, then started and saving again.
 
 ### Hooks and libraries given back
 
-(Talked over with the user on 2026-12-26; not built. Until it is, the
-rule of hole 5 stands in the guides.) An application may have frame hooks
-and take libraries while it runs, once the system gives back what is left
-of them at every ending, forced or not.
+(Talked over with the user and built on 2026-12-26.) An application may
+have frame hooks and take libraries while it runs, as the system gives
+back what is left of them at every ending, forced or not.
 
 **No destructor.** The user's first thought was a routine of the
 application's that the kernel calls when it ends. At a normal ending
@@ -5019,44 +5017,61 @@ trusted: it may be overwritten, its variables half changed, and a routine
 that hangs would stop the ending itself (hole 4). So the system does it,
 from what it knows.
 
+**One call, `owner_end`** (`owner.s`, jump table, Y the owner). The user
+did not like a list of clean-ups, each to be called, and in the right
+order, by whoever ends a program. The kernel does them all: the frame
+hooks, the requests (`io_end`), the segments and libraries (`lib_end`),
+then the memory. `io_end` and `lib_end` have left the jump table. The
+desktop does what is its own first (windows, timers, the clipboard).
+
 - **Frame hooks.** The routine's address tells whose it is
-  (`mem_owner_of`), so no table is needed. The hooks in an application's
-  memory are taken out before that memory is given back; in a forced
-  ending first of all, as the interrupt goes on calling them.
-- **Libraries.** The kernel only counts users, so it has to remember who
-  took what with `lib_use`: a byte for each of the 12 libraries, a bit in
-  it for each of the 6 application slots. The return address tells who
-  asks, as in `seg_call`. An application holds a library at most once this
-  way, besides what its tag names. The ending releases those whose bit is
-  set, with the tag's.
-- **Giving back early** stays possible, and is worth it: `frame_unhook`
-  and `lib_release`, the second clearing the bit. A `lib_release` of a
-  library the application did not take is ignored; now it lowers the
-  count, and the library can be thrown away while in use.
+  (`mem_owner_of`), so no table is needed. `hooks_end` stays a call too,
+  for an ending that cannot wait for `owner_end`: after a crash, before
+  the error page lets the interrupts in, as a hook that crashed would
+  crash again; and before the screen is put back after a full-screen
+  application, whose hook may draw on it.
+- **Libraries.** The kernel remembers who has what: a byte for each of the
+  12 libraries, a bit in it for each application (`marks`). The tag's and
+  those of `lib_use` are the same: an application has a library once,
+  however often it asks, and its ending gives back those with its bit.
+  Where the *name* is tells who asks, so the desktop takes the tag's list
+  for the application without saying so. The main program's uses are only
+  counted; so are a library's own needs, and a segment's, though its tag
+  is in the application's memory.
+- **`lib_release`** of what an application does not have is ignored. It
+  lowered the count before, and another's library could be thrown away.
 - **Not from a hook:** it runs in the interrupt, perhaps while the heap or
   the libraries' list is being changed. It sets a flag, and the
   application calls `lib_release` in its event handling.
+- **No frame hooks in a library** (the user's rule, in the guides): its
+  memory is no application's, so an ending would leave the hook, and it
+  may be thrown away under it. The application puts in the hook, and that
+  may call the library.
 
-**What the guides then say:**
+**A hook that hangs** stops all interrupts, so `ticks` too. While its
+application was not the active one, the machine stayed locked: the keys
+asked for the end of the active one, and pressed again they were taken
+for RESTORE bouncing. Now `app_nmi` looks for this first: interrupts off,
+the code an application's, and the next raster interrupt waiting already
+(`VIC_IRQ`), half a frame later at least. That application is ended at
+once, whichever is active. A hook that does well is never that long, so a
+bounce in one does nothing. A hook that hangs in a routine of the
+system's it called is not found so.
 
-- *Libraries:* the tag names what the application cannot work without. It
-  then starts whole or not at all, with the system's message; its own
-  drive is looked on as well as the system's; and the entries' addresses
-  stay good to its end. `lib_use` is for what it can do without for now,
-  something large and seldom needed, such as printing: a wait for the
-  disk, on the system drive only, that may fail, for memory that is free
-  the rest of the time.
-- *Frame hooks:* allowed, but short, as they hold up the pointer and every
-  other application; `CM_TIMER` where that will do. An application with
-  one has to stay in memory (*Swapping applications*).
+**What is not covered:** a library cut short by a forced ending while it
+is taking its own needs is let go, but those it had got already keep a
+user, as which they were is not known.
 
-**Order:** the hooks can be done at any time, being small; the libraries
-when a program needs it.
+**Size:** the kernel is 195 bytes larger than before the hooks.
 
-**Tests:** `test_ending`: an application with hooks in both rounds, with a
-library taken while running, one of them also in its tag, and one given
-back early, ended in each way; another application's hooks and libraries
-kept. `test_library`: a release of what was not taken.
+**Tests:** `test_frame`, an owner's hooks taken out from between others';
+`test_ending`, an application with hooks and libraries ended in each way,
+a library both in the tag and taken, one given back early and too often
+beside another user, a hook that hangs in the background and one that
+does well; `test_segments`, a library that both a segment and its
+application use. In VICE, with `tests/files/hooktry.s`: Quit, its window
+closed, RUN/STOP+RESTORE, a BRK in its code and in the hook, a hook that
+hangs, active or not, a library taken three times.
 
 ### The NMI held off
 

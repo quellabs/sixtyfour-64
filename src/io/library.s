@@ -33,10 +33,16 @@
 ; it is read from its program's file into memory of its owner, and where a
 ; widget's tag names its class tables, the kernel puts the address of the
 ; program's data. lib_end forgets a program's before its memory goes.
+;
+; Who uses a widget: an application has it once, by its tag or by lib_use,
+; however often it asks (marks), so that it can be given back for one that
+; ends (lib_end). The main program's uses, and those of the widgets and
+; segments that need it, are only counted.
 
         .include "memory.inc"
         .include "tag.inc"
         .include "segment.inc"
+        .include "app.inc"
 
         .export lib_find, lib_use, lib_release, lib_users
         .export use_list, release_list, skip_name
@@ -47,7 +53,7 @@
         .import load_file, load_segment, seg_want
         .importzp o65_handle
         .import mem_lock, mem_unlock, set_flag
-        .import mem_dispose_handle
+        .import mem_dispose_handle, mem_owner_of
         .import r1_at_r0, set_r1        ; memory.s's
 
 WIDGETS_MAX     = 12            ; known at once, in use or purgeable
@@ -65,9 +71,14 @@ seg_table:  .res 2              ; find's segment's program's table of them
 
 handle_hi:  .res WIDGETS_MAX
 users:      .res WIDGETS_MAX    ; TAKING while its own widgets are being taken
+marks:      .res WIDGETS_MAX    ; the applications among them, a bit each (bit_of);
+                                ; says nothing when there are no users
+want_bit:   .res 1              ; the bit of who asks now; 0: only counted
 look_first: .res 1              ; use_list's drive to look on first, or 0
 
 TAKING          = $81           ; the first user's 1, and bit 7
+MARKED          = 8             ; the applications a byte has bits for
+        .assert APPS_MAX <= MARKED, error, "marks has no bit for each application"
 
         .segment "HICODE"
 
@@ -139,7 +150,8 @@ slot        = read_it + 1               ; the slot being read into
 
 ; ------------------------------------------------------------------------
 ; Takes a widget into use with the widgets it needs, reading it if need
-; be (jump table).
+; be (jump table). An application, told by its name being in its memory,
+; that has it already is no user more.
 ;
 ; @param A  its name, ending in 0, or a segment's (SEGMENT_NAME); low byte
 ;           (X high byte)
@@ -148,6 +160,7 @@ slot        = read_it + 1               ; the slot being read into
 ;            not be read, Y then why, as use_list gives it
 ; ------------------------------------------------------------------------
 lib_use:
+        jsr     whose
         ldy     #0
         sty     why
         jsr     use
@@ -160,11 +173,16 @@ use:
         ; In memory: the first user locks it and takes its widgets. One
         ; asked for while its own are being taken is a cycle, refused.
         lda     users,x
+        beq     hold_new
         bmi     refused
+        lda     marks,x
+        and     want_bit
+        bne     tables                  ; it has it already
         inc     users,x
-        tay
-        bne     tables
-        ; fall through
+        lda     marks,x
+        ora     want_bit
+        sta     marks,x
+        bcc     tables                  ; always (find's C)
 
 ; ------------------------------------------------------------------------
 ; Gives the widget in slot X its first user: locks its code, so it is not
@@ -177,6 +195,9 @@ use:
 hold_new:
         lda     #TAKING
         sta     users,x
+        lda     want_bit
+        sta     marks,x
+        pha
         txa
         pha
         jsr     slot_handle
@@ -191,13 +212,17 @@ hold_new:
 @seg_drive:
         ldx     #0                      ; seg_drive, written by find
 @shared:
-        jsr     use_list
+        ldy     #0                      ; the widget's uses, no application's
+        sty     want_bit
+        jsr     take_names
         pla
         tax
+        pla
+        sta     want_bit
         lda     #1                      ; taken (C kept)
         sta     users,x
         bcc     have
-        jsr     drop                    ; use_list gave back those it took
+        jsr     drop                    ; take_names gave back those it took
 seg_drive   = @seg_drive + 1            ; the drive find's segment's program is on
 refused:
         sec
@@ -253,23 +278,36 @@ lib_users:
 
 ; ------------------------------------------------------------------------
 ; Gives a widget back (jump table): one user less; the last makes it
-; purgeable and gives back the widgets it needs.
+; purgeable and gives back the widgets it needs. For an application (as
+; lib_use tells one) that does not have it, nothing.
 ;
 ; @param A  its name, ending in 0, low byte (X high byte)
 ; ------------------------------------------------------------------------
 lib_release:
+        jsr     whose
+release:
         jsr     find
         bcs     done
+        lda     want_bit
+        beq     let_go
+        and     marks,x
+        beq     done                    ; it does not have it
+let_go:                                 ; A the bit of who lets go, or 0
+        eor     marks,x
+        sta     marks,x
         lda     users,x
         beq     done                    ; given back once too often
         dec     users,x
         bne     done
+        lda     want_bit
+        pha
         txa
         pha
-        jsr     tag_list
-        jsr     release_list
+        jsr     release_needs
         pla
         tax
+        pla
+        sta     want_bit
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -324,6 +362,12 @@ name_hi     = read_from + 5
 ;            an O65_ error (O65_NO_ROOM: no memory for it), or 0
 ; ------------------------------------------------------------------------
 use_list:
+        txa
+        pha
+        jsr     whose_list
+        pla
+        tax
+take_names:                             ; for who want_bit says
         lda     #0
         sta     why
         lda     look_first
@@ -379,7 +423,7 @@ take_list:
         tax
         tya
         bcc     @done
-        jsr     lib_release             ; one of the rest failed: this one back
+        jsr     release                 ; one of the rest failed: this one back
         sec
 @done:
         rts
@@ -391,11 +435,22 @@ take_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Gives back each widget of a list.
+; Gives back the widgets that the one in slot X needs.
+; ------------------------------------------------------------------------
+release_needs:
+        jsr     tag_list
+        lda     #0
+        sta     want_bit
+        beq     release_names           ; always
+
+; ------------------------------------------------------------------------
+; Gives back each widget of a list (jump table).
 ;
 ; @param r1  the list
 ; ------------------------------------------------------------------------
 release_list:
+        jsr     whose_list
+release_names:
         ldy     #0
         lda     (r1),y
         beq     @done
@@ -404,64 +459,113 @@ release_list:
         tax
         lda     r1
         pha
-        jsr     lib_release
+        jsr     release
         pla
         sta     r1
         pla
         sta     r1 + 1
         jsr     next_in_list
-        bcc     release_list            ; always
+        bcc     release_names           ; always
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Forgets an owner's segments, giving back the widgets those in use need
-; (jump table). For when a program ends, before mem_dispose_owner gives
-; their memory back. None is being read then: a widget still TAKING was
-; when its program was ended by force, and is let go.
+; Gives back the widgets an owner uses, and forgets its segments, giving
+; back the widgets those need. For when a program ends, before its memory
+; goes (owner_end). None is being read then: a widget still TAKING was when
+; its program was ended by force, and is let go. Which of its own it had
+; got is not known: those stay in use, as giving back too many would take
+; one from who uses it.
 ;
 ; @param Y  the owner
 ; ------------------------------------------------------------------------
 lib_end:
+        sty     @owner + 1
+        tya
+        clc
+        jsr     bit_of
+        sta     @bit + 1
         ldx     #WIDGETS_MAX - 1
 @slot:
-        tya
-        cmp     slot_owner,x
-        bne     @next
-        pha
         txa
         pha
-        lda     users,x
-        beq     @unused
-        jsr     tag_list
-        jsr     release_list
+        lda     slot_owner,x
+@owner:
+        cmp     #0                      ; the owner, written above
+        beq     @segment
+@bit:
+        lda     #0                      ; its bit, written above
+        and     marks,x
+        beq     @taking
+        jsr     let_go
         pla
         pha
         tax
-@unused:
+@taking:
+        lda     users,x
+        bpl     @next
+        jsr     drop
+@next:
+        pla
+        tax
+        dex
+        bpl     @slot
+        rts
+@segment:
+        lda     users,x
+        beq     @forget
+        bmi     @forget
+        jsr     release_needs
+        pla
+        pha
+        tax
+@forget:
         lda     #0
         sta     users,x
         sta     handle_hi,x
         sta     slot_owner,x
-        pla
+        beq     @next                   ; always
+
+; ------------------------------------------------------------------------
+; Notes in want_bit which application asks: the one whose memory the name
+; (or, whose_list, the list r1) is in.
+;
+; @param A  the name, low byte (X high byte)
+; @return A  the name still, low byte (X high byte), and r1 too. Changes Y
+;            and r0.
+; ------------------------------------------------------------------------
+whose_list:
+        lda     r1
+        ldx     r1 + 1
+whose:
+        jsr     mem_owner_of            ; r1 the address
+        jsr     bit_of
+        sta     want_bit
+        lda     r1
+        ldx     r1 + 1
+        rts
+
+; ------------------------------------------------------------------------
+; Gives an application's bit in marks.
+;
+; @param A  the owner; C set: none
+; @return A  its bit, or 0 when it is no application's. Changes X.
+; ------------------------------------------------------------------------
+bit_of:
+        bcs     @none
+        sbc     #OWNER_FIRST_APP - 1    ; C clear: one more
+        cmp     #MARKED
+        bcs     @none
         tax
-        pla
-        tay
-@next:
-        lda     users,x
-        bpl     @taken
-        tya
-        pha
-        txa
-        pha
-        jsr     drop
-        pla
-        tax
-        pla
-        tay
-@taken:
+        lda     #0
+        sec
+@shift:
+        rol
         dex
-        bpl     @slot
+        bpl     @shift
+        rts
+@none:
+        lda     #0
         rts
 
 ; ------------------------------------------------------------------------

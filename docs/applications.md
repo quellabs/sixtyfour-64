@@ -106,16 +106,31 @@ memory is given back, by owner. `quit` needs to give back nothing the
 owner holds; it has only to let go of what the system cannot know
 about.
 
-Two things of the kernel's have no owner, so nothing gives them back when
-an application ends, least of all by force, when `quit` is not called.
-An application leaves them alone:
+Two of the kernel's calls ask for care in an application:
 
-- **Frame hooks** (`frame_hook`): the interrupt would go on calling a
-  routine in memory given back. What must happen now and then is done at
-  `CM_TIMER`.
-- **`lib_use` for a library**: it would keep its user, and its memory, for
-  ever. An application names the libraries it needs in its tag. Code it
-  needs only sometimes goes in segments, which end with it.
+- **Frame hooks** (`frame_hook`, [Writing programs for the
+  kernel](programs.md), "Frames") end with it, however it ends, so `quit`
+  need not take them out. Use one only for what must happen on the frame,
+  as in a game; for what must happen now and then `CM_TIMER` is better.
+  The hook is called whichever window is active, and holds up the pointer
+  and every other application, so keep it short. It must be in the
+  application's own code, not in a segment, which may be gone. It uses no
+  zero page at all, as it may interrupt any application, and calls no
+  routine that may be at work: it sets a variable, or puts an event in
+  the queue (`queue_put`), and the application does the rest in its
+  handlers. One that crashes ends the application; one that hangs stops
+  the whole system, until the user presses RUN/STOP+RESTORE twice.
+- **`lib_use`** takes a library while it runs, and `lib_release` gives it
+  back; what is left at the application's end the system gives back. Name
+  in the tag what it cannot work without: it then starts whole or not at
+  all, and its own drive is looked on too. `lib_use` is for something
+  large and seldom needed, such as printing: it reads from the system
+  drive only, and may fail. The system tells whose the library is by
+  where its **name** is, which must be in the application's own memory (a
+  constant is). An application has a library once, however often it takes
+  it, so one `lib_release` gives it back, one its tag names too: leave
+  those alone. Never call either from a frame hook. Code of its own that
+  it needs only sometimes goes in segments.
 
 ## The zero page and registers
 

@@ -9,9 +9,10 @@
         .include "tag.inc"
 
         .export frame_wait, frame_hook, frame_unhook, hooks_run, hooks_forget
-        .export hooks_kept
+        .export hooks_kept, hooks_end
         .export hook_count, hook_lo, hook_hi, HOOKS_MAX ; for the tests
         .importzp ticks
+        .import mem_owner_of
 
 HOOKS_MAX       = EXT_MAX + 1 + 8       ; every extension's, the kernel's,
                                         ; and 8 or more for programs
@@ -72,15 +73,22 @@ frame_unhook:
         ldx     hook_count
 @find:
         dex
-        bmi     @done
+        bmi     unhooked
         cmp     hook_lo,x
         bne     @find
         ldy     hook_hi,x
 @high:
         cpy     #0                      ; (written above)
         bne     @find
+        ; fall through
 
-        ; The ones after it move down with interrupts off.
+; ------------------------------------------------------------------------
+; Takes a routine out of the list: the ones after it move down, with
+; interrupts off.
+;
+; @param X  its place
+; ------------------------------------------------------------------------
+take_out:
         php
         sei
 @move:
@@ -95,8 +103,42 @@ frame_unhook:
         bcc     @move
         dec     hook_count
         plp
-@done:
+unhooked:
         rts
+
+; ------------------------------------------------------------------------
+; Takes out the hooks in an owner's memory (jump table). owner_end does so
+; for a program that ends; this is for before that: when one of them may
+; have crashed and interrupts are to be let in, or must not draw on the
+; screen that is put back. Changes r0 and r1.
+;
+; @param Y  the owner
+; ------------------------------------------------------------------------
+hooks_end:
+        sty     @owner + 1
+        ldx     hook_count
+@hook:
+        dex
+        bmi     unhooked
+        txa
+        pha
+        ldy     hook_lo,x
+        lda     hook_hi,x
+        tax
+        tya
+        jsr     mem_owner_of
+        bcs     @next                   ; in no block: the system's
+@owner:
+        cmp     #0                      ; (written above)
+        bne     @next
+        pla
+        pha
+        tax
+        jsr     take_out                ; those that move were looked at
+@next:
+        pla
+        tax
+        bpl     @hook                   ; always
 
 ; ------------------------------------------------------------------------
 ; Calls the routines of a round, from the interrupt. The list is never
