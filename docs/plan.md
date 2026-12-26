@@ -520,7 +520,7 @@ applications (a clock) and full-screen ones (falling blocks) alike.
   between them, so an application too slow for its timer stops neither
   the others nor the drawing.
 - None is sent while a menu is open or a window is dragged, as those
-  have loops of their own (`queue_get`), so a game pauses by itself.
+  have loops of their own (`take_event`), so a game pauses by itself.
 - While a dialog is open the other applications' timers go on, not that
   of the application that opened it. Nor is one sent while its last is
   still handled, as a dialog opened from there runs the loop again.
@@ -543,9 +543,9 @@ shape over text (`pointer_set`), to explain an item in a line of text.
 - **Every view gets them** (the user's decision): there is nothing to
   ask for, unlike a timer. A view that does not care ignores them, as it
   does any broadcast it does not know.
-- **When:** the pointer already sends `EV_MOUSE_MOVE` for each new cell,
-  and the group finds the view under it. The desktop keeps the last
-  view and compares.
+- **When:** the pointer already sends `EV_MOUSE_MOVE` when it is in
+  another cell, and the group finds the view under it. The desktop keeps
+  the last view and compares.
 - **Views in each other:** going from a window onto a button in it is an
   enter for the button, and no leave for the window, as the pointer is
   still over it. A group does not pass them on to its views.
@@ -558,6 +558,55 @@ shape over text (`pointer_set`), to explain an item in a line of text.
   and one the pointer was over gets its leave when the dialog opens. An
   open menu reads the events itself, so all is looked at again when it
   closes.
+
+### One move waiting at most (built 2026-12-26)
+
+The pointer sent a move for every cell it came into, into the kernel's
+queue of 63 events. A main program that is behind (a file loads, a
+redraw is slow) takes none, so less than one sweep across the screen
+filled the queue, and the presses, releases and keys after that were
+lost. Found when the user asked what a queue of 32 events would cost;
+the queue stays at 64 (the user, 2026-12-26), and this is done whichever
+size it has.
+
+- **A move goes only into an empty queue** (`pointer_frame`,
+  `src/desk/pointer.s`: `queue_peek`, in both rounds). The pointer
+  compares its cell with the one its last mouse event told
+  (`mouse_event`, no variable more), so a move that could not go is made
+  up for in the first round the queue is empty, with the cell of then:
+  the cells crossed meanwhile are not told.
+- **No count of moves waiting is kept,** which a `queue_flush` or a
+  taker that forgot it would leave wrong, with no move ever after.
+- **The move that waits gets the cell of the moment it is taken** (the
+  user's idea: update it, do not leave it as it was). The desktop cannot
+  reach the queue's bytes, and a call for that would cost the kernel
+  room, so it is done where the event comes out: `take_event`
+  (`pointer.s`), which the event loop, the menu, the window's drag and
+  the tracking of a button call in place of `queue_get`. A move with
+  nothing behind it gets the pointer's cell of now, which is then the
+  cell told. Without it a program that redraws slowly while something is
+  dragged acts on where the pointer was a redraw ago: the move goes in
+  right after the last one is taken, and waits through the redraw.
+- **With an event behind it the move stays as it was:** that event came
+  later, where the pointer was by then (a press at its own cell, a
+  repeat), and a move to a newer cell before it would be out of order.
+  A press or a release is never changed.
+- **A press or a release is always sent,** after a move when its cell
+  was not told. So what programs may count on stays: no press or release
+  comes at a cell that no move told of (the window's drag drops the
+  outline where the last move put it).
+- **A held button's repeat is left as it was,** sent whatever waits; it
+  tells its cell itself. Limiting it the same way was built and taken
+  out: a list redraws when the queue is empty, so every step was drawn
+  before the next came, and FILER's list went 6 steps where it goes 14
+  (the arrow held for 57 frames). As it is, 3 steps come after the
+  button is let go.
+- **Checked** in `test_mouse` (the moves, a press and a release with
+  events waiting, the repeat, a move taken with and without an event
+  behind it), and in VICE: the pointer swept a cell a
+  frame while CALC64 loads leaves 1 event waiting, the click's own
+  release, where it was 63 within the first second; a window dragged,
+  the menu, and the arrow of a list held go as before.
 
 ### Full-screen applications (built 2026-12-23)
 

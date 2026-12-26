@@ -102,12 +102,15 @@ It also makes events of the keyboard's (`sdk/event.inc`): each frame it
 puts keys going down and up, and a held key's repeat, into a queue of 63
 events. `queue_get` gives the oldest, `queue_peek` the type of the next,
 `queue_flush` forgets them all, and `queue_put` adds one of the
-program's own, from its main loop or a frame hook. A program that reads
+program's own, from its main loop or a frame hook, where `queue_peek`
+may be called too. A program that reads
 the state alone can leave the queue be: once it is full, new events are
 lost. When a main program ends its events are forgotten; one that does
 not want keys pressed while it was read calls `queue_flush` as it
 starts. The desktop takes its
-events from there and adds the mouse's itself, from its pointer;
+events from there and adds the mouse's itself, from its pointer (a move
+only into an empty queue, so that moves never fill it, and with the
+pointer's cell of the moment it is taken);
 applications get their events from the desktop (`get_event`).
 
 ## The screen and sprites
