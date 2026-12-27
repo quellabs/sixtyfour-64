@@ -15,7 +15,8 @@
 ;
 ; It answers as a drive's DOS, as far as the system uses one: opening by
 ; name ("NAME,S,R", ",W", "@0:" to replace; on unit 0 "$", the listing
-; as LOAD gives it), reading, writing, closing; on the command channel
+; as LOAD gives it), reading, writing, closing; a file of the kernel's
+; that has no room is refused before it is begun (IO_FULL); on the command channel
 ; (15) S: scratch, R: rename and C: copy, and its status. Every request is
 ; done at once: data go straight between the REU and the request's
 ; memory, no buffer between. UNIT_FAST is taken away: it is fast anyway.
@@ -129,6 +130,7 @@ flen:       .res 1
 newname:    .res NAME_MAX
 newlen:     .res 1
 replace:    .res 1
+need:       .res 2              ; the pages a file to be written takes
 mode:       .res 1
 type:       .res 1
 count:      .res 1
@@ -459,9 +461,76 @@ open:
         sta     ch_left2,x
         jmp     ok_reply
 
-; Writing: its entry made now, marked open, its pages as written.
+; Writing: its entry made now, marked open, its pages as written. A file
+; of the kernel's (on its channels; RQ_FILE: its file block) is looked at first: what it
+; takes, its length when it is written whole, FL_ROOM pages when in
+; parts and its program says, against the pages free and those of a
+; file it takes the place of. Without the room it is refused, IO_FULL,
+; and that file stays.
 open_write:
         jsr     find_name
+        php                             ; (C clear: one of that name)
+        lda     unit                    ; the kernel's channels only
+        cmp     #UNIT_FILES - 1
+        bcc     @room
+        cmp     #UNIT_FILES + 1
+        bcs     @room
+        ldy     #RQ_FILE + 1
+        jsr     get
+        beq     @room                   ; no file block
+        sta     r1+1
+        dey
+        jsr     get
+        sta     r1
+        ldy     #FL_MORE
+        lda     (r1),y
+        beq     @whole
+        ldy     #FL_ROOM + 1
+        lda     (r1),y
+        sta     need + 1
+        dey
+        lda     (r1),y
+        sta     need
+        ora     need + 1
+        bne     @said
+        beq     @room                   ; always: in parts, and not known
+@whole:
+        ldy     #RQ_LENGTH              ; its pages, the last one begun too
+        lda     (r1),y
+        cmp     #1
+        iny
+        lda     (r1),y
+        adc     #0
+        sta     need
+        lda     #0
+        rol     a
+        sta     need + 1
+@said:
+        jsr     blocks_free             ; (t: the pages free)
+        plp
+        php
+        bcs     @free
+        lda     entry + E_LENGTH        ; and that file's
+        cmp     #1
+        lda     entry + E_LENGTH + 1
+        adc     t
+        sta     t
+        lda     entry + E_LENGTH + 2
+        adc     t + 1
+        sta     t + 1
+        bcs     @room                   ; more than can be counted
+@free:
+        lda     t
+        cmp     need
+        lda     t + 1
+        sbc     need + 1
+        bcs     @room
+        plp
+        lda     #IO_FULL
+        sta     error
+        jmp     reply
+@room:
+        plp
         bcs     @new
         lda     replace
         bne     @replace

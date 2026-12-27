@@ -24,6 +24,13 @@
 ; is waited for, and all of reading fast, where the caller waits anyway
 ; (patient).
 ;
+; A file the kernel opens to write (write_file) is looked at first: a
+; drive that runs out of blocks halfway leaves a file that is not closed,
+; whose blocks stay taken until the disk is validated. So the drive is
+; asked for its blocks free, a file that would not fit is refused before
+; anything of it is sent, and no part of a file is sent that the disk
+; has no block for (see "Room on the disk" below).
+;
 ; A file opened with UNIT_FAST (the system's loader does, for programs)
 ; is read fast from a drive that runs a 1541's DOS (a 1571 too): the boot loader's
 ; drive program (ext/fastdrive.inc) is written into the drive and sends
@@ -56,6 +63,8 @@ MOMENT          = 4 * ONE_MS    ; a talker's next byte is waited for this long
 PLACES_SIZE     = 6             ; d_first, d_count, d_upload and d_at
 PATIENCE        = 250           ; ticks the other side may take to get ready
 ROUNDS          = 3             ; and so many times that, when it is busy
+ROOM_NAME       = 4             ; the characters of the listing asked for
+NO_FILE         = $FF           ; a name no file has
 
         .segment "TAG"
 
@@ -106,6 +115,47 @@ m_at:       .res 2              ; upload's: where the next chunk goes
 cmd_buf:    .res 6 + CHUNK      ; a memory command: "M-", R/W/E, address,
 cmd_len:    .res 1              ; count, data
 cmd_at:     .res 1
+asked:      .res 1              ; ask_room's: 1 once the listing is asked
+                                ; for, for the open that is next
+need:       .res 6              ; the bytes the file takes, or 0,
+room        = need + 3          ; and the most one may have there
+spare:      .res 3              ; remaining's
+free:       .res 2              ; the drive's blocks free: the number of
+                                ; the listing's last line so far
+w_dev:      .res 2              ; the kernel's two channels: the drive a
+                                ; file is written to there, or 0,
+w_most:     .res 6              ; how long it may get, in bytes (the low
+                                ; byte of each, then the next ones),
+w_fb_lo:    .res 2              ; and its file block
+w_fb_hi:    .res 2
+line_at:    .res 1              ; where in a line the listing is: 0, 1 its
+                                ; link, 2, 3 its number, 4 its text; below
+                                ; 0: the load address
+lines:      .res 1              ; the lines whose number was read
+
+        .segment "DATA"
+
+; The listing a drive is asked for before a file is written to it:
+; requests of the extension's own, its open, its read and its close,
+; each linked to the next, and the last to the open they are put before
+; (ask_room). No one is told of them, so the links stay. The listing's
+; bytes are kept nowhere (room_byte).
+.macro LISTING command, length, next
+        .word   0
+        .byte   0, 0
+        .word   0, next
+        .byte   8, 0, command
+        .dword  0
+        .word   length, room_name
+.endmacro
+        .assert RQ_NEXT = 6, error, "LISTING's link"
+room_open:  LISTING IO_OPEN, ROOM_NAME, room_read
+room_read:  LISTING IO_READ, $FF, room_close
+room_close: LISTING IO_CLOSE, 0, 0
+
+        .segment "RODATA"
+
+room_name:  .byte "$0:", NO_FILE
 
         .segment "CODE"
 
@@ -162,6 +212,8 @@ take_request:
 ; @param r1  first
 ; ------------------------------------------------------------------------
 drop:
+        lda     #0                      ; a listing asked for may be for an
+        sta     asked                   ; open that goes: asked for anew
         lda     first
         sta     was_first
         lda     first + 1
@@ -214,7 +266,7 @@ work:
         beq     @read
         cmp     #IO_WRITE
         bne     @not_write
-        jmp     do_write
+        jmp     write_part
 @not_write:
         cmp     #IO_CLOSE
         beq     @close
@@ -230,6 +282,8 @@ work:
         beq     @usual_open
         jmp     do_fast_open
 @usual_open:
+        jsr     ask_room
+        bcs     @done                   ; not yet, or not at all
         lda     #1
         jsr     note_file
         jmp     open_named
@@ -470,9 +524,54 @@ next_place:
 ; ------------------------------------------------------------------------
 store_next:
         jsr     next_place
+        lda     r0                      ; the listing read for ask_room is
+        eor     #<room_read             ; looked at, not kept
+        bne     @keep
+        lda     r0+1
+        eor     #>room_read
+        beq     room_byte
+@keep:
         lda     byte
         ldy     #0
         sta     (r1),y
+        rts
+
+; ------------------------------------------------------------------------
+; Takes a byte of the listing read for ask_room: its load address, then
+; a line each: its link, its number, its text and a 0; a link's high
+; byte of 0 comes after the last. Each line's number goes to free, so
+; that the last one's stays: the blocks free.
+;
+; @param byte  the byte
+; ------------------------------------------------------------------------
+room_byte:
+        lda     byte
+        ldx     line_at
+        bmi     @on                     ; the load address
+        cpx     #4
+        beq     @text
+        cpx     #2
+        bcs     @number
+        cpx     #1
+        bne     @on                     ; the link's low byte
+        cmp     #0                      ; its high byte
+        bne     @on
+        ldx     #4                      ; the end: what follows is no line
+        stx     line_at
+        rts
+@number:
+        sta     free - 2,x
+        cpx     #3
+        bne     @on
+        inc     lines
+@on:
+        inc     line_at
+        rts
+@text:
+        cmp     #0
+        bne     @done
+        sta     line_at                 ; its end: the next line's link
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -674,23 +773,42 @@ usual_open:
         jmp     open_named
 
 ; ------------------------------------------------------------------------
+; Tells whether the request worked on is on one of the kernel's two
+; channels for files (UNIT_FILES and the one below), and which.
+;
+; @return C  clear when it is not; set: X is its place, 0 or 1
+; ------------------------------------------------------------------------
+slot:
+        lda     secondary
+        cmp     #UNIT_FILES + 1
+        bcs     @none
+        sbc     #UNIT_FILES - 2         ; (C clear: less one more) 13: 0;
+        tax                             ; 14: 1; below them: C clear
+        rts
+@none:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
 ; Notes that a file of the kernel's on the device is opened or closed (its
 ; channels: UNIT_FILES and the one below): while one is open (between
 ; its parts too, for as long as its program takes), no file is read fast
 ; from that drive, as the drive program and the blocks it reads take the
-; DOS's buffers, the open file's among them.
+; DOS's buffers, the open file's among them. A file closed is no longer
+; written: what was kept for it on the disk is not (ask_room).
 ;
 ; @param A  1: opened; 0: closed
 ; ------------------------------------------------------------------------
 note_file:
         tay
-        lda     secondary
-        cmp     #UNIT_FILES - 1
+        jsr     slot
         bcc     @done
-        cmp     #UNIT_FILES + 1
-        bcs     @done
-        and     #3                      ; a bit each: 1, 2
-        .assert UNIT_FILES = 14, error, "note_file's bits"
+        tya
+        bne     @bit
+        sta     w_dev,x                 ; (A 0)
+@bit:
+        inx                             ; a bit each: 1, 2
+        txa
         ldx     device
         cpy     #0
         beq     @closed
@@ -702,6 +820,296 @@ note_file:
 @set:
         sta     files - 8,x
 @done:
+        rts
+
+; ------------------------------------------------------------------------
+; What the file written on one of the kernel's channels may still take:
+; how long it may get, less where it stands (its file block's
+; RQ_POSITION, which the kernel moves on past each part written).
+;
+; @param X       the channel's place
+; @return spare  so many bytes; C clear: none, it stands past that
+; Changes r1.
+; ------------------------------------------------------------------------
+remaining:
+        lda     w_fb_lo,x
+        sta     r1
+        lda     w_fb_hi,x
+        sta     r1+1
+        ldy     #RQ_POSITION
+        sec
+@byte:
+        lda     w_most,x
+        sbc     (r1),y
+        sta     spare - RQ_POSITION,y
+        inx                             ; (w_most: a byte of each place in
+        inx                             ; turn)
+        iny
+        tya                             ; (keeps C)
+        eor     #RQ_POSITION + 3
+        bne     @byte
+        rts
+
+; ------------------------------------------------------------------------
+; IO_WRITE. On one of the kernel's channels it is a part of a file: sent
+; when the file stays within what was found for it at its open
+; (ask_room). Else nothing of the part is sent, and the kernel, told so
+; (IO_FULL), closes the file: the drive never runs out of blocks halfway,
+; and what is on the disk is a whole file, as far as it got.
+; ------------------------------------------------------------------------
+write_part:
+        jsr     slot
+        bcc     @write                  ; another channel
+        lda     w_dev,x
+        cmp     device
+        bne     @write                  ; nothing was found for it
+        jsr     remaining
+        bcc     @full
+        lda     spare + 2
+        bne     @write
+        ldy     #RQ_LENGTH
+        lda     spare
+        cmp     (r0),y
+        iny
+        lda     spare + 1
+        sbc     (r0),y
+        bcs     @write
+@full:
+        lda     #IO_FULL
+        jmp     finish
+@write:
+        jmp     do_write
+
+; ------------------------------------------------------------------------
+; ask_room's way out for an open that is not looked at.
+; ------------------------------------------------------------------------
+open_now:
+        clc
+        rts
+
+; ------------------------------------------------------------------------
+; Room on the disk. A drive that has no block left for a file it writes
+; says so (72) and lets the file go as it is: not closed, its blocks
+; taken, and only a validate puts that right. A drive takes a block when
+; the one before it is full, so a file of 254 bytes takes two.
+;
+; So before the kernel's open of a file to write is sent (on one of its
+; two channels; RQ_FILE: its file block), the drive's blocks free are
+; asked for: its listing, of a file that is not there, so that it has
+; two lines, the disk's name and the blocks free. The listing's open,
+; its read and its close are requests of the extension's own, put before
+; the open, so that they are worked off as any other, a piece at a time,
+; and to their end even when the open is cancelled meanwhile; what is
+; read is looked at as it comes (room_byte).
+;
+; What the file takes is in its block: its length when it is written
+; whole, FL_ROOM pages when in parts, if its program says. A file that
+; does not fit is refused (IO_FULL), and nothing of it is sent; the
+; kernel has the file's first part wait behind its open, which is
+; refused with it, so that nothing goes to a channel that is not open.
+; A file that fits is opened, RQ_FILE made 0 so that it is not looked at
+; again, and what it takes is kept for it (w_most) until it is closed:
+; write_part sends no part that goes past it, and a file opened on the
+; other channel meanwhile, to the same disk, gets what is left beside
+; it. A file in parts whose program does not say what it takes has all
+; there is, as far as it goes.
+;
+; A listing that does not come to its end, or has no two lines, refuses
+; nothing, and nothing is kept.
+;
+; @param r0  the request worked on: an IO_OPEN without UNIT_FAST
+; @return C  clear: it is opened now; set: not now, or not at all
+; ------------------------------------------------------------------------
+ask_room:
+        jsr     slot                    ; the kernel's channels only: any
+        bcc     open_now                ; other open has no file block
+        ldy     #RQ_FILE + 1
+        lda     (r0),y
+        beq     open_now                ; looked at
+        sta     r1+1
+        dey
+        lda     (r0),y
+        sta     r1
+        lda     #0                      ; nothing is kept for it yet, or at
+        sta     w_dev,x                 ; all: a file read
+        ldy     #RQ_COMMAND
+        lda     (r1),y
+        cmp     #IO_WRITE
+        bne     open_now
+
+        ; What the file takes, in bytes. 0: its program does not say.
+        ldy     #FL_MORE
+        lda     (r1),y
+        beq     @whole
+        ldy     #FL_ROOM + 1
+        lda     (r1),y
+        sta     need + 2
+        dey
+        lda     (r1),y
+        sta     need + 1
+        lda     #0
+        beq     @said                   ; always
+@whole:
+        sta     need + 2                ; (A 0)
+        ldy     #RQ_LENGTH + 1
+        lda     (r1),y
+        sta     need + 1
+        dey
+        lda     (r1),y
+@said:
+        sta     need
+
+        ; The listing's three requests go before the open, which is
+        ; here again when they are done.
+        lda     asked
+        bne     @answer
+        inc     asked
+        sta     room_open + RQ_ACTUAL   ; (A 0) the name from its start,
+        sta     room_read + RQ_ACTUAL   ; and the listing from its own
+        sta     lines
+        lda     #<-2
+        sta     line_at
+        lda     device
+        sta     room_open + RQ_DEVICE
+        sta     room_read + RQ_DEVICE
+        sta     room_close + RQ_DEVICE
+        lda     first
+        sta     room_close + RQ_NEXT
+        lda     first + 1
+        sta     room_close + RQ_NEXT + 1
+        lda     #<room_open
+        sta     first
+        lda     #>room_open
+        sta     first + 1
+        sec
+        rts
+
+@open:
+        lda     #0                      ; looked at: on with the open
+        ldy     #RQ_FILE + 1
+        sta     (r0),y
+        clc
+        rts
+
+        ; The listing is in: read to its end, the disk's name and the
+        ; blocks free, two lines at least, or nothing is known.
+@answer:
+        lda     #0
+        sta     asked
+        lda     room_read + RQ_ERROR
+        eor     #IO_END
+        bne     @open
+        lda     lines
+        cmp     #2
+        bcc     @open
+
+        ; The most a file there may have: 254 bytes a block, less one,
+        ; as the drive takes the block after a full one. That is
+        ; 256 * free - 2 * free - 1.
+        lda     free
+        asl     a
+        sta     spare
+        lda     free + 1
+        rol     a
+        sta     spare + 1
+        lda     #0
+        rol     a
+        sta     spare + 2
+        clc                             ; (the one less)
+        lda     #0
+        sbc     spare
+        sta     room
+        lda     free
+        sbc     spare + 1
+        sta     room + 1
+        lda     free + 1
+        sbc     spare + 2
+        sta     room + 2
+        bcc     @none                   ; no block free
+
+        ; A file written to this disk on the other channel has what it
+        ; may still take, and a block with that: the one it is in.
+        jsr     slot
+        txa
+        eor     #1
+        tax
+        lda     w_dev,x
+        cmp     device
+        bne     @alone
+        jsr     remaining
+        bcc     @alone
+        ldx     #<-3                    ; (C set)
+@less:
+        lda     a:room + 3 - 256,x
+        sbc     a:spare + 3 - 256,x
+        sta     a:room + 3 - 256,x
+        inx
+        bne     @less
+@none:
+        bcc     @full
+        lda     room + 1
+        bne     @page
+        lda     room + 2
+        beq     @full
+        dec     room + 2
+@page:
+        dec     room + 1
+
+        ; Said: no more than there is. Not said: all there is (Y: which
+        ; of the two is kept for it).
+@alone:
+        ldy     #0
+        lda     need
+        ora     need + 1
+        ora     need + 2
+        bne     @known
+        ldy     #room - need
+        bne     @keep                   ; always
+@known:
+        lda     room
+        cmp     need
+        lda     room + 1
+        sbc     need + 1
+        lda     room + 2
+        sbc     need + 2
+        bcc     @full
+@keep:
+        jsr     slot
+        lda     need,y
+        sta     w_most,x
+        lda     need + 1,y
+        sta     w_most + 2,x
+        lda     need + 2,y
+        sta     w_most + 4,x
+        lda     device
+        sta     w_dev,x
+        ldy     #RQ_FILE
+        lda     (r0),y
+        sta     w_fb_lo,x
+        iny
+        lda     (r0),y
+        sta     w_fb_hi,x
+        jmp     @open
+
+@full:
+        ldy     #RQ_FILE                ; the file block: its part is next?
+        lda     (r0),y
+        sta     free
+        iny
+        lda     (r0),y
+        sta     free + 1
+        jsr     @refuse
+        lda     first
+        cmp     free
+        bne     @refused
+        lda     first + 1
+        cmp     free + 1
+        bne     @refused
+@refuse:
+        lda     #IO_FULL
+        jsr     finish
+@refused:
+        sec
         rts
 
 ; ------------------------------------------------------------------------

@@ -8,7 +8,9 @@
 ; file cancelled, or of an owner that ends, is not told of; a file in
 ; parts: kept open between them, the bytes before a part passed over;
 ; and two files open at a time, each on its channel, worked on in the
-; order their parts are asked for.
+; order their parts are asked for; and a file's block with its open, for
+; the extension to see what a file written takes, and what the program
+; is told when the extension refuses it.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -30,6 +32,7 @@
 
 TEST_HEAP       = $8000
 TEST_END        = TEST_HEAP + 2048
+LOG_MAX         = 16            ; requests served that the log keeps
 OWNER           = 5             ; the program that ends
 ANOTHER         = 6             ; one that has no files
 
@@ -74,15 +77,16 @@ at_once:    .res 1              ; not 0: it serves each as it comes
 full:       .res 1              ; not 0: and then all that was asked for
 idles:      .res 2              ; idle times counted
 logged:     .res 1              ; how many were served
-log_what:   .res 16             ; what each was
-log_lo:     .res 16             ; and which
-log_hi:     .res 16
-log_len:    .res 16             ; how much it asked for, the low byte
-log_data:   .res 16             ; and where to, the low byte
-log_dev:    .res 16             ; and its drive
+log_what:   .res LOG_MAX        ; what each was
+log_lo:     .res LOG_MAX        ; and which
+log_hi:     .res LOG_MAX
+log_len:    .res LOG_MAX        ; how much it asked for, the low byte
+log_data:   .res LOG_MAX        ; and where to, the low byte
+log_dev:    .res LOG_MAX        ; and its drive
 name_len:   .res 1              ; the last open's name
 name_seen:  .res 40
-open_device: .res 1             ; and its device
+open_device: .res 1             ; and its device,
+file_seen:  .res 2              ; and the file block it came with
 view:       .res 2              ; a view to tell: any address
 buffer:     .res 4
 app:        .res 2              ; the ending program's two file blocks
@@ -367,6 +371,7 @@ _main:
         jsr     parts_at_once
         jsr     two_open
         jsr     two_end
+        jsr     open_says
 
         lda     #0
         tax
@@ -1648,9 +1653,9 @@ kept_cancelled:
         jsr     ext_idle
         NO_REPLY
         AT_DRIVE 0
-        lda     view
+        lda     #<view
         sta     f5 + RQ_REPLY
-        lda     view + 1
+        lda     #>view
         sta     f5 + RQ_REPLY + 1
         rts
 
@@ -2264,10 +2269,10 @@ two_end:
         EXPECT  file_drive_2, 0
         jsr     ext_idle
         AT_DRIVE 0
-        lda     view
+        lda     #<view
         sta     f5 + RQ_REPLY
         sta     f6 + RQ_REPLY
-        lda     view + 1
+        lda     #>view
         sta     f5 + RQ_REPLY + 1
         sta     f6 + RQ_REPLY + 1
         lda     #0
@@ -2336,7 +2341,10 @@ serve:
         sta     drive + 1
 
         ldx     logged
-        lda     rq
+        cpx     #LOG_MAX                ; past the log's end: its last place
+        bcc     :+                      ; again, and nothing after the log
+        ldx     #LOG_MAX - 1
+:       lda     rq
         sta     log_lo,x
         lda     rq + 1
         sta     log_hi,x
@@ -2376,6 +2384,12 @@ serve:
         ldy     #RQ_DEVICE
         lda     (rq),y
         sta     open_device
+        ldy     #RQ_FILE
+        lda     (rq),y
+        sta     file_seen
+        iny
+        lda     (rq),y
+        sta     file_seen + 1
         ldy     #RQ_LENGTH
         lda     (rq),y
         sta     name_len
@@ -2416,6 +2430,82 @@ serve:
         lda     rq
         ldx     rq + 1
         jmp     io_reply
+
+; ------------------------------------------------------------------------
+; A file's open comes with its block (RQ_FILE), read or written, so that
+; the drive's extension sees what a file written takes. An open it
+; refuses for want of room, and the part behind it with it, is what the
+; program is told.
+; ------------------------------------------------------------------------
+open_says:
+        ; 797 to 801: read: its block with the open.
+        STATUS  s_ok
+        FORGET
+        AT      f1, 0
+        BEGIN   f1
+        SERVE   IO_OK
+        SERVED  0, AN_OPEN
+        EXPECT  file_seen, <f1
+        EXPECT  file_seen + 1, >f1
+        SERVE   IO_END, 50
+        SHUT
+        jsr     ext_idle
+        REPLY_IS f1
+
+        ; 802 to 805: written: its own.
+        FORGET
+        AT      f2, 0
+        BEGIN   f2
+        SERVE   IO_OK
+        EXPECT  file_seen, <f2
+        EXPECT  file_seen + 1, >f2
+        SERVE   IO_OK, 60
+        SHUT
+        jsr     ext_idle
+        EXPECT  f2 + RQ_ERROR, IO_OK
+        REPLY_IS f2
+
+        ; 806 to 810: refused, its part with it: closed, and told so.
+        FORGET
+        BEGIN   f2
+        SERVE   IO_FULL
+        SERVE   IO_FULL
+        SHUT
+        jsr     ext_idle
+        EXPECT  f2 + RQ_ERROR, IO_FULL
+        EXPECT  f2 + RQ_ACTUAL, 0
+        REPLY_IS f2
+        AT_DRIVE 0
+        NO_REPLY
+
+        ; 811 to 818: a file in parts, a part of it refused on the way:
+        ; the file is closed, where the part before left it, and its
+        ; program is told so.
+        FORGET
+        lda     #1
+        sta     f6 + FL_MORE
+        AT      f6, 0
+        WRITE   f6
+        SERVE   IO_OK
+        SERVE   IO_OK, 60
+        jsr     ext_idle
+        REPLY_IS f6
+        WRITE   f6
+        AT_DRIVE 1
+        SERVE   IO_FULL
+        SERVED  2, A_WRITE, f6
+        SHUT
+        SERVED  3, A_CLOSE
+        jsr     ext_idle
+        EXPECT  f6 + RQ_ERROR, IO_FULL
+        EXPECT  f6 + RQ_POSITION, 60
+        REPLY_IS f6
+        AT_DRIVE 0
+        EXPECT  file_drive, 0
+        lda     #0
+        sta     f6 + FL_MORE
+        AT      f6, 0
+        rts
 
 ; Counts the requests at the drive, into count.
 count_drive:

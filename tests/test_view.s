@@ -67,6 +67,7 @@ log_class:
 check:  .res 1
 log:    .res 16
 log_n:  .res 1
+focus_seen: .res 1              ; leaf5's SF_FOCUSED when the modal view was ended
 
         .segment "CODE"
 
@@ -308,8 +309,10 @@ command_checks:
 :       rts
 
 ; ------------------------------------------------------------------------
-; 22-27: a view run modally gets the keys until one ends it; afterwards
-; it is out of the group again and the old current view is back.
+; 22-29: a view run modally gets the keys until one ends it; afterwards
+; it is out of the group again and the old current view is back. Its own
+; current view has the focus while it runs and not afterwards (an input
+; line's cursor would go on blinking).
 ; ------------------------------------------------------------------------
 modal_checks:
         lda     #'a'
@@ -335,10 +338,12 @@ modal_checks:
         EXPECT_WORD root + G_CURRENT, win1
         EXPECT_STATE dialog, SF_MODAL, 0
         EXPECT_STATE win1, SF_SELECTED | SF_FOCUSED, SF_SELECTED | SF_FOCUSED
+        EXPECT_STATE leaf5, SF_FOCUSED, 0
+        EXPECT_BYTE focus_seen, SF_FOCUSED
         rts
 
 ; ------------------------------------------------------------------------
-; 28-29: a view's new bounds, through its class: its place the near
+; 30-31: a view's new bounds, through its class: its place the near
 ; corner, its size the far one less that.
 ; ------------------------------------------------------------------------
 move_checks:
@@ -357,7 +362,7 @@ new_bounds:
         .byte   5, 6, 15, 11
 
 ; ------------------------------------------------------------------------
-; 30-35: a view to be drawn again marks its own cells and no more; one
+; 32-37: a view to be drawn again marks its own cells and no more; one
 ; with a shadow the shadow's column and row too, as does one whose shadow
 ; has just been taken away. leaf5 is at (11,11) on the screen, 5 by 1.
 ; ------------------------------------------------------------------------
@@ -388,7 +393,7 @@ mark_checks:
         jmp     draw_view
 
 ; ------------------------------------------------------------------------
-; 36-63: the blinking cursor. Until its view's draw has told where it is
+; 38-65: the blinking cursor. Until its view's draw has told where it is
 ; (cursor_at), a blink marks all of the view; once told, the cell is
 ; reversed on the screen, its colour kept, and nothing is marked. Another
 ; view's telling counts for nothing; a cell a view in front covers is
@@ -572,6 +577,9 @@ log_event:
         lda     event + EVENT_CODE
         cmp     #'x'
         bne     @done
+        lda     leaf5 + V_STATE
+        and     #SF_FOCUSED
+        sta     focus_seen
         lda     #CM_OK
         jsr     end_modal
         lda     #EV_NOTHING

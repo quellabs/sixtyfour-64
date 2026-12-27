@@ -226,6 +226,7 @@ not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
 not_sheet:      .byte "That is not a Calc64 sheet.", 0
 not_written:    .byte "The file could not be written.", 0
+disk_full:      .byte "There is no room on the disk.", 0
 no_room:        .byte "There is not enough memory.", 0
 not_all:        .byte "There is not enough memory", KEY_RETURN
                 .byte "for the whole sheet.", 0
@@ -5050,8 +5051,9 @@ show:
 ; ------------------------------------------------------------------------
 ; A part of the file was written, or could not be. The part after it is
 ; put together and written; after the last the sheet is no longer
-; changed. When a part could not be written a box says so, and what was
-; to follow the save does not.
+; changed. When a part could not be written a box says so, or that the
+; disk has no room for the file (IO_FULL), and what was to follow the
+; save does not.
 ; ------------------------------------------------------------------------
 wrote:
         lda     file + RQ_ERROR
@@ -5065,11 +5067,17 @@ wrote:
         sta     changed                 ; (A 0)
         beq     show                    ; always
 @failed:
-        lda     #0
-        sta     then
+        ldx     #0
+        stx     then
+        cmp     #IO_FULL
+        beq     @full
         lda     #<not_written
         ldx     #>not_written
         bne     show                    ; always: not in page 0
+@full:
+        lda     #<disk_full
+        ldx     #>disk_full
+        bne     show                    ; always
 
 ; ------------------------------------------------------------------------
 ; Takes a character of the file into line; at RETURN the line goes into
@@ -5195,10 +5203,40 @@ save_as:
 
 ; ------------------------------------------------------------------------
 ; Begins writing the sheet to the file named, in the place of one of
-; that name: the first line, and the cells' lines that fit in the part
-; with it (wrote has the rest).
+; that name. Its parts are put together once without being written, and
+; counted: a part is less than a page, so their number is what the file
+; takes at most (FL_ROOM), and a disk without room for it refuses the
+; file before anything is written, the one there staying as it is. Then
+; the first part again, which is written (wrote has the rest).
 ; ------------------------------------------------------------------------
 write_named:
+        lda     #0
+        sta     file + FL_ROOM
+        sta     file + FL_ROOM + 1
+        jsr     first_part
+@count:
+        inc     file + FL_ROOM
+        bne     @more
+        inc     file + FL_ROOM + 1
+@more:
+        lda     file + FL_MORE
+        beq     @counted
+        lda     #0
+        sta     io_at
+        jsr     fill
+        jmp     @count
+@counted:
+        jsr     first_part
+        lda     #IO_WRITE
+        jmp     start
+not_named:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the file's first part into io_buf: the first line, and the cells'
+; lines that fit with it.
+; ------------------------------------------------------------------------
+first_part:
         ldx     #0
         stx     next_band
         stx     resume
@@ -5214,11 +5252,7 @@ write_named:
         sta     io_buf,x
         inx
         stx     io_at
-        jsr     fill
-        lda     #IO_WRITE
-        jmp     start
-not_named:
-        rts
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Puts the sheet's next lines into io_buf, after the io_at bytes there:

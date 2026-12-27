@@ -8,7 +8,9 @@
 ; Requests go to the RAM disk as the system would hand them over: a file
 ; written and read back, the listing, the command channel's scratch,
 ; rename and copy and the status they leave, a full disk, and the units
-; given back once its files are gone.
+; given back once its files are gone; then files of the kernel's (RQ_FILE:
+; a file block), which are refused before they are begun when the disk
+; has no room for what they take.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -23,13 +25,20 @@
         .import _exit
         .import units, init_table, dma, entries
         .import ramdisk_start, ramdisk_request
+        .import __BSS_RUN__, __BSS_SIZE__
 
 x_size          = entries + 3 * XM_SIZE
 
-FAKE            = $4000         ; the stand-in's memory
+FAKE            = $4800         ; the stand-in's memory, above the test's
+                                ; own and below the stack
 FAKE_UNITS      = 7
 FREE_AT_START   = FAKE_UNITS - 2 ; less the memory KEXT's table and the map
 SIZE            = 600           ; the test file's bytes
+PAGES_FREE      = (FREE_AT_START - 1) * 16 + 15 ; with no file: all but the
+                                ; directory's page
+
+        .assert __BSS_RUN__ + __BSS_SIZE__ <= FAKE, lderror, "the test has grown into the stand-in's memory"
+        .assert FAKE + FAKE_UNITS * $1000 <= $C400 - $0800, error, "the stand-in's memory reaches the stack"
 
 REU_C64         = $DF02
 REU_REU         = $DF04
@@ -50,6 +59,8 @@ taken:  .res 1                  ; the device device_take was given
 left:   .res 2                  ; the stand-in's bytes to go
 stash:  .res 1                  ; not 0: the C64 to the REU
 rq:     .res RQ_SIZE            ; the request
+fb:     .res FL_SIZE            ; a file block of the kernel's, as far as
+                                ; the RAM disk looks at it
 source: .res SIZE               ; the file's bytes
 back:   .res 1024               ; what is read
 listing: .res 2048
@@ -75,6 +86,8 @@ st_missing: .byte "62,FILE NOT FOUND,00,00", 13
 st_gone:    .byte "01, FILES SCRATCHED,01,00", 13
 st_full:    .byte "72,DISK FULL,00,00", 13
 st_end:
+big_r:      .byte "BIG,P,R"
+big_r_end:
 
         .segment "CODE"
 
@@ -299,6 +312,94 @@ _main:
         SEND    IO_CLOSE, 1, 0, 0
         EXPECT_STATUS st_full, st_end
         COMMAND big_s, replace_w
+        EXPECT_FREE FREE_AT_START - 1
+
+        ; A file of the kernel's: its file block comes with the open.
+        ; Written whole, its length is what it takes: as many pages as
+        ; are free fit, and it is begun.
+        lda     #<fb
+        sta     rq + RQ_FILE
+        lda     #>fb
+        sta     rq + RQ_FILE + 1
+        lda     #<(PAGES_FREE * 256)
+        sta     fb + RQ_LENGTH
+        lda     #>(PAGES_FREE * 256)
+        sta     fb + RQ_LENGTH + 1
+        OPEN    14, big_w, big_s
+        EXPECT_DONE 0, IO_OK
+        SEND    IO_CLOSE, 14, 0, 0
+        OPEN    3, big_r, big_r_end     ; there (a file read is not looked at)
+        EXPECT_DONE 0, IO_OK
+        EXPECT_STATUS st_ok, st_exists
+        SEND    IO_CLOSE, 3, 0, 0
+        COMMAND big_s, replace_w
+
+        ; A byte more is a page more: refused, and no file made.
+        inc     fb + RQ_LENGTH
+        OPEN    14, big_w, big_s
+        EXPECT_DONE 0, IO_FULL
+        OPEN    3, big_r, big_r_end
+        EXPECT_STATUS st_missing, st_gone
+        SEND    IO_CLOSE, 3, 0, 0
+        EXPECT_FREE FREE_AT_START - 1
+
+        ; In parts, its program says what it takes, in pages: as many as
+        ; are free; one more; 256 of them; and not said, which is not
+        ; looked at.
+        inc     fb + FL_MORE
+        lda     #PAGES_FREE
+        sta     fb + FL_ROOM
+        OPEN    14, big_w, big_s
+        EXPECT_DONE 0, IO_OK
+        SEND    IO_CLOSE, 14, 0, 0
+        COMMAND big_s, replace_w
+        inc     fb + FL_ROOM
+        OPEN    14, big_w, big_s
+        EXPECT_DONE 0, IO_FULL
+        lda     #0
+        sta     fb + FL_ROOM
+        inc     fb + FL_ROOM + 1
+        OPEN    14, big_w, big_s
+        EXPECT_DONE 0, IO_FULL
+        dec     fb + FL_ROOM + 1
+        OPEN    14, big_w, big_s
+        EXPECT_DONE 0, IO_OK
+        SEND    IO_CLOSE, 14, 0, 0
+        COMMAND big_s, replace_w
+
+        ; In place of a file of 3 pages: that file's pages count. One
+        ; page too many: refused, and the file is there as it was.
+        OPEN    2, replace_w, dollar    ; (not the kernel's channel)
+        SEND    IO_WRITE, 2, source, SIZE
+        SEND    IO_CLOSE, 2, 0, 0
+        lda     #PAGES_FREE + 1
+        sta     fb + FL_ROOM
+        OPEN    13, replace_w, dollar
+        EXPECT_DONE 0, IO_FULL
+        OPEN    3, new_r, scratch_t
+        SEND    IO_READ, 3, back, 1000
+        EXPECT_DONE SIZE, IO_END
+        jsr     same_bytes
+        SEND    IO_CLOSE, 3, 0, 0
+
+        ; Just as many: begun, in its place.
+        dec     fb + FL_ROOM
+        OPEN    13, replace_w, dollar
+        EXPECT_DONE 0, IO_OK
+        SEND    IO_CLOSE, 13, 0, 0
+
+        ; Any other channel's is not looked at, whatever its request
+        ; holds there.
+        lda     #PAGES_FREE + 1
+        sta     fb + FL_ROOM
+        OPEN    2, replace_w, dollar
+        EXPECT_DONE 0, IO_OK
+        SEND    IO_CLOSE, 2, 0, 0
+        OPEN    3, new_r, scratch_t
+        SEND    IO_READ, 3, back, 1000
+        EXPECT_DONE 0, IO_END
+        SEND    IO_CLOSE, 3, 0, 0
+        COMMAND scratch_n, big_w
         EXPECT_FREE FREE_AT_START - 1
 
         lda     #0

@@ -326,7 +326,11 @@ copy_link:
 
 ; ------------------------------------------------------------------------
 ; Takes target out of self (TGroup::remove). It keeps its state and has
-; no owner afterwards.
+; no owner afterwards. If it still was the current view after it was
+; hidden (one run modally, which no other took the place of), its views
+; are told that the focus is gone: an input line's cursor stops. A view
+; that was invisible already is told nothing (an application ended by
+; force, nothing of which is called).
 ; ------------------------------------------------------------------------
 remove:
         ; Hidden first, so that it is not chosen as the current view.
@@ -350,6 +354,14 @@ remove:
         sta     (self),y
         dey
         sta     (self),y
+        pla                             ; its state, as it was
+        pha
+        lsr     a                       ; SF_VISIBLE
+        bcc     @unlink
+        jsr     group_focused           ; A SF_FOCUSED if self has it
+        beq     @unlink
+        ldx     #0
+        jsr     set_state_of
 @unlink:
         jsr     unlink                  ; clears its owner too
         pla                             ; its state back

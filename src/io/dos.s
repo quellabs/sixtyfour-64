@@ -506,7 +506,12 @@ file_on:
         bne     @opened
 
         ; Opened: its name made, "@0:" before it when it is written,
-        ; then ",", its type, ",", and R or W.
+        ; then ",", its type, ",", and R or W. Its block goes with the
+        ; open: the extension looks whether a file written has room.
+        lda     r0
+        sta     open_rq + RQ_FILE
+        lda     r0+1
+        sta     open_rq + RQ_FILE + 1
         ldy     #RQ_COMMAND
         lda     (r0),y
         ldx     #0
