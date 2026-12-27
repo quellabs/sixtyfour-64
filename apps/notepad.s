@@ -151,6 +151,7 @@ no_fit:         .byte "The text is too long to paste.", 0
 not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
 not_written:    .byte "The file could not be written.", 0
+disk_full:      .byte "There is no room on the disk.", 0
 
         .segment "BSS"
 
@@ -779,8 +780,9 @@ show:
 
 ; ------------------------------------------------------------------------
 ; A file was written: the text is no longer changed, or a box says that it
-; could not be, and what was to follow the save does not. The window gets
-; its title and commands back.
+; could not be, or that the disk has no room for it (IO_FULL: nothing of
+; it was written, and a file of that name is as it was), and what was to
+; follow the save does not. The window gets its title and commands back.
 ; ------------------------------------------------------------------------
 written:
         lda     file + RQ_ERROR
@@ -789,10 +791,16 @@ written:
         tax
         beq     @show                   ; always
 @failed:
-        lda     #0
-        sta     then
+        ldx     #0
+        stx     then
+        cmp     #IO_FULL
+        beq     @full
         lda     #<not_written
         ldx     #>not_written
+        bne     @show                   ; always: not in page 0
+@full:
+        lda     #<disk_full
+        ldx     #>disk_full
 @show:
         pha
         txa

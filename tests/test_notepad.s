@@ -85,7 +85,8 @@ t_saves:    .res 1              ; times the file was written
 t_asked:    .res 1              ; times it was asked
 t_front:    .res 1              ; times the window came forward
 t_failing:  .res 1              ; 1: there is no file; 2: all goes well, but
-                                ; the status after it is an error
+                                ; the status after it is an error; 3: the
+                                ; disk has no room
 t_slow:     .res 1              ; not 0: the file is done only at t_reply
 t_begun:    .res 1              ; the files begun
 t_drive:    .res 1              ; the last one's drive
@@ -1070,6 +1071,18 @@ t_lines:
         ALSO    memo + M_CHANGED, 1
         dec     memo + M_CHANGED
 
+        ; A disk without room for it: the box says that.
+        lda     #3
+        sta     t_failing
+        lda     #0
+        sta     t_errors
+        inc     memo + M_CHANGED
+        jsr     t_save
+        EXPECT  t_errors, 1
+        ALSO_WORD t_said, disk_full
+        ALSO    memo + M_CHANGED, 1
+        dec     memo + M_CHANGED
+
         ; Every request went well, but the drive's status after them is an
         ; error: not written.
         lda     #2
@@ -1814,7 +1827,12 @@ t_whole_file:
 :       lda     #IO_NO_FILE
         ldx     t_failing
         cpx     #1
-        beq     @done
+        beq     @refused
+        lda     #IO_FULL                ; refused: nothing of it is written
+        cpx     #3
+        bne     @byte
+@refused:
+        jmp     @done
 
 @byte:
         lda     file + RQ_COMMAND

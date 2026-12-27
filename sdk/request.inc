@@ -17,7 +17,11 @@
 ;             and write_file's)
 ;             with the name at RQ_DATA, RQ_LENGTH characters: a file
 ;             ("NAME,S,R"), or "$" on unit 0 for the directory as LOAD"$"
-;             gives it
+;             gives it. The kernel's own, for read_file and write_file,
+;             has the file block in RQ_FILE: a file to be written whose
+;             room the extension knows the device has not (FL_ROOM) is
+;             refused, IO_FULL, with nothing written and a file of that
+;             name left as it was
 ;   IO_READ   reads up to RQ_LENGTH bytes from a unit into RQ_DATA; at the
 ;             end of the file RQ_ERROR is IO_END, RQ_ACTUAL what was read
 ;   IO_WRITE  writes RQ_LENGTH bytes from RQ_DATA to a unit
@@ -67,6 +71,9 @@ RQ_COMMAND      = 10            ; 1: IO_
 RQ_POSITION     = 11            ; 4: as the command says; for drives:
 RQ_PLACE        = RQ_POSITION   ; 4: a place
 RQ_BLOCK        = RQ_POSITION   ; 1: the block to start at (UNIT_AT)
+RQ_FILE         = RQ_POSITION   ; 2: IO_OPEN on UNIT_FILES or the one
+                                ;    below: the file block the kernel
+                                ;    opens the file for
 RQ_LENGTH       = 15            ; 2: how much to do
 RQ_SKIP         = RQ_LENGTH     ; 1: blocks to pass over (UNIT_PLACE: no name)
 RQ_DATA         = 17            ; 2: where the data or the name is
@@ -90,6 +97,16 @@ RQ_SIZE         = 19
 ; io_cancel, which closes the file. To read from another place, put it
 ; in RQ_POSITION; a file is written from its start to its end only.
 ;
+; A file written needs room on its disk, and a drive that runs out of it
+; halfway leaves a file that is not closed, and blocks that stay taken.
+; So the extension looks before the file is opened, and write_file ends
+; with IO_FULL, nothing written, when there is no room: for a file
+; written whole, by its length; for one in parts, by FL_ROOM, which its
+; program fills in when it knows (0: it does not; the file is opened
+; with the room there is, and a part that would go past it is refused,
+; IO_FULL, before it is sent). A file that takes the place of another
+; needs its room beside it.
+;
 ; Two files are open at a time, so that a program reads one and writes
 ; another in turns (a copy); a file that finds both places taken waits
 ; until one is closed.
@@ -98,7 +115,11 @@ FL_NAME         = RQ_SIZE       ; 2: the name's address; it ends with a 0,
 FL_TYPE         = RQ_SIZE + 2   ; 1: the file's type: 'S', 'P' or 'U'
 FL_MORE         = RQ_SIZE + 3   ; 1: not 0: more of the file is to follow
                                 ;    this part, and it stays open
-FL_SIZE         = RQ_SIZE + 4
+FL_ROOM         = RQ_SIZE + 4   ; 2: a file written in parts: what it will
+                                ;    take at most, in pages of 256 bytes
+                                ;    (a file's blocks in a directory do as
+                                ;    they are); 0: not known
+FL_SIZE         = RQ_SIZE + 6
 
 UNIT_FILES      = 14            ; the kernel's own, and the one below it:
                                 ; read_file, write_file
@@ -126,6 +147,8 @@ IO_TOO_LONG     = 6             ; read_file: the file goes on after
                                 ; RQ_LENGTH bytes, which were read
 IO_DRIVE        = 7             ; read_file, write_file: the drive's
                                 ; status says an error (20 or more)
+IO_FULL         = 8             ; write_file: the disk has no room for the
+                                ; file, which was not begun
 
 ; Declares a request.
 .macro REQUEST device, unit, command, data, length, reply
@@ -146,4 +169,5 @@ IO_DRIVE        = 7             ; read_file, write_file: the drive's
 .else
         .byte   type, more
 .endif
+        .word   0
 .endmacro

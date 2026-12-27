@@ -6551,12 +6551,131 @@ above: the user asked for both to be tested).
      reach the name's line until that is clicked.
   3. A copy that fails on a full 1541 leaves an unclosed file, as a 1541
      does; deleting it leaves its blocks taken until the disk is
-     validated, for which `FILER` has no command.
+     validated, for which `FILER` has no command. (Ended by *Room on the
+     disk*, below.)
 - *Tests.* `test_filer`, 231 checks: the dialog left with OK on the
   file's own drive, with the file's name, its start, a longer one, one
   that differs in its first or last character, none, and a whole copy
   there. 17 ways of breaking the new code each fail a check, and the
   115 earlier ones still do. All 48 unit tests pass.
+
+**Room on the disk, and `FILER`'s copies in a window** (2026-12-27,
+after the above. The user called the unclosed file a major fault, to be
+ended without a validate, by looking at the disk's room before a copy,
+and in the kernel extension; then asked for an indication of a copy
+under way, one of the copies having left a stray blinking cursor.)
+
+- *The fault.* A 1541 takes the next block as soon as one is full. Out
+  of blocks it says 72 and lets the file go as it is: not closed, its
+  blocks taken, and a delete leaves them taken until the disk is
+  validated.
+- *Room is looked at before a file is opened,* by the drive's
+  extension, as it alone knows its device. The kernel's open of a file
+  of `read_file` or `write_file` has the file block's address in
+  `RQ_FILE` (the open's `RQ_POSITION`; 10 bytes of the kernel). `IEC`
+  (`ask_room`) puts three requests of its own before the open of a file
+  to be written on units 13 and 14: the listing `$0:` with a name no
+  file has, read and closed, which gives the blocks free. The most a
+  file may have is 254 times that, less one (a file of 254 bytes takes
+  two blocks), less what a file written on the kernel's other channel
+  to the same disk still has coming. A file that takes more is refused
+  with `IO_FULL` (8), nothing sent, a file of that name as it was. What
+  a file takes: `RQ_LENGTH` when it is written whole, `FL_ROOM` (new,
+  two bytes of the file block, in pages of 256 bytes) when in parts; 0
+  there: all there is, and the part that would go past it is not sent
+  (`write_part`), so the drive never runs out halfway. A file that
+  replaces another needs its room beside it on a serial drive.
+  `RAMDISK` looks at its free pages the same way (`open_write`), and
+  counts those of the file replaced. The file block is 25 bytes;
+  `API_VERSION` 31.
+- *The programs.* `NOTEPAD` writes whole files, so its length is the
+  room. `FILER` gives a copy the file's blocks from its directory.
+  `CALC64` counts its sheet's parts first (one pass over the sheet,
+  which the desktop waits for). Each says "There is no room on the
+  disk." and nothing is written. A program's own `IO_OPEN` is not
+  looked at.
+- *The stray cursor.* A dialog ended with RETURN in an input line left
+  the line's cursor blinking where the dialog had been: `remove`
+  (`src/tv/group.s`) took a view that still was its owner's current
+  one off the screen without telling its views that the focus was
+  gone. It tells them now, when the view was visible (an application
+  ended by force is called for nothing). The desktop 16 bytes.
+- *Copies in a window.* `FILER` keeps a list of the copies asked for
+  (`jobs`, four at most; a fifth gets "No more copies can wait."). The
+  list is the filer's, not the window's. One copy goes at a time, the
+  first one; the others wait and follow in the order asked for, through
+  the one block of memory taken with the first. A window titled
+  Copying, under the place of the drives' windows, shows each copy's
+  name and a bar of eight cells, or "waiting", or "stopping". The bar
+  needs no multiplying: each block written adds eight to a sum, and
+  each time the sum holds the file's blocks a cell is full. The window
+  is no modal one: the other windows work, and the copies go on behind
+  them.
+- *Cancel is for all of them,* one button at the window's bottom right
+  (the user: one a file, or one for all at the bottom; with one for all
+  it is a dialog and needs no close box). Under four rows it does not
+  fit: the window has the screen's last six rows, and a button with its
+  shadow takes two. Cancel drops the copies that wait and stops the one
+  that goes at its next block; that one is closed and taken off its
+  disk again (`S0:` and its name). The window has no close box and
+  File's Close leaves it; it closes by itself when the last copy is
+  done or stopped. Until then no drive's window closes and `FILER`
+  does not end.
+- *Found on the way:*
+  1. A 1541 that closes a file with nothing in its last block goes back
+     to the block before, and keeps the one it had taken, in no file,
+     until a validate. So a copy that is stopped is closed with a last
+     part of one byte, not of none. The drive does the same to any file
+     of exactly so many full blocks, whoever writes it: 762 bytes
+     written from BASIC (`OPEN`, `PRINT#`, `CLOSE`) left 660 blocks
+     free, 661 after a validate. Nothing the computer can do about
+     that one.
+  2. `close` does nothing for a window without `WF_CLOSE`, which also
+     draws the close box. The copy window has the flag only from the
+     moment it is to close; that also keeps it from closing twice when
+     its views tell it of the focus they lose.
+  3. `test_filer` reported a failure with its count of checks, and a
+     break that cleared the test's own variables left that at 0: a
+     pass. A failure is never 0 now.
+- *Measured in VICE,* two 1541s unless said, every file read back with
+  c1541 and the blocks free compared before and after a validate (equal
+  each time, but for the drive's own block above):
+
+  | | |
+  |---|---|
+  | four copies asked for in a row, two to the other drive and two on the files' own (20,310, 2,541, 1,867 and 2,541 bytes), a fifth refused | 156 s, one after the other; the window closed by itself; each file the same as its original |
+  | Cancel before a block was written | the window gone after 3.1 s; the disk empty, 664 blocks |
+  | Cancel with one copy at three cells and two waiting | all gone; the disk empty, 664 blocks |
+  | one copy done, the next stopped | the first is the file; the second gone after 6.9 s |
+  | the same between two 1581s | 3,160 blocks before and after |
+  | a disk with 20 blocks free, three copies | the one of 80 blocks refused, the other two written, 1 block free, no unclosed file |
+  | to the RAM disk: 2,541 bytes; 20,310 stopped; 2,541 back to a 1541 | 10.8 s; gone after 2.8 s and not in its directory; 12.5 s, the file the same |
+  | `CALC64` and `NOTEPAD` saving to one 1541 at once, 100 blocks free | 29.3 s for both, both right |
+  | the same with 10 blocks free (files of 8 and 3 blocks replaced) | the sheet saved; the text refused, its file as it was; saved alone afterwards |
+  | RETURN in the copy window; File's Close there | Cancel; nothing |
+
+  The room looked at costs a 1541 two to three seconds for each file
+  written.
+- *What it costs.* `IEC` 827 bytes on the disk (4,877; 3,836 in memory),
+  `RAMDISK` 173 (5,776), `FILER` 606 (3,606; 4,294 in memory), `CALC64`
+  61 (9,357), `NOTEPAD` 21 (4,119). The system is 10,451 bytes, 8,090
+  packed as before, and 355 bytes of the kernel's high area are free.
+  The 1541 disk has 311 blocks free.
+- *Tests.* `test_filer`, 437 checks written out (204 before): the
+  copies asked for, their turns, a fifth, Cancel at every stage, the
+  window opened, kept and closed once, each failure. Of 195 ways of
+  breaking the copy code 194 fail a check; the one left is the carry of
+  an address sum that needs the list to lie across a page. `test_file`
+  (the block with the open), `test_ramdisk` (the pages, a file
+  replaced), `test_calc64_file`, `test_notepad` and `test_view` (the
+  focus told) have their checks. All 48 unit tests pass.
+- *Left:* a Cancel button for each copy (not built: four more buttons
+  and their code). The box after a copy that failed does not name the
+  file, and comes with the next key or click in one of the filer's
+  windows. A copy that fails halfway leaves what was written. A copy
+  stopped that was to replace a file leaves neither. A document opened
+  from `FILER` waits for the copy under way, as two files are open.
+  Taking a stopped copy off its disk waits for the drive.
 
 **Left.** The directory, DOS commands, the status and an application's
 start still wait, in `FILER` and the libraries; `EXTMANAGER` too. A DOS

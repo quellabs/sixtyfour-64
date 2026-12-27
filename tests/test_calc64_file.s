@@ -109,7 +109,8 @@ T_EXACT     = * - t_exact
         .segment "BSS"
 
 t_check:    .res 1
-t_errors:   .res 1              ; the boxes shown
+t_errors:   .res 1              ; the boxes shown,
+t_said:     .res 2              ; and what the last one said
 t_asked:    .res 1              ; times message_box asked
 t_answer:   .res 1              ; and what it answers
 t_parts:    .res 1              ; the parts read or written
@@ -306,6 +307,8 @@ _main:
         EXPECT  busy, IO_WRITE
         EXPECT  t_parts, 1
         EXPECT  file + FL_MORE, 1
+        EXPECT  file + FL_ROOM, 3       ; its parts were counted first: what
+        EXPECT  file + FL_ROOM + 1, 0   ; it takes at most, in pages
         EXPECT  changed, 1
         EXPECT  window + W_TITLE, <saving_title
         EXPECT  window + W_TITLE + 1, >saving_title
@@ -450,6 +453,26 @@ _main:
         EXPECT  name, 'S'
         EXPECT  window + W_TITLE, <title
         EXPECT  t_cancels, 0
+        EXPECT  t_said, <not_written
+        EXPECT  t_said + 1, >not_written
+
+        ; A disk without room for it: refused at its first part, and the
+        ; box says that.
+        jsr     t_reset
+        lda     #1
+        sta     t_fail_at
+        lda     #IO_FULL
+        sta     t_error
+        jsr     save_file
+        jsr     t_run
+        EXPECT  busy, 0
+        EXPECT  t_parts, 1
+        EXPECT  t_errors, 1
+        EXPECT  t_said, <disk_full
+        EXPECT  t_said + 1, >disk_full
+        EXPECT  changed, 1
+        EXPECT  file + FL_ROOM, 3
+        EXPECT  file + FL_ROOM + 1, 0
 
         ; File, New, with changes and Yes: saved first, then the sheet is
         ; empty and has no name.
@@ -891,6 +914,8 @@ t_cancel:
 
 t_box:
         inc     t_errors
+        sta     t_said
+        stx     t_said + 1
         sec
         rts
 

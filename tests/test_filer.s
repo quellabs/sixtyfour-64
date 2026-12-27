@@ -5,13 +5,16 @@
 ; the kernel (read_file), and once the window is told they are there and
 ; a window of the filer's has the focus, which application they name,
 ; and what app_open and doc_name then get; app_open is not called when
-; the file cannot be read. Copying a file to another drive: a part read
-; into a block of memory and written from it under the copy's name, in
-; turns to the file's end, each when the window is told of the one
-; before; what the window shows meanwhile and after, and what happens
-; without the memory or when a drive fails. read_file and write_file play
-; the kernel: what they are asked is checked, and their answer is there
-; at once; the filer goes on only when the window is told (TELL).
+; the file cannot be read. Copying files: each asked for joins a list,
+; the first one goes and the others wait their turn; a part read into a
+; block of memory and written from it under the copy's name, in turns to
+; the file's end, each when the copy window is told of the one before;
+; the bar, the rows, a copy cancelled while it waits, one stopped while
+; it goes (closed and taken off its disk again), the window closed by
+; hand, and what happens without the memory or when a drive fails.
+; read_file and write_file play the kernel: what they are asked is
+; checked, and their answer is there at once; the filer goes on only
+; when the window is told (TELL).
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -33,6 +36,7 @@ ROW             = 24            ; the cells looked at
 t_check:    .res 1
 t_view:     .res LISTBOX_SIZE
 t_file:     .res 8              ; "AB", 0, its type, its blocks
+t_want:     .res 2              ; the name the copy written is to have
 t_opened:   .res 1              ; times app_open was called
 t_errors:   .res 1              ; and error_box,
 t_text:     .res 2              ; with what it said last
@@ -58,6 +62,15 @@ t_draws:    .res 1              ; times a view was drawn again
 t_dialogs:  .res 1              ; times a dialog was run
 t_lists:    .res 1              ; times a directory was read
 t_unknown:  .res 1              ; not 0: the drive did not answer at start
+t_opens:    .res 1              ; times the copy window was opened,
+t_selects:  .res 1              ; a window selected,
+t_closes:   .res 1              ; the copy window closed,
+t_commands: .res 1              ; and a command sent to a drive
+t_clears:   .res 1              ; times an event was cleared
+t_listed:   .res 1              ; the drives whose directories were read,
+                                ; added up
+t_stop:     .res 1              ; not 0: the part written next is the
+                                ; copy's last, of nothing
 t_win:      .res DRIVE_SIZE     ; a window of the filer's, as far as looked at
 t_block:    .res 16             ; the copy's memory (its address counts)
 
@@ -234,6 +247,31 @@ t_name:     .byte "AB", 0, 'U'
 ; The window is told that a file's part is done (CM_IO_DONE, the file's
 ; block with it); the event after it is another.
 .macro TELL block
+        TOLD    block
+        CALL    settle
+        lda     #EV_KEY_DOWN
+        sta     event + EVENT_TYPE
+.endmacro
+
+; The copy window is told that a part of the copy that goes is done; its
+; events' routine has the rest (C then: a box was shown and copies are
+; left).
+.macro JOB block
+        TOLD    block
+        CALL    jobs_handle_event
+        lda     #EV_KEY_DOWN
+        sta     event + EVENT_TYPE
+.endmacro
+
+; The copy window gets another event.
+.macro JOB_OTHER
+        lda     #EV_KEY_DOWN
+        sta     event + EVENT_TYPE
+        CALL    jobs_handle_event
+.endmacro
+
+; The event that tells of a file's part.
+.macro TOLD block
         lda     #EV_BROADCAST
         sta     event + EVENT_TYPE
         lda     #CM_IO_DONE
@@ -242,9 +280,6 @@ t_name:     .byte "AB", 0, 'U'
         sta     event + EVENT_INFO
         lda     #>block
         sta     event + EVENT_INFO + 1
-        CALL    settle
-        lda     #EV_KEY_DOWN
-        sta     event + EVENT_TYPE
 .endmacro
 
 ; File's Copy, the dialog left with a name typed in its line (0: the line
@@ -285,7 +320,7 @@ t_documents:
         POKE_JMP group_valid, t_valid
         POKE_JMP dialog_run, t_dialog
         POKE_JMP window_handle_event, t_rts
-        POKE_JMP clear_event, t_rts
+        POKE_JMP clear_event, t_clear
         lda     #<t_rts                 ; DIRECTORY and LISTBOX: no files
         sta     dir_sort + 1
         sta     new_list + 1
@@ -516,59 +551,115 @@ t_unread:
         jmp     t_copies
 
 ; ------------------------------------------------------------------------
-; Copies a file to another drive.
+; Copies: asked for one after another, done one at a time, shown in the
+; copy window.
 ; ------------------------------------------------------------------------
-t_copies:
-        ; The file is the one focused in window 0 (drive 8), copied in
-        ; that window to window 2's drive under the name the dialog holds.
-        lda     #<window0
+
+; The copy window gets Cancel.
+.macro CANCEL
+        lda     #EV_COMMAND
+        sta     event + EVENT_TYPE
+        lda     #CM_CANCEL
+        sta     event + EVENT_COMMAND
+        jsr     jobs_handle_event
+.endmacro
+
+; Self is a view.
+.macro SELF view
+        lda     #<view
         sta     self
-        lda     #>window0
+        lda     #>view
         sta     self + 1
+.endmacro
+
+; The name the next copy written has.
+.macro WANT name
+        lda     #<name
+        sta     t_want
+        lda     #>name
+        sta     t_want + 1
+.endmacro
+
+; File's Copy, the dialog left with OK, a name typed and window 2 picked.
+.macro ASK name
+        lda     #<name
+        sta     t_typed
+        lda     #>name
+        sta     t_typed + 1
+        SELF    window0
+        jsr     copy_file
+        SELF    jobs_window
+.endmacro
+
+t_copies:
+        POKE_JMP open_window, t_open
+        POKE_JMP select, t_select
+        POKE_JMP window_handle_event, t_window
+        POKE_JMP dos_command, t_dos
+
+        ; The file is the one focused in window 0 (drive 8), the dialog
+        ; holds the copy's name, COPY, and window 2's drive.
+        SELF    window0
         jsr     t_again
         sta     window0 + V_STATE       ; (A 0)
         lda     #FIRST_DRIVE
         sta     drive
+        lda     #DIR_SEQ
+        sta     type
         lda     #<t_entry
         sta     file
         lda     #>t_entry
         sta     file + 1
-        ldx     #T_COPY
-        stx     copy_input + IL_LEN
-@name:
-        lda     t_copy,x
-        sta     copy_input + IL_DATA,x
-        dex
-        bpl     @name
+        jsr     t_name_copy
         lda     #2
         sta     to_drive + CL_VALUE
 
-        ; Begun: a block of memory for its parts; the kernel asked to
-        ; read the first one there, from the file's start, with more to
-        ; follow; the window's title says so. The window is the one
-        ; worked on, whichever self is.
-        lda     #<t_win
-        sta     self
-        lda     #>t_win
-        sta     self + 1
+        ; Asked for, with none going: a block of memory for its parts;
+        ; it is the first of the copies, with both names, both drives,
+        ; the type and the blocks; the copy window opened and the
+        ; drive's window selected again; its first part asked for (the
+        ; stand-in looks at what is asked); the list shows one.
+        lda     #$55                    ; (what a copy before it left)
+        sta     from + RQ_POSITION
+        sta     from + RQ_POSITION + 1
+        sta     copy + RQ_POSITION
+        sta     copy + RQ_POSITION + 2
+        sta     cells
+        sta     sum
         lda     #2
         jsr     copy_across
-        lda     #<window0
-        sta     self
-        lda     #>window0
-        sta     self + 1
         EXPECT  t_news, 1
         EXPECT  t_reads, 1
+        EXPECT  copy + RQ_POSITION, 0   ; from its start (the stand-in
+        EXPECT  copy + RQ_POSITION + 2, 0 ; looks at where it is read)
+        EXPECT  cells, 0
+        EXPECT  sum, 0
         EXPECT  copying, >t_block
-        EXPECT  window0 + W_TITLE, <copying_title
-        EXPECT  window0 + W_TITLE + 1, >copying_title
+        EXPECT  copies, 1
+        EXPECT  t_opens, 1
+        EXPECT  t_selects, 1
+        EXPECT  jobs_list + LB_COUNT, 1
         EXPECT  t_draws, 1
         EXPECT  t_errors, 0
+        EXPECT  jobs + J_NAME, 'C'
+        EXPECT  jobs + J_NAME + T_COPY, 0
+        EXPECT  jobs + J_FROM, 'L'
+        EXPECT  jobs + J_FROM + 15, 'E'
+        EXPECT  jobs + J_FROM + 16, 0
+        EXPECT  jobs + J_DRIVE, FIRST_DRIVE
+        EXPECT  jobs + J_TO, T_TO
+        EXPECT  jobs + J_TYPE, DIR_SEQ
+        EXPECT  jobs + J_BLOCKS, 3
+        EXPECT  jobs + J_BLOCKS + 1, 0
+        EXPECT  copy + FL_ROOM, 3
+        EXPECT  copy + FL_ROOM + 1, 0
+        EXPECT  from + RQ_DEVICE, FIRST_DRIVE
+        EXPECT  copy + RQ_DEVICE, T_TO
+        EXPECT  stopping, 0
 
-        ; Meanwhile, the window not told (the kernel has marked the part
-        ; done: its telling waits behind other events): nothing goes on;
-        ; no window closes; no other file is copied, which a box says,
-        ; the dialog not run.
+        ; Meanwhile, no window told (the kernel has marked the part
+        ; done: its telling waits behind other events): nothing goes on,
+        ; and no drive's window closes.
         EXPECT  from + RQ_DONE, 1
         OTHER
         EXPECT  t_carry, 0
@@ -576,6 +667,10 @@ t_copies:
         EXPECT  t_reads, 1
         VALID   CM_CLOSE
         EXPECT  t_carry, 1
+
+        ; More copies asked for while it goes (File's Copy, its dialog):
+        ; each waits after the others, with its own name; no memory
+        ; taken, nothing read, the window not opened again.
         lda     #$FF                    ; a list with a file focused
         sta     block_hi
         lda     #<t_table
@@ -586,87 +681,362 @@ t_copies:
         sta     window0 + LIST + LB_COUNT
         lda     #0
         sta     window0 + LIST + LB_FOCUSED
-        jsr     copy_file
-        EXPECT  t_dialogs, 0
+        lda     #CM_OK
+        sta     t_answer
+        lda     #2
+        sta     t_pick
+        ASK     t_part
+        EXPECT  t_dialogs, 1
+        EXPECT  copies, 2
+        EXPECT  t_news, 1
+        EXPECT  t_reads, 1
+        EXPECT  t_opens, 1
+        EXPECT  t_selects, 1
+        EXPECT  t_errors, 0
+        EXPECT  jobs_list + LB_COUNT, 2
+        EXPECT  jobs + JOB_SIZE + J_NAME, 'L'
+        EXPECT  jobs + JOB_SIZE + J_NAME + 5, 'R'
+        EXPECT  jobs + JOB_SIZE + J_NAME + 6, 0
+        EXPECT  jobs + JOB_SIZE + J_FROM + 15, 'E'
+        EXPECT  jobs + JOB_SIZE + J_DRIVE, FIRST_DRIVE
+        EXPECT  jobs + JOB_SIZE + J_TO, T_TO
+        EXPECT  jobs + JOB_SIZE + J_BLOCKS, 3
+        EXPECT  jobs + J_NAME, 'C'      ; (the first as it was)
+        EXPECT  jobs + J_BLOCKS, 3
+        ASK     t_last
+        EXPECT  copies, 3
+        ASK     t_begin
+        EXPECT  copies, 4
+        EXPECT  jobs_list + LB_COUNT, 4
+        EXPECT  jobs + 2 * JOB_SIZE + J_NAME + 15, 'F'
+        EXPECT  jobs + 3 * JOB_SIZE + J_NAME, 'M'
+        EXPECT  jobs + 3 * JOB_SIZE + J_NAME + 16, 0
+        EXPECT  jobs + 3 * JOB_SIZE + J_BLOCKS, 3
+        EXPECT  t_dialogs, 3
+        EXPECT  t_reads, 1
+
+        ; No more can wait: a box says so, the dialog not run.
+        ASK     t_let
+        EXPECT  t_dialogs, 3
+        EXPECT  copies, 4
         EXPECT  t_errors, 1
-        EXPECT  t_text, <one_copy
-        EXPECT  t_text + 1, >one_copy
-        EXPECT  copy_input + IL_LEN, T_COPY
+        EXPECT  t_text, <list_full
+        EXPECT  t_text + 1, >list_full
         lda     #0
+        sta     t_errors
         sta     block_hi
 
         ; Told of the part read: the kernel is asked to write it, to the
         ; other drive, under the copy's name, with more to follow; no
         ; focus needed. Nothing more until the window is told of that.
-        TELL    from
+        lda     #0
+        sta     t_draws
+        JOB     from
         EXPECT  t_carry, 0
         EXPECT  t_writes, 1
         EXPECT  t_reads, 1
         EXPECT  t_frees, 0
-        EXPECT  window0 + W_TITLE, <copying_title
+        EXPECT  t_draws, 0
         OTHER
         EXPECT  t_writes, 1
         EXPECT  t_reads, 1
 
-        ; Told of the part written: the next one read, where the file
-        ; stands; and so on in turns. The third part is the file's last:
-        ; written as the last.
-        TELL    copy
+        ; Told of the part written: its bar goes on, 8 cells for 3
+        ; blocks, and the list is drawn again; the next part is read,
+        ; where the file stands; and so on in turns. The third part is
+        ; the file's last: written as the last.
+        JOB     copy
         EXPECT  t_reads, 2
         EXPECT  t_writes, 1
         EXPECT  t_at, <(2 * COPY_BLOCK)
-        TELL    from
+        EXPECT  cells, 2
+        EXPECT  sum, 2
+        EXPECT  t_draws, 1
+        JOB     from
         EXPECT  t_writes, 2
         EXPECT  t_put, <(2 * COPY_BLOCK)
         EXPECT  t_put + 1, >(2 * COPY_BLOCK)
-        TELL    copy
+        JOB     copy
         EXPECT  t_reads, 3
+        EXPECT  cells, 5
+        EXPECT  sum, 1
+        EXPECT  t_draws, 2
         EXPECT  from + RQ_ERROR, IO_OK
         EXPECT  t_actual, T_LENGTH - 2 * COPY_BLOCK
-        TELL    from
+        JOB     from
         EXPECT  t_writes, 3
         EXPECT  copy + FL_MORE, 0
         EXPECT  t_frees, 0
         EXPECT  t_cancels, 0
-        EXPECT  copying, >t_block
+        EXPECT  copies, 4
 
-        ; Told of the last part written: nothing more read; both files
-        ; given to io_cancel (none is open, which the filer need not
-        ; know), the memory given back and the title the window's own;
-        ; without the focus nothing else. With it the copy's drive is
-        ; listed again (its window open), and nothing said.
-        lda     #1
-        sta     window2 + V_OWNER + 1
-        TELL    copy
+        ; Told of the last part written: both files given to io_cancel
+        ; (none is open, which the filer need not know); its drive's
+        ; window is to list it again; it leaves the list, the others
+        ; move up; the next one goes, from its file's start, with an
+        ; empty bar. The memory stays, and the window. Nothing taken off
+        ; a disk.
+        JOB     copy
         EXPECT  t_carry, 0
-        EXPECT  t_reads, 3
+        EXPECT  t_cancels, 2
+        EXPECT  copies, 3
+        EXPECT  jobs_list + LB_COUNT, 3
+        EXPECT  jobs + J_NAME + 5, 'R'
+        EXPECT  jobs + J_NAME + 6, 0
+        EXPECT  jobs + JOB_SIZE + J_NAME + 15, 'F'
+        EXPECT  jobs + 2 * JOB_SIZE + J_NAME, 'M'
+        EXPECT  jobs + 2 * JOB_SIZE + J_NAME + 16, 0
+        EXPECT  jobs + 2 * JOB_SIZE + J_TO, T_TO
+        EXPECT  t_reads, 4
         EXPECT  t_writes, 3
+        EXPECT  cells, 0
+        EXPECT  sum, 0
+        EXPECT  stopping, 0
+        EXPECT  relist + 2, 1
+        EXPECT  relist, 0
+        EXPECT  saying + 1, 0
+        EXPECT  copying, >t_block
+        EXPECT  t_frees, 0
+        EXPECT  t_closes, 0
+        EXPECT  t_commands, 0
+        EXPECT  t_news, 1
+
+        ; Cancel, a part of the copy that goes written: the ones that
+        ; wait are given up at once, and the one that goes is to stop,
+        ; which the list shows; again changes nothing. At its next
+        ; part, read here, nothing more is read or copied: its file is
+        ; closed, by a last part of one byte.
+        WANT    t_part
+        JOB     from
+        EXPECT  t_writes, 4
+        JOB     copy
+        EXPECT  t_reads, 5
+        EXPECT  cells, 2
+        lda     #0
+        sta     t_draws
+        sta     t_clears
+        sta     relist + 2
+        CANCEL
+        EXPECT  t_clears, 1             ; (the command is taken)
+        EXPECT  stopping, 1
+        EXPECT  copies, 1
+        EXPECT  jobs_list + LB_COUNT, 1
+        EXPECT  t_cancels, 2
+        EXPECT  t_draws, 1
+        EXPECT  t_writes, 4
+        EXPECT  t_closes, 0
+        CANCEL
+        EXPECT  stopping, 1
+        EXPECT  copies, 1
+        inc     t_stop
+        JOB     from
+        EXPECT  t_writes, 5
+        EXPECT  t_reads, 5
+        EXPECT  copy + RQ_LENGTH, 1
+        EXPECT  copy + FL_MORE, 0
+        EXPECT  copies, 1
+        EXPECT  t_commands, 0
+        EXPECT  t_cancels, 2
+        EXPECT  t_closes, 0
+
+        ; Told that it is closed: taken off its disk again (S0: and its
+        ; name, to its drive), that drive not listed again; then as any
+        ; copy that ended: with none left the memory is given back and
+        ; the window closes.
+        JOB     copy
+        dec     t_stop
+        EXPECT  t_commands, 1
+        EXPECT  t_cancels, 4
+        EXPECT  copies, 0
+        EXPECT  copying, 0
+        EXPECT  relist + 2, 0
+        EXPECT  saying + 1, 0
+        EXPECT  t_reads, 5
+        EXPECT  t_frees, 1
+        EXPECT  t_closes, 1
+        EXPECT  jobs_window + V_OWNER + 1, 0
+        VALID   CM_CLOSE                ; a drive's window may close
+        EXPECT  t_carry, 0
+
+        ; Cancel, a copy going and one waiting, nothing of the one that
+        ; goes written yet: the one that waits is given up at once, the
+        ; one that goes is to stop. When it is told of its first part
+        ; that is all: nothing closed by a part, nothing taken off the
+        ; disk. With no copy left the memory is given back and the
+        ; window closes. It has WF_CLOSE, without which a window does
+        ; not close, only then.
+        jsr     t_again
+        jsr     t_name_copy
+        lda     #2
+        jsr     copy_across
+        lda     #$FF
+        sta     block_hi
+        ASK     t_let
+        lda     #0
+        sta     block_hi
+        EXPECT  copies, 2
+        EXPECT  jobs_window + W_FLAGS, WF_MOVE
+        CANCEL
+        EXPECT  copies, 1
+        EXPECT  stopping, 1
+        EXPECT  jobs_list + LB_COUNT, 1
+        EXPECT  t_closes, 0
+        EXPECT  jobs_window + W_FLAGS, WF_MOVE
+        JOB     from
+        EXPECT  t_writes, 0
+        EXPECT  t_commands, 0
+        EXPECT  t_cancels, 2
+        EXPECT  copies, 0
         EXPECT  copying, 0
         EXPECT  t_frees, 1
-        EXPECT  t_cancels, 2
-        EXPECT  window0 + W_TITLE, <title0
-        EXPECT  window0 + W_TITLE + 1, >title0
-        EXPECT  t_draws, 2
-        EXPECT  t_lists, 0
-        EXPECT  relist, 1
-        EXPECT  saying + 1, 0
+        EXPECT  t_closes, 1
+        EXPECT  t_valids, 1
+        EXPECT  jobs_window + V_OWNER + 1, 0
+        EXPECT  jobs_window + W_FLAGS, WF_MOVE | WF_CLOSE
+        EXPECT  relist + 2, 0
+        EXPECT  t_reads, 1
+        EXPECT  t_errors, 0
         VALID   CM_CLOSE
         EXPECT  t_carry, 0
-        lda     #SF_FOCUSED
-        sta     window0 + V_STATE
-        OTHER
-        EXPECT  t_carry, 0
-        EXPECT  t_lists, 1
-        EXPECT  relist, 0
-        EXPECT  t_errors, 1
-        EXPECT  self, <window0          ; (kept)
-        EXPECT  self + 1, >window0
-        OTHER
-        EXPECT  t_lists, 1
+
+        ; The next copy opens the window without WF_CLOSE again.
+        lda     #2
+        jsr     copy_across
+        EXPECT  t_opens, 2
+        EXPECT  jobs_window + W_FLAGS, WF_MOVE
+
+        ; A copy stopped at a part written (not read): closed by a last
+        ; part of one byte as well, and taken off its disk.
+        jsr     t_again
+        jsr     t_name_copy
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        JOB     from
+        CANCEL
+        inc     t_stop
+        JOB     copy
+        EXPECT  t_writes, 2
+        EXPECT  t_reads, 1
+        EXPECT  copy + RQ_LENGTH, 1
+        EXPECT  t_commands, 0
+        JOB     copy
+        dec     t_stop
+        EXPECT  t_commands, 1
+        EXPECT  copies, 0
+        EXPECT  copying, 0
+        EXPECT  t_closes, 1
+        EXPECT  relist + 2, 0
+
+        ; One stopped during its last part is whole on its disk when
+        ; told of: taken off it all the same.
+        jsr     t_again
+        lda     #100
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        JOB     from
+        EXPECT  t_writes, 1
+        EXPECT  copy + FL_MORE, 0
+        CANCEL
+        JOB     copy
+        EXPECT  t_writes, 1
+        EXPECT  t_commands, 1
+        EXPECT  copies, 0
+        EXPECT  relist + 2, 0
+
+        ; The window stays, empty, when a dialog runs in front of it as
+        ; the active window (selected, without the focus): the copy
+        ; ended, the memory given back, nothing closed, whatever event
+        ; it gets. A copy asked for then finds it open. With the focus
+        ; it closes.
+        jsr     t_again
+        lda     #100
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        EXPECT  t_opens, 1
+        lda     #SF_VISIBLE | SF_SELECTED
+        sta     jobs_window + V_STATE
+        JOB     from
+        JOB     copy
+        EXPECT  copies, 0
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
+        EXPECT  t_closes, 0
+        EXPECT  jobs_window + V_OWNER + 1, 1
+        JOB_OTHER
+        EXPECT  t_closes, 0
+        EXPECT  t_frees, 1
+        lda     #0                      ; (the next file from its start)
+        sta     t_cancels
+        lda     #2
+        jsr     copy_across
+        EXPECT  t_opens, 1
+        EXPECT  t_selects, 1
+        EXPECT  t_news, 2
+        EXPECT  copies, 1
+        EXPECT  t_reads, 2
+        lda     #SF_VISIBLE | SF_SELECTED | SF_FOCUSED
+        sta     jobs_window + V_STATE
+        JOB     from
+        JOB     copy
+        EXPECT  copies, 0
+        EXPECT  t_closes, 1
+        EXPECT  jobs_window + V_OWNER + 1, 0
+        EXPECT  t_frees, 2
+
+        ; One that stayed closes at its next event with the focus, or
+        ; when it is no longer the active window.
+        jsr     t_again
+        lda     #100
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        lda     #SF_VISIBLE | SF_SELECTED
+        sta     jobs_window + V_STATE
+        JOB     from
+        JOB     copy
+        EXPECT  t_closes, 0
+        lda     #SF_VISIBLE | SF_SELECTED | SF_FOCUSED
+        sta     jobs_window + V_STATE
+        JOB_OTHER
+        EXPECT  t_closes, 1
+        EXPECT  jobs_window + V_OWNER + 1, 0
+        EXPECT  t_frees, 1
+        jsr     t_again
+        lda     #100
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        lda     #SF_VISIBLE | SF_SELECTED
+        sta     jobs_window + V_STATE
+        JOB     from
+        JOB     copy
+        EXPECT  t_closes, 0
+        lda     #SF_VISIBLE
+        sta     jobs_window + V_STATE
+        JOB_OTHER
+        EXPECT  t_closes, 1
+        EXPECT  jobs_window + V_OWNER + 1, 0
 
         ; The second part could not be written: no more is read; the
-        ; file read, still open, goes to io_cancel; listed again all the
-        ; same (what there is of it is there), and said.
+        ; file read, still open, goes to io_cancel; the copy's drive is
+        ; to be listed again all the same (what there is of it is
+        ; there), and it is to be said; the window closes. A window of
+        ; the filer's with the focus then lists and says, once.
         jsr     t_again
         lda     #2
         sta     t_write_fails
@@ -674,28 +1044,49 @@ t_copies:
         sta     t_result
         lda     #2
         jsr     copy_across
-        TELL    from
-        TELL    copy
-        TELL    from                    ; written, which fails
+        SELF    jobs_window
+        JOB     from
+        JOB     copy
+        JOB     from                    ; written, which fails
         EXPECT  t_writes, 2
         EXPECT  copying, >t_block
-        TELL    copy
-        EXPECT  t_carry, 1
+        JOB     copy
+        EXPECT  t_carry, 0
         EXPECT  t_reads, 2
         EXPECT  copying, 0
+        EXPECT  copies, 0
         EXPECT  t_frees, 1
         EXPECT  t_cancels, 2
+        EXPECT  t_closes, 1
+        EXPECT  t_commands, 0
+        EXPECT  relist + 2, 1
+        EXPECT  saying, <not_written
+        EXPECT  saying + 1, >not_written
+        EXPECT  t_errors, 0
+        lda     #1
+        sta     window2 + V_OWNER + 1
+        SELF    window0
+        lda     #SF_FOCUSED
+        sta     window0 + V_STATE
+        OTHER
+        EXPECT  t_carry, 1
         EXPECT  t_lists, 1
+        EXPECT  t_listed, T_TO
+        EXPECT  relist + 2, 0
         EXPECT  t_errors, 1
         EXPECT  t_text, <not_written
         EXPECT  t_text + 1, >not_written
         EXPECT  saying + 1, 0
-        EXPECT  window0 + W_TITLE, <title0
-        OTHER                           ; said once
+        EXPECT  self, <window0          ; (kept)
+        EXPECT  self + 1, >window0
+        OTHER                           ; listed and said once
         EXPECT  t_errors, 1
+        EXPECT  t_lists, 1
+        lda     #0
+        sta     window0 + V_STATE
 
-        ; The first part could not be read: nothing written, the memory
-        ; given back, said.
+        ; The copy window with the focus lists and says at once, and
+        ; closes after that.
         jsr     t_again
         lda     #1
         sta     t_read_fails
@@ -703,16 +1094,21 @@ t_copies:
         sta     t_result
         lda     #2
         jsr     copy_across
-        TELL    from
-        EXPECT  t_carry, 1
+        SELF    jobs_window
+        lda     #SF_VISIBLE | SF_SELECTED | SF_FOCUSED
+        sta     jobs_window + V_STATE
+        JOB     from
         EXPECT  t_writes, 0
         EXPECT  copying, 0
         EXPECT  t_frees, 1
         EXPECT  t_cancels, 2
+        EXPECT  t_closes, 1
+        EXPECT  t_lists, 1
         EXPECT  t_errors, 1
         EXPECT  t_text, <not_read
         EXPECT  t_text + 1, >not_read
-        EXPECT  window0 + W_TITLE, <title0
+        lda     #0
+        sta     window2 + V_OWNER + 1
 
         ; A later part could not be read: no more is written; the copy,
         ; still open, goes to io_cancel; said.
@@ -723,18 +1119,71 @@ t_copies:
         sta     t_result
         lda     #2
         jsr     copy_across
-        TELL    from
-        TELL    copy
-        TELL    from
-        TELL    copy                    ; the third read, which fails
+        SELF    jobs_window
+        JOB     from
+        JOB     copy
+        JOB     from
+        JOB     copy                    ; the third read, which fails
         EXPECT  t_reads, 3
         EXPECT  t_cancels, 0
-        TELL    from
+        JOB     from
         EXPECT  t_writes, 2
         EXPECT  copying, 0
         EXPECT  t_frees, 1
         EXPECT  t_cancels, 2
-        EXPECT  t_text, <not_read
+        EXPECT  saying, <not_read
+        EXPECT  saying + 1, >not_read
+
+        ; A copy that could not be read, and after it one that goes
+        ; well, to another drive: what is to be said of the first still
+        ; waits, and both drives are listed again (their windows open).
+        jsr     t_again
+        lda     #1
+        sta     t_read_fails
+        lda     #IO_NO_FILE
+        sta     t_result
+        lda     #100
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        lda     #FIRST_DRIVE + 1
+        sta     t_to
+        lda     #1
+        jsr     copy_across
+        SELF    jobs_window
+        EXPECT  copies, 2
+        EXPECT  jobs + JOB_SIZE + J_TO, FIRST_DRIVE + 1
+        JOB     from                    ; the first one's read, which fails
+        EXPECT  copies, 1
+        EXPECT  t_reads, 2
+        EXPECT  saying + 1, >not_read
+        EXPECT  copy + RQ_DEVICE, FIRST_DRIVE + 1
+        JOB     from
+        JOB     copy
+        EXPECT  copies, 0
+        EXPECT  copying, 0
+        EXPECT  saying, <not_read
+        EXPECT  saying + 1, >not_read
+        EXPECT  relist + 2, 1
+        EXPECT  relist + 1, 1
+        lda     #1
+        sta     window2 + V_OWNER + 1
+        sta     window1 + V_OWNER + 1
+        SELF    window0
+        lda     #SF_FOCUSED
+        sta     window0 + V_STATE
+        OTHER
+        EXPECT  t_lists, 2
+        EXPECT  t_listed, T_TO + FIRST_DRIVE + 1
+        EXPECT  t_errors, 1
+        EXPECT  relist + 2, 0
+        EXPECT  relist + 1, 0
+        lda     #0
+        sta     window0 + V_STATE
+        sta     window2 + V_OWNER + 1
+        sta     window1 + V_OWNER + 1
 
         ; A file of one part exactly: read, its end with it; written as
         ; the last; done.
@@ -745,13 +1194,14 @@ t_copies:
         sta     t_length + 1
         lda     #2
         jsr     copy_across
-        TELL    from
+        SELF    jobs_window
+        JOB     from
         EXPECT  t_writes, 1
         EXPECT  copy + FL_MORE, 0
-        TELL    copy
+        JOB     copy
         EXPECT  t_reads, 1
         EXPECT  copying, 0
-        EXPECT  t_errors, 0
+        EXPECT  saying + 1, 0
 
         ; One byte more: a part with more to follow, then the byte.
         jsr     t_again
@@ -761,15 +1211,16 @@ t_copies:
         sta     t_length + 1
         lda     #2
         jsr     copy_across
-        TELL    from
+        SELF    jobs_window
+        JOB     from
         EXPECT  t_writes, 1
-        TELL    copy
+        JOB     copy
         EXPECT  t_reads, 2
         EXPECT  t_actual, 1
-        TELL    from
+        JOB     from
         EXPECT  t_writes, 2
         EXPECT  copy + RQ_LENGTH, 1
-        TELL    copy
+        JOB     copy
         EXPECT  t_reads, 2
         EXPECT  copying, 0
 
@@ -780,17 +1231,19 @@ t_copies:
         sta     t_length + 1
         lda     #2
         jsr     copy_across
+        SELF    jobs_window
         EXPECT  t_news, 1
         EXPECT  t_reads, 1
-        TELL    from
+        JOB     from
         EXPECT  t_writes, 1
         EXPECT  copy + RQ_LENGTH, 0
-        TELL    copy
+        JOB     copy
         EXPECT  copying, 0
-        EXPECT  t_errors, 0
+        EXPECT  saying + 1, 0
+        EXPECT  t_commands, 0
 
-        ; No memory for the block: said, nothing read, no copy under
-        ; way.
+        ; No memory for the block: said, nothing read, no copy asked
+        ; for, no window opened.
         jsr     t_again
         inc     t_no_room
         lda     #2
@@ -798,25 +1251,128 @@ t_copies:
         EXPECT  t_news, 1
         EXPECT  t_reads, 0
         EXPECT  copying, 0
+        EXPECT  copies, 0
+        EXPECT  t_opens, 0
         EXPECT  t_errors, 1
         EXPECT  t_text, <no_room
         EXPECT  t_text + 1, >no_room
-        EXPECT  window0 + W_TITLE, <title0
         dec     t_no_room
 
-        ; A file of 256 blocks and more is copied as any.
+        ; A file of 256 blocks and more is copied as any; its bar goes
+        ; on a cell for every 37 parts or so, and the list is not drawn
+        ; for the others.
         jsr     t_again
+        lda     #$23
+        sta     t_entry + T_ENTRY_BLOCKS
         inc     t_entry + T_ENTRY_BLOCKS + 1
         lda     #2
         jsr     copy_across
+        SELF    jobs_window
         EXPECT  t_news, 1
         EXPECT  t_reads, 1
         EXPECT  t_errors, 0
+        EXPECT  copy + FL_ROOM, $23
+        EXPECT  copy + FL_ROOM + 1, $01
+        lda     #3
+        sta     t_entry + T_ENTRY_BLOCKS
         dec     t_entry + T_ENTRY_BLOCKS + 1
+        lda     #0
+        sta     t_draws
+        JOB     from
+        JOB     copy
+        EXPECT  cells, 0
+        EXPECT  sum, BAR_CELLS
+        EXPECT  t_draws, 0
+        lda     #<($0123 - BAR_CELLS)   ; (as after 36 parts)
+        sta     sum
+        lda     #>($0123 - BAR_CELLS)
+        sta     sum + 1
+        jsr     step
+        EXPECT  cells, 1
+        EXPECT  sum, 0
+        EXPECT  sum + 1, 0
+        EXPECT  t_draws, 1
+        lda     #$FC                    ; (a sum that goes over a page)
+        sta     sum
+        jsr     step
+        EXPECT  cells, 1
+        EXPECT  sum, 4
+        EXPECT  sum + 1, 1
+        EXPECT  t_draws, 1
         lda     #IO_TIMEOUT             ; (and ended)
         sta     from + RQ_ERROR
-        TELL    from
+        JOB     from
         EXPECT  copying, 0
+
+        ; A file longer than its directory says has a full bar, and no
+        ; more.
+        lda     #1
+        sta     copy + FL_ROOM
+        lda     #0
+        sta     copy + FL_ROOM + 1
+        sta     cells
+        sta     sum
+        sta     sum + 1
+        sta     t_draws
+        jsr     step
+        EXPECT  cells, BAR_CELLS
+        EXPECT  sum, 0
+        EXPECT  t_draws, 1
+        jsr     step
+        EXPECT  cells, BAR_CELLS
+        EXPECT  sum, 0
+        EXPECT  t_draws, 1
+
+        ; A row's last cells: the copy that goes has its bar, full up to
+        ; cells, with the row's bits; stopping, it says so; one that
+        ; waits says that. The cells before are left.
+        lda     #'.'
+        ldx     #JOBS_W - 1
+@dots:
+        sta     buf_code,x
+        dex
+        bpl     @dots
+        lda     #3
+        sta     cells
+        lda     #0
+        sta     stopping
+        lda     #<jobs
+        sta     r0
+        lda     #>jobs
+        sta     r0 + 1
+        lda     #REVERSED
+        jsr     draw_job
+        EXPECT  buf_code + JOBS_W - BAR_CELLS - 1, '.'
+        EXPECT  buf_code + JOBS_W - BAR_CELLS, CH_THUMB | REVERSED
+        EXPECT  buf_code + JOBS_W - BAR_CELLS + 2, CH_THUMB | REVERSED
+        EXPECT  buf_code + JOBS_W - BAR_CELLS + 3, CH_TRACK | REVERSED
+        EXPECT  buf_code + JOBS_W - 1, CH_TRACK | REVERSED
+        lda     #0
+        sta     cells
+        jsr     draw_job
+        EXPECT  buf_code + JOBS_W - BAR_CELLS, CH_TRACK
+        lda     #BAR_CELLS
+        sta     cells
+        lda     #0
+        jsr     draw_job
+        EXPECT  buf_code + JOBS_W - 1, CH_THUMB
+        inc     stopping
+        lda     #0
+        jsr     draw_job
+        EXPECT  buf_code + JOBS_W - BAR_CELLS, 's'
+        EXPECT  buf_code + JOBS_W - 1, 'g'
+        lda     #<(jobs + JOB_SIZE)
+        sta     r0
+        lda     #>(jobs + JOB_SIZE)
+        sta     r0 + 1
+        lda     #REVERSED
+        jsr     draw_job
+        EXPECT  buf_code + JOBS_W - BAR_CELLS, 'w' | REVERSED
+        EXPECT  buf_code + JOBS_W - 2, 'g' | REVERSED
+        EXPECT  buf_code + JOBS_W - 1, ' ' | REVERSED
+        EXPECT  buf_code + JOBS_W - BAR_CELLS - 1, '.'
+        lda     #0
+        sta     stopping
 
         ; A drive that did not answer at start: said, nothing begun.
         jsr     t_again
@@ -827,15 +1383,30 @@ t_copies:
         EXPECT  t_errors, 1
         EXPECT  t_text, <not_there
         EXPECT  copying, 0
+        EXPECT  copies, 0
 
-        ; With no copy under way, File's Copy runs its dialog.
+        ; File's Copy runs its dialog; left with Cancel, nothing.
         jsr     t_again
+        SELF    window0
         lda     #$FF
         sta     block_hi
+        lda     #CM_CANCEL
+        sta     t_answer
+        lda     #$FF
+        sta     t_pick
+        lda     #$55
+        sta     to_drive + CL_SEL
         jsr     copy_file
         EXPECT  t_dialogs, 1
         EXPECT  t_errors, 0
         EXPECT  t_news, 0
+        EXPECT  copies, 0
+        inc     t_check                 ; the dialog's drive, shown picked:
+        lda     to_drive + CL_SEL       ; the file's own
+        cmp     index
+        beq     :+
+        jmp     t_failed
+:
 
         ; The dialog left with OK, the drive the file's own. Under the
         ; file's own name there is no copy: said, nothing begun.
@@ -896,7 +1467,7 @@ t_copies:
 
         ; A file of one part copied on its own drive as COPY, from the
         ; dialog to the end: read from that drive and written to it, and
-        ; its window, the one the copy was asked for in, listed again.
+        ; its window listed again.
         jsr     t_again
         lda     #100
         sta     t_length
@@ -918,43 +1489,138 @@ t_copies:
         EXPECT  from + RQ_DEVICE, FIRST_DRIVE
         EXPECT  copy + RQ_DEVICE, FIRST_DRIVE
         EXPECT  copying, >t_block
-        EXPECT  window0 + W_TITLE, <copying_title
-        TELL    from
+        EXPECT  copies, 1
+        SELF    jobs_window
+        JOB     from
         EXPECT  t_writes, 1
         EXPECT  copy + FL_MORE, 0
-        TELL    copy
+        JOB     copy
         EXPECT  copying, 0
         EXPECT  t_cancels, 2
         EXPECT  t_frees, 1
         EXPECT  t_lists, 0
         EXPECT  saying + 1, 0
+        EXPECT  relist, 1
         lda     #0                      ; (no list of its to give back first)
         sta     block_hi
+        SELF    window0
         lda     #SF_FOCUSED
         sta     window0 + V_STATE
         OTHER
         EXPECT  t_lists, 1
+        EXPECT  t_listed, FIRST_DRIVE
         EXPECT  relist, 0
+
+        ; The room the copy says it takes: the file's blocks in its
+        ; directory. A disk that has not that room refuses the first
+        ; part's write: it is to be said, nothing more is read, and both
+        ; blocks go to io_cancel; nothing is taken off the disk.
+        jsr     t_again
+        lda     #0
+        sta     window0 + V_STATE
+        sta     window0 + V_OWNER + 1
+        lda     #2
+        sta     to_drive + CL_VALUE
+        lda     #<t_entry
+        sta     file
+        lda     #>t_entry
+        sta     file + 1
+        lda     #1
+        sta     t_write_fails
+        lda     #IO_FULL
+        sta     t_result
+        lda     #$A5
+        sta     copy + FL_ROOM
+        sta     copy + FL_ROOM + 1
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        EXPECT  copy + FL_ROOM, 3
+        EXPECT  copy + FL_ROOM + 1, 0
+        JOB     from
+        EXPECT  t_writes, 1
+        JOB     copy
+        EXPECT  t_reads, 1
+        EXPECT  copying, 0
+        EXPECT  t_cancels, 2
+        EXPECT  t_frees, 1
+        EXPECT  t_commands, 0
+        EXPECT  saying, <no_space
+        EXPECT  saying + 1, >no_space
+
+        ; A file of no block takes one; one of a page of blocks, as
+        ; many.
+        jsr     t_again
+        lda     #<t_empty
+        sta     file
+        lda     #>t_empty
+        sta     file + 1
+        lda     #2
+        jsr     copy_across
+        EXPECT  copy + FL_ROOM, 1
+        EXPECT  copy + FL_ROOM + 1, 0
+        EXPECT  jobs + J_BLOCKS, 1
+        jsr     t_again
+        lda     #<t_page
+        sta     file
+        lda     #>t_page
+        sta     file + 1
+        lda     #2
+        jsr     copy_across
+        EXPECT  copy + FL_ROOM, 0
+        EXPECT  copy + FL_ROOM + 1, 1
 
         lda     #0
         tax
         jmp     _exit
+
+; Puts COPY in the dialog's line.
+t_name_copy:
+        ldx     #T_COPY
+        stx     copy_input + IL_LEN
+@name:
+        lda     t_copy,x
+        sta     copy_input + IL_DATA,x
+        dex
+        bpl     @name
+        rts
+
 t_failed:
         lda     t_check
+        bne     @number
+        lda     #$FF                    ; (the count lost: a failure all the
+@number:                                ; same, never 0)
         ldx     #0
         jmp     _exit
 
 ; Before a copy: nothing counted, no part fails, the file T_LENGTH bytes
 ; long; the window worked on is window 0, as a command there makes it,
-; nothing waits to be shown, and the drives and places the blocks hold
-; are not this copy's.
+; nothing waits to be shown, no copy is asked for, the copy window is
+; not open, the copy goes to T_TO as COPY, and the drives and places the
+; blocks hold are not this copy's.
 ;
 ; @return A  0
 t_again:
+        lda     #<t_copy
+        sta     t_want
+        lda     #>t_copy
+        sta     t_want + 1
+        lda     #T_TO
+        sta     t_to
         lda     #0
         sta     index
-        sta     relist
         sta     saying + 1
+        sta     copies
+        sta     copying
+        sta     stopping
+        sta     jobs_window + V_OWNER + 1
+        sta     jobs_window + V_STATE
+        sta     jobs_list + LB_COUNT
+        ldx     #WINDOWS
+@lists:
+        sta     relist,x
+        dex
+        bpl     @lists
         ldx     #t_win - t_errors - 1
 @zero:
         sta     t_errors,x
@@ -983,6 +1649,14 @@ t_entry:    .byte "LETTER FROM HOME", 0, DIR_SEQ
 T_ENTRY_BLOCKS = * - t_entry
             .word 3
 t_table:    .word t_entry
+
+; The file with no block, with many, and with a page of them.
+t_empty:    .byte "LETTER FROM HOME", 0, DIR_SEQ
+            .word 0
+t_many:     .byte "LETTER FROM HOME", 0, DIR_SEQ
+            .word $0123
+t_page:     .byte "LETTER FROM HOME", 0, DIR_SEQ
+            .word $0100
 
 ; A file with a short name, and its table.
 t_short:    .byte "LET", 0, DIR_SEQ
@@ -1014,6 +1688,11 @@ t_error:
 t_rts:
         rts
 
+; clear_event: counted.
+t_clear:
+        inc     t_clears
+        rts
+
 t_set_pointer:
         sta     t_pointer
         rts
@@ -1024,9 +1703,14 @@ t_draw:
 
 ; dialog_run: counted. The user leaves it with t_answer, having typed
 ; t_typed in the name's line (its high byte 0: the line as it is) and
-; picked window t_pick (below 0: the one it had).
+; picked window t_pick (below 0: the one it had). It keeps none of the
+; registers: r2 comes back pointing at something else.
 t_dialog:
         inc     t_dialogs
+        lda     #<t_dialogs
+        sta     r2
+        lda     #>t_dialogs
+        sta     r2 + 1
         lda     t_typed + 1
         beq     @pick
         sta     r0 + 1
@@ -1061,10 +1745,11 @@ t_known:
         cmp     #1
         rts
 
-; DIRECTORY's DIR_READ: counted; the drive is the copy's; no files.
+; DIRECTORY's DIR_READ: counted, the drive added to t_listed; no files.
 t_dir_read:
-        cmp     t_to
-        bne     t_wrong
+        clc
+        adc     t_listed
+        sta     t_listed
         inc     t_lists
         sec
         rts
@@ -1096,10 +1781,14 @@ t_dispose:
 t_wrong:
         jmp     t_failed
 
-; io_cancel: of the file read, then of its copy.
+; io_cancel: of the file read, then of its copy, for each copy that
+; ends. The next one's files stand at their start.
 t_cancel:
-        ldy     t_cancels
-        bne     @copy
+        tay
+        lda     t_cancels
+        lsr     a
+        tya
+        bcs     @copy
         cmp     #<from
         bne     t_wrong
         cpx     #>from
@@ -1107,14 +1796,126 @@ t_cancel:
         inc     t_cancels
         rts
 @copy:
-        cpy     #1
-        bne     t_wrong
         cmp     #<copy
         bne     t_wrong
         cpx     #>copy
         bne     t_wrong
         inc     t_cancels
+        lda     #0
+        sta     t_at
+        sta     t_at + 1
+        sta     t_put
+        sta     t_put + 1
         rts
+
+; open_window: the copy window, for the filer; counted, and open.
+t_open:
+        cmp     #<jobs_window
+        bne     t_wrong
+        cpx     #>jobs_window
+        bne     t_wrong
+        cpy     owner
+        bne     t_wrong
+        inc     t_opens
+        lda     #1
+        sta     jobs_window + V_OWNER + 1
+        rts
+
+; select: counted.
+t_select:
+        inc     t_selects
+        rts
+
+; window_handle_event: CM_CLOSE with no info closes the copy window, which
+; self is, when it has WF_CLOSE and may (group_valid): counted, and not
+; open. As it closes, its views tell it of the focus they lose: an event
+; of its own in the middle of that, which must not close it again.
+; Other events are left.
+t_window:
+        lda     event + EVENT_TYPE
+        cmp     #EV_COMMAND
+        bne     @left
+        lda     event + EVENT_COMMAND
+        cmp     #CM_CLOSE
+        bne     @left
+        lda     event + EVENT_INFO
+        ora     event + EVENT_INFO + 1
+        bne     t_wrong
+        lda     self
+        cmp     #<jobs_window
+        bne     t_wrong
+        lda     self + 1
+        cmp     #>jobs_window
+        bne     t_wrong
+        lda     jobs_window + W_FLAGS
+        and     #WF_CLOSE
+        beq     @left
+        lda     #CM_CLOSE
+        jsr     group_valid
+        bcs     @left
+        inc     t_closes
+        lda     t_closes                ; (twice would not end)
+        cmp     #9
+        bcs     t_wrong6
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_RELEASED_FOCUS
+        sta     event + EVENT_COMMAND
+        jsr     jobs_handle_event
+        lda     #0
+        sta     jobs_window + V_OWNER + 1
+        sta     event + EVENT_TYPE
+@left:
+        clc
+        rts
+
+; dos_command: to the copy's drive, S0: and the copy's name; counted.
+t_dos:
+        cmp     t_to
+        bne     t_wrong6
+        sty     r3
+        lda     t_want
+        sta     r0
+        lda     t_want + 1
+        sta     r0 + 1
+        ldy     #0
+        lda     (r1),y
+        cmp     #'S'
+        bne     t_wrong6
+        iny
+        lda     (r1),y
+        cmp     #'0'
+        bne     t_wrong6
+        iny
+        lda     (r1),y
+        cmp     #':'
+        bne     t_wrong6
+        clc
+        lda     r1
+        adc     #3
+        sta     r2
+        lda     r1 + 1
+        adc     #0
+        sta     r2 + 1
+        ldy     #0
+@char:
+        lda     (r0),y
+        beq     @end
+        cmp     (r2),y
+        bne     t_wrong6
+        iny
+        bne     @char
+@end:
+        tya
+        clc
+        adc     #3
+        cmp     r3
+        bne     t_wrong6
+        inc     t_commands
+        clc
+        rts
+t_wrong6:
+        jmp     t_failed
 
 ; app_open: the application vector has, the drive, and the file's name in
 ; doc_name.
@@ -1122,7 +1923,7 @@ t_app_open:
         sta     r0
         stx     r0 + 1
         cpy     #T_DRIVE
-        bne     t_wrong
+        bne     t_wrong5
         ldy     #0
         lda     (vector),y
         sec
@@ -1134,7 +1935,7 @@ t_app_open:
 @char:
         lda     (r0),y
         cmp     (r1),y
-        bne     t_wrong
+        bne     t_wrong5
         iny
         tax
         bne     @char
@@ -1240,10 +2041,9 @@ t_read_file:
 t_wrong3:
         jmp     t_failed
 
-; The file copied: from the focused file's drive, by its name (at its
-; first part: the name is the copy's after it) and type, COPY_BLOCK bytes
-; into t_block, more to follow, window 0 told, from where the file
-; stands. It gets COPY_BLOCK bytes with more to come (IO_TOO_LONG), and
+; The file copied: from the focused file's drive, by its name and type,
+; COPY_BLOCK bytes into t_block, more to follow, the copy window told,
+; from where the file stands. It gets COPY_BLOCK bytes with more to come (IO_TOO_LONG), and
 ; its place moved on; or the rest of t_length, at the file's end
 ; (IO_OK). Read number t_read_fails fails with t_result.
 t_read_copy:
@@ -1266,11 +2066,7 @@ t_read_copy:
         lda     #>t_entry
         sta     r0 + 1
         ldx     #0
-        lda     t_at
-        ora     t_at + 1
-        bne     @later
         jsr     t_named
-@later:
         jsr     t_asked
         ldy     #0
         jsr     t_stands
@@ -1314,9 +2110,10 @@ t_wrong2:
         jmp     t_failed
 
 ; write_file: the kernel writes a part of the copy, and has its answer at
-; once: to the copy's drive (t_to), under the copy's name, the bytes that were
+; once: to the copy's drive (t_to), under the copy's name (t_want), the bytes that were
 ; read, from t_block, where the copy stands; more to follow exactly when
-; the file read goes on. Its place is moved on then. Write number
+; the file read goes on. Its place is moved on then. A copy that is to
+; stop (t_stop) gets a last part of one byte instead. Write number
 ; t_write_fails fails with t_result.
 t_write_file:
         inc     t_writes
@@ -1327,6 +2124,15 @@ t_write_file:
         lda     copy + RQ_DEVICE
         cmp     t_to
         bne     t_wrong2
+        lda     t_stop                  ; a last part of one byte
+        beq     @part
+        lda     copy + RQ_LENGTH
+        eor     #1
+        ora     copy + RQ_LENGTH + 1
+        ora     copy + FL_MORE
+        bne     t_wrong2
+        beq     @name                   ; always
+@part:
         lda     copy + RQ_LENGTH
         cmp     t_actual
         bne     t_wrong2
@@ -1344,9 +2150,10 @@ t_write_file:
         inx
 :       cpx     r2
         bne     t_wrong2
-        lda     #<t_copy
+@name:
+        lda     t_want
         sta     r0
-        lda     #>t_copy
+        lda     t_want + 1
         sta     r0 + 1
         ldx     #copy - from
         jsr     t_named
@@ -1396,7 +2203,7 @@ t_named:
         rts
 
 ; What both are asked of a block (X as t_named's): the file's type,
-; t_block, window 0 told. Keeps X.
+; t_block, the copy window told. Keeps X.
 t_asked:
         lda     from + FL_TYPE,x
         cmp     #DIR_SEQ
@@ -1408,10 +2215,10 @@ t_asked:
         cmp     #>t_block
         bne     t_wrong4
         lda     from + RQ_REPLY,x
-        cmp     #<window0
+        cmp     #<jobs_window
         bne     t_wrong4
         lda     from + RQ_REPLY + 1,x
-        cmp     #>window0
+        cmp     #>jobs_window
         bne     t_wrong4
         rts
 t_wrong4:
