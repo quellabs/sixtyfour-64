@@ -722,8 +722,8 @@ if ($Test) {
         }
         [IO.File]::WriteAllBytes((Join-Path $build ('spoilt_' + $spoil[0] + '.o65')), $spoilt)
     }
-    # Where its three streams start in the file (build\packed_rest.at,
-    # three words), for test_o65 to garble the text's and the data's: the
+    # Where its three streams start in the file, and where the last ends
+    # (build\packed_rest.at, four words), for test_o65 to garble each: the
     # sample's parts packed once more for their lengths, which must end
     # at the file's end.
     $plain = [IO.File]::ReadAllBytes((Join-Path $build 'sample.o65'))
@@ -745,8 +745,36 @@ if ($Test) {
     if ($starts[2] + (Pack-Stream $rest).Length -ne $bytes.Length) {
         throw "packed_rest.o65's streams are not where the build takes them to be"
     }
+    $starts += $bytes.Length
     [IO.File]::WriteAllBytes((Join-Path $build 'packed_rest.at'),
         [byte[]]($starts | ForEach-Object { $_ -band 0xFF; $_ -shr 8 }))
+    # The plain sample with another relocation table for its text, of one
+    # entry (build\reloc_*.o65): the high byte of an address fixed in the
+    # byte after the text (past), a word fixed on the text's last byte, so
+    # its high byte after it (word), a high byte in that last byte (last),
+    # and a word in the last two bytes (ends). The loader must refuse the
+    # first two and take the others.
+    $textLength = $plain[10] + 256 * $plain[11]
+    $end = 2                # the text's table, after the count of references
+    while ($rest[$end] -ne 0) {
+        if ($rest[$end] -eq 255) {
+            $end++
+        } elseif (($rest[$end + 1] -band 0xF0) -eq 0x40) {
+            $end += 3
+        } else {
+            $end += 2
+        }
+    }
+    foreach ($table in @(@('past', ($textLength + 1), @(0x42, 0)), @('word', $textLength, @(0x82)),
+            @('last', $textLength, @(0x42, 0)), @('ends', ($textLength - 1), @(0x82)))) {
+        $steps = @()
+        for ($way = $table[1]; $way -gt 254; $way -= 254) {
+            $steps += 255
+        }
+        [IO.File]::WriteAllBytes((Join-Path $build ('reloc_' + $table[0] + '.o65')),
+            [byte[]]($plain[0..($at - 1)] + $rest[0..1] + $steps + @($way) + $table[2] +
+                $rest[$end..($rest.Length - 1)]))
+    }
 
     $failed = 0
     foreach ($testFile in Get-ChildItem (Join-Path $root 'tests') -Filter 'test_*.s') {

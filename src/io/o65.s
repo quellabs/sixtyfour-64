@@ -452,44 +452,53 @@ read_parts:
 relocate_all:
         lda     o65_text
         ldx     o65_text + 1
+        ldy     #O_TLEN
         jsr     relocate
         lda     o65_data
         ldx     o65_data + 1
+        ldy     #O_DLEN
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Relocates a part by its table. Each entry is the distance from the last
 ; address (255: 254 on, nothing fixed), starting one before the part,
 ; then kind and segment; 0 ends it. A high-byte entry carries its low
-; byte, for the carry. A table cut short, or one asking for what this
-; loader does not do (kinds and segments it does not know), fails
-; (O65_BAD).
+; byte, for the carry. A table cut short, one asking for what this
+; loader does not do (kinds and segments it does not know), or one that
+; leaves the part fails (O65_BAD): each distance is counted off left,
+; the bytes the part has after the last address, before anything there
+; is fixed, and a word needs one more for its high byte. So no byte
+; outside the part is changed.
 ;
 ; @param A  the part's address, low byte (X high byte)
+; @param Y  the field of head with its length
 ; @return C  clear
 ; ------------------------------------------------------------------------
 relocate:
-        sec
-        sbc     #1
-        sta     r0
-        txa
-        sbc     #0
-        sta     r0+1
+        jsr     start_part              ; (its delta once more, the same)
+        lda     r0                      ; one before the part
+        bne     @at
+        dec     r0+1
+@at:
+        dec     r0
 @entry:
         jsr     next_byte
-        tax
+        tay
         beq     put_done                ; an rts; C clear from next_byte
-        inx
-        bne     @offset                 ; X 0: 255
+        iny                             ; Y 0: 255
+        bne     @step
         lda     #254
-@offset:
+@step:
+        sta     zp_len_lo               ; (the decruncher's, at rest now)
+        jsr     take_sequence           ; past the part's end fails; X the distance
+        txa
         clc
         adc     r0
         sta     r0
         bcc     @moved
         inc     r0+1
 @moved:
-        txa
+        tya
         beq     @entry                  ; 255: nothing fixed
 
         ; Fixes the value at r0, by the entry's kind and segment.
@@ -518,6 +527,9 @@ relocate:
         pla                             ; (keeps C)
         .assert R_WORD >= $80 && R_LOW < $80, error, "relocate tells R_WORD by its bit 7"
         bpl     @entry                  ; R_LOW: no more
+        lda     left                    ; a word's high byte must lie in the
+        ora     left + 1                ; part too (these keep C)
+        beq     bad_far
         iny
         bne     @add_high               ; always
 
@@ -639,7 +651,7 @@ get_crunched_byte:
 ; Counts a sequence off the part before the decruncher copies it: one that
 ; would go past the part's end fails (O65_BAD), unwritten. Its length is
 ; a byte, and 0 is 256: what the decruncher's loop copies for it. A
-; garbled table may give any.
+; garbled table may give any. relocate counts a distance off its part so.
 ;
 ; @return X  the length (0: 256). Keeps Y.
 ; ------------------------------------------------------------------------
