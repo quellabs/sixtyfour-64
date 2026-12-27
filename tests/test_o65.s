@@ -100,6 +100,14 @@ reloc_last_end:
 reloc_ends: .incbin "reloc_ends.o65"
 reloc_ends_end:
 
+; The sample packed with its tables (build.ps1), the tables ending with
+; the end mark of the data's table, and without that mark; its data block
+; 256 bytes with its header.
+rest_ends:  .incbin "rest_ends.o65"
+rest_ends_end:
+rest_cut:   .incbin "rest_cut.o65"
+rest_cut_end:
+
 ; Garbling it (garbled_checks).
 ROUNDS      = 400               ; (some 170,000 cycles each, of the 200 million a test gets)
 FILE_SIZE   = packed_rest_end - packed_rest
@@ -211,6 +219,7 @@ _main:
         jsr     exact_checks
         jsr     garbled_checks
         jsr     reloc_checks
+        jsr     rest_checks
 
         lda     #0
         tax
@@ -760,6 +769,45 @@ reloc_checks:
         EXPECT_AX_VAR before
         LOAD    reloc_ends, reloc_ends_end, 0
         EXPECT_CC
+        jsr     o65_give_back
+        jsr     heap_walk
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+        rts
+
+; ------------------------------------------------------------------------
+; Packed relocation tables are read no further than the block they are
+; unpacked into. The sample's, ending with the end mark of the data's
+; table, load; without that mark they are refused, though the byte after
+; their block is a 0 here, which would do for it: fixed blocks go to the
+; heap's top, so the data block, taken before the tables', comes right
+; after it, and being 256 bytes long its header starts with a 0.
+; ------------------------------------------------------------------------
+rest_checks:
+        lda     #<TEST_END
+        ldx     #>TEST_END
+        jsr     heap
+        jsr     mem_fixed_high
+        lda     #1                      ; the master pointers' group, which
+        ldx     #0                      ; stays once made, made first
+        ldy     #OWNER
+        jsr     mem_new_handle
+        jsr     mem_dispose_handle
+        jsr     mem_largest
+        sta     before
+        stx     before + 1
+
+        ; 126-129: without the mark: refused, the heap whole, all free.
+        SPOILT  rest_cut, rest_cut_end
+
+        ; 130-133: with it, the block's last byte, it loads; its data block
+        ; is the 256 bytes.
+        LOAD    rest_ends, rest_ends_end, 0
+        EXPECT_CC
+        lda     o65_data
+        ldx     o65_data + 1
+        jsr     size_of
+        EXPECT_A <(256 - HEADER)
         jsr     o65_give_back
         jsr     heap_walk
         jsr     mem_largest

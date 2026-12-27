@@ -22,7 +22,8 @@
 ; each packed by exomizer ("level -f", less the start address) as its
 ; own stream, unpacked straight into place (decrunch.s). The references
 ; and relocation tables follow plain, or as a third stream when O65_PACKED
-; gives their unpacked size; that is unpacked into a temporary block.
+; gives their unpacked size; that is unpacked into a temporary block and
+; read from there, no further than its size (mem_byte).
 ;
 ; The decruncher writes wherever a stream takes it, and a garbled one
 ; (a disk changed under a read) would write past its block into the next
@@ -84,7 +85,8 @@ delta_low:  .res SEG_BSS + 1    ; what each segment moved by
 delta_high: .res SEG_BSS + 1
 tag_head:   .res TAG_HEAD       ; the O65_TAG option's bytes
 head:       .res O_HEAD
-packed_size: .res 2             ; O65_PACKED's unpacked size, or 0
+packed_size: .res 2             ; O65_PACKED's unpacked size, or 0; then what
+                                ; mem_byte may still read of it
 o65_segments: .res SG_OPTION    ; O65_SEGMENTS's bytes, or 0
 KEPT        = * - tag_head      ; what the options fill, from tag_head on
 
@@ -298,12 +300,36 @@ get_literal:
 ; ------------------------------------------------------------------------
 ; Reads the next byte; a file that ends first fails (O65_BAD).
 ;
-; @return A  the byte; C clear. Keeps X and Y.
+; @return A  the byte; C clear. Keeps X, and Y but when it reads an
+;            unpacked rest (mem_byte), which only relocating does
 ; ------------------------------------------------------------------------
 next_byte:
 read_byte:
         jsr     $0000                   ; the caller's routine, or mem_byte
         bcs     bad
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the next byte of the unpacked rest, at r1, in the reading
+; routine's place (read_parts), counted off packed_size first: past the
+; rest's end it fails (O65_BAD), as a file that ends does. So a table that
+; has lost its end mark is not read on in the memory after its block.
+;
+; @return A  the byte; C clear. Keeps X.
+; ------------------------------------------------------------------------
+mem_byte:
+        dec     packed_size             ; (each of its bytes one more than
+        bne     @byte                   ; the size's: read_parts)
+        dec     packed_size + 1
+        beq     bad                     ; none left
+@byte:
+        ldy     #0
+        lda     (r1),y
+        inc     r1
+        bne     @done
+        inc     r1+1
+@done:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -411,7 +437,10 @@ read_parts:
         bcs     @clear                  ; always: count_down set C
 
         ; A packed rest (O65_PACKED) goes into a block of its own, and
-        ; read_byte reads on from there.
+        ; read_byte reads on from there (mem_byte): at r1, which the
+        ; reading routine keeps while the rest is unpacked, and no more
+        ; than its size, each byte of which gets one more for mem_byte's
+        ; counting (a low byte of 0 is a page, the high byte's to give).
 @rest:
         lda     packed_size
         ldx     packed_size + 1
@@ -424,10 +453,12 @@ read_parts:
         bcs     to_no_room
         sta     unpacked
         stx     unpacked + 1
-        sta     mem_at + 1
-        stx     mem_at + 2
+        sta     r1
+        stx     r1+1
         ldy     #O_PACKED
         jsr     read_into
+        inc     packed_size
+        inc     packed_size + 1
         lda     #<mem_byte
         sta     read_byte + 1
         lda     #>mem_byte
@@ -761,18 +792,4 @@ o65_give_back:
         beq     @done
         jmp     mem_dispose_handle      ; the data block with it
 @done:
-        rts
-
-        .segment "DATA"
-
-; Reads the next byte of the unpacked rest; unchecked, as the file's own
-; ends stop the reading.
-mem_byte:
-mem_at:
-        lda     a:$0000                 ; a: absolute, as read_parts writes it
-        inc     mem_at + 1
-        bne     @done
-        inc     mem_at + 2
-@done:
-        clc
         rts

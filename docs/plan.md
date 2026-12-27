@@ -4660,6 +4660,54 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       a negative size passed, and dropping the outline there left the
       window with it.
 
+  Packed tables read no further than their block (2026-12-27): the
+  loader stops reading relocation tables it unpacked into a block at
+  the block's end. 13 bytes of the kernel (1,210 free in the high area
+  after); the zero page as it was.
+  - **What was wrong** (left open the same day, *Relocation kept to its
+    part*): `mem_byte` read the unpacked rest up to the end mark of the
+    data's table, uncounted, so tables that had lost that mark were
+    read on in the memory after their block. That memory was only
+    read, and what it had the loader fix stayed in the part; but
+    whether such a file was refused or loaded hung on what lay there.
+  - **Now** `mem_byte` counts each byte off the rest's size before it
+    reads it, and with none left it fails (`O65_BAD`), as a plain
+    file's reading routine does at the file's end. It counts in
+    `packed_size` itself: `read_parts` makes each of its two bytes one
+    more once the rest is unpacked, and the counting is then two DECs,
+    the low byte's and, when that gets to 0, the high byte's, which
+    fails at 0. 10 bytes for the counting, 6 for the two INCs.
+  - `mem_byte` reads at `r1` now, not through an address written into
+    its own code, and lies in the code within a branch of `bad`, not
+    in the data: 3 bytes back. `r1` is free by then: the code handle
+    it held is no longer needed, and the reading routine keeps it
+    while the rest is unpacked. `mem_byte` changes Y, which nothing
+    that reads the tables needs kept; the decruncher, which does,
+    never reads through it.
+  - Measured as before (sim65, the packed sample, one load a run):
+    3,000 garbled loads over the three streams, none with the heap
+    broken or a byte written outside it, none running on. The counts
+    are those of the loader before, but for one file, which loaded
+    right there and loads with wrong bytes now: a trace shows 4 bytes
+    of its tables copied by a sequence from below the heap, from the
+    test program's own memory, which lies elsewhere in this build (a
+    sequence may copy from anywhere, *Packed parts in blocks of their
+    own size*). No reading leaves the block in it.
+  - Tests: the build makes two more copies of the packed sample, their
+    tables shorter (`build\rest_*.o65`): up to the end mark of the
+    data's table and no further, which must load, the mark being the
+    block's last byte; and without the mark, which must be refused.
+    Their bss is made so long that the data block is 256 bytes with
+    its header, and `test_o65` loads them with fixed blocks going to
+    the heap's top: the data block, taken first, then lies right after
+    the tables' block, and its header starts with a 0, which would do
+    for the mark. On the loader before this the copy without the mark
+    loads. 45 of 45 tests pass; the debug build builds.
+  - In VICE, as before the change: with FILER, CALC64 and NOTEPAD 5,034
+    bytes free in 19 pieces, the largest 3,163; CALC64 quit and started
+    again lies where it was, its library kept. Both orders of loading,
+    and with an REU. Not on a real C64.
+
   Relocation kept to its part (2026-12-27): a relocation table can no
   longer have the loader change a byte outside the part it is for. 17
   bytes of the kernel's code (1,223 free in the high area after); the
@@ -4676,12 +4724,12 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     a word must have one more for its high byte. A table that leaves
     its part fails (`O65_BAD`). The data's table is held to the data,
     not the bss after it.
-  - **Not done:** a table unpacked into a block (libraries, widgets,
-    segments) is still read up to its end mark, unchecked (`mem_byte`),
-    so one that has lost it is read on in the memory after the block.
-    That is only read, and what it has the loader fix stays in the
-    part. Counting those reads would cost some 12-16 bytes (an
-    estimate). Inside its part a garbled table still fixes wrong bytes.
+  - **Not done with this:** a table unpacked into a block (libraries,
+    widgets, segments) was still read up to its end mark, unchecked
+    (`mem_byte`), so one that had lost it was read on in the memory
+    after the block. Done the same day (*Packed tables read no further
+    than their block*). Inside its part a garbled table still fixes
+    wrong bytes.
   - Measured as before (sim65, the packed sample, one load a run): of
     300 loads with one random byte of the tables' stream changed, and
     300 with two, none broke the heap or ran on (before: 2 and 2); the
@@ -4689,7 +4737,7 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     three streams in all, none with the heap broken or a byte written
     outside it.
   - Tests: `test_o65` garbles the tables' stream too now (400 rounds
-    over the three streams), and loads three copies of the plain sample
+    over the three streams), and loads four copies of the plain sample
     with another table for its text, which the build makes
     (`build\reloc_*.o65`): a fix in the byte after the text and a word
     on the text's last byte are refused, the heap whole; a fix in the
