@@ -6742,9 +6742,7 @@ under way, one of the copies having left a stray blinking cursor.)
 - *Sizes.* `FILER` 4,002 bytes on the disk (3,606), `IEC` 5,031 (4,877),
   the system 10,548 (8,167 packed); 250 bytes of the kernel's high area
   are free.
-- *Left:* the box after a failed copy, which does not name the file and
-  waits for a `FILER` window to have the focus; a document opened during
-  a copy; a validate in `FILER`.
+- *Left:* a document opened during a copy; a validate in `FILER`.
 - *A second fault found: a program started from a 1581 now and then did
   not load,* or stopped the system. In VICE 5 of 60 starts of `FILER`
   failed. Every byte logged showed it: the first byte after a `TALK` came
@@ -6756,6 +6754,28 @@ under way, one of the copies having left a stray blinking cursor.)
   ROM), so the byte it sent after the next `TALK` was a bit short. ATN is
   pulled first now, at no cost in bytes; the boot loader has the same
   code. 96 of 96 starts are right with it. Not tried on a real drive.
+
+**A copy that failed is told in the copy window** (2026-12-27, after the
+above.) It keeps its row there, by its name, and in place of the bar says
+why: `no room` (on the disk), `not read` (the file), `failed` (not
+written) or `unnamed` (the file it was to replace is gone, the copy is
+there as `UNFINISHED COPY`). The row says so at once, while the drive
+still takes off what was written. No box is shown.
+
+- *The other copies go on.* The rows of failed ones go below them, and
+  stay until the button is pressed. It is Cancel while a copy goes, which
+  gives up everything, and OK when only such rows are left; the window
+  then closes. `FILER`'s other windows may close meanwhile.
+- *Four rows in all.* A new copy comes before the failed ones; when the
+  window is full the one that failed first goes out.
+- *Seen in VICE,* on a 1541 and a 1581 with 15 blocks free: a file of 20
+  blocks refused at once, its row there; one of 5 copied after it, the
+  row below it meanwhile and alone after; OK. The copy is right.
+- *Tests.* `test_filer`: each reason, the rows' order, a full window, the
+  button. Of 113 ways of breaking the new code 112 fail a check.
+- *Sizes.* `FILER` 4,143 bytes on the disk (4,002), 157 more in memory.
+  `FILER`, `NOTEPAD` and `CALC64` start in both orders; the largest free
+  piece before `CALC64` is 11,543 bytes, where 11,392 was too little.
 
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
