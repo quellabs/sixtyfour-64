@@ -61,6 +61,10 @@ t_draws:    .res 1              ; times a view was drawn again
 t_dialogs:  .res 1              ; times a dialog was run
 t_lists:    .res 1              ; times a directory was read
 t_unknown:  .res 1              ; not 0: the drive did not answer at start
+t_wakes:    .res 1              ; events that say nothing put in the queue
+t_fail_at:  .res 1              ; blocks of t_fails taken,
+t_unfails:  .res 1              ; and given back
+t_meanwhile: .res 1             ; not 0: a copy fails during the next box
 t_opens:    .res 1              ; times the copy window was opened,
 t_selects:  .res 1              ; a window selected,
 t_closes:   .res 1              ; the copy window closed,
@@ -76,8 +80,9 @@ window0:    .res DRIVE_SIZE     ; the filer's windows, as if opened before
 window1:    .res DRIVE_SIZE
 window2:    .res DRIVE_SIZE
 t_currents: .res 1              ; times its list was made the current one
-t_drew:     .res 4              ; the views drawn again: the last, the one before
-t_beyond:   .res 1              ; a byte that is not to change
+t_fails:    .res 3 * FAIL_SIZE  ; blocks for what is to be said
+t_said:     .res 80             ; what the last box said
+t_unfailed: .res 2              ; the last of those blocks given back
 t_made:     .res DRIVE_SIZE + 1 ; a window made
 t_sent:     .res COMMAND_STATUS + 1 ; the command sent last, ending in 0
 
@@ -307,20 +312,6 @@ t_name:     .byte "AB", 0, 'U'
         sta     event + EVENT_TYPE
         CALL    settle
 .endmacro
-; No copy is left but one that failed: its row and OK, the window open.
-.macro FAILED state
-        EXPECT  copies, 0
-        EXPECT  copying, 0
-        EXPECT  t_frees, 1
-        EXPECT  t_closes, 0
-        EXPECT  failed, 1
-        EXPECT  jobs + J_STATE, state
-        EXPECT  jobs_list + LB_COUNT, 1
-        EXPECT  jobs_cancel + BT_TITLE, <ok_text
-        EXPECT  jobs_cancel + BT_TITLE + 1, >ok_text
-        EXPECT  t_errors, 0
-        EXPECT  saying + 1, 0
-.endmacro
 
 ; ------------------------------------------------------------------------
 ; Opens a document of each of t_firsts (r1 the one, kept in vector): its
@@ -348,6 +339,7 @@ t_documents:
         POKE_JMP drive_known, t_known
         POKE_JMP app_open, t_app_open
         POKE_JMP error_box, t_error
+        POKE_JMP queue_put, t_wake
         POKE_JMP pointer_set, t_set_pointer
         POKE_JMP draw_view_of, t_draw
         POKE_JMP group_valid, t_valid
@@ -589,6 +581,21 @@ t_unread:
 ; ------------------------------------------------------------------------
 
 ; The copy window gets Cancel.
+; A window of the filer's gets the focus and an event: a box, with why
+; and the name; its block is given back. The last one waiting.
+.macro BOX why, name
+        .local  this
+        EXPECT  failures + 1, >t_fails  ; (one waits)
+        jsr     t_boxed
+        lda     #<this
+        ldx     #>this
+        jsr     t_compare
+        EXPECT  failures + 1, 0
+        .pushseg
+        .segment "RODATA"
+this:   .byte   why, KEY_RETURN, name, 0
+        .popseg
+.endmacro
 .macro CANCEL
         lda     #EV_COMMAND
         sta     event + EVENT_TYPE
@@ -678,8 +685,7 @@ t_copies:
 
         ; Asked for, with none going: a block of memory for its parts;
         ; it is the first of the copies, with both names, both drives,
-        ; the type and the blocks; the copy window opened and the
-        ; drive's window selected again; its first part asked for (the
+        ; the type and the blocks; its first part asked for (the
         ; stand-in looks at what is asked); the list shows one.
         lda     #$55                    ; (what a copy before it left)
         sta     from + RQ_POSITION
@@ -698,8 +704,8 @@ t_copies:
         EXPECT  sum, 0
         EXPECT  copying, >t_block
         EXPECT  copies, 1
-        EXPECT  t_opens, 1
-        EXPECT  t_selects, 1
+        EXPECT  t_opens, 0
+        EXPECT  t_selects, 0
         EXPECT  jobs_list + LB_COUNT, 1
         EXPECT  t_draws, 1
         EXPECT  t_errors, 0
@@ -752,8 +758,8 @@ t_copies:
         EXPECT  copies, 2
         EXPECT  t_news, 1
         EXPECT  t_reads, 1
-        EXPECT  t_opens, 1
-        EXPECT  t_selects, 1
+        EXPECT  t_opens, 0
+        EXPECT  t_selects, 0
         EXPECT  t_errors, 0
         EXPECT  jobs_list + LB_COUNT, 2
         EXPECT  jobs + JOB_SIZE + J_NAME, 'L'
@@ -962,12 +968,6 @@ t_copies:
         VALID   CM_CLOSE
         EXPECT  t_carry, 0
 
-        ; The next copy opens the window without WF_CLOSE again.
-        lda     #2
-        jsr     copy_across
-        EXPECT  t_opens, 2
-        EXPECT  jobs_window + W_FLAGS, WF_MOVE
-
         ; A copy stopped at a part written (not read): closed by a last
         ; part of one byte as well, and taken off its disk.
         jsr     t_again
@@ -1026,7 +1026,6 @@ t_copies:
         lda     #2
         jsr     copy_across
         SELF    jobs_window
-        EXPECT  t_opens, 1
         lda     #SF_VISIBLE | SF_SELECTED
         sta     jobs_window + V_STATE
         JOB     from
@@ -1044,8 +1043,7 @@ t_copies:
         sta     t_cancels
         lda     #2
         jsr     copy_across
-        EXPECT  t_opens, 1
-        EXPECT  t_selects, 1
+        EXPECT  t_opens, 0
         EXPECT  t_news, 2
         EXPECT  copies, 1
         EXPECT  t_reads, 2
@@ -1123,27 +1121,41 @@ t_copies:
         JOB     tidy
         EXPECT  t_carry, 0
         EXPECT  t_reads, 2
-        FAILED  S_FAILED
+        EXPECT  copying, 0
+        EXPECT  copies, 0
+        EXPECT  t_frees, 1
         EXPECT  t_cancels, 2
+        EXPECT  t_closes, 1
         EXPECT  t_commands, 1
         EXPECT  relist + 2, 0
+        EXPECT  failures + 1, >t_fails
+        EXPECT  t_wakes, 1              ; (for a window with the focus)
+        EXPECT  t_errors, 0
         lda     #1
         sta     window2 + V_OWNER + 1
         SELF    window0
         lda     #SF_FOCUSED
         sta     window0 + V_STATE
-        OTHER                           ; no box, no list
-        EXPECT  t_carry, 0
+        OTHER
+        EXPECT  t_carry, 1
         EXPECT  t_lists, 0
-        EXPECT  t_errors, 0
+        EXPECT  t_listed, 0
+        EXPECT  relist + 2, 0
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <t_fails
+        EXPECT  t_unfails, 1
+        EXPECT  t_wakes, 2              ; (for the next box, if any)
+        EXPECT  failures + 1, 0
         EXPECT  self, <window0          ; (kept)
         EXPECT  self + 1, >window0
-        VALID   CM_CLOSE                ; and that window may close
-        EXPECT  t_carry, 0
+        OTHER                           ; listed and said once
+        EXPECT  t_errors, 1
+        EXPECT  t_lists, 0
         lda     #0
         sta     window0 + V_STATE
 
-        ; The copy window with the focus: the same, no box.
+        ; The copy window with the focus lists and says at once, and
+        ; closes after that.
         jsr     t_again
         lda     #1
         sta     t_read_fails
@@ -1156,9 +1168,14 @@ t_copies:
         sta     jobs_window + V_STATE
         JOB     from
         EXPECT  t_writes, 0
-        FAILED  S_READ
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
         EXPECT  t_cancels, 2
+        EXPECT  t_closes, 1
         EXPECT  t_lists, 0
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <t_fails
+        EXPECT  t_unfails, 1
         lda     #0
         sta     window2 + V_OWNER + 1
 
@@ -1184,12 +1201,14 @@ t_copies:
         dec     t_stop
         JOB     tidy
         EXPECT  t_writes, 3
-        FAILED  S_READ
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
         EXPECT  t_cancels, 2
+        BOX     "Could not read:", "LETTER FROM HOME"
 
         ; A copy that could not be read, and after it one that goes
-        ; well, to another drive: the row of the first goes below the
-        ; other and stays, and that one's drive is listed again.
+        ; well, to another drive: what is to be said of the first still
+        ; waits, and both drives are listed again (their windows open).
         jsr     t_again
         lda     #1
         sta     t_read_fails
@@ -1211,19 +1230,14 @@ t_copies:
         JOB     from                    ; the first one's read, which fails
         EXPECT  copies, 1
         EXPECT  t_reads, 2
-        EXPECT  failed, 1
-        EXPECT  jobs_list + LB_COUNT, 2
-        EXPECT  jobs + J_STATE, 0
-        EXPECT  jobs + J_TO, FIRST_DRIVE + 1
-        EXPECT  jobs + JOB_SIZE + J_STATE, S_READ
-        EXPECT  jobs + JOB_SIZE + J_TO, T_TO
-        EXPECT  jobs_cancel + BT_TITLE, <cancel_text
+        EXPECT  failures + 1, >t_fails
         EXPECT  copy + RQ_DEVICE, FIRST_DRIVE + 1
         JOB     from
         JOB     copy
         JOB     tidy
-        FAILED  S_READ
-        EXPECT  jobs + J_TO, T_TO
+        EXPECT  copies, 0
+        EXPECT  copying, 0
+        EXPECT  failures + 1, >t_fails
         EXPECT  relist + 2, 0
         EXPECT  relist + 1, 1
         lda     #1
@@ -1235,7 +1249,7 @@ t_copies:
         OTHER
         EXPECT  t_lists, 1
         EXPECT  t_listed, FIRST_DRIVE + 1
-        EXPECT  t_errors, 0
+        EXPECT  t_errors, 1
         EXPECT  relist + 2, 0
         EXPECT  relist + 1, 0
         lda     #0
@@ -1372,6 +1386,7 @@ t_copies:
         ; A file longer than its directory says has a full bar, and no
         ; more.
         lda     #1
+        sta     jobs_window + V_OWNER + 1 ; (open)
         sta     copy + FL_ROOM
         lda     #0
         sta     copy + FL_ROOM + 1
@@ -1401,21 +1416,13 @@ t_copies:
         sta     cells
         lda     #0
         sta     stopping
-        sta     jobs + J_STATE
-        sta     jobs + JOB_SIZE + J_STATE
         lda     #<jobs
         sta     r0
         lda     #>jobs
         sta     r0 + 1
-        lda     buf_code + JOBS_W - BAR_CELLS + $FF
-        sta     t_beyond
         lda     #REVERSED
         jsr     draw_job
-        lda     buf_code + JOBS_W - BAR_CELLS + $FF
-        cmp     t_beyond
-        beq     :+
-        jmp     t_failed
-:       EXPECT  buf_code + JOBS_W - BAR_CELLS - 1, '.'
+        EXPECT  buf_code + JOBS_W - BAR_CELLS - 1, '.'
         EXPECT  buf_code + JOBS_W - BAR_CELLS, CH_THUMB | REVERSED
         EXPECT  buf_code + JOBS_W - BAR_CELLS + 2, CH_THUMB | REVERSED
         EXPECT  buf_code + JOBS_W - BAR_CELLS + 3, CH_TRACK | REVERSED
@@ -1444,31 +1451,8 @@ t_copies:
         EXPECT  buf_code + JOBS_W - 2, 'g' | REVERSED
         EXPECT  buf_code + JOBS_W - 1, ' ' | REVERSED
         EXPECT  buf_code + JOBS_W - BAR_CELLS - 1, '.'
-        lda     #S_ROOM                 ; failed: the word, wherever the
-        sta     jobs + JOB_SIZE + J_STATE ; row is, stopping or not
-        lda     #0
-        jsr     draw_job
-        EXPECT  buf_code + JOBS_W - BAR_CELLS, 'n'
-        EXPECT  buf_code + JOBS_W - 2, 'm'
-        lda     buf_code + JOBS_W - BAR_CELLS + $FF
-        cmp     t_beyond
-        beq     :+
-        jmp     t_failed
-:
-        lda     #S_UNNAMED
-        sta     jobs + J_STATE
-        lda     #<jobs
-        sta     r0
-        lda     #>jobs
-        sta     r0 + 1
-        lda     #REVERSED
-        jsr     draw_job
-        EXPECT  buf_code + JOBS_W - BAR_CELLS, 'u' | REVERSED
-        EXPECT  buf_code + JOBS_W - 2, 'd' | REVERSED
         lda     #0
         sta     stopping
-        sta     jobs + J_STATE
-        sta     jobs + JOB_SIZE + J_STATE
 
         ; A drive that did not answer at start: said, nothing begun.
         jsr     t_again
@@ -1636,12 +1620,15 @@ t_copies:
         EXPECT  copy + FL_ROOM + 1, 0
         JOB     from
         EXPECT  t_writes, 1
-        JOB     copy
-        JOB     tidy
+        JOB     copy                    ; refused: nothing to delete
         EXPECT  t_reads, 1
-        FAILED  S_ROOM
+        EXPECT  copying, 0
         EXPECT  t_cancels, 2
-        EXPECT  t_commands, 1
+        EXPECT  t_frees, 1
+        EXPECT  t_commands, 0
+        EXPECT  copies, 0
+        EXPECT  relist + 2, 0
+        BOX     "No room on the disk:", "COPY"
 
         ; A file of no block takes one; one of a page of blocks, as
         ; many.
@@ -1664,8 +1651,6 @@ t_copies:
         jsr     copy_across
         EXPECT  copy + FL_ROOM, 0
         EXPECT  copy + FL_ROOM + 1, 1
-        EXPECT  jobs + J_BLOCKS + 1, 1
-        EXPECT  jobs + J_STATE, 0
 
         jmp     t_endings
 
@@ -1683,8 +1668,6 @@ t_copies:
 ; Fails unless the copy that went is gone from the list, the memory given
 ; back.
 .macro ENDED
-        EXPECT  failed, 0
-        EXPECT  jobs_cancel + BT_TITLE, <cancel_text
         EXPECT  copies, 0
         EXPECT  copying, 0
         EXPECT  t_frees, 1
@@ -1753,9 +1736,10 @@ t_endings:
         EXPECT  copies, 1
         SAYS    IO_OK, "01, FILES SCRATCHED,01,00"
         JOB     tidy
-        FAILED  S_FAILED
+        ENDED
         EXPECT  t_commands, 4
         EXPECT  relist + 2, 0
+        BOX     "Could not copy:", "COPY"
 
         ; The old file gone, the copy not named, whatever for: it is all
         ; there is, and stays; said, and its drive listed. An error the
@@ -1766,18 +1750,20 @@ t_endings:
         JOB     tidy
         SAYS    IO_DRIVE, "26,WRITE PROTECT ON,18,00"
         JOB     tidy
-        FAILED  S_UNNAMED
+        ENDED
         EXPECT  t_commands, 3
         EXPECT  relist + 2, 1
+        BOX     "Could not copy:", "COPY"
         WRITTEN
         SAYS    IO_DRIVE, "63,FILE EXISTS,00,00"
         JOB     tidy
         JOB     tidy
         SAYS    IO_TIMEOUT, "63,FILE EXISTS,00,00"
         JOB     tidy
-        FAILED  S_UNNAMED
+        ENDED
         EXPECT  t_commands, 3
         EXPECT  relist + 2, 1
+        BOX     "Could not copy:", "COPY"
 
         ; Deleting the old one failed: the naming tells.
         WRITTEN
@@ -1798,22 +1784,24 @@ t_endings:
         EXPECT  t_commands, 2
         SENT    "S0:UNFINISHED COPY"
         JOB     tidy
-        FAILED  S_FAILED
+        ENDED
         EXPECT  relist + 2, 0
+        BOX     "Could not copy:", "COPY"
         WRITTEN
         SAYS    IO_DRIVE, "33,SYNTAX ERROR,00,00"
         JOB     tidy
         SENT    "S0:UNFINISHED COPY"
         JOB     tidy
-        FAILED  S_FAILED
+        ENDED
         WRITTEN
         SAYS    IO_NO_DEVICE, "63,FILE EXISTS,00,00"
         JOB     tidy
         SENT    "S0:UNFINISHED COPY"
         SAYS    IO_NO_DEVICE, ""
         JOB     tidy
-        FAILED  S_FAILED
+        ENDED
         EXPECT  relist + 2, 1
+        BOX     "Could not copy:", "COPY"
 
         ; Cancel while it is named: with a file of that name there the
         ; copy goes, the file untouched, nothing said.
@@ -1863,138 +1851,156 @@ t_endings:
         JOB     copy
         EXPECT  t_commands, 1
         SENT    "S0:UNFINISHED COPY"
-        EXPECT  jobs + J_STATE, S_FAILED ; its row says so already
-        EXPECT  copies, 1
-        EXPECT  failed, 0
-        EXPECT  jobs_cancel + BT_TITLE, <cancel_text
         JOB     tidy
-        FAILED  S_FAILED
-
-        ; OK: the row goes and the window closes; nothing else is done.
-        CANCEL
         ENDED
-        EXPECT  t_commands, 1
-        EXPECT  t_reads, 2
+        BOX     "Could not copy:", "COPY"
 
-        ; Rows of failed ones, numbered by their files' blocks: a copy
-        ; asked for comes before them, the oldest going to the end; with
-        ; the window full that one goes out.
+        ; No room after all, with a part of it written: that is deleted.
+        ; At any of the place's three bytes.
+        lda     #2
+t_place:
+        pha
+        jsr     t_whole
+        ldx     #0
+        stx     copy + RQ_POSITION
+        stx     copy + RQ_POSITION + 1
+        stx     copy + RQ_POSITION + 2
+        pla
+        pha
+        tax
+        lda     #1
+        sta     copy + RQ_POSITION,x
+        lda     #IO_FULL
+        sta     copy + RQ_ERROR
+        tax
+        jsr     copy_unwritten
+        EXPECT  t_commands, 2
+        SENT    "S0:UNFINISHED COPY"
+        pla
+        sec
+        sbc     #1
+        bmi     t_placed
+        jmp     t_place
+t_placed:
+
+        ; The copy window is not open for a copy until a part of it is
+        ; written, and then at the next event of a window with the focus.
         jsr     t_again
         jsr     t_name_copy
-        lda     #3
-        sta     failed
-        ldx     #0
-        ldy     #0
-@old:
-        lda     #S_FAILED
-        sta     jobs + J_STATE,y
-        txa
-        ora     #$40
-        sta     jobs + J_BLOCKS,y
-        sta     jobs + J_NAME,y
-        tya
-        clc
-        adc     #JOB_SIZE
-        tay
-        inx
-        cpx     #3
-        bcc     @old
-        lda     #1
+        lda     #0
         sta     jobs_window + V_OWNER + 1
-        lda     #WF_MOVE
+        lda     #WF_MOVE | WF_CLOSE     ; (as it closed before)
         sta     jobs_window + W_FLAGS
+        lda     #<T_LENGTH
+        sta     t_length
+        lda     #>T_LENGTH
+        sta     t_length + 1
         lda     #2
         jsr     copy_across
-        EXPECT  t_opens, 0
-        EXPECT  t_reads, 1
-        EXPECT  copies, 1
-        EXPECT  failed, 3
-        EXPECT  jobs_list + LB_COUNT, 4
-        EXPECT  jobs + J_NAME, 'C'
-        EXPECT  jobs + J_STATE, 0
-        EXPECT  jobs + JOB_SIZE + J_NAME, $41
-        EXPECT  jobs + 2 * JOB_SIZE + J_NAME, $42
-        EXPECT  jobs + 3 * JOB_SIZE + J_NAME, $40
-        EXPECT  jobs + 3 * JOB_SIZE + J_BLOCKS, $40
-        EXPECT  jobs + 3 * JOB_SIZE + J_STATE, S_FAILED
-        lda     #2
-        jsr     copy_across
-        EXPECT  t_reads, 1
-        EXPECT  copies, 2
-        EXPECT  failed, 2
-        EXPECT  jobs_list + LB_COUNT, 4
-        EXPECT  jobs + JOB_SIZE + J_NAME, 'C'
-        EXPECT  jobs + JOB_SIZE + J_STATE, 0
-        EXPECT  jobs + 2 * JOB_SIZE + J_NAME, $42
-        EXPECT  jobs + 3 * JOB_SIZE + J_NAME, $40
-
-        ; One goes, one failed, and there is room: the failed one moves on.
-        lda     #1
-        sta     copies
-        sta     failed
-        lda     #$43
-        sta     jobs + JOB_SIZE + J_NAME
-        lda     #2
-        jsr     copy_across
-        EXPECT  copies, 2
-        EXPECT  failed, 1
-        EXPECT  jobs + JOB_SIZE + J_NAME, 'C'
-        EXPECT  jobs + 2 * JOB_SIZE + J_NAME, $43
-
-        ; Cancel takes them all, and what failed before is not shown
-        ; again.
+        jsr     t_boxed
         SELF    jobs_window
-        CANCEL
-        EXPECT  copies, 1
-        EXPECT  failed, 0
-        EXPECT  jobs_list + LB_COUNT, 1
-        EXPECT  stopping, 1
         JOB     from
-        ENDED
+        jsr     t_boxed
+        EXPECT  t_opens, 0
+        EXPECT  t_wakes, 0
+        SELF    jobs_window
+        JOB     copy
+        EXPECT  t_wakes, 1
+        EXPECT  t_opens, 0
+        OTHER                           ; (it has not the focus)
+        EXPECT  t_opens, 0
+        inc     copies                  ; (another waits)
+        jsr     t_boxed
+        dec     copies
+        EXPECT  t_opens, 1
+        EXPECT  t_selects, 1
+        EXPECT  jobs_window + W_FLAGS, WF_MOVE
+        EXPECT  jobs_window + V_OWNER + 1, 1
+        jsr     t_boxed
+        EXPECT  t_opens, 1
+        SELF    jobs_window
+        JOB     from
+        JOB     copy
+        EXPECT  t_wakes, 1
 
-        ; The button is drawn again only when its title changes.
+        ; One that is done before that, or refused: the window is not
+        ; opened, nor closed.
         jsr     t_again
-        inc     copies
-        jsr     show_jobs
-        EXPECT  t_draws, 1
-        dec     copies
-        inc     failed
         lda     #0
-        sta     jobs_cancel + BT_TITLE + 1
-        ldx     #$77
-        jsr     show_jobs
-        EXPECT  t_draws, 3
-        EXPECT  jobs_cancel + BT_TITLE + 1, >ok_text
-        EXPECT  t_drew, <jobs_list
-        EXPECT  t_drew + 1, >jobs_list
-        EXPECT  t_drew + 2, <jobs_cancel
-        EXPECT  t_drew + 3, >jobs_cancel
-        jsr     show_jobs
-        EXPECT  t_draws, 4
-        inc     copies
+        sta     jobs_window + V_OWNER + 1
+        lda     #WF_MOVE | WF_CLOSE
+        sta     jobs_window + W_FLAGS
+        lda     #100
+        sta     t_length
         lda     #0
-        sta     jobs_cancel + BT_TITLE + 1
-        ldx     #$77
-        jsr     show_jobs
-        EXPECT  t_draws, 6
-        EXPECT  jobs_cancel + BT_TITLE + 1, >cancel_text
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        SELF    jobs_window
+        JOB     from
+        JOB     copy
+        JOB     tidy
+        EXPECT  copies, 0
+        EXPECT  t_closes, 0
+        jsr     t_boxed
+        EXPECT  t_opens, 0
+        EXPECT  opening, 0
 
-        ; A record from the middle of the list goes to its end.
-        lda     #$41
-        sta     jobs + JOB_SIZE + J_NAME
-        lda     #$42
-        sta     jobs + JOB_SIZE + J_STATE
-        lda     #0
-        sta     jobs + 2 * JOB_SIZE + J_NAME
-        sta     jobs + 2 * JOB_SIZE + J_STATE
-        sta     jobs + 3 * JOB_SIZE
-        ldx     #1
-        jsr     job_to_end
-        EXPECT  jobs + 2 * JOB_SIZE + J_NAME, $41
-        EXPECT  jobs + 2 * JOB_SIZE + J_STATE, $42
-        EXPECT  jobs + 3 * JOB_SIZE, 0
-        dec     copies
-        dec     failed
+        ; Two that fail before a box can say so, and a third while the
+        ; first box is open: a box each, an event asked for after each.
+        jsr     t_again
+        jsr     t_name_copy
+        lda     #2
+        jsr     copy_across
+        lda     #<unread
+        ldy     #>unread
+        ldx     #J_FROM
+        ldy     #$A5
+        sty     t_fails + FAIL_SIZE
+        ldy     #>unread
+        jsr     fail_copy
+        EXPECT  t_fails + FAIL_SIZE, $A5 ; (not past its block)
+        EXPECT  t_wakes, 1
+        EXPECT  stopping, 1
+        lda     #<not_written
+        ldy     #>not_written
+        ldx     #J_NAME
+        jsr     fail_copy
+        EXPECT  t_wakes, 2
+        inc     t_meanwhile
+        jsr     t_boxed
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <(t_fails + FAIL_SIZE)
+        EXPECT  t_unfails, 1
+        EXPECT  t_unfailed, <(t_fails + FAIL_SIZE)
+        EXPECT  t_wakes, 4              ; (the third's, and for the next)
+        jsr     t_boxed
+        EXPECT  t_text, <(t_fails + 2 * FAIL_SIZE)
+        EXPECT  t_unfailed, <(t_fails + 2 * FAIL_SIZE)
+        EXPECT  t_wakes, 5
+        BOX     "Could not read:", "LETTER FROM HOME"
+        EXPECT  t_errors, 3
+        EXPECT  t_unfails, 3
+        EXPECT  t_unfailed, <t_fails
+        EXPECT  t_unfailed + 1, >t_fails
+        EXPECT  t_wakes, 6
+        jsr     t_boxed
+        EXPECT  t_errors, 3
+
+        ; No memory for the name: only why is said.
+        jsr     t_again
+        inc     t_no_room
+        lda     #<unread
+        ldy     #>unread
+        ldx     #J_FROM
+        jsr     fail_copy
+        EXPECT  stopping, 1
+        EXPECT  t_wakes, 1
+        EXPECT  failures + 1, 0
+        jsr     t_boxed
+        EXPECT  t_text, <unread
+        EXPECT  t_text + 1, >unread
+        EXPECT  t_unfails, 0
 
         ; The one waiting goes when the first is named, not before.
         jsr     t_whole
@@ -2271,21 +2277,25 @@ t_failed:
 ; Before a copy: nothing counted, no part fails, the file T_LENGTH bytes
 ; long; the window worked on is window 0, as a command there makes it,
 ; nothing waits to be shown, no copy is asked for, the copy window is
-; not open, the copy goes to T_TO as COPY, and the drives and places the
+; open, the copy goes to T_TO as COPY, and the drives and places the
 ; blocks hold are not this copy's.
 ;
 ; @return A  0
 t_again:
         lda     #T_TO
         sta     t_to
+        lda     #1
+        sta     jobs_window + V_OWNER + 1
+        lda     #WF_MOVE
+        sta     jobs_window + W_FLAGS
         lda     #0
         sta     index
         sta     saying + 1
+        sta     failures + 1
         sta     copies
-        sta     failed
         sta     copying
         sta     stopping
-        sta     jobs_window + V_OWNER + 1
+        sta     opening
         sta     jobs_window + V_STATE
         sta     jobs_list + LB_COUNT
         ldx     #WINDOWS
@@ -2369,10 +2379,76 @@ t_table4:   .word t_almost
 t_error:
         sta     t_text
         stx     t_text + 1
+        sta     r1
+        stx     r1 + 1
+        ldy     #$FF                    ; the text kept
+@char:
+        iny
+        lda     (r1),y
+        sta     t_said,y
+        bne     @char
         inc     t_errors
+        lda     t_meanwhile             ; a copy fails meanwhile
+        beq     @done
+        dec     t_meanwhile
+        lda     #<unread
+        ldy     #>unread
+        ldx     #J_FROM
+        jsr     fail_copy
+@done:
+        ldx     #$EE
+        ldy     #$EE
         sec
 t_rts:
         rts
+
+; queue_put: the event that says nothing, counted.
+t_wake:
+        cmp     #<wake
+        bne     t_not_wake
+        cpx     #>wake
+        bne     t_not_wake
+        inc     t_wakes
+        lda     wake
+        cmp     #EV_BROADCAST
+        bne     t_not_wake
+        lda     wake + 1
+        cmp     #CM_IO_DONE
+        beq     t_not_wake
+        clc
+        rts
+t_not_wake:
+        jmp     t_failed
+
+; An event for window 0, with the focus.
+t_boxed:
+        lda     #0                      ; (r1 is nobody's)
+        sta     r1
+        sta     r1 + 1
+        SELF    window0
+        lda     #SF_FOCUSED
+        sta     window0 + V_STATE
+        OTHER
+        lda     #0
+        sta     window0 + V_STATE
+        rts
+
+; Fails unless the box said A/X.
+t_compare:
+        sta     r1
+        stx     r1 + 1
+        ldy     #$FF
+@char:
+        iny
+        lda     (r1),y
+        cmp     t_said,y
+        bne     t_not_wake
+        cmp     #0
+        bne     @char
+        rts
+
+t_fail_lo:  .lobytes t_fails, t_fails + FAIL_SIZE, t_fails + 2 * FAIL_SIZE
+t_fail_hi:  .hibytes t_fails, t_fails + FAIL_SIZE, t_fails + 2 * FAIL_SIZE
 
 ; clear_event: counted.
 t_clear:
@@ -2385,12 +2461,6 @@ t_set_pointer:
 
 t_draw:
         inc     t_draws
-        ldy     t_drew                  ; what, the last two
-        sty     t_drew + 2
-        ldy     t_drew + 1
-        sty     t_drew + 3
-        sta     t_drew
-        stx     t_drew + 1
         rts
 
 ; dialog_run: counted. The user leaves it with t_answer, having typed
@@ -2434,7 +2504,6 @@ t_valid:
 
 ; drive_known: every drive, unless t_unknown.
 t_known:
-        ldx     #3                      ; (not kept)
         lda     t_unknown
         cmp     #1
         rts
@@ -2451,6 +2520,8 @@ t_dir_read:
 ; mem_new_block: COPY_BLOCK bytes asked for, for the filer; t_block, or
 ; none.
 t_new_block:
+        cmp     #FAIL_SIZE              ; for what is to be said of a copy
+        beq     @fail                   ; that failed
         inc     t_news
         cmp     #<COPY_BLOCK
         bne     t_wrong
@@ -2463,11 +2534,36 @@ t_new_block:
         ldy     t_no_room
         cpy     #1
         rts
+@fail:
+        cpx     #0
+        bne     t_wrong
+        cpy     owner
+        bne     t_wrong
+        lda     t_no_room
+        cmp     #1
+        bcs     @spoiled
+        ldy     t_fail_at               ; one after another
+        inc     t_fail_at
+        lda     t_fail_lo,y
+        ldx     t_fail_hi,y
+@spoiled:
+        ldy     #$EE
+        pha
+        lda     #$EE                    ; (r2 is not kept)
+        sta     r2
+        sta     r2 + 1
+        pla
+        rts
 
-; mem_dispose_block: of t_block.
+; mem_dispose_block: of t_block, or of what was to be said of a copy.
 t_dispose:
         cmp     #<t_block
-        bne     t_wrong
+        beq     @block
+        sta     t_unfailed
+        stx     t_unfailed + 1
+        inc     t_unfails
+        rts
+@block:
         cpx     #>t_block
         bne     t_wrong
         inc     t_frees

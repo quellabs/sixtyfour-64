@@ -6755,27 +6755,42 @@ under way, one of the copies having left a stray blinking cursor.)
   pulled first now, at no cost in bytes; the boot loader has the same
   code. 96 of 96 starts are right with it. Not tried on a real drive.
 
-**A copy that failed is told in the copy window** (2026-12-27, after the
-above.) It keeps its row there, by its name, and in place of the bar says
-why: `no room` (on the disk), `not read` (the file), `failed` (not
-written) or `unnamed` (the file it was to replace is gone, the copy is
-there as `UNFINISHED COPY`). The row says so at once, while the drive
-still takes off what was written. No box is shown.
+**A copy that failed is told in an error dialog** (2026-12-27, after the
+above.) It says why, and names the file: `No room on the disk:`, `Could not
+read:` or `Could not copy:`. It comes by itself, as soon as a window of
+`FILER`'s has the focus and no other dialog is open; the other copies go on
+meanwhile. Several failures give a dialog each, the last one first. Shown
+as rows in the copy window before that, with a button to take them away:
+that did not say clearly enough what had failed.
 
-- *The other copies go on.* The rows of failed ones go below them, and
-  stay until the button is pressed. It is Cancel while a copy goes, which
-  gives up everything, and OK when only such rows are left; the window
-  then closes. `FILER`'s other windows may close meanwhile.
-- *Four rows in all.* A new copy comes before the failed ones; when the
-  window is full the one that failed first goes out.
-- *Seen in VICE,* on a 1541 and a 1581 with 15 blocks free: a file of 20
-  blocks refused at once, its row there; one of 5 copied after it, the
-  row below it meanwhile and alone after; OK. The copy is right.
-- *Tests.* `test_filer`: each reason, the rows' order, a full window, the
-  button. Of 113 ways of breaking the new code 112 fail a check.
-- *Sizes.* `FILER` 4,143 bytes on the disk (4,002), 157 more in memory.
-  `FILER`, `NOTEPAD` and `CALC64` start in both orders; the largest free
-  piece before `CALC64` is 11,543 bytes, where 11,392 was too little.
+- *How.* What is to be said waits in a block of memory for each failure
+  (without the memory, the dialog has no name), and `FILER` puts an event
+  that says nothing in the queue, so that no key or click is needed.
+- *The copy window opens later:* when the first part of a copy is
+  written. A file without room for it, asked for alone, only gives the
+  dialog. While another copy goes it still waits in the window until its
+  turn: a drive is not asked for its room while a file is open on it
+  (a 1581 loses its place in that file). Nothing shows while the drive is
+  asked; no busy pointer, as the desktop goes on. Both left as they are.
+- *A copy refused for want of room* is over at once: there is nothing to
+  delete, where the drive was told to do so before.
+- *DOS commands* are put together in their request's own text; Rename and
+  Delete do nothing while such a command is under way, where Rename asked
+  for a name first and then dropped it.
+- *Seen in VICE,* on a 1541 with 15 blocks free: a file of 20 blocks
+  refused, the copy window never there; one of 8 copied while the other
+  waits, right, then the dialog. An ordinary copy over a file, and Cancel
+  of one: right, and no blocks lost. Not repeated on a 1581, and not tried
+  on a RAM disk or a real drive.
+- *Tests.* `test_filer`: each reason, two failures waiting, one more
+  during a dialog, no memory, the window's opening. Every one of 149 ways
+  of breaking the new code fails a check.
+- *Sizes.* `FILER` 4,143 bytes on the disk. Its code starts a page, and
+  what follows it does too: a few bytes over a page take 256 of the
+  memory, which is what stopped `CALC64` from starting after `NOTEPAD`
+  for a while. They start in both orders; the largest free piece before
+  `CALC64` is 11,624 bytes, where 11,392 was too little. The code has 4
+  bytes left before the next page.
 
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
