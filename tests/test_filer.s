@@ -247,6 +247,18 @@ t_name:     .byte "AB", 0, 'U'
         sta     event + EVENT_TYPE
 .endmacro
 
+; File's Copy, the dialog left with a name typed in its line (0: the line
+; as it is, with the file's name), and no memory for a copy.
+.macro COPY_AS name
+        jsr     t_again
+        inc     t_no_room
+        lda     #<name
+        sta     t_typed
+        lda     #>name
+        sta     t_typed + 1
+        jsr     copy_file
+.endmacro
+
 ; An event that tells of no file.
 .macro OTHER
         lda     #EV_KEY_DOWN
@@ -823,6 +835,106 @@ t_copies:
         jsr     copy_file
         EXPECT  t_dialogs, 1
         EXPECT  t_errors, 0
+        EXPECT  t_news, 0
+
+        ; The dialog left with OK, the drive the file's own. Under the
+        ; file's own name there is no copy: said, nothing begun.
+        lda     #CM_OK
+        sta     t_answer
+        COPY_AS 0
+        EXPECT  t_dialogs, 1
+        EXPECT  t_news, 0
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <own_name
+        EXPECT  t_text + 1, >own_name
+        EXPECT  copying, 0
+
+        ; Under another name it is copied as to another drive (as far as
+        ; the memory asked for, of which there is none here): the start
+        ; of the file's name, a name that differs in its last character
+        ; only, or in its first.
+        COPY_AS t_part
+        EXPECT  t_news, 1
+        EXPECT  t_text, <no_room
+        COPY_AS t_last
+        EXPECT  t_news, 1
+        EXPECT  t_text, <no_room
+        COPY_AS t_begin
+        EXPECT  t_news, 1
+        EXPECT  t_text, <no_room
+
+        ; A name the file's is the start of is another too; the short
+        ; file's own is not.
+        lda     #<t_table2
+        sta     table_lo
+        lda     #>t_table2
+        sta     table_hi
+        COPY_AS t_part
+        EXPECT  t_news, 1
+        EXPECT  t_text, <no_room
+        COPY_AS t_let
+        EXPECT  t_news, 0
+        EXPECT  t_text, <own_name
+        lda     #<t_table
+        sta     table_lo
+        lda     #>t_table
+        sta     table_hi
+
+        ; No name: nothing, and nothing said.
+        COPY_AS t_none
+        EXPECT  t_news, 0
+        EXPECT  t_errors, 0
+
+        ; To another drive the file's own name will do.
+        lda     #2
+        sta     t_pick
+        COPY_AS 0
+        EXPECT  t_news, 1
+        EXPECT  t_text, <no_room
+        lda     #$FF
+        sta     t_pick
+
+        ; A file of one part copied on its own drive as COPY, from the
+        ; dialog to the end: read from that drive and written to it, and
+        ; its window, the one the copy was asked for in, listed again.
+        jsr     t_again
+        lda     #100
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        sta     window0 + V_STATE
+        lda     #FIRST_DRIVE
+        sta     t_to
+        lda     #<t_copy
+        sta     t_typed
+        lda     #>t_copy
+        sta     t_typed + 1
+        lda     #1
+        sta     window0 + V_OWNER + 1
+        jsr     copy_file
+        EXPECT  t_errors, 0
+        EXPECT  t_news, 1
+        EXPECT  t_reads, 1
+        EXPECT  from + RQ_DEVICE, FIRST_DRIVE
+        EXPECT  copy + RQ_DEVICE, FIRST_DRIVE
+        EXPECT  copying, >t_block
+        EXPECT  window0 + W_TITLE, <copying_title
+        TELL    from
+        EXPECT  t_writes, 1
+        EXPECT  copy + FL_MORE, 0
+        TELL    copy
+        EXPECT  copying, 0
+        EXPECT  t_cancels, 2
+        EXPECT  t_frees, 1
+        EXPECT  t_lists, 0
+        EXPECT  saying + 1, 0
+        lda     #0                      ; (no list of its to give back first)
+        sta     block_hi
+        lda     #SF_FOCUSED
+        sta     window0 + V_STATE
+        OTHER
+        EXPECT  t_lists, 1
+        EXPECT  relist, 0
 
         lda     #0
         tax
@@ -872,6 +984,26 @@ T_ENTRY_BLOCKS = * - t_entry
             .word 3
 t_table:    .word t_entry
 
+; A file with a short name, and its table.
+t_short:    .byte "LET", 0, DIR_SEQ
+            .word 3
+t_table2:   .word t_short
+
+; What the user does in the copy dialog (t_dialog), and the drive the copy
+; is to go to.
+t_answer:   .byte CM_CANCEL
+t_pick:     .byte $FF
+t_typed:    .word 0
+t_to:       .byte T_TO
+
+; Names typed there: the start of the file's, the file's but for its last
+; character and but for its first, the short file's, and none.
+t_part:     .byte "LETTER", 0
+t_last:     .byte "LETTER FROM HOMF", 0
+t_begin:    .byte "METTER FROM HOME", 0
+t_let:      .byte "LET", 0
+t_none:     .byte 0
+
         .segment "CODE"
 
 t_error:
@@ -890,9 +1022,31 @@ t_draw:
         inc     t_draws
         rts
 
+; dialog_run: counted. The user leaves it with t_answer, having typed
+; t_typed in the name's line (its high byte 0: the line as it is) and
+; picked window t_pick (below 0: the one it had).
 t_dialog:
         inc     t_dialogs
-        lda     #CM_CANCEL
+        lda     t_typed + 1
+        beq     @pick
+        sta     r0 + 1
+        lda     t_typed
+        sta     r0
+        ldy     #0
+@char:
+        lda     (r0),y
+        beq     @typed
+        sta     copy_input + IL_DATA,y
+        iny
+        bne     @char
+@typed:
+        sty     copy_input + IL_LEN
+@pick:
+        lda     t_pick
+        bmi     @answer
+        sta     to_drive + CL_VALUE
+@answer:
+        lda     t_answer
         rts
 
 ; group_valid: it may.
@@ -909,7 +1063,7 @@ t_known:
 
 ; DIRECTORY's DIR_READ: counted; the drive is the copy's; no files.
 t_dir_read:
-        cmp     #T_TO
+        cmp     t_to
         bne     t_wrong
         inc     t_lists
         sec
@@ -1160,7 +1314,7 @@ t_wrong2:
         jmp     t_failed
 
 ; write_file: the kernel writes a part of the copy, and has its answer at
-; once: to window 2's drive, under the copy's name, the bytes that were
+; once: to the copy's drive (t_to), under the copy's name, the bytes that were
 ; read, from t_block, where the copy stands; more to follow exactly when
 ; the file read goes on. Its place is moved on then. Write number
 ; t_write_fails fails with t_result.
@@ -1171,7 +1325,7 @@ t_write_file:
         cpx     #>copy
         bne     t_wrong2
         lda     copy + RQ_DEVICE
-        cmp     #T_TO
+        cmp     t_to
         bne     t_wrong2
         lda     copy + RQ_LENGTH
         cmp     t_actual

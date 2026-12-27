@@ -6491,12 +6491,79 @@ done before the window is told; 115 ways each fail a check.
 `test_commands`, new, 24 checks of the commands in force as windows are
 selected. All 48 unit tests pass; the debug build links (11,387 bytes).
 
-Not tested: real drives, a 1571 or 1581, a disk changed in between, the
-debug build in VICE, a copy under another name typed in the dialog (the
-runs' typed keys did not reach its line; the unit test has the name).
+Not tested: real drives, a 1571, a disk changed in between, the debug
+build in VICE.
+
+**A copy on the file's own drive, and a 1581** (2026-12-27, after the
+above: the user asked for both to be tested).
+
+- *What the test found.* `FILER` had the drive copy a file on its own
+  drive (`C0:new=old`) and waited for its status. `IEC` gives a busy
+  drive 15 s (`ROUNDS` times `PATIENCE`), and a drive's own copy takes
+  longer for all but the smallest files: 8 blocks about 9 s on a 1581,
+  more than 15 s on a 1541. So the desktop stood still for 15 s and a
+  box said "The drive does not answer." while the drive went on
+  copying; with 80 blocks on a 1581 the directory read after the box
+  waited 13 s more and came back empty. The copies themselves came out
+  right. This was so before the files in parts, which did not touch it.
+- *Now* a copy on the file's own drive goes as one to another drive
+  does: read and written by the kernel a block at a time, both files
+  open in the one drive (channels 14 and 13). The `C` command is no
+  longer used. Under the file's own name there is nothing to copy, and
+  the kernel's write would replace the file being read: a box says "The
+  copy needs another name." `FILER` 38 bytes (3,000 on the disk).
+- *Measured* in VICE. The desktop works throughout; the longest turn is
+  the directory read again at the end, 3 to 4 s.
+
+  | copied on its own drive | 1541 | 1581 | RAM disk |
+  |---|---|---|---|
+  | 1,867 bytes | 25.1 s | 21.7 s | |
+  | 2,541 bytes | 29.4 s | 24.3 s | 0.3 s |
+  | 20,310 bytes (80 blocks) | 170 s | 198 s | 1.4 s |
+  | 35,550 bytes (140 blocks) | 290 s | | |
+
+  That is 2.1 s a block on a 1541 and 2.5 s on a 1581, against 1.3 s to
+  another drive: the drive goes from one file to the other for every
+  block. Copying several blocks at a time would save part of that, for
+  more memory (not built). Every copy read back with c1541 is the file.
+- *With something else under way:* `CALCULATOR` started from the same
+  1541 during a copy (up 7.9 s later, read the usual way; the copy
+  right); `CALC64`'s save on that drive begun first, the copy's read
+  taking the second place and its write waiting for the save's end (47 s
+  for both, both right); a disk that fills up (the box after 70 blocks,
+  the file read closed, no file left open).
+- *A 1581,* as the drive the system starts from and as the second one.
+  Copies between two 1581s, from a 1581 to a 1541 and back: 2,541 bytes
+  in 17 to 19 s, 20,310 in 99 to 109 s, each read back the same, one of
+  them under a name typed in the dialog. `CALC64`: a sheet read (10.7
+  s), saved under a new name (6.9 s), read back the same, saved over
+  the file (7.9 s). `NOTEPAD`: a text read, a line typed, saved (9.9
+  s), the file on the disk right. Three files at a time: a copy to drive
+  9 with `CALC64`'s save begun meanwhile (24.9 s, both right).
+- *Found beside it, and left:*
+  1. Delete waits for the drive's `S` command as the copy did. A 1541
+     takes over 15 s to scratch a file of some 80 blocks and more that
+     it wrote itself (one of 140 blocks: the box "The drive does not
+     answer." after 15.3 s, the file deleted all the same). A 1581 takes
+     3.7 s for 80 blocks.
+  2. The copy dialog keeps the control used last. After a drive was
+     picked there with the mouse, what is typed the next time does not
+     reach the name's line until that is clicked.
+  3. A copy that fails on a full 1541 leaves an unclosed file, as a 1541
+     does; deleting it leaves its blocks taken until the disk is
+     validated, for which `FILER` has no command.
+- *Tests.* `test_filer`, 231 checks: the dialog left with OK on the
+  file's own drive, with the file's name, its start, a longer one, one
+  that differs in its first or last character, none, and a whole copy
+  there. 17 ways of breaking the new code each fail a check, and the
+  115 earlier ones still do. All 48 unit tests pass.
 
 **Left.** The directory, DOS commands, the status and an application's
-start still wait, in `FILER` and the libraries; `EXTMANAGER` too.
+start still wait, in `FILER` and the libraries; `EXTMANAGER` too. A DOS
+command that keeps a drive busy for more than 15 s (Delete, above) gets
+the wrong answer; a kernel call that sends the command, does not wait,
+and tells the program with the drive's status when it is done would end
+both.
 
 ## Risks
 
