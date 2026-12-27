@@ -42,7 +42,9 @@
 ; unlocked only when left twice. Nothing stays entered between events.
 ; The File menu reads and writes the sheet as a SEQ file, one line per
 ; cell, on the drive chosen in the file dialog (drive 8 at first); FILER
-; opens one in it by its first line (document.inc).
+; opens one in it by its first line (document.inc). The kernel reads and
+; writes the file a part at a time while the other applications go on,
+; and CALC64 waits for nothing: see "The file".
 
         .include "sixtyfour.inc"
         .include "rect.inc"
@@ -86,9 +88,9 @@ SCRATCH         = TEXT_MAX - 7  ; text's last characters, past any
         .assert SCRATCH > EDIT_MAX + 2, error, "moved_ref's room"
 NAME_MAX        = 16            ; a file name's characters
 DEVICE          = 8             ; the drive at first; then the file's
-                                ; (open_rq's, set_drive)
-UNIT            = 2             ; the channel files go through
-IO_SIZE         = 256           ; the bytes read or written at once
+                                ; (the file block's)
+IO_SIZE         = 256           ; a part of the file: the bytes read at
+                                ; once; a part written has at most 255
 
 ; A cell's record: address, kind, data length, then the data: a number
 ; (DEC_SIZE bytes), text (its characters), or a formula: its value, its
@@ -123,11 +125,16 @@ F_COUNT         = 3
 F_AVG           = 4
 F_REF           = 5             ; a plain reference: as SUM, text an error
 
-CM_NEW          = CM_USER
-CM_OPEN         = CM_USER + 1
-CM_SAVE         = CM_USER + 2
-CM_SAVE_AS      = CM_USER + 3
-CM_CALC_QUIT    = CM_USER + 4
+CM_NEW          = CM_USER + 4   ; the File menu's, in one byte of the
+CM_OPEN         = CM_NEW + 1    ; command set (file_commands)
+CM_SAVE         = CM_NEW + 2
+CM_SAVE_AS      = CM_NEW + 3
+CM_CALC_QUIT    = CM_NEW + 4
+CM_DOCUMENT     = CM_NEW + 5    ; not in a menu: the document kept is read
+FILE_COMMANDS   = 5             ; those in the File menu
+FILE_BYTE       = CM_NEW / 8
+FILE_BITS       = (1 << FILE_COMMANDS) - 1
+        .assert CM_NEW & 7 = 0, error, "file_commands: the commands' bits from 0 on, and CM_NEW ored with their number"
 
         .segment "TAG"
 
@@ -158,11 +165,16 @@ emit_to:        sta     $FFFF
 take_from:      lda     $FFFF
                 rts
 
-; open_rq's length is set at each opening (its high byte stays 0).
-open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
-read_rq:    REQUEST DEVICE, UNIT, IO_READ, io_buf, IO_SIZE, 0
-write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, io_buf, 0, 0
-close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
+; The sheet's file, for the kernel to read or write a part at a time
+; (read_file, write_file): its name, and the part in io_buf; the window
+; is told of each part. Its drive is the last one a file was chosen on.
+file:       FILE_BLOCK DEVICE, 'S', name, io_buf, 0, window
+busy:       .byte 0             ; IO_READ or IO_WRITE while the file is read
+                                ; or written; 0: none is
+then:       .byte 0             ; the command the window gets once the
+                                ; sheet is saved (ask), or 0
+saying:     .word 0             ; what a box is still to say (settle); high
+                                ; byte 0: nothing
 
         .segment "RODATA"
 
@@ -207,8 +219,8 @@ paste_text:     .byte "Paste", 0
 open_title:     .byte " Open ", 0
 save_as_title:  .byte " Save as ", 0
 untitled:       .byte " Untitled", 0
-write_prefix:   .byte "@0:"
-suffix:         .byte ",S,"         ; then R or W
+reading_title:  .byte " Reading...", 0
+saving_title:   .byte " Saving...", 0
 save_question:  .byte "Save the changes?", 0
 not_read:       .byte "The file could not be read.", 0
 not_found:      .byte "There is no file of that name.", 0
@@ -240,9 +252,7 @@ commands:   .res 32             ; the window's command set
 ; The window's title: " ", then the file's name, or " Untitled".
 title:      .res NAME_MAX + 2
 name:       .res NAME_MAX + 1   ; the file's name, ending in 0; empty: none
-missing:    .res 1              ; 1 when open_command found no such file
-chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
-command:    .res NAME_MAX + 8   ; what is opened: "@0:", the name, ",S,W"
+chosen:     .res FD_NAME_MAX + 1 ; the file dialog's; or the document's name
 changed:    .res 1              ; 1 when there are changes not saved
 
 ; The sheet. The pairs of rows and columns are indexed by X (0 the row).
@@ -392,11 +402,17 @@ ref_end:    .res 1              ; and where the reference being moved ends
 upto:       .res 1              ; copy_to's
 
 ; The file.
-io_buf:     .res IO_SIZE
+io_buf:     .res IO_SIZE        ; a part of it
 io_at:      .res 1              ; the bytes in io_buf, or the next one
-io_failed:  .res 1              ; not 0 once reading or writing failed
-first_line: .res 1              ; 1 while the first line is read
-line_len:   .res 1
+io_failed:  .res 1              ; why it is not read (FAILED_), or 0
+first_line: .res 1              ; 1 until its first line says it is a
+                                ; sheet: the sheet there stays till then
+line_len:   .res 1              ; the characters of a line read so far,
+line:       .res TEXT_MAX - 1   ; and they: a line may go on in the next
+                                ; part, and the sheet be drawn before it
+                                ; comes (which takes text)
+next_band:  .res 1              ; fill's: the band the next part written
+resume:     .res 2              ; starts in, and how far into its records
 
 
         .segment "CODE"
@@ -451,7 +467,8 @@ init:
         jsr     open_window
         lda     document
         beq     @none
-        jmp     open_document
+        jsr     keep_document
+        jmp     open_kept
 @none:
         rts
 
@@ -464,7 +481,7 @@ untitled_sheet:
 
 ; ------------------------------------------------------------------------
 ; Takes the sheet's name away: the title says Untitled, and Save asks for
-; a name.
+; a name. Keeps Y.
 ; ------------------------------------------------------------------------
 no_name:
         lda     #0
@@ -516,21 +533,30 @@ empty_sheet:
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
-; The window's events: the window's own, then the File menu's commands
-; (the routine's address is pushed, for clear_event to return to).
+; The window's events, then the File menu's commands (the routine's
+; address is pushed, for clear_event to return to). They do nothing while
+; the file is read or written. What waited for the window's focus comes
+; first (settle), in the event's place. RUN/STOP stops a file that is
+; being read.
 ; ------------------------------------------------------------------------
 calc_handle_event:
+        jsr     settle
+        bcs     handled
         jsr     window_handle_event
         lda     event + EVENT_TYPE
         cmp     #EV_BROADCAST
         beq     told
+        cmp     #EV_KEY_DOWN
+        beq     stop_key
         cmp     #EV_COMMAND
-        bne     @done
+        bne     handled
+        lda     busy
+        bne     handled
         lda     event + EVENT_COMMAND
         sec
         sbc     #CM_NEW
-        cmp     #CM_CALC_QUIT - CM_NEW + 1
-        bcs     @done
+        cmp     #COMMANDS
+        bcs     handled
         asl
         tax
         lda     menu_routines + 1,x
@@ -538,33 +564,131 @@ calc_handle_event:
         lda     menu_routines,x
         pha
         jmp     clear_event
-@done:
+handled:
         rts
 
-menu_routines:                          ; less 1, for rts
-        .word   new_sheet - 1, open_file - 1, save_file - 1, save_as - 1
-        .word   quit_calc - 1
+; ------------------------------------------------------------------------
+; A key the sheet did not take. RUN/STOP while the file is read cancels
+; it: the window is not told of it any more, nothing of the file is kept
+; (the sheet is empty and has no name), and nothing is said. A file that
+; is written is not stopped: its start would be on the disk in the old
+; file's place.
+; ------------------------------------------------------------------------
+stop_key:
+        lda     event + EVENT_CODE
+        cmp     #KEY_STOP
+        bne     handled
+        lda     busy
+        cmp     #IO_READ
+        bne     handled
+        jsr     clear_event
+        jsr     cancel_file
+        jsr     untitled_sheet
+        ldx     #0                      ; nothing to say
+        jmp     show
 
 ; ------------------------------------------------------------------------
-; A broadcast to the window (self): CM_APP_OPEN with CALC64's owner brings
-; it forward and opens the document, once the changes are saved or let go.
+; A broadcast to the window (self). CM_IO_DONE: a part of the file is
+; read or written (io_done). CM_APP_OPEN with CALC64's owner brings it
+; forward and opens the document, once the changes are saved or let go;
+; while the file is read or written it is only brought forward (ask).
+; The document's name is kept, as doc_name is another's after this, and
+; the sheet may first be saved.
 ; ------------------------------------------------------------------------
 told:
         lda     event + EVENT_COMMAND
+        cmp     #CM_IO_DONE
+        beq     io_done
         cmp     #CM_APP_OPEN
-        bne     @done
+        bne     handled
         lda     event + EVENT_INFO
         cmp     owner
-        bne     @done
+        bne     handled
         lda     event + EVENT_INFO + 1
-        pha
+        sta     document
         jsr     clear_event
         jsr     select
-        jsr     ask_save
-        pla
-        bcs     @done
-        jmp     open_document
-@done:
+        lda     #CM_DOCUMENT
+        jsr     ask
+        php
+        jsr     keep_document           ; after ask, whose dialog has chosen too
+        plp
+        bcs     handled
+        ; fall through
+
+; ------------------------------------------------------------------------
+; CM_DOCUMENT: reads the document kept (keep_document; its drive in
+; document) into the sheet.
+; ------------------------------------------------------------------------
+open_kept:
+        lda     document
+        jsr     take_chosen
+        jmp     read_named
+
+; ------------------------------------------------------------------------
+; CM_IO_DONE: a part of the file is read (got) or written (wrote), or
+; could not be.
+; ------------------------------------------------------------------------
+io_done:
+        lda     busy
+        beq     handled                 ; none was begun
+        jsr     clear_event
+        lda     busy
+        cmp     #IO_WRITE
+        beq     @written
+        jmp     got
+@written:
+        jmp     wrote
+
+; ------------------------------------------------------------------------
+; Does what waits for the window to have the focus, when it has: the File
+; menu's commands are enabled if they are not, the box that is still to
+; be shown is shown, or the window gets the command that waited for the
+; sheet to be saved (then): it closes, CALC64 ends, or another sheet is
+; opened or begun. The window is told of its file wherever events are
+; waited for, which may be in a dialog: another application's, deep in
+; the stack, or the system's, over this window. A box cannot be opened
+; there, as the desktop has one message box, and the commands in force
+; there are put back as they were when the dialog ends. With the focus no
+; dialog is open. Nothing is done while the file is read or written: the
+; commands stay off, and a box of the file before waits, until show puts
+; the next in its place.
+;
+; @return C  set when a box was shown, or the command given: the event
+;            is no longer looked at
+; ------------------------------------------------------------------------
+settle:
+        lda     busy
+        bne     settled
+        lda     window + V_STATE
+        and     #SF_FOCUSED
+        beq     settled
+        lda     #CM_OPEN
+        jsr     command_enabled
+        bcs     @box
+        jsr     file_commands           ; (C clear: enabled)
+@box:
+        ldx     saying + 1
+        beq     @then
+        lda     #0
+        sta     saying + 1
+        lda     saying
+        jmp     error_box               ; (C set)
+@then:
+        ldx     then
+        beq     settled
+        lda     #0
+        sta     then
+        lda     #<window                ; CM_CLOSE says which
+        sta     r1
+        lda     #>window
+        sta     r1 + 1
+        lda     #EV_COMMAND
+        jsr     send_message
+        sec
+        rts
+settled:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -575,46 +699,59 @@ quit_calc:
         jmp     app_quit
 
 ; ------------------------------------------------------------------------
-; Tells whether the window may close or CALC64 end, asking to save any
-; changes first.
+; Tells whether the window may close or CALC64 end, offering to save
+; unsaved changes first (ask). Neither may be while the file is read or
+; written.
 ;
 ; @param A  the command: CM_CLOSE, CM_QUIT, ...
 ; @return C  set when it may not
 ; ------------------------------------------------------------------------
 calc_valid:
         cmp     #CM_CLOSE
-        beq     ask_save
+        beq     ask
         cmp     #CM_QUIT
-        beq     ask_save
-        clc
-        rts
+        bne     may
+        lda     #CM_CALC_QUIT
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Asks whether to save any changes, and saves them on yes.
+; Tells whether the sheet may go, offering to save unsaved changes first.
+; A save is begun as any, and is not waited for: the answer is no for
+; now, and the window gets the command again once the sheet is saved
+; (then, settle), when the answer is yes.
 ;
-; @return C  set when the user cancelled, or the saving failed
+; @param A  the command to give the window then: what was asked for
+; @return C  set when the sheet may not go (yet)
 ; ------------------------------------------------------------------------
-ask_save:
-        lda     changed
-        beq     @may
+ask:
+        ldx     busy
+        bne     may_not
+        ldx     changed
+        beq     may
+        pha
         lda     #<save_question
         sta     r1
         lda     #>save_question
         sta     r1 + 1
         lda     #MB_YES_NO_CANCEL | MB_CONFIRMATION
         jsr     message_box
-        cmp     #CM_NO
-        beq     @may
-        cmp     #CM_YES
-        bne     @may_not
+        tax
+        pla
+        cpx     #CM_NO
+        beq     may
+        cpx     #CM_YES
+        bne     may_not
+        pha
         jsr     save_file
-        lda     changed                 ; still changed: not saved
-        bne     @may_not
-@may:
-        clc
-        rts
-@may_not:
+        pla
+        ldx     busy
+        beq     may_not                 ; no name was given: nothing is saved
+        sta     then
+may_not:
         sec
+        rts
+may:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -622,8 +759,9 @@ ask_save:
 ; go.
 ; ------------------------------------------------------------------------
 new_sheet:
-        jsr     ask_save
-        bcs     quit
+        lda     #CM_NEW
+        jsr     ask
+        bcs     may_not
         jsr     untitled_sheet
         jmp     draw_window
 
@@ -1338,9 +1476,12 @@ sheet_set_state:
 
 ; ------------------------------------------------------------------------
 ; The sheet's events: a click, a key, or one of the Edit menu's commands.
+; None is taken while the file is read or written.
 ; ------------------------------------------------------------------------
 sheet_handle_event:
         jsr     view_handle_event
+        lda     busy                    ; the file is read or written: the
+        bne     @done                   ; sheet stays as it is
         jsr     measure
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_DOWN
@@ -2048,6 +2189,8 @@ input_event:
         lda     event + EVENT_TYPE      ; not selectable: no view_handle_event
         cmp     #EV_MOUSE_DOWN
         bne     @done
+        lda     busy                    ; nothing is typed while the file is
+        bne     @done                   ; read or written
         jsr     measure
         jsr     key_edit
         jsr     put_head
@@ -4719,6 +4862,15 @@ out_char:
 ; ========================================================================
 ; The file: a line "64:CALC64 1", then a line a cell: its address, a space,
 ; what it holds as it would be typed.
+;
+; The kernel reads and writes it a part at a time (read_file, write_file,
+; with FL_MORE in the file block) and tells the window of each part
+; (CM_IO_DONE: io_done): the lines of a part read go into the sheet, or
+; the next part to write is put together, and the kernel is asked for
+; the part after. CALC64 waits for none of it, and the other applications
+; go on meanwhile. Until the file is done (busy) the title says what goes
+; on, the File menu's commands are disabled, and the sheet takes no keys,
+; clicks or commands: it does not change between two parts.
 ; ========================================================================
 
 ; ------------------------------------------------------------------------
@@ -4726,104 +4878,109 @@ out_char:
 ; saved or let go.
 ; ------------------------------------------------------------------------
 open_file:
-        jsr     ask_save
-        bcs     @done
+        lda     #CM_OPEN
+        jsr     ask
+        bcs     no_file
         lda     #<open_title
         ldx     #>open_title
         jsr     ask_name
-        bcc     read_named
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the document in doc_name into the sheet.
-;
-; @param A  its drive
-; ------------------------------------------------------------------------
-open_document:
-        jsr     set_drive
-        ldx     #$FF
-@char:
-        inx
-        lda     doc_name,x
-        sta     name,x
-        bne     @char
-        .assert NAME_MAX = DOC_NAME_MAX, error
+        bcs     no_file
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Reads the file named into the sheet.
+; Begins reading the file named, IO_SIZE bytes a part (got has the rest).
 ; ------------------------------------------------------------------------
 read_named:
-        ldx     #0
-        lda     #'R'
-        jsr     open_name
-        bcs     @failed
-
-        jsr     empty_sheet
-        jsr     read_sheet
-        jsr     close_file
-        jsr     recalc                  ; the arrow back after it
-        lda     #0
-        sta     changed
-        lda     io_failed
-        bne     @partly
-        jmp     show_name
-
-        ; Not all of the file is in the sheet: it does not get its name,
-        ; or Save would replace the file with what was read.
-@partly:
-        jsr     no_name
-        jsr     draw_window
-        lda     #<not_all
-        ldx     #>not_all
-        ldy     io_failed
-        cpy     #3
-        beq     @box
-        lda     #<not_sheet
-        ldx     #>not_sheet
-        cpy     #2
-        beq     @box
-
-        ; Not opened: the sheet there was stays, but ask_name gave it the
-        ; file's name, and Save would write over that file.
-@failed:
-        jsr     arrow
-        jsr     no_name
-        jsr     draw_window
-        lda     #<not_read
-        ldx     #>not_read
-        ldy     missing
-        beq     @box
-        lda     #<not_found
-        ldx     #>not_found
-@box:
-        jmp     error_box
-
-; ------------------------------------------------------------------------
-; Reads the open file a block at a time, and its lines into cells.
-;
-; @return io_failed  0, 1 when it could not be read, 2 when it is not a
-;                    sheet, 3 when there was no memory for all of it
-; ------------------------------------------------------------------------
-read_sheet:
         lda     #0
         sta     io_failed
         sta     line_len
+        sta     file + RQ_LENGTH
         lda     #1
         sta     first_line
-@block:
-        lda     #<read_rq
-        ldx     #>read_rq
-        jsr     do_io
-        cmp     #IO_END + 1
-        bcs     @failed
-        pha
+        sta     file + FL_MORE          ; a part at a time
+        sta     file + RQ_LENGTH + 1
+        .assert IO_SIZE = 256, error, "read_named's length"
+        lda     #IO_READ
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Begins reading or writing the file named, from its start: the kernel
+; is asked for the first part. Until the file is done the title says
+; what goes on and the File menu's commands are disabled.
+;
+; @param A  IO_READ or IO_WRITE; the part's length and FL_MORE are set
+; ------------------------------------------------------------------------
+start:
+        sta     busy
+        lda     #0
+        ldx     #3
+@place:
+        sta     file + RQ_POSITION,x
+        dex
+        bpl     @place
+        jsr     next_part
+        lda     #<reading_title
+        ldx     #>reading_title
+        ldy     busy
+        cpy     #IO_READ
+        beq     @begun
+        lda     #<saving_title
+        ldx     #>saving_title
+@begun:
+        ldy     file + RQ_DONE          ; done already (a RAM disk): the
+        bne     no_file                 ; window is told before it shows
+        sec
+        jmp     retitle
+no_file:
+        rts
+
+; ------------------------------------------------------------------------
+; Asks the kernel for the file's next part: it follows the one before,
+; as the kernel has moved the block's place on past that.
+; ------------------------------------------------------------------------
+next_part:
+        lda     #<file
+        ldx     #>file
+        ldy     busy
+        cpy     #IO_READ
+        bne     @write
+        jmp     read_file
+@write:
+        jmp     write_file
+
+; ------------------------------------------------------------------------
+; Lets the file go that is being read: the kernel closes it, and the
+; window is not told of it any more.
+; ------------------------------------------------------------------------
+cancel_file:
+        lda     #<file
+        ldx     #>file
+        jmp     io_cancel
+
+; ------------------------------------------------------------------------
+; A part of the file was read, or could not be: its lines go into the
+; sheet, and the part after it is asked for (IO_TOO_LONG: the file goes
+; on) until the file's end (IO_OK). A line that cannot be put in stops
+; the reading, and the file is let go.
+; ------------------------------------------------------------------------
+got:
+        ldy     file + RQ_ERROR
+        beq     @lines
+        cpy     #IO_TOO_LONG
+        beq     @lines
+        ldx     #FAILED_READ
+        cpy     #IO_NO_FILE
+        bne     @failed
+        ldx     #FAILED_FOUND
+@failed:
+        stx     io_failed
+        bne     read_done               ; always
+@lines:
         lda     #0
         sta     io_at
-        lda     read_rq + RQ_ACTUAL
-        ora     read_rq + RQ_ACTUAL + 1
-        beq     @end_of_block
+        lda     file + RQ_ACTUAL
+        ora     file + RQ_ACTUAL + 1
+        beq     @read
 
         ; Up to RQ_ACTUAL, 1 to 256 (256 when io_at is 0 again).
 @byte:
@@ -4834,24 +4991,89 @@ read_sheet:
         bne     @stop
         inc     io_at
         lda     io_at
-        cmp     read_rq + RQ_ACTUAL
+        cmp     file + RQ_ACTUAL
         bne     @byte
-@end_of_block:
-        pla
-        cmp     #IO_END
-        bne     @block
+@read:
+        lda     file + RQ_ERROR
+        bne     next_part               ; the file goes on
         lda     #KEY_RETURN             ; a last line without its end
-        jmp     read_char
-@stop:
-        pla
-        rts
-@failed:
-        lda     #1
+        jsr     read_char
+        lda     first_line              ; not even a first line: no sheet
+        beq     read_done
+        lda     #FAILED_SHEET
         sta     io_failed
-        rts
+        bne     read_done               ; always
+@stop:
+        jsr     cancel_file
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Takes a character of the file; at RETURN the line goes into its cell.
+; The file is read, or as much of it as could be. A sheet that came has
+; its formulas worked out, and is not changed. One read in whole gets the
+; file's name; else the sheet has none (Save would put what is there in
+; the file's place) and a box says why. The sheet that was there stays
+; when the file is not there, could not be read at all, or is no sheet.
+; ------------------------------------------------------------------------
+read_done:
+        lda     first_line
+        bne     @said                   ; the sheet there stays
+        jsr     recalc
+        lda     #0
+        sta     changed
+@said:
+        ldy     io_failed
+        bne     @why
+        jsr     set_title
+        ldx     #0                      ; nothing to say
+        beq     show                    ; always
+@why:
+        jsr     no_name                 ; (keeps Y)
+        lda     unread_lo - 1,y
+        ldx     unread_hi - 1,y
+        ; fall through
+
+; ------------------------------------------------------------------------
+; The file is done with: the window gets its title and commands back, and
+; a box says what there is to say once the window has the focus (settle).
+; What was still to be said of a file before is not said any more.
+;
+; @param A  the box's text, low byte (X high byte; 0: nothing)
+; ------------------------------------------------------------------------
+show:
+        sta     saying
+        stx     saying + 1
+        lda     #0
+        sta     busy
+        jsr     own_title
+        jmp     settle
+
+; ------------------------------------------------------------------------
+; A part of the file was written, or could not be. The part after it is
+; put together and written; after the last the sheet is no longer
+; changed. When a part could not be written a box says so, and what was
+; to follow the save does not.
+; ------------------------------------------------------------------------
+wrote:
+        lda     file + RQ_ERROR
+        bne     @failed
+        ldx     file + FL_MORE          ; (X 0 after the last: nothing to
+        beq     @all                    ; say)
+        sta     io_at                   ; (A 0)
+        jsr     fill
+        jmp     next_part
+@all:
+        sta     changed                 ; (A 0)
+        beq     show                    ; always
+@failed:
+        lda     #0
+        sta     then
+        lda     #<not_written
+        ldx     #>not_written
+        bne     show                    ; always: not in page 0
+
+; ------------------------------------------------------------------------
+; Takes a character of the file into line; at RETURN the line goes into
+; text, ending in 0, and from there into its cell.
 ;
 ; @param A  the character
 ; ------------------------------------------------------------------------
@@ -4861,7 +5083,7 @@ read_char:
         ldx     line_len
         cpx     #TEXT_MAX - 1           ; text's room, less its 0
         bcs     @done
-        sta     text,x
+        sta     line,x
         inc     line_len
 @done:
         rts
@@ -4869,16 +5091,23 @@ read_char:
         ldx     line_len
         beq     @done
         lda     #0
-        sta     text,x
         sta     line_len
-        lsr     first_line              ; C: it was the first
-        bcc     read_line
+@take:
+        sta     text,x
+        dex
+        bmi     @taken
+        lda     line,x
+        bcs     @take                   ; always: C set since the cmp
+@taken:
+        lda     first_line
+        beq     read_line
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Checks the first line: "64:CALC64 1".
+; Checks the first line: "64:CALC64 1". With it the file is a sheet: the
+; one there goes, for the cells that follow.
 ;
-; @return io_failed  2 when it is not that
+; @return io_failed  FAILED_SHEET when it is not that
 ; ------------------------------------------------------------------------
 check_magic:
         ldx     #MAGIC_LEN
@@ -4888,9 +5117,10 @@ check_magic:
         bne     @foreign
         dex
         bpl     @char
-        rts
+        dec     first_line
+        jmp     empty_sheet
 @foreign:
-        lda     #2
+        lda     #FAILED_SHEET
         sta     io_failed
         rts
 
@@ -4903,7 +5133,7 @@ read_line:
         bcs     @done
         jsr     enter_text
         bcc     @done
-        lda     #3                      ; no memory: the rest not read
+        lda     #FAILED_MEMORY          ; the rest not read
         sta     io_failed
 @done:
         rts
@@ -4959,91 +5189,119 @@ save_as:
         lda     #<save_as_title
         ldx     #>save_as_title
         jsr     ask_name
-        bcs     no_file
-        jsr     show_name
+        bcs     not_named
+        jsr     set_title
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Writes the sheet to the file named, replacing it ("@0:").
+; Begins writing the sheet to the file named, in the place of one of
+; that name: the first line, and the cells' lines that fit in the part
+; with it (wrote has the rest).
 ; ------------------------------------------------------------------------
 write_named:
-        ldx     #2
-@prefix:
-        lda     write_prefix,x
-        sta     command,x
-        dex
-        bpl     @prefix
-        ldx     #3
-        lda     #'W'
-        jsr     open_name
-        bcs     @failed
-
-        jsr     write_sheet
-        jsr     close_file
-        lda     io_failed
-        bne     @failed
-        lda     open_rq + RQ_DEVICE
-        jsr     dos_status
-        bcs     @failed
-        lda     #0
-        sta     changed
-        jmp     arrow
-@failed:
-        jsr     arrow
-        lda     #<not_written
-        ldx     #>not_written
-        jmp     error_box
-no_file:
+        ldx     #0
+        stx     next_band
+        stx     resume
+        stx     resume + 1
+@magic:
+        lda     magic,x
+        beq     @end
+        sta     io_buf,x
+        inx
+        bne     @magic
+@end:
+        lda     #KEY_RETURN
+        sta     io_buf,x
+        inx
+        stx     io_at
+        jsr     fill
+        lda     #IO_WRITE
+        jmp     start
+not_named:
         rts
 
 ; ------------------------------------------------------------------------
-; Writes the sheet into the open file: the first line, then a line per
-; record.
-;
-; @return io_failed  1 when writing failed
+; Puts the sheet's next lines into io_buf, after the io_at bytes there:
+; a line a record, from the record the part before ended at (next_band,
+; resume) on, as many whole lines as fit. The part's length is set, and
+; FL_MORE: 0 when the sheet's last record is in. No band stays entered,
+; as the memory may move before the next part: where it goes on is kept
+; as the bytes from the band's start.
 ; ------------------------------------------------------------------------
-write_sheet:
-        lda     #0
-        sta     io_failed
-        sta     io_at
-        tax
-@magic:
-        lda     magic,x
-        beq     @end_magic
-        jsr     write_char
-        inx
-        bne     @magic
-@end_magic:
-        lda     #KEY_RETURN
-        jsr     write_char
-
-        lda     #0
-        sta     which
+fill:
 @band:
-        lda     which
+        lda     next_band
+        cmp     #BANDS
+        bcs     @all
         .repeat BAND_SHIFT
         asl
         .endrepeat
         jsr     enter_band
-        jsr     at_first
+        clc
+        lda     cells
+        adc     resume
+        sta     at
+        lda     cells + 1
+        adc     resume + 1
+        sta     at + 1
 @record:
         jsr     at_end
         beq     @left
-        jsr     write_record
+        jsr     record_line
+        lda     io_at
+        sec                             ; and its RETURN
+        adc     text_at
+        bcs     @full                   ; past 255 bytes: in the next part
+        ldx     #0
+        ldy     io_at
+@char:
+        cpx     text_at
+        beq     @end
+        lda     text,x
+        sta     io_buf,y
+        iny
+        inx
+        bne     @char
+@end:
+        lda     #KEY_RETURN
+        sta     io_buf,y
+        iny
+        sty     io_at
         jsr     next_at
         jmp     @record
+@full:
+        sec
+        lda     at
+        sbc     cells
+        sta     resume
+        lda     at + 1
+        sbc     cells + 1
+        sta     resume + 1
+        jsr     leave_band
+        lda     #1                      ; more to come
+        bne     @set                    ; always
 @left:
         jsr     leave_band
-        inc     which
-        lda     which
-        cmp     #BANDS
-        bcc     @band
-        jmp     flush
+        inc     next_band
+        lda     #0
+        sta     resume
+        sta     resume + 1
+        beq     @band                   ; always
+@all:
+        lda     #0
+@set:
+        sta     file + FL_MORE
+        lda     io_at
+        sta     file + RQ_LENGTH
+        lda     #0
+        sta     file + RQ_LENGTH + 1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Puts a record's line into text: its address, a space, what it holds.
 ;
 ; @param at  the record
+; @return text_at  its characters
 ; ------------------------------------------------------------------------
 record_line:
         lda     #0
@@ -5060,164 +5318,26 @@ record_line:
         jmp     put_contents
 
 ; ------------------------------------------------------------------------
-; Writes one record's line.
-;
-; @param at  the record
-; ------------------------------------------------------------------------
-write_record:
-        jsr     record_line
-        ldx     #0
-@char:
-        cpx     text_at
-        beq     @end
-        lda     text,x
-        jsr     write_char
-        inx
-        bne     @char
-@end:
-        lda     #KEY_RETURN
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Writes a character into io_buf, which goes to the file when full.
-; Keeps X.
-;
-; @param A  the character
-; ------------------------------------------------------------------------
-write_char:
-        ldy     io_at
-        sta     io_buf,y
-        inc     io_at
-        bne     @done
-        txa
-        pha
-        jsr     write_out
-        pla
-        tax
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Writes what io_buf holds to the file.
-; ------------------------------------------------------------------------
-flush:
-        lda     io_at
-        beq     flushed
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Writes io_buf to the file: io_at bytes, or all 256 when it is 0.
-; ------------------------------------------------------------------------
-write_out:
-        ldx     #0
-        lda     io_at
-        bne     @length
-        inx
-@length:
-        sta     write_rq + RQ_LENGTH
-        stx     write_rq + RQ_LENGTH + 1
-        lda     #<write_rq
-        ldx     #>write_rq
-        jsr     do_io
-        cmp     #IO_OK
-        beq     @written
-        lda     #1
-        sta     io_failed
-@written:
-        lda     #0
-        sta     io_at
-flushed:
-        rts
-
-; ------------------------------------------------------------------------
-; Opens the named file, for reading or writing, and checks the drive's
-; status: the name goes into command from X on, then ",S," and the
-; letter. The pointer is the hourglass from here on.
-;
-; @param A  'R' or 'W'
-; @param X  where in command
-; @return C  set when it could not (the file is closed again)
-; ------------------------------------------------------------------------
-open_name:
-        pha
-        ldy     #0
-@name:
-        lda     name,y
-        beq     @named
-        sta     command,x
-        inx
-        iny
-        bne     @name
-@named:
-        ldy     #0
-@suffix:
-        lda     suffix,y
-        sta     command,x
-        inx
-        iny
-        cpy     #3
-        bcc     @suffix
-        pla
-        sta     command,x
-        inx
-
-        stx     open_rq + RQ_LENGTH
-        lda     #0
-        sta     missing
-        lda     #POINTER_BUSY
-        jsr     pointer_set
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     do_io
-        cmp     #IO_OK
-        bne     @failed
-        lda     open_rq + RQ_DEVICE
-        jsr     dos_status
-        bcc     @done
-
-        ; missing when the status (r1) is 62, FILE NOT FOUND.
-        ldy     #0
-        lda     (r1),y
-        cmp     #'6'
-        bne     @close
-        iny
-        lda     (r1),y
-        cmp     #'2'
-        bne     @close
-        inc     missing
-@close:
-        jsr     close_file
-@failed:
-        sec
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Closes the file.
-; ------------------------------------------------------------------------
-close_file:
-        lda     #<close_rq
-        ldx     #>close_rq
-        jmp     do_io
-
-; ------------------------------------------------------------------------
-; The pointer as the arrow again, once the drive's work is done.
+; The pointer as the arrow again, once the formulas are worked out.
 ; ------------------------------------------------------------------------
 arrow:
         lda     #POINTER_ARROW
         jmp     pointer_set
 
 ; ------------------------------------------------------------------------
-; Makes a drive the file's: the requests' device.
-;
-; @param A  the drive
+; Keeps the name of the document to open: doc_name is another's once the
+; event is done.
 ; ------------------------------------------------------------------------
-set_drive:
-        sta     open_rq + RQ_DEVICE
-        sta     read_rq + RQ_DEVICE
-        sta     write_rq + RQ_DEVICE
-        sta     close_rq + RQ_DEVICE
+keep_document:
+        ldx     #DOC_NAME_MAX
+@char:
+        lda     doc_name,x
+        sta     chosen,x
+        dex
+        bpl     @char
         rts
+        .assert NAME_MAX = DOC_NAME_MAX, error
+        .assert FD_NAME_MAX >= DOC_NAME_MAX, error, "a document's name is kept in chosen"
 
 ; ------------------------------------------------------------------------
 ; Asks for a file name in the file dialog, the current one put in first,
@@ -5239,15 +5359,22 @@ ask_name:
         sta     r1
         lda     #>chosen
         sta     r1 + 1
-        lda     open_rq + RQ_DEVICE     ; the file's drive first
+        lda     file + RQ_DEVICE        ; the file's drive first
         sta     r2
         pla
         ldy     #FD_SEQ
         jsr     fd_run
         cmp     #CM_OK
-        bne     @no
+        bne     not_chosen
         lda     r2                      ; the drive chosen
-        jsr     set_drive
+        ; fall through
+
+; Makes the name in chosen the sheet's, and a drive the file's.
+;
+; @param A  the drive
+; @return C  clear
+take_chosen:
+        sta     file + RQ_DEVICE
         ldx     #0
 @name:
         lda     chosen,x
@@ -5261,14 +5388,14 @@ ask_name:
         sta     name,x
         clc
         rts
-@no:
+not_chosen:
         sec
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the name in the window's title, and draws the window again.
+; Puts the name in the window's own title: " ", then the name.
 ; ------------------------------------------------------------------------
-show_name:
+set_title:
         lda     #' '
         sta     title
         ldx     #$FF
@@ -5277,4 +5404,85 @@ show_name:
         lda     name,x
         sta     title + 1,x
         bne     @char
+        rts
+
+; ------------------------------------------------------------------------
+; Gives the window its own title back, with the File menu's commands; or
+; (retitle) the title A/X, with them enabled when C is clear and disabled
+; when it is set. The window is drawn again.
+; ------------------------------------------------------------------------
+own_title:
+        lda     #<title
+        ldx     #>title
+        clc
+retitle:
+        sta     window + W_TITLE
+        stx     window + W_TITLE + 1
+        jsr     file_commands
         jmp     draw_window
+
+; ------------------------------------------------------------------------
+; Enables the File menu's commands, or disables them. The set in force is
+; the window's only while it is selected (its commands are then changed
+; as any are); else its own waits in commands. Selected under a dialog,
+; what is enabled does not last: settle does it again.
+;
+; @param C  set to disable them
+; ------------------------------------------------------------------------
+file_commands:
+        lda     window + V_STATE
+        and     #SF_SELECTED
+        bne     @in_force
+        lda     commands + FILE_BYTE
+        ora     #FILE_BITS
+        bcc     @store
+        eor     #FILE_BITS
+@store:
+        sta     commands + FILE_BYTE
+        rts
+@in_force:
+        ldx     #FILE_COMMANDS - 1
+@each:
+        php
+        txa
+        pha
+        ora     #CM_NEW                 ; (keeps C)
+        jsr     set_command
+        pla
+        tax
+        plp
+        dex
+        bpl     @each
+        rts
+
+; ------------------------------------------------------------------------
+; Enables or disables a command.
+;
+; @param A  the command
+; @param C  clear to enable it, set to disable it
+; ------------------------------------------------------------------------
+set_command:
+        bcs     @off
+        jmp     enable_command
+@off:
+        jmp     disable_command
+
+        .segment "RODATA"
+
+; The File menu's commands, from CM_NEW on (less 1, for rts), and the one
+; no menu has.
+menu_routines:
+        .word   new_sheet - 1, open_file - 1, save_file - 1, save_as - 1
+        .word   quit_calc - 1, open_kept - 1
+COMMANDS = (* - menu_routines) / 2
+        .assert CM_OPEN = CM_NEW + 1 && CM_SAVE = CM_NEW + 2 && CM_SAVE_AS = CM_NEW + 3, error, "commands in the routines' order"
+        .assert CM_CALC_QUIT = CM_NEW + 4 && CM_DOCUMENT = CM_NEW + 5, error, "commands in the routines' order"
+
+; What a box says of a file that was not read, or not all of it, by
+; io_failed.
+FAILED_READ     = 1             ; it could not be read
+FAILED_SHEET    = 2             ; it is not a sheet
+FAILED_MEMORY   = 3             ; no memory for all of it
+FAILED_FOUND    = 4             ; it is not there
+unread_lo:      .byte <not_read, <not_sheet, <not_all, <not_found
+unread_hi:      .byte >not_read, >not_sheet, >not_all, >not_found

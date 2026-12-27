@@ -1,9 +1,17 @@
 ; Unit test of the filer (apps/filer.s, assembled in whole), run under
 ; sim65. Its size column: draw_size puts a file's blocks into the draw buffer, up
 ; to the column before the row's last, and leaves the row alone when they
-; would touch the name. Opening a SEQ file: which application its first
-; bytes name, and what app_open and doc_name then get; app_open is not
-; called when the file cannot be opened or read. do_io plays the drive.
+; would touch the name. Opening a SEQ file: its first bytes are asked of
+; the kernel (read_file), and once the window is told they are there and
+; a window of the filer's has the focus, which application they name,
+; and what app_open and doc_name then get; app_open is not called when
+; the file cannot be read. Copying a file to another drive: a part read
+; into a block of memory and written from it under the copy's name, in
+; turns to the file's end, each when the window is told of the one
+; before; what the window shows meanwhile and after, and what happens
+; without the memory or when a drive fails. read_file and write_file play
+; the kernel: what they are asked is checked, and their answer is there
+; at once; the filer goes on only when the window is told (TELL).
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -26,10 +34,32 @@ t_check:    .res 1
 t_view:     .res LISTBOX_SIZE
 t_file:     .res 8              ; "AB", 0, its type, its blocks
 t_opened:   .res 1              ; times app_open was called
-t_errors:   .res 1              ; and error_box
-t_open:     .res 1              ; not 0 while the file is open
-t_status:   .res 1              ; not 0: the drive reports an error
-t_result:   .res 1              ; what a read gives when not 0
+t_errors:   .res 1              ; and error_box,
+t_text:     .res 2              ; with what it said last
+t_result:   .res 1              ; what a document read comes to, or a part
+                                ; of a copy that fails
+t_read_fails: .res 1            ; the part of a copy whose read fails, from
+                                ; 1 on; 0: none
+t_write_fails: .res 1           ; and the one whose write does
+t_at:       .res 2              ; where the file copied stands,
+t_put:      .res 2              ; and its copy (right after it: t_stands)
+t_length:   .res 2              ; the file's bytes
+t_actual:   .res 1              ; how many the part read last had
+t_cancels:  .res 1              ; times io_cancel was called
+t_reads:    .res 1              ; times read_file was called,
+t_writes:   .res 1              ; and write_file
+t_pointer:  .res 1              ; the pointer set last
+t_valids:   .res 1              ; times group_valid was asked
+t_carry:    .res 1              ; what a call's C was
+t_news:     .res 1              ; times mem_new_block was called,
+t_no_room:  .res 1              ; not 0: it has none
+t_frees:    .res 1              ; times mem_dispose_block was called
+t_draws:    .res 1              ; times a view was drawn again
+t_dialogs:  .res 1              ; times a dialog was run
+t_lists:    .res 1              ; times a directory was read
+t_unknown:  .res 1              ; not 0: the drive did not answer at start
+t_win:      .res DRIVE_SIZE     ; a window of the filer's, as far as looked at
+t_block:    .res 16             ; the copy's memory (its address counts)
 
         .segment "RODATA"
 
@@ -78,9 +108,11 @@ t_firsts:
         .byte   9, "64:CALC64", "NOTEPAD", 0    ; it ends there
 t_firsts_end:
 t_doc:      .byte "LETTER FROM HOME", 0
-t_command:  .byte "LETTER FROM HOME,S,R"
-T_COMMAND   = * - t_command
+t_copy:     .byte "COPY", 0
+T_COPY      = * - t_copy - 1
 T_DRIVE     = 9
+T_TO        = 10                ; the drive copied to: window 2's
+T_LENGTH    = 700               ; the file's bytes: three parts
 
         .segment "CODE"
 
@@ -175,15 +207,97 @@ t_name:     .byte "AB", 0, 'U'
         sta     entry + 2
 .endmacro
 
+; Fails unless the byte at address holds value.
+.macro EXPECT address, value
+        inc     t_check
+        lda     address
+        cmp     #value
+        beq     :+
+        jmp     t_failed
+:
+.endmacro
+
+; A routine called, and its C kept.
+.macro CALL routine
+        jsr     routine
+        lda     #0
+        rol
+        sta     t_carry
+.endmacro
+
+; Asks whether a window may take a command.
+.macro VALID command
+        lda     #command
+        CALL    filer_valid
+.endmacro
+
+; The window is told that a file's part is done (CM_IO_DONE, the file's
+; block with it); the event after it is another.
+.macro TELL block
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_IO_DONE
+        sta     event + EVENT_COMMAND
+        lda     #<block
+        sta     event + EVENT_INFO
+        lda     #>block
+        sta     event + EVENT_INFO + 1
+        CALL    settle
+        lda     #EV_KEY_DOWN
+        sta     event + EVENT_TYPE
+.endmacro
+
+; An event that tells of no file.
+.macro OTHER
+        lda     #EV_KEY_DOWN
+        sta     event + EVENT_TYPE
+        CALL    settle
+.endmacro
+
 ; ------------------------------------------------------------------------
-; Opens a document of each of t_firsts (r1 the one, kept in vector).
+; Opens a document of each of t_firsts (r1 the one, kept in vector): its
+; first bytes asked for, and once the window, with the focus, is told,
+; opened.
 ; ------------------------------------------------------------------------
 t_documents:
-        POKE_JMP do_io, t_do_io
-        POKE_JMP dos_status, t_dos_status
+        POKE_JMP read_file, t_read_file
+        POKE_JMP write_file, t_write_file
+        POKE_JMP io_cancel, t_cancel
+        POKE_JMP mem_new_block, t_new_block
+        POKE_JMP mem_dispose_block, t_dispose
+        POKE_JMP drive_known, t_known
         POKE_JMP app_open, t_app_open
         POKE_JMP error_box, t_error
-        POKE_JMP pointer_set, t_rts
+        POKE_JMP pointer_set, t_set_pointer
+        POKE_JMP draw_view_of, t_draw
+        POKE_JMP group_valid, t_valid
+        POKE_JMP dialog_run, t_dialog
+        POKE_JMP window_handle_event, t_rts
+        POKE_JMP clear_event, t_rts
+        lda     #<t_rts                 ; DIRECTORY and LISTBOX: no files
+        sta     dir_sort + 1
+        sta     new_list + 1
+        lda     #>t_rts
+        sta     dir_sort + 2
+        sta     new_list + 2
+        lda     #<t_dir_read
+        sta     dir_read + 1
+        lda     #>t_dir_read
+        sta     dir_read + 2
+        lda     #0
+        ldx     #t_block - t_opened - 1
+@zero:
+        sta     t_opened,x
+        dex
+        bpl     @zero
+        lda     #<t_win                 ; a window with the focus
+        sta     self
+        lda     #>t_win
+        sta     self + 1
+        lda     #SF_FOCUSED
+        sta     t_win + V_STATE
+        lda     #1
+        sta     t_win + DRIVE_INDEX
         lda     #<t_doc
         sta     file
         lda     #>t_doc
@@ -196,19 +310,24 @@ t_documents:
         sta     vector
         lda     #>t_firsts
         sta     vector + 1
-        lda     #0
-        sta     t_errors
-        sta     t_open
-        sta     t_status
-        sta     t_result
 @first:
         inc     t_check
         lda     #0
         sta     t_opened
         jsr     open_document
+        lda     t_opened                ; not before the window is told
+        bne     @failed
+        lda     looking
+        cmp     #1
+        bne     @failed
+        TELL    look
+        lda     t_carry
+        beq     @failed                 ; the event is not looked at
         lda     t_opened
         cmp     #1
-        bne     t_failed
+        bne     @failed
+        lda     looking
+        bne     @failed
         ldy     #0                      ; past the start and the name
         lda     (vector),y
         tay
@@ -223,44 +342,489 @@ t_documents:
         bcc     :+
         inc     vector + 1
 :       cmp     #<t_firsts_end
-        bne     @first
-        lda     vector + 1
+        beq     :+
+        jmp     @first
+:       lda     vector + 1
         cmp     #>t_firsts_end
-        bne     @first
-        lda     t_errors
-        bne     t_failed
+        beq     :+
+        jmp     @first
+:       lda     t_errors
+        beq     t_unread
+@failed:
+        jmp     t_failed
 
-        ; The drive reports an error at the opening: shown, nothing opened.
-        inc     t_check
-        lda     #0
-        sta     t_opened
-        inc     t_status
-        jsr     open_document
-        lda     t_opened
-        bne     t_failed
-        lda     t_errors
-        cmp     #1
-        bne     t_failed
-
-        ; And at the reading.
-        inc     t_check
+        ; The file cannot be read: said, nothing opened, no longer looked
+        ; at, and the arrow again.
+t_unread:
         lda     #<t_firsts
         sta     vector
         lda     #>t_firsts
         sta     vector + 1
-        dec     t_status
-        lda     #IO_END + 1
+        lda     #IO_NO_FILE
         sta     t_result
-        lda     #0
-        sta     t_open
         jsr     open_document
-        lda     t_opened
-        bne     t_failed
-        lda     t_errors
-        cmp     #2
-        bne     t_failed
-        lda     t_open
-        bne     t_failed
+        EXPECT  t_pointer, POINTER_BUSY
+        TELL    look
+        EXPECT  t_carry, 1
+        EXPECT  t_opened, 1
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <not_read
+        EXPECT  t_text + 1, >not_read
+        EXPECT  looking, 0
+        EXPECT  t_pointer, POINTER_ARROW
+
+        ; Told without the focus, nothing is opened: a dialog may be
+        ; open. With it, at the next event, whichever that is.
+        lda     #0
+        sta     t_result
+        sta     t_opened
+        sta     t_win + V_STATE
+        jsr     open_document
+        TELL    look
+        EXPECT  t_carry, 0
+        EXPECT  t_opened, 0
+        EXPECT  looking, 2
+        OTHER
+        EXPECT  t_opened, 0
+        EXPECT  looking, 2
+        lda     #SF_FOCUSED
+        sta     t_win + V_STATE
+        OTHER
+        EXPECT  t_carry, 1
+        EXPECT  t_opened, 1
+        EXPECT  looking, 0
+
+        ; Not told yet, though the kernel has the bytes and has marked
+        ; the file done (its telling waits behind other events): nothing
+        ; is opened; the pointer stays busy after a command; no other
+        ; document is looked at; no window may close, nor the filer end.
+        lda     #0
+        sta     t_opened
+        sta     t_reads
+        jsr     open_document
+        EXPECT  t_reads, 1
+        EXPECT  look + RQ_DONE, 1
+        OTHER
+        EXPECT  t_carry, 0
+        EXPECT  t_opened, 0
+        EXPECT  looking, 1
+        jsr     arrow
+        EXPECT  t_pointer, POINTER_BUSY
+        jsr     open_document
+        EXPECT  t_reads, 1
+        VALID   CM_CLOSE
+        EXPECT  t_carry, 1
+        VALID   CM_QUIT
+        EXPECT  t_carry, 1
+        EXPECT  t_valids, 0
+        VALID   CM_OK                   ; another command is the group's
+        EXPECT  t_carry, 0
+        EXPECT  t_valids, 1
+
+        ; An event that only looks like the telling: a command of that
+        ; number, another broadcast, another file's telling.
+        lda     #<look
+        sta     event + EVENT_INFO
+        lda     #EV_COMMAND
+        sta     event + EVENT_TYPE
+        lda     #CM_IO_DONE
+        sta     event + EVENT_COMMAND
+        CALL    settle
+        EXPECT  looking, 1
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_IO_DONE + 1
+        sta     event + EVENT_COMMAND
+        CALL    settle
+        EXPECT  looking, 1
+        lda     #CM_IO_DONE
+        sta     event + EVENT_COMMAND
+        lda     #<(look + 1)
+        sta     event + EVENT_INFO
+        CALL    settle
+        EXPECT  looking, 1
+        EXPECT  t_opened, 0
+
+        ; Told: it is opened, the arrow shows, and the window may close.
+        ; The event does not make the window the one worked on.
+        lda     #3
+        sta     index
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_IO_DONE
+        sta     event + EVENT_COMMAND
+        lda     #<look
+        sta     event + EVENT_INFO
+        jsr     filer_handle_event
+        EXPECT  t_opened, 1
+        EXPECT  looking, 0
+        EXPECT  t_pointer, POINTER_ARROW
+        EXPECT  index, 3
+        VALID   CM_CLOSE
+        EXPECT  t_carry, 0
+        EXPECT  t_valids, 2
+
+        ; Nor does a telling with nothing to go on with (of no file of
+        ; the filer's): no document is taken as looked at.
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_IO_DONE
+        sta     event + EVENT_COMMAND
+        lda     #<(copy + 1)
+        sta     event + EVENT_INFO
+        jsr     filer_handle_event
+        EXPECT  index, 3
+        EXPECT  t_opened, 1
+        EXPECT  looking, 0
+
+        ; A box that waited is shown in the event's place: the event is
+        ; not looked at (a file picked would make the window the one
+        ; worked on).
+        lda     #<not_read
+        sta     saying
+        lda     #>not_read
+        sta     saying + 1
+        lda     #0
+        sta     t_errors
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_LIST_ITEM_SELECTED
+        sta     event + EVENT_COMMAND
+        jsr     filer_handle_event
+        EXPECT  t_errors, 1
+        EXPECT  index, 3
+
+        ; A file picked in the list does: the window's own number.
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_LIST_ITEM_SELECTED
+        sta     event + EVENT_COMMAND
+        jsr     filer_handle_event
+        EXPECT  index, 1
+        jmp     t_copies
+
+; ------------------------------------------------------------------------
+; Copies a file to another drive.
+; ------------------------------------------------------------------------
+t_copies:
+        ; The file is the one focused in window 0 (drive 8), copied in
+        ; that window to window 2's drive under the name the dialog holds.
+        lda     #<window0
+        sta     self
+        lda     #>window0
+        sta     self + 1
+        jsr     t_again
+        sta     window0 + V_STATE       ; (A 0)
+        lda     #FIRST_DRIVE
+        sta     drive
+        lda     #<t_entry
+        sta     file
+        lda     #>t_entry
+        sta     file + 1
+        ldx     #T_COPY
+        stx     copy_input + IL_LEN
+@name:
+        lda     t_copy,x
+        sta     copy_input + IL_DATA,x
+        dex
+        bpl     @name
+        lda     #2
+        sta     to_drive + CL_VALUE
+
+        ; Begun: a block of memory for its parts; the kernel asked to
+        ; read the first one there, from the file's start, with more to
+        ; follow; the window's title says so. The window is the one
+        ; worked on, whichever self is.
+        lda     #<t_win
+        sta     self
+        lda     #>t_win
+        sta     self + 1
+        lda     #2
+        jsr     copy_across
+        lda     #<window0
+        sta     self
+        lda     #>window0
+        sta     self + 1
+        EXPECT  t_news, 1
+        EXPECT  t_reads, 1
+        EXPECT  copying, >t_block
+        EXPECT  window0 + W_TITLE, <copying_title
+        EXPECT  window0 + W_TITLE + 1, >copying_title
+        EXPECT  t_draws, 1
+        EXPECT  t_errors, 0
+
+        ; Meanwhile, the window not told (the kernel has marked the part
+        ; done: its telling waits behind other events): nothing goes on;
+        ; no window closes; no other file is copied, which a box says,
+        ; the dialog not run.
+        EXPECT  from + RQ_DONE, 1
+        OTHER
+        EXPECT  t_carry, 0
+        EXPECT  t_writes, 0
+        EXPECT  t_reads, 1
+        VALID   CM_CLOSE
+        EXPECT  t_carry, 1
+        lda     #$FF                    ; a list with a file focused
+        sta     block_hi
+        lda     #<t_table
+        sta     table_lo
+        lda     #>t_table
+        sta     table_hi
+        lda     #1
+        sta     window0 + LIST + LB_COUNT
+        lda     #0
+        sta     window0 + LIST + LB_FOCUSED
+        jsr     copy_file
+        EXPECT  t_dialogs, 0
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <one_copy
+        EXPECT  t_text + 1, >one_copy
+        EXPECT  copy_input + IL_LEN, T_COPY
+        lda     #0
+        sta     block_hi
+
+        ; Told of the part read: the kernel is asked to write it, to the
+        ; other drive, under the copy's name, with more to follow; no
+        ; focus needed. Nothing more until the window is told of that.
+        TELL    from
+        EXPECT  t_carry, 0
+        EXPECT  t_writes, 1
+        EXPECT  t_reads, 1
+        EXPECT  t_frees, 0
+        EXPECT  window0 + W_TITLE, <copying_title
+        OTHER
+        EXPECT  t_writes, 1
+        EXPECT  t_reads, 1
+
+        ; Told of the part written: the next one read, where the file
+        ; stands; and so on in turns. The third part is the file's last:
+        ; written as the last.
+        TELL    copy
+        EXPECT  t_reads, 2
+        EXPECT  t_writes, 1
+        EXPECT  t_at, <(2 * COPY_BLOCK)
+        TELL    from
+        EXPECT  t_writes, 2
+        EXPECT  t_put, <(2 * COPY_BLOCK)
+        EXPECT  t_put + 1, >(2 * COPY_BLOCK)
+        TELL    copy
+        EXPECT  t_reads, 3
+        EXPECT  from + RQ_ERROR, IO_OK
+        EXPECT  t_actual, T_LENGTH - 2 * COPY_BLOCK
+        TELL    from
+        EXPECT  t_writes, 3
+        EXPECT  copy + FL_MORE, 0
+        EXPECT  t_frees, 0
+        EXPECT  t_cancels, 0
+        EXPECT  copying, >t_block
+
+        ; Told of the last part written: nothing more read; both files
+        ; given to io_cancel (none is open, which the filer need not
+        ; know), the memory given back and the title the window's own;
+        ; without the focus nothing else. With it the copy's drive is
+        ; listed again (its window open), and nothing said.
+        lda     #1
+        sta     window2 + V_OWNER + 1
+        TELL    copy
+        EXPECT  t_carry, 0
+        EXPECT  t_reads, 3
+        EXPECT  t_writes, 3
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
+        EXPECT  t_cancels, 2
+        EXPECT  window0 + W_TITLE, <title0
+        EXPECT  window0 + W_TITLE + 1, >title0
+        EXPECT  t_draws, 2
+        EXPECT  t_lists, 0
+        EXPECT  relist, 1
+        EXPECT  saying + 1, 0
+        VALID   CM_CLOSE
+        EXPECT  t_carry, 0
+        lda     #SF_FOCUSED
+        sta     window0 + V_STATE
+        OTHER
+        EXPECT  t_carry, 0
+        EXPECT  t_lists, 1
+        EXPECT  relist, 0
+        EXPECT  t_errors, 1
+        EXPECT  self, <window0          ; (kept)
+        EXPECT  self + 1, >window0
+        OTHER
+        EXPECT  t_lists, 1
+
+        ; The second part could not be written: no more is read; the
+        ; file read, still open, goes to io_cancel; listed again all the
+        ; same (what there is of it is there), and said.
+        jsr     t_again
+        lda     #2
+        sta     t_write_fails
+        lda     #IO_DRIVE
+        sta     t_result
+        lda     #2
+        jsr     copy_across
+        TELL    from
+        TELL    copy
+        TELL    from                    ; written, which fails
+        EXPECT  t_writes, 2
+        EXPECT  copying, >t_block
+        TELL    copy
+        EXPECT  t_carry, 1
+        EXPECT  t_reads, 2
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
+        EXPECT  t_cancels, 2
+        EXPECT  t_lists, 1
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <not_written
+        EXPECT  t_text + 1, >not_written
+        EXPECT  saying + 1, 0
+        EXPECT  window0 + W_TITLE, <title0
+        OTHER                           ; said once
+        EXPECT  t_errors, 1
+
+        ; The first part could not be read: nothing written, the memory
+        ; given back, said.
+        jsr     t_again
+        lda     #1
+        sta     t_read_fails
+        lda     #IO_NO_FILE
+        sta     t_result
+        lda     #2
+        jsr     copy_across
+        TELL    from
+        EXPECT  t_carry, 1
+        EXPECT  t_writes, 0
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
+        EXPECT  t_cancels, 2
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <not_read
+        EXPECT  t_text + 1, >not_read
+        EXPECT  window0 + W_TITLE, <title0
+
+        ; A later part could not be read: no more is written; the copy,
+        ; still open, goes to io_cancel; said.
+        jsr     t_again
+        lda     #3
+        sta     t_read_fails
+        lda     #IO_TIMEOUT
+        sta     t_result
+        lda     #2
+        jsr     copy_across
+        TELL    from
+        TELL    copy
+        TELL    from
+        TELL    copy                    ; the third read, which fails
+        EXPECT  t_reads, 3
+        EXPECT  t_cancels, 0
+        TELL    from
+        EXPECT  t_writes, 2
+        EXPECT  copying, 0
+        EXPECT  t_frees, 1
+        EXPECT  t_cancels, 2
+        EXPECT  t_text, <not_read
+
+        ; A file of one part exactly: read, its end with it; written as
+        ; the last; done.
+        jsr     t_again
+        lda     #<COPY_BLOCK
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        TELL    from
+        EXPECT  t_writes, 1
+        EXPECT  copy + FL_MORE, 0
+        TELL    copy
+        EXPECT  t_reads, 1
+        EXPECT  copying, 0
+        EXPECT  t_errors, 0
+
+        ; One byte more: a part with more to follow, then the byte.
+        jsr     t_again
+        lda     #<(COPY_BLOCK + 1)
+        sta     t_length
+        lda     #0
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        TELL    from
+        EXPECT  t_writes, 1
+        TELL    copy
+        EXPECT  t_reads, 2
+        EXPECT  t_actual, 1
+        TELL    from
+        EXPECT  t_writes, 2
+        EXPECT  copy + RQ_LENGTH, 1
+        TELL    copy
+        EXPECT  t_reads, 2
+        EXPECT  copying, 0
+
+        ; An empty file: nothing read, and that written as the last.
+        jsr     t_again
+        lda     #0
+        sta     t_length
+        sta     t_length + 1
+        lda     #2
+        jsr     copy_across
+        EXPECT  t_news, 1
+        EXPECT  t_reads, 1
+        TELL    from
+        EXPECT  t_writes, 1
+        EXPECT  copy + RQ_LENGTH, 0
+        TELL    copy
+        EXPECT  copying, 0
+        EXPECT  t_errors, 0
+
+        ; No memory for the block: said, nothing read, no copy under
+        ; way.
+        jsr     t_again
+        inc     t_no_room
+        lda     #2
+        jsr     copy_across
+        EXPECT  t_news, 1
+        EXPECT  t_reads, 0
+        EXPECT  copying, 0
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <no_room
+        EXPECT  t_text + 1, >no_room
+        EXPECT  window0 + W_TITLE, <title0
+        dec     t_no_room
+
+        ; A file of 256 blocks and more is copied as any.
+        jsr     t_again
+        inc     t_entry + T_ENTRY_BLOCKS + 1
+        lda     #2
+        jsr     copy_across
+        EXPECT  t_news, 1
+        EXPECT  t_reads, 1
+        EXPECT  t_errors, 0
+        dec     t_entry + T_ENTRY_BLOCKS + 1
+        lda     #IO_TIMEOUT             ; (and ended)
+        sta     from + RQ_ERROR
+        TELL    from
+        EXPECT  copying, 0
+
+        ; A drive that did not answer at start: said, nothing begun.
+        jsr     t_again
+        inc     t_unknown
+        lda     #2
+        jsr     copy_across
+        EXPECT  t_news, 0
+        EXPECT  t_errors, 1
+        EXPECT  t_text, <not_there
+        EXPECT  copying, 0
+
+        ; With no copy under way, File's Copy runs its dialog.
+        jsr     t_again
+        lda     #$FF
+        sta     block_hi
+        jsr     copy_file
+        EXPECT  t_dialogs, 1
+        EXPECT  t_errors, 0
+
+        lda     #0
         tax
         jmp     _exit
 t_failed:
@@ -268,27 +832,145 @@ t_failed:
         ldx     #0
         jmp     _exit
 
+; Before a copy: nothing counted, no part fails, the file T_LENGTH bytes
+; long; the window worked on is window 0, as a command there makes it,
+; nothing waits to be shown, and the drives and places the blocks hold
+; are not this copy's.
+;
+; @return A  0
+t_again:
+        lda     #0
+        sta     index
+        sta     relist
+        sta     saying + 1
+        ldx     #t_win - t_errors - 1
+@zero:
+        sta     t_errors,x
+        dex
+        bpl     @zero
+        lda     #<T_LENGTH
+        sta     t_length
+        lda     #>T_LENGTH
+        sta     t_length + 1
+        ldx     #3
+        lda     #$A5
+        sta     from + RQ_DEVICE
+        sta     copy + RQ_DEVICE
+@places:
+        sta     from + RQ_POSITION,x
+        sta     copy + RQ_POSITION,x
+        dex
+        bpl     @places
+        lda     #0
+        rts
+
+        .segment "DATA"
+
+; The focused file's entry in its directory, and the table that has it.
+t_entry:    .byte "LETTER FROM HOME", 0, DIR_SEQ
+T_ENTRY_BLOCKS = * - t_entry
+            .word 3
+t_table:    .word t_entry
+
+        .segment "CODE"
+
 t_error:
+        sta     t_text
+        stx     t_text + 1
         inc     t_errors
+        sec
 t_rts:
         rts
 
-; A status is an error when asked for, or once a read failed.
-t_dos_status:
-        lda     t_status
+t_set_pointer:
+        sta     t_pointer
+        rts
+
+t_draw:
+        inc     t_draws
+        rts
+
+t_dialog:
+        inc     t_dialogs
+        lda     #CM_CANCEL
+        rts
+
+; group_valid: it may.
+t_valid:
+        inc     t_valids
+        clc
+        rts
+
+; drive_known: every drive, unless t_unknown.
+t_known:
+        lda     t_unknown
         cmp     #1
         rts
 
-; app_open: the application vector has, the drive, the file's name, and the
-; file closed again.
+; DIRECTORY's DIR_READ: counted; the drive is the copy's; no files.
+t_dir_read:
+        cmp     #T_TO
+        bne     t_wrong
+        inc     t_lists
+        sec
+        rts
+
+; mem_new_block: COPY_BLOCK bytes asked for, for the filer; t_block, or
+; none.
+t_new_block:
+        inc     t_news
+        cmp     #<COPY_BLOCK
+        bne     t_wrong
+        cpx     #>COPY_BLOCK
+        bne     t_wrong
+        cpy     owner
+        bne     t_wrong
+        lda     #<t_block
+        ldx     #>t_block
+        ldy     t_no_room
+        cpy     #1
+        rts
+
+; mem_dispose_block: of t_block.
+t_dispose:
+        cmp     #<t_block
+        bne     t_wrong
+        cpx     #>t_block
+        bne     t_wrong
+        inc     t_frees
+        rts
+t_wrong:
+        jmp     t_failed
+
+; io_cancel: of the file read, then of its copy.
+t_cancel:
+        ldy     t_cancels
+        bne     @copy
+        cmp     #<from
+        bne     t_wrong
+        cpx     #>from
+        bne     t_wrong
+        inc     t_cancels
+        rts
+@copy:
+        cpy     #1
+        bne     t_wrong
+        cmp     #<copy
+        bne     t_wrong
+        cpx     #>copy
+        bne     t_wrong
+        inc     t_cancels
+        rts
+
+; app_open: the application vector has, the drive, and the file's name in
+; doc_name.
 t_app_open:
         sta     r0
         stx     r0 + 1
         cpy     #T_DRIVE
-        bne     t_failed
-        ldy     t_open
-        bne     t_failed
-        lda     (vector),y              ; Y 0
+        bne     t_wrong
+        ldy     #0
+        lda     (vector),y
         sec
         adc     vector
         sta     r1
@@ -298,7 +980,7 @@ t_app_open:
 @char:
         lda     (r0),y
         cmp     (r1),y
-        bne     t_failed
+        bne     t_wrong
         iny
         tax
         bne     @char
@@ -307,73 +989,303 @@ t_app_open:
         inx
         lda     doc_name,x
         cmp     t_doc,x
-        bne     t_failed
+        bne     t_wrong5
         tay
         bne     @name
         inc     t_opened
         rts
+t_wrong5:
+        jmp     t_failed
 
-; The drive: the file open is vector's start.
-t_do_io:
-        sta     r0
-        stx     r0 + 1
-        ldy     #RQ_DEVICE
-        lda     (r0),y
+; read_file: the kernel reads a file, and has its answer at once. The
+; document looked at: its drive, name and type, HEAD bytes into head, all
+; of the file, the window told; it gets vector's start, as far as it is
+; asked for, and goes on after that when it is longer. The file copied:
+; t_read_copy.
+t_read_file:
+        inc     t_reads
+        cmp     #<look
+        beq     @look
+        jmp     t_read_copy
+@look:
+        cpx     #>look
+        bne     t_wrong5
+        lda     look + RQ_DEVICE
         cmp     #T_DRIVE
-        bne     t_wrong
-        ldy     #RQ_COMMAND
-        lda     (r0),y
-        cmp     #IO_CLOSE
-        beq     @close
-        cmp     #IO_OPEN
-        bne     @read
-        ldx     #T_COMMAND - 1
+        bne     t_wrong5
+        lda     look + FL_TYPE
+        cmp     #DIR_SEQ
+        bne     t_wrong5
+        lda     look + FL_MORE
+        bne     t_wrong5
+        lda     look + RQ_REPLY
+        cmp     self
+        bne     t_wrong5
+        lda     look + RQ_REPLY + 1
+        cmp     self + 1
+        bne     t_wrong5
+        lda     look + RQ_LENGTH
+        cmp     #HEAD
+        bne     t_wrong5
+        lda     look + RQ_LENGTH + 1
+        bne     t_wrong5
+        lda     look + RQ_DATA
+        cmp     #<head
+        bne     t_wrong3
+        lda     look + RQ_DATA + 1
+        cmp     #>head
+        bne     t_wrong3
+        lda     look + FL_NAME
+        cmp     #<doc_name
+        bne     t_wrong3
+        lda     look + FL_NAME + 1
+        cmp     #>doc_name
+        bne     t_wrong3
+        ldx     #$FF
 @name:
-        lda     command,x
-        cmp     t_command,x
-        bne     t_wrong
-        dex
-        bpl     @name
-        lda     command_len
-        cmp     #T_COMMAND
-        bne     t_wrong
-        inc     t_open
-        lda     #IO_OK
-        rts
-@close:
-        dec     t_open
-        lda     #IO_OK
-        rts
-@read:
-        lda     t_open
-        beq     t_wrong
-        lda     t_result
-        beq     @bytes
-        inc     t_status                ; the status tells of it
-        rts
-@bytes:
+        inx
+        lda     doc_name,x
+        cmp     t_doc,x
+        bne     t_wrong3
+        tay
+        bne     @name
+
         lda     #' '                    ; what was there must not count
-        ldx     #COMMAND_MAX - 1
+        ldx     #HEAD
 @old:
-        sta     command,x
+        sta     head,x
         dex
         bpl     @old
+        ldx     #IO_OK
         ldy     #0
         lda     (vector),y
-        cmp     look_rq + RQ_LENGTH
+        cmp     #HEAD + 1
         bcc     @all
-        lda     look_rq + RQ_LENGTH
+        ldx     #IO_TOO_LONG
+        lda     #HEAD
 @all:
-        sta     look_rq + RQ_ACTUAL
+        sta     look + RQ_ACTUAL
+        sty     look + RQ_ACTUAL + 1
         tay
-        beq     @end
+        beq     @read
 @byte:
         lda     (vector),y
-        sta     command - 1,y
+        sta     head - 1,y
         dey
         bne     @byte
-@end:
-        lda     #IO_END
+@read:
+        lda     t_result
+        beq     @came
+        tax
+        sty     look + RQ_ACTUAL        ; (Y 0)
+@came:
+        stx     look + RQ_ERROR
+        lda     #1
+        sta     look + RQ_DONE
         rts
-t_wrong:
+t_wrong3:
         jmp     t_failed
+
+; The file copied: from the focused file's drive, by its name (at its
+; first part: the name is the copy's after it) and type, COPY_BLOCK bytes
+; into t_block, more to follow, window 0 told, from where the file
+; stands. It gets COPY_BLOCK bytes with more to come (IO_TOO_LONG), and
+; its place moved on; or the rest of t_length, at the file's end
+; (IO_OK). Read number t_read_fails fails with t_result.
+t_read_copy:
+        cmp     #<from
+        bne     t_wrong3
+        cpx     #>from
+        bne     t_wrong3
+        lda     from + RQ_DEVICE
+        cmp     #FIRST_DRIVE
+        bne     t_wrong3
+        lda     from + RQ_LENGTH
+        cmp     #<COPY_BLOCK
+        bne     t_wrong3
+        lda     from + RQ_LENGTH + 1
+        bne     t_wrong3
+        lda     from + FL_MORE
+        beq     t_wrong3
+        lda     #<t_entry
+        sta     r0
+        lda     #>t_entry
+        sta     r0 + 1
+        ldx     #0
+        lda     t_at
+        ora     t_at + 1
+        bne     @later
+        jsr     t_named
+@later:
+        jsr     t_asked
+        ldy     #0
+        jsr     t_stands
+
+        lda     #0
+        sta     from + RQ_ACTUAL
+        sta     from + RQ_ACTUAL + 1
+        lda     t_reads
+        cmp     t_read_fails
+        bne     @works
+        lda     t_result
+        bne     @came                   ; always
+@works:
+        sec                             ; what is left of it
+        lda     t_length
+        sbc     t_at
+        tax
+        lda     t_length + 1
+        sbc     t_at + 1
+        bne     @more
+        cpx     #COPY_BLOCK + 1
+        bcs     @more
+        stx     from + RQ_ACTUAL        ; the rest: the file's end
+        lda     #IO_OK
+        beq     @came                   ; always
+@more:
+        lda     #COPY_BLOCK
+        sta     from + RQ_ACTUAL
+        ldx     #0
+        ldy     #0
+        jsr     t_move
+        lda     #IO_TOO_LONG
+@came:
+        sta     from + RQ_ERROR
+        lda     from + RQ_ACTUAL
+        sta     t_actual
+        lda     #1
+        sta     from + RQ_DONE
+        rts
+t_wrong2:
+        jmp     t_failed
+
+; write_file: the kernel writes a part of the copy, and has its answer at
+; once: to window 2's drive, under the copy's name, the bytes that were
+; read, from t_block, where the copy stands; more to follow exactly when
+; the file read goes on. Its place is moved on then. Write number
+; t_write_fails fails with t_result.
+t_write_file:
+        inc     t_writes
+        cmp     #<copy
+        bne     t_wrong2
+        cpx     #>copy
+        bne     t_wrong2
+        lda     copy + RQ_DEVICE
+        cmp     #T_TO
+        bne     t_wrong2
+        lda     copy + RQ_LENGTH
+        cmp     t_actual
+        bne     t_wrong2
+        lda     copy + RQ_LENGTH + 1
+        bne     t_wrong2
+        ldx     #0                      ; more is to follow: 1
+        lda     from + RQ_ERROR
+        cmp     #IO_TOO_LONG
+        bne     :+
+        inx
+:       stx     r2
+        ldx     #0
+        lda     copy + FL_MORE
+        beq     :+
+        inx
+:       cpx     r2
+        bne     t_wrong2
+        lda     #<t_copy
+        sta     r0
+        lda     #>t_copy
+        sta     r0 + 1
+        ldx     #copy - from
+        jsr     t_named
+        jsr     t_asked
+        ldy     #t_put - t_at
+        jsr     t_stands
+
+        lda     #0
+        sta     copy + RQ_ACTUAL
+        sta     copy + RQ_ACTUAL + 1
+        lda     t_writes
+        cmp     t_write_fails
+        bne     @works
+        lda     t_result
+        bne     @came                   ; always
+@works:
+        lda     copy + RQ_LENGTH
+        sta     copy + RQ_ACTUAL
+        ldy     copy + FL_MORE
+        beq     @ok
+        ldx     #copy - from
+        ldy     #t_put - t_at
+        jsr     t_move
+@ok:
+        lda     #IO_OK
+@came:
+        sta     copy + RQ_ERROR
+        lda     #1
+        sta     copy + RQ_DONE
+        rts
+
+; A block's name (X: 0 the file read's, copy - from the copy's): the one
+; at r0. Keeps X.
+t_named:
+        lda     from + FL_NAME,x
+        sta     r1
+        lda     from + FL_NAME + 1,x
+        sta     r1 + 1
+        ldy     #$FF
+@name:
+        iny
+        lda     (r1),y
+        cmp     (r0),y
+        bne     t_wrong4
+        cmp     #0
+        bne     @name
+        rts
+
+; What both are asked of a block (X as t_named's): the file's type,
+; t_block, window 0 told. Keeps X.
+t_asked:
+        lda     from + FL_TYPE,x
+        cmp     #DIR_SEQ
+        bne     t_wrong4
+        lda     from + RQ_DATA,x
+        cmp     #<t_block
+        bne     t_wrong4
+        lda     from + RQ_DATA + 1,x
+        cmp     #>t_block
+        bne     t_wrong4
+        lda     from + RQ_REPLY,x
+        cmp     #<window0
+        bne     t_wrong4
+        lda     from + RQ_REPLY + 1,x
+        cmp     #>window0
+        bne     t_wrong4
+        rts
+t_wrong4:
+        jmp     t_failed
+
+; A block's place in its file (X as t_named's) is where the file stands
+; (Y: 0 the file read, t_put - t_at its copy).
+t_stands:
+        lda     from + RQ_POSITION,x
+        cmp     t_at,y
+        bne     t_wrong4
+        lda     from + RQ_POSITION + 1,x
+        cmp     t_at + 1,y
+        bne     t_wrong4
+        lda     from + RQ_POSITION + 2,x
+        ora     from + RQ_POSITION + 3,x
+        bne     t_wrong4
+        rts
+
+; Moves a file on by A bytes, and its block's place with it, as the kernel
+; does (X and Y as t_stands's).
+t_move:
+        clc
+        adc     t_at,y
+        sta     t_at,y
+        sta     from + RQ_POSITION,x
+        lda     t_at + 1,y
+        adc     #0
+        sta     t_at + 1,y
+        sta     from + RQ_POSITION + 1,x
+        rts

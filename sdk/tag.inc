@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 29            ; the jump tables' version this system has
+API_VERSION     = 30            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -25,7 +25,8 @@ API_VERSION     = 29            ; the jump tables' version this system has
                                 ; nmi_free; 25: lib_users; 26: owner_end,
                                 ; hooks_end; 27: io_cancel; 28: the
                                 ; desktop's cursor_at; 29: read_file,
-                                ; write_file)
+                                ; write_file; 30: a file in parts,
+                                ; FL_MORE)
 API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
                                 ; fields after TAG_SEGMENTS
 

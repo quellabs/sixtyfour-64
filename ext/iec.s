@@ -98,6 +98,9 @@ f_got:      .res 1              ; read_block's
 f_ready:    .res 1              ; CIA2_PRA with DATA let go
 f_busy:     .res 1              ; and pulled
 dos_kind:   .res 8              ; devices 8 to 15: DOS_ or 0
+files:      .res 8              ; and not 0 while the kernel has a file
+                                ; open there (a bit for each of its two
+                                ; channels): no reading fast
 kind_at:    .res 1
 m_at:       .res 2              ; upload's: where the next chunk goes
 cmd_buf:    .res 6 + CHUNK      ; a memory command: "M-", R/W/E, address,
@@ -227,6 +230,8 @@ work:
         beq     @usual_open
         jmp     do_fast_open
 @usual_open:
+        lda     #1
+        jsr     note_file
         jmp     open_named
 @read:
         jsr     for_fast
@@ -235,6 +240,8 @@ work:
 @usual_read:
         jmp     do_read
 @close:
+        lda     #0
+        jsr     note_file
         jsr     forget_places
         jsr     for_fast
         bne     do_close
@@ -604,6 +611,9 @@ do_fast_open:
 @somewhere:
         lda     secondary
         sta     f_unit_new
+        ldx     device                  ; a file of the kernel's is open in
+        lda     files - 8,x             ; the drive: its buffers are left
+        bne     usual_open              ; alone
         lda     #15                     ; the commands go to channel 15
         sta     secondary
         jsr     is_1541
@@ -662,6 +672,37 @@ usual_open:
         and     #<~UNIT_FAST
         sta     (r0),y
         jmp     open_named
+
+; ------------------------------------------------------------------------
+; Notes that a file of the kernel's on the device is opened or closed (its
+; channels: UNIT_FILES and the one below): while one is open (between
+; its parts too, for as long as its program takes), no file is read fast
+; from that drive, as the drive program and the blocks it reads take the
+; DOS's buffers, the open file's among them.
+;
+; @param A  1: opened; 0: closed
+; ------------------------------------------------------------------------
+note_file:
+        tay
+        lda     secondary
+        cmp     #UNIT_FILES - 1
+        bcc     @done
+        cmp     #UNIT_FILES + 1
+        bcs     @done
+        and     #3                      ; a bit each: 1, 2
+        .assert UNIT_FILES = 14, error, "note_file's bits"
+        ldx     device
+        cpy     #0
+        beq     @closed
+        ora     files - 8,x
+        bne     @set                    ; always
+@closed:
+        eor     #$FF
+        and     files - 8,x
+@set:
+        sta     files - 8,x
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Tells whether the device runs a 1541's DOS: asked once (M-R), then

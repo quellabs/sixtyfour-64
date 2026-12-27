@@ -5925,14 +5925,15 @@ must refuse to close and its text to change meanwhile, and a request of
 its own be dropped when the user cancels. On a 1541 the gain is that the
 other applications go on; the file comes no sooner, rather later.
 
-Built for `NOTEPAD`: *Loading and saving in the background*, below.
+Built for `NOTEPAD`: *Loading and saving in the background*, below; for
+`CALC64` and `FILER`: *Files in parts*, after it.
 
 **Not wanted** (the notes agree): permissions, protected processes, users,
 a manager of services.
 
 **Order, a proposal:** *Robustness* first, then opening documents (built),
-then loading and saving in the background (built for `NOTEPAD`). The rest
-when something needs it.
+then loading and saving in the background (built for `NOTEPAD`, `CALC64`
+and `FILER`). The rest when something needs it.
 
 ### Opening a document
 
@@ -6331,11 +6332,171 @@ disk that cannot be written or is full, a disk changed in between, two
 programs with a file each, the depth of the stack at the box (114 to 121
 bytes below the main loop with the first build).
 
-**Left.** `FILER`, `CALC64`, `EXTMANAGER` and the directory and records
-libraries still wait for their files (26 waiting calls). With those on
-`read_file` and `write_file` the kernel's waiting call could go. A window whose title
-changes is drawn whole, 0.4 s for a full text: the longest turn there
-is.
+**Left.** `FILER` and `CALC64` followed (*Files in parts*, below).
+`EXTMANAGER` and the directory and records libraries still wait for
+their files. With those on `read_file` and `write_file` the kernel's
+waiting call could go. A window whose title changes is drawn whole, 0.4 s
+for a full text: the longest turn there is.
+
+### Files in parts: `CALC64` and `FILER`
+
+(Built 2026-12-27. The user's direction: `read_file` and `write_file`
+read and write a file in parts, as `fopen`, `fseek` and `fread` do; that
+is the kernel's work, and the program only decides which part. `FILER`
+first copied a file whole through memory; the user met its box about
+memory with a large file and asked for the copy to go in blocks, so the
+kernel keeps two files open at a time.)
+
+**A part of a file.** The file block has a byte more, `FL_MORE` (23
+bytes), and the request's `RQ_POSITION` counts: the part is the
+`RQ_LENGTH` bytes from `RQ_POSITION` on. With `FL_MORE` 0 the call is as
+it was: the file is opened, the part read or written, the file closed
+and the status read, and the program told.
+
+- *More to follow* (`FL_MORE` not 0): the file stays open after the
+  part. A read is told `IO_TOO_LONG` while the file goes on and `IO_OK`
+  at its end, which closes it; a part written is told `IO_OK`, and the
+  last one is the part written with `FL_MORE` 0. The kernel moves
+  `RQ_POSITION` on past the part, so the same call with the block as it
+  is gives the next one.
+- *Another place.* A part further on: the bytes between are passed over,
+  40 at a time into the status buffer. A part before where the file
+  stands: the file is closed and begun again. A file is written from its
+  start to its end only: a part elsewhere ends it with `IO_BAD_COMMAND`.
+- *What ends a file.* An error, a read that reaches the end, a part
+  without `FL_MORE`: the file is closed and the drive's status read
+  before the program is told, so a full or protected disk shows in the
+  part that met it.
+- *A file left open.* `io_cancel` with the block closes it, and tells no
+  one. A program that ends has its open files closed the same way: the
+  place is marked (`file_drop`), and the idle work closes it.
+
+**Two files open at a time** (`FILES_MAX`, `src/io/dos.s`). Each open
+file has a place: where it stands (4 bytes), its block and its drive, 7
+bytes; the first place is channel 14, the second 13 (a program's own
+channels are 0 to 12). One file is worked on at a time. All that is
+asked for waits in one queue, new files and the next parts of open ones
+alike, and goes in that order. A new file that finds both places taken
+goes to the queue's end again until a file is closed; the parts of the
+open files pass it. `dos_status` waits only for the file being worked
+on, not for one that is open.
+
+- *Why two.* A copy reads one file and writes another in turns. `FILER`
+  is the one program that holds two, and it copies one file at a time.
+- *The limit.* A third file waits until one of the two is closed. Two
+  programs that each held a file open and each wanted a second would
+  wait for ever; no program does that now.
+
+**The serial bus extension.** Reading fast (an application's file, with
+the drive program) takes the buffers of the drive's DOS, an open file's
+among them. `IEC` notes, per drive and channel, the files the kernel
+has open (`IO_OPEN` and `IO_CLOSE` on channels 13 and 14), and reads
+the usual way while there is one: an application started from that
+drive meanwhile is read about twice as slowly (`CALCULATOR` in 9.4 to
+10.6 s, 5.2 s with no file open).
+
+**`CALC64`** reads and saves a sheet in parts of 256 bytes through one
+buffer. Read: each part's lines go into the sheet as it comes, and the
+next part is asked for; a line that ends in the next part waits in a
+buffer of its own (`line`). Saved: a part is filled with cells' lines and
+written, the last with `FL_MORE` 0. The window behaves as `NOTEPAD`'s:
+the title says `Reading...` or `Saving...`, the sheet takes nothing, the
+File commands are grey, the window does not close, RUN/STOP stops a
+read, and what was asked for follows a save that was offered.
+
+- *The mistake VICE found.* The half line was first kept in `text`,
+  which every draw of a cell uses: an application started during a read
+  made the window draw between two parts, and a cell was lost (the sum
+  showed 158066 for 158280). The test's stand-in for the kernel now
+  fills `text` between parts.
+
+**`FILER`.** A document's first bytes are read with `read_file` (a
+buffer of 20 bytes; `IO_TOO_LONG` is the usual answer). A file copied to
+another drive goes through two file blocks and one block of 254 bytes of
+memory: a part read, the same part written, in turns, each step when the
+window is told of the one before. The file may be any length. The
+window's title says `Copying...`; no window of `FILER`'s closes
+meanwhile and no second file is copied (a box says so). At the end, or
+when a part failed, both blocks go to `io_cancel` (which closes the one
+still open), the memory is given back, the other drive's window is
+listed again, and a box says when the file could not be read or
+written.
+
+- *Told, not looked up.* `FILER` goes on with a file when its window
+  gets `CM_IO_DONE` with that block, not when the block's `RQ_DONE`
+  reads 1: the kernel marks a block done when it queues the reply, and
+  other events may come before the reply does. A block begun again by
+  then would be in two queues. (The first build looked the byte up.)
+
+**The desktop: a window without a command set** has every command while
+it is selected (`switch_commands`, `src/tv/window.s`; 3 bytes). `NOTEPAD`
+and `CALC64` turn their File commands off in the set in force while a
+file is under way. A window with no set of its own that was selected
+then kept those off, and they are its own commands by number: `FILER`'s
+Copy is `CALC64`'s New. With `CALC64` saving, `FILER`'s Copy did nothing,
+and stayed so until `CALC64`'s window had the focus again. Found in
+VICE, with the copy begun during a save.
+
+**Measured in VICE,** two 1541s (drives 8 and 9), the emulator's clock,
+as turns of the event loop:
+
+| | in all | the longest turn |
+|---|---|---|
+| `CALC64`: a sheet of 1,867 bytes read | 12.7 s (12.4 s waited for, in one turn) | 1.35 s |
+| the sheet saved under a new name | 11.9 s | 0.48 s |
+| saved over a file | 14.8 s (13.6 s waited for) | 0.48 s |
+| `FILER`: 2,541 bytes copied to drive 9 | 19.0 s | 0.46 s |
+| 20,310 bytes (80 blocks) copied to drive 9 | 101 s | 0.55 s |
+| 20,310 bytes to the RAM disk, and back to drive 9 | 65 s, 69 s | 0.24 s |
+
+- *`CALC64`'s long turns* are its own: a part's lines made into cells
+  (nine turns of 0.2 s and more in a read, 4.7 s together), the sheet
+  worked out at the end.
+- *Every copy* was read back with c1541 and is the file, byte for byte.
+- *A protected disk:* the box after the first part. *A disk with 30
+  blocks free:* the box after 7,620 bytes; the file read is closed, the
+  memory given back. The drive leaves the unfinished file in its
+  directory, as a 1541 does.
+- *Three files.* A sheet saved while a file is copied, or read, or the
+  copy begun during the save: the third file waits for a place (the
+  copy's second file until the save is done, 15 to 19 s; the sheet's
+  read until the copy's first file is closed), and all come out right.
+- *RUN/STOP* a second into a sheet's read: an empty sheet at once, the
+  kernel has closed the file 18 turns later. A file that is not there,
+  and one that is no sheet: the box, and no file left open.
+- *`NOTEPAD`,* which reads and writes whole files: a text opened from
+  `FILER`, changed and saved (17.3 s), the file on the disk right.
+- *Memory:* `FILER` alone leaves 21,276 bytes; with `CALC64` 8,630; with
+  `CALC64` and `NOTEPAD` 4,713, which a sheet of 243 cells or a text of
+  2.5 KB no longer fits: each says so, keeps what fitted, and the kernel
+  has no file left open.
+
+**What it costs.** The kernel 426 bytes: 287 for the parts and 139 for
+the second open file. The system is 10,441 bytes, 8,090 packed, and 365
+bytes of the kernel's high area are free. No jump table entry is new
+(`API_VERSION` 30 for `FL_MORE`). `IEC` 71 bytes (4,050 on the disk).
+`CALC64` 311 bytes on the disk (9,296): 192 of code, 37 of texts, 17 of
+variables. `FILER` 256 (2,962): 144 of code, 123 of texts, 42 of
+variables. The desktop 3 bytes.
+
+**Tests.** `test_file`, 796 checks: parts read and written, the place
+moved on, a part elsewhere, a file cancelled or left by its owner, two
+files in turns on their drives and channels, a third that waits, an
+open that fails beside an open file; 106 ways of breaking the kernel's
+code each fail a check. `test_calc64_file`, new, with stand-ins for the
+two calls; 148 ways of breaking `CALC64`'s file code each fail one of
+its tests. `test_filer`, 194 checks: the copy's turns, each failure, a
+file of one part, of one byte more, an empty one, and a block marked
+done before the window is told; 115 ways each fail a check.
+`test_commands`, new, 24 checks of the commands in force as windows are
+selected. All 48 unit tests pass; the debug build links (11,387 bytes).
+
+Not tested: real drives, a 1571 or 1581, a disk changed in between, the
+debug build in VICE, a copy under another name typed in the dialog (the
+runs' typed keys did not reach its line; the unit test has the name).
+
+**Left.** The directory, DOS commands, the status and an application's
+start still wait, in `FILER` and the libraries; `EXTMANAGER` too.
 
 ## Risks
 

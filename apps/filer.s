@@ -9,9 +9,16 @@
 ; an application (a USR file), SPACE or File's Open starts it from that
 ; drive; on a SEQ file it opens the file in the application its first
 ; line names, or else in NOTEPAD (document.inc). Rename, Delete and Copy
-; use the drive's DOS commands (R, S, C); a copy to another drive is read and written a block at a time. DOS
-; errors are shown as the drive gives them. Another drive's window is
-; opened from its icon on the desktop.
+; use the drive's DOS commands (R, S, C), whose errors are shown as the
+; drive gives them. Another drive's window is opened from its icon on the
+; desktop.
+;
+; A document's first line, and a file copied to another drive, are read
+; and written by the kernel (read_file, write_file) while the desktop
+; goes on: the filer waits for neither, and goes on with them when a
+; window of its is told (settle). A file is copied a part at a time,
+; read and written in turns through one small block of memory, however
+; long it is.
 ;
 ; The files are listed by name; the View menu lists them by type or as on
 ; the disk instead, or the largest first, in every window (DIRECTORY's DIR_SORT, which does not
@@ -49,14 +56,11 @@ COMMANDS        = 9
 SORTS           = 4
 SORT_TEXT       = 10            ; the bytes of each one's text
 
-UNIT_FROM       = 2             ; channels for reading and writing files
-UNIT_TO         = 3
 COMMAND_MAX     = 40
+COPY_BLOCK      = 254           ; bytes copied at a time: a disk block's
 MARK_LEN        = .strlen(DOC_MARK)
 HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
                                 ; application, its space too
-        .assert HEAD < COMMAND_MAX, error, "the command holds them and a 0"
-COPY_BLOCK      = 254           ; bytes copied at a time
 
         .segment "TAG"
 
@@ -102,12 +106,22 @@ copy_cancel: BUTTON 15, 10, 10, cancel_text, CM_CANCEL, 0
         .error "file_to_input indexes the input lines from name_input"
 .endif
 
-; Drives are filled in each time; open_rq's unit and length too.
-open_rq:    REQUEST 8, 0, IO_OPEN, command, 0, 0
-read_rq:    REQUEST 8, UNIT_FROM, IO_READ, 0, COPY_BLOCK, 0
-write_rq:   REQUEST 8, UNIT_TO, IO_WRITE, 0, 0, 0
-close_rq:   REQUEST 8, 0, IO_CLOSE, 0, 0, 0
-look_rq:    REQUEST 8, UNIT_FROM, IO_READ, command, HEAD, 0
+; The files the kernel reads and writes for the filer (read_file,
+; write_file): look, a document's first bytes; from, a file copied to
+; another drive, read a part at a time (FL_MORE) into a block of memory,
+; and copy, its copy, each part written from there. Each one's drive and
+; the window to tell are filled in each time; so are the two's type and
+; block, and how long the part written is. The filer tells the three
+; apart by their addresses' low bytes (told).
+look:       FILE_BLOCK 8, DIR_SEQ, doc_name, head, HEAD, 0
+from:       FILE_BLOCK 8, 0, copy_name, 0, COPY_BLOCK, 0, 1
+copy:       FILE_BLOCK 8, 0, copy_name, 0, 0, 0
+copying     = from + RQ_DATA + 1 ; not 0 while a file is copied to another
+                                ; drive: the block of memory it goes through
+        .assert COPY_BLOCK < 256, error, "a part's length is one byte (told)"
+.if copy - look > 255
+        .error "told tells the files apart by their low bytes"
+.endif
 
 ; The windows' titles; without their first space, the drives' names in
 ; the copy dialog.
@@ -137,7 +151,7 @@ new_list:   jmp     $0000           ; LISTBOX's LB_NEW_LIST
 
 filer_class:
         .word   view_draw, filer_handle_event, window_set_state
-        .word   group_change_bounds, group_valid, filer_shutdown
+        .word   group_change_bounds, filer_valid, filer_shutdown
 
 windows:    .word window0, window1, window2, window3, window4
 
@@ -187,6 +201,11 @@ dialog_views:   .word name_dialog, name_label, name_input, name_ok, name_cancel,
 view_title:     .byte "View", 0
 not_there:      .byte "That drive did not answer", KEY_RETURN
                 .byte "when the system started.", 0
+copying_title:  .byte " Copying...", 0
+not_read:       .byte "The file could not be read.", 0
+not_written:    .byte "The file could not be written.", 0
+no_room:        .byte "There is not enough memory.", 0
+one_copy:       .byte "A file is being copied.", 0
 mark:           .byte DOC_MARK
 notepad_name:   .byte "NOTEPAD", 0
 dir_name        = need_1        ; the tag's names
@@ -202,14 +221,22 @@ table_lo:   .res WINDOWS        ; and the table of its names
 table_hi:   .res WINDOWS
 index:      .res 1              ; the window worked on
 drive:      .res 1              ; the drive of the file worked on
-to:         .res 1              ; the drive it is copied to
 file:       .res 2              ; its name, in its window's directory
 type:       .res 1              ; its type's first letter
 command:    .res COMMAND_MAX    ; a DOS command, or a name to open
 command_len: .res 1
 at:         .res 1              ; where in a list
-result:     .res 1              ; copy_block's
 count:      .res 1              ; characters left to add, or a list's files
+looking:    .res 1              ; 1 while a document's first bytes are
+                                ; read, 2 until it is opened; 0: none
+head:       .res HEAD + 1       ; those bytes, and a 0
+copy_name:  .res DIR_NAME_MAX + 1 ; the name of the file read, then of
+                                ; its copy
+old_title:  .res 2              ; the title of the window it is copied in
+relist:     .res 1              ; not 0: the copy's drive is to be listed
+                                ; again
+saying:     .res 2              ; what a box is still to say (settle); high
+                                ; byte 0: nothing
 
         .segment "CODE"
 
@@ -392,7 +419,7 @@ part_to_target:
         rts
 
 ; ------------------------------------------------------------------------
-; Sets index to the drive window self is.
+; Sets index to the drive window self is. Keeps X.
 ; ------------------------------------------------------------------------
 self_to_index:
         ldy     #DRIVE_INDEX
@@ -403,11 +430,16 @@ self_to_index:
 ; ------------------------------------------------------------------------
 ; A drive window's events, after the window's own: the File and View
 ; menus, CM_APP_OPEN, and a file picked in the list, which starts it.
-; A command's routine returns to arrow.
+; A command's routine returns to arrow. The files the kernel reads and
+; writes for the filer come first (settle): what is shown of them is
+; shown in the event's place. Only a command or a file picked makes the
+; window the one worked on (index): a window is told of its file
+; wherever events are waited for, a dialog of the filer's own included.
 ; ------------------------------------------------------------------------
 filer_handle_event:
+        jsr     settle
+        bcs     done
         jsr     window_handle_event
-        jsr     self_to_index
         lda     event + EVENT_TYPE
         cmp     #EV_BROADCAST
         beq     @broadcast
@@ -419,6 +451,7 @@ filer_handle_event:
         cmp     #COMMANDS
         bcs     done
         tax
+        jsr     self_to_index           ; (keeps X)
         lda     #>(arrow - 1)
         pha
         lda     #<(arrow - 1)
@@ -436,6 +469,7 @@ filer_handle_event:
         cmp     #CM_LIST_ITEM_SELECTED
         bne     done
         jsr     clear_event
+        jsr     self_to_index
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -546,9 +580,12 @@ read_list:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Shows the arrow pointer again.
+; Shows the arrow pointer again; not while a document is looked at, which
+; the busy pointer says until it is opened.
 ; ------------------------------------------------------------------------
 arrow:
+        lda     looking
+        bne     busy
         lda     #POINTER_ARROW
         .byte   $2C                     ; bit abs: skips the lda
 
@@ -561,66 +598,232 @@ busy:
 
 ; ------------------------------------------------------------------------
 ; Opens the focused SEQ file in the application its first bytes name, or
-; else in NOTEPAD; the drive's error is shown when it cannot be read.
-; Keeps self.
+; else in NOTEPAD: the kernel reads those bytes (read_file) while the
+; desktop goes on, and the window is told; settle has the rest. One
+; document at a time: its name waits in doc_name, where its application
+; finds it. Keeps self.
 ;
 ; @param file   its name
 ; @param drive  its drive
 ; ------------------------------------------------------------------------
 open_document:
-        jsr     busy
-        jsr     command_clear
-        jsr     add_file
-        lda     #'R'
-        jsr     add_type
-        lda     drive
-        sta     look_rq + RQ_DEVICE
-        ldx     #UNIT_FROM
-        jsr     open_unit
-        bcs     arrow
-        lda     #<look_rq
-        ldx     #>look_rq
-        jsr     do_io
-        pha
-        lda     drive
-        ldx     #UNIT_FROM
-        jsr     close_unit
-        pla
-        cmp     #IO_END + 1
-        lda     drive
-        bcs     @failed
-
+        lda     looking
+        bne     @done
+        jsr     file_to_r2
         ldy     #$FF
-        lda     file
-        sta     r2
-        lda     file + 1
-        sta     r2 + 1
 @name:
         iny
         lda     (r2),y
         sta     doc_name,y
         bne     @name
+        lda     drive
+        sta     look + RQ_DEVICE
+        lda     self
+        sta     look + RQ_REPLY
+        lda     self + 1
+        sta     look + RQ_REPLY + 1
+        inc     looking
+        lda     #<look
+        ldx     #>look
+        jsr     read_file
+        jmp     busy
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Goes on with a file the kernel reads or writes for the filer, when the
+; event is the kernel telling the window that asked (CM_IO_DONE, the
+; file's block with it). A document's first bytes are noted as read. A
+; part read of a file that is copied is written to the other drive, under
+; the name the copy dialog still holds (no other copy is begun
+; meanwhile), as the last part when the file ended with it; a part
+; written is followed by the next one read. After the last part, or when
+; one failed, the file still open is closed (io_cancel; the kernel closed
+; the other), the memory is given back and the window has its title
+; again; what is to be shown of it, settle shows.
+; ------------------------------------------------------------------------
+told:
+        lda     event + EVENT_TYPE
+        cmp     #EV_BROADCAST
+        bne     @done
+        lda     event + EVENT_COMMAND
+        cmp     #CM_IO_DONE
+        bne     @done
+        lda     event + EVENT_INFO      ; which file's
+        cmp     #<from
+        beq     @read
+        cmp     #<copy
+        beq     @written
+        cmp     #<look
+        bne     @done
+        inc     looking                 ; read: to be opened
+@done:
+        rts
+
+@read:
+        ldx     from + RQ_ERROR
+        beq     @write                  ; the file's end: the last part
+        cpx     #IO_TOO_LONG            ; more of it follows
+        bne     @unread
+@write:
+        stx     copy + FL_MORE
+        lda     #0
+        ldx     copy_input + IL_LEN     ; the copy's name, ending in 0
+@name:
+        sta     copy_name,x
+        dex
+        bmi     @named
+        lda     copy_input + IL_DATA,x
+        jmp     @name
+@named:
+        lda     from + RQ_ACTUAL
+        sta     copy + RQ_LENGTH
+        lda     #<copy
+        ldx     #>copy
+        jmp     write_file
+
+@written:
+        ldx     copy + RQ_ERROR
+        bne     @unwritten
+        lda     copy + FL_MORE
+        beq     @end                    ; the last part (X 0: nothing to say)
+        lda     #<from
+        ldx     #>from
+        jmp     read_file
+@unwritten:
+        lda     #<not_written
+        ldx     #>not_written
+        bne     @end                    ; always: not in page 0
+@unread:
+        lda     #<not_read
+        ldx     #>not_read
+@end:
+        sta     saying
+        stx     saying + 1
+        inc     relist
+        lda     #<from                  ; the one still open, if any, is
+        ldx     #>from                  ; closed
+        jsr     io_cancel
+        lda     #<copy
+        ldx     #>copy
+        jsr     io_cancel
+        lda     from + RQ_DATA
+        ldx     from + RQ_DATA + 1
+        jsr     mem_dispose_block
+        lda     #0
+        sta     copying
+        lda     old_title
+        ldx     old_title + 1
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the window a file is copied in a title, and draws it again.
+;
+; @param self  the window: the one the command was given in, which is the
+;              one told
+; @param A     the title, low byte (X high byte)
+; ------------------------------------------------------------------------
+copy_window_title:
+        ldy     #W_TITLE
+        sta     (self),y
+        iny
+        txa
+        sta     (self),y
+        lda     self
+        ldx     self + 1
+        jmp     draw_view_of
+
+; ------------------------------------------------------------------------
+; With every event a window of the filer's gets: goes on with the files
+; the kernel reads and writes for it (told), and shows what is to be
+; shown of them. That waits for a window of the filer's with the focus,
+; as no dialog is open then: the copy's drive listed again, a box that
+; says what failed, the document looked at opened in its application.
+;
+; @return C  set when a box was shown or a document opened: the event is
+;            no longer looked at
+; ------------------------------------------------------------------------
+settle:
+        jsr     told
+        ldy     #V_STATE
+        lda     (self),y
+        and     #SF_FOCUSED
+        beq     @nothing
+        lda     relist
+        beq     @box
+        lda     #0
+        sta     relist
+        lda     to_drive + CL_VALUE
+        jsr     refresh_window          ; (keeps self)
+@box:
+        ldx     saying + 1
+        beq     @look
+        lda     #0
+        sta     saying + 1
+        lda     saying
+        jmp     error_box               ; (C set)
+@look:
+        lda     looking
+        cmp     #2
+        bcc     @none                   ; none, or not read yet
+        lda     #0
+        sta     looking
+        jsr     arrow
+        lda     look + RQ_ERROR
+        beq     @open
+        cmp     #IO_TOO_LONG            ; the file goes on after them, as
+        bne     @unseen                 ; most do
+@open:
         jsr     document_app
-        ldy     drive
+        ldy     look + RQ_DEVICE
         jsr     app_open                ; keeps self
-        jmp     arrow
-@failed:
-        jsr     check_status
-        jmp     arrow
+        sec
+        rts
+@unseen:
+        lda     #<not_read
+        ldx     #>not_read
+        jmp     error_box               ; (C set)
+@nothing:
+        clc
+@none:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether a drive's window may close, or the filer end: not while a
+; file is copied or a document looked at, as a window is told of each.
+;
+; @param A  the command: CM_CLOSE, CM_QUIT, ...
+; @return C  set when it may not
+; ------------------------------------------------------------------------
+filer_valid:
+        cmp     #CM_CLOSE
+        beq     @ask
+        cmp     #CM_QUIT
+        bne     @may
+@ask:
+        ldx     copying
+        bne     @not
+        ldx     looking
+        bne     @not
+@may:
+        jmp     group_valid
+@not:
+        sec
+        rts
 
 ; ------------------------------------------------------------------------
 ; Tells which application a document is for.
 ;
-; @param command  its first bytes, look_rq's RQ_ACTUAL of them; changed
+; @param head  its first bytes, look's RQ_ACTUAL of them; changed
 ; @return A  the application's name, ending in 0, low byte (X high byte)
 ; ------------------------------------------------------------------------
 document_app:
-        ldx     look_rq + RQ_ACTUAL     ; at most HEAD
+        ldx     look + RQ_ACTUAL        ; at most HEAD
         lda     #0
-        sta     command,x
+        sta     head,x
         ldx     #MARK_LEN - 1
 @mark:
-        lda     command,x
+        lda     head,x
         cmp     mark,x
         bne     @text
         dex
@@ -628,7 +831,7 @@ document_app:
         ldx     #MARK_LEN - 1
 @char:
         inx
-        lda     command,x
+        lda     head,x
         cmp     #' '
         beq     @end
         bcs     @char                   ; to a RETURN or the 0 at the latest
@@ -638,11 +841,11 @@ document_app:
         rts
 @end:
         lda     #0
-        sta     command,x
+        sta     head,x
         cpx     #MARK_LEN
         beq     @text                   ; no name
-        lda     #<(command + MARK_LEN)
-        ldx     #>(command + MARK_LEN)
+        lda     #<(head + MARK_LEN)
+        ldx     #>(head + MARK_LEN)
         rts
 
 ; ------------------------------------------------------------------------
@@ -970,11 +1173,19 @@ no:
 
 ; ------------------------------------------------------------------------
 ; File, Copy: asks for the copy's name and drive. On the same drive the
-; DOS copies it (C0:new=old); to another it is read and written.
+; DOS copies it (C0:new=old); to another it is read and written
+; (copy_across). While a file is copied to another drive none is copied:
+; the dialog holds that copy's name and drive.
 ; ------------------------------------------------------------------------
 copy_file:
         jsr     focused_file
         bcs     no
+        lda     copying
+        beq     @free
+        lda     #<one_copy
+        ldx     #>one_copy
+        jmp     error_box
+@free:
         ldx     #copy_input - name_input
         jsr     file_to_input
         lda     index
@@ -997,98 +1208,74 @@ copy_file:
         jmp     new_is_old
 
 ; ------------------------------------------------------------------------
-; Copies the file to another drive with the same type, a block at a time.
+; Copies the file to another drive with the same type, while the desktop
+; goes on: the kernel reads its first part into a block of memory
+; (read_file), and each time the window is told settle has the part
+; written (write_file) or the next one read, both files open on their
+; drives until the last part. Only without the memory for that block
+; nothing is copied, and a box says so. Until the copy is done the
+; window's title says so, no window of the filer's closes, and no other
+; file is copied.
 ;
 ; @param A  the window of the drive copied to
 ; ------------------------------------------------------------------------
 copy_across:
         jsr     window_to_drive
-        sta     to
-        sta     write_rq + RQ_DEVICE
+        sta     copy + RQ_DEVICE
         jsr     drive_known
         bcc     @there
         jmp     not_answered
 @there:
-        jsr     busy
         lda     #<COPY_BLOCK
         ldx     #>COPY_BLOCK
         ldy     owner
         jsr     mem_new_block
-        bcs     no
-        sta     read_rq + RQ_DATA
-        sta     write_rq + RQ_DATA
-        stx     read_rq + RQ_DATA + 1
-        stx     write_rq + RQ_DATA + 1
+        bcc     @room
+        lda     #<no_room
+        ldx     #>no_room
+        jmp     error_box
+@room:
+        sta     from + RQ_DATA
+        sta     copy + RQ_DATA
+        stx     from + RQ_DATA + 1      ; (copying)
+        stx     copy + RQ_DATA + 1
+        jsr     file_to_r2
+        ldy     #$FF
+@name:
+        iny
+        lda     (r2),y
+        sta     copy_name,y
+        bne     @name
+        ldx     #3                      ; both from their first byte (A 0)
+@start:
+        sta     from + RQ_POSITION,x
+        sta     copy + RQ_POSITION,x
+        dex
+        bpl     @start
         lda     drive
-        sta     read_rq + RQ_DEVICE
-
-        jsr     command_clear
-        jsr     add_file
-        lda     #'R'
-        jsr     add_type
-        lda     drive
-        ldx     #UNIT_FROM
-        jsr     open_unit
-        bcs     @free
-        jsr     command_clear
-        lda     #<copy_input
-        ldx     #>copy_input
-        jsr     add_input
-        lda     #'W'
-        jsr     add_type
-        lda     to
-        ldx     #UNIT_TO
-        jsr     open_unit
-        bcs     @close_from
-
-@block:                                 ; to the end or the first failure
-        jsr     copy_block
-        bcc     @block
-        lda     to
-        ldx     #UNIT_TO
-        jsr     close_unit
-@close_from:
-        lda     drive
-        ldx     #UNIT_FROM
-        jsr     close_unit
-        lda     to
-        jsr     check_status
-        lda     to_drive + CL_VALUE
-        jsr     refresh_window
-@free:
-        lda     read_rq + RQ_DATA
-        ldx     read_rq + RQ_DATA + 1
-        jmp     mem_dispose_block
-
-; ------------------------------------------------------------------------
-; Reads a block of the file and writes it to the copy. The requests'
-; drives, units and block are set; do_io keeps RQ_LENGTH.
-;
-; @return C  set at the end or on failure
-; ------------------------------------------------------------------------
-copy_block:
-        lda     #<read_rq
-        ldx     #>read_rq
-        jsr     do_io
-        sta     result
-        cmp     #IO_END + 1
-        bcs     @stop
-
-        lda     read_rq + RQ_ACTUAL     ; at most COPY_BLOCK
-        beq     @last
-        sta     write_rq + RQ_LENGTH
-        lda     #<write_rq
-        ldx     #>write_rq
-        jsr     do_io
-        cmp     #IO_OK
-        bne     @stop
-@last:
-        lda     result
-        cmp     #IO_END                 ; C set at the end
-        rts
-@stop:
-        sec
-        rts
+        sta     from + RQ_DEVICE
+        lda     type
+        sta     from + FL_TYPE
+        sta     copy + FL_TYPE
+        jsr     window_to_self          ; the window the command was given in
+        lda     self
+        sta     from + RQ_REPLY
+        sta     copy + RQ_REPLY
+        lda     self + 1
+        sta     from + RQ_REPLY + 1
+        sta     copy + RQ_REPLY + 1
+        ldy     #W_TITLE
+        lda     (self),y
+        sta     old_title
+        iny
+        lda     (self),y
+        sta     old_title + 1
+        lda     #<from
+        ldx     #>from
+        jsr     read_file
+        lda     #<copying_title
+        ldx     #>copying_title
+        jmp     copy_window_title
 
 ; ------------------------------------------------------------------------
 ; Puts the focused file's name in an input line.
@@ -1153,13 +1340,20 @@ command_clear:
 ; Adds the focused file's name to the command.
 ; ------------------------------------------------------------------------
 add_file:
+        jsr     file_to_r2
+        ldy     #0
+        lda     #$FF                    ; no count: to the name's end
+        bne     add_chars
+
+; ------------------------------------------------------------------------
+; Points r2 at the focused file's name.
+; ------------------------------------------------------------------------
+file_to_r2:
         lda     file
         sta     r2
         lda     file + 1
         sta     r2 + 1
-        ldy     #0
-        lda     #$FF                    ; no count: to the name's end
-        bne     add_chars
+        rts
 
 ; ------------------------------------------------------------------------
 ; Adds an input line's text to the command.
@@ -1194,53 +1388,6 @@ add_chars:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds ",t,m" to the name: the file's type and a mode.
-;
-; @param A  the mode: 'R' or 'W'
-; ------------------------------------------------------------------------
-add_type:
-        pha
-        lda     #','
-        jsr     add_char
-        lda     type
-        jsr     add_char
-        lda     #','
-        jsr     add_char
-        pla
-        jmp     add_char
-
-; ------------------------------------------------------------------------
-; Opens a unit of a drive with the name in the command.
-;
-; @param A  the drive
-; @param X  the unit
-; @return C  set when it failed (the drive's error shown)
-; ------------------------------------------------------------------------
-open_unit:
-        sta     open_rq + RQ_DEVICE
-        stx     open_rq + RQ_UNIT
-        lda     command_len
-        sta     open_rq + RQ_LENGTH
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     do_io
-        lda     open_rq + RQ_DEVICE
-        jmp     check_status
-
-; ------------------------------------------------------------------------
-; Closes a unit of a drive.
-;
-; @param A  the drive
-; @param X  the unit
-; ------------------------------------------------------------------------
-close_unit:
-        sta     close_rq + RQ_DEVICE
-        stx     close_rq + RQ_UNIT
-        lda     #<close_rq
-        ldx     #>close_rq
-        jmp     do_io
-
-; ------------------------------------------------------------------------
 ; Sends the command to the file's drive, shows any error and rereads its
 ; window's directory.
 ; ------------------------------------------------------------------------
@@ -1272,16 +1419,6 @@ refresh_window:
 @closed:
         POP_SELF
         rts
-
-; ------------------------------------------------------------------------
-; Reads a drive's status and shows it if an error (20 and up).
-;
-; @param A  the drive
-; @return C  set when it was an error
-; ------------------------------------------------------------------------
-check_status:
-        jsr     dos_status
-        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Shows the status from dos_status or dos_command, if an error.

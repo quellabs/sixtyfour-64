@@ -23,7 +23,7 @@
         .import group_valid, insert, remove, select, clear_event, draw_view
         .import select_next, app_window_closed
         .import get_event, post_command, take_event, redraw, dirty_count
-        .import load_commands, save_commands, redraw_menu_bar
+        .import load_commands, save_commands, enable_all_commands, redraw_menu_bar
         .import buf_code, buf_color
         .import outline, invert_outline, self_rect, vrect
         .import owner_x                 ; draw.s; owner_y after it
@@ -113,19 +113,25 @@ window_set_state:
         jmp     redraw_menu_bar
 
 ; ------------------------------------------------------------------------
-; Loads self's command set, or saves into it, if it has one.
+; Loads self's command set, or saves into it, if it has one. A window
+; without one has every command while it is selected: what the window
+; before it had off does not count for it (a command of that number may
+; be its own). Every command is put in force for it either way, as
+; what it leaves is no set to keep.
 ;
 ; @param X  0 to save, else load
 ; ------------------------------------------------------------------------
 switch_commands:
         ldy     #W_COMMANDS
         jsr     field_to_r1             ; 0 only for none: no set is in
-        beq     no_commands             ; page 0
+        beq     @none                   ; page 0
         txa
         beq     @save
         jmp     load_commands
 @save:
         jmp     save_commands
+@none:
+        jmp     enable_all_commands
 no_commands:                            ; also window_set_state's way out
         rts
 
