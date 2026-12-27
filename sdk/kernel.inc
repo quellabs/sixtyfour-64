@@ -111,8 +111,11 @@
                                         ; a frame hook too; C full (uses no zero page)
         J       queue_flush             ; the events waiting forgotten
         J       hooks_end               ; Y an owner: its frame hooks taken out, for when owner_end is too late
-        J       io_drop                 ; r1 a queue: those owner_end is about taken out (for extensions)
+        J       io_drop                 ; r1 a queue: the requests being cancelled taken out (for extensions)
         J       nmi_later               ; MAIN_NMI's way out: call it again, C clear, a moment later
         J       nmi_hold                ; RESTORE does nothing until nmi_free is called (for
         J       nmi_free                ; extensions, for some ms at most); both change A
         J       lib_users               ; A/X a library's name: A its users; C not in memory
+        J       io_cancel               ; A/X a request: cancelled, no reply comes; X 0: all of the owner's in Y
+        J       read_file               ; A/X a file block: the whole file read into its buffer, and its view told (CM_IO_DONE)
+        J       write_file              ; A/X a file block: its buffer written as a whole file, and its view told (CM_IO_DONE)

@@ -8,6 +8,11 @@
 ; whole before it. The allocator's own part, which moves every block at
 ; every allocation, is shake (memory.s).
 ;
+; Its code and texts are not in the kernel's part of memory, which has no
+; room for them: the debug build keeps the heap's top, from the pointer's
+; sprite to the character set (the DEBUG segment, cfg/system.cfg), for
+; them, and the heap ends there (system.s).
+;
 ; The checks, by their numbers on the page:
 ;
 ;   1  the groups of master pointers: each a block of the system's, one
@@ -55,7 +60,7 @@ count:      .res 2              ; master pointers with an address, less
 owners:     .res OWNER_BYTES    ; handles' blocks; then who has code
         .assert owners = count + 2, error, "heap_check clears both as one"
 
-        .segment "DATA"
+        .segment "DEBUG"
 
 text:       .byte "Heap check "
 text_rule:  .byte "0 failed at $"
@@ -65,13 +70,13 @@ text_call:  .byte "0000.", RETURN
             .byte "Whole before the call: "
 text_whole: .byte "yes.", 0
 
-        .segment "RODATA"
+        .segment "DEBUG"
 
 answers:    .byte "no. ", "yes."
         .assert * - answers = 2 * ANSWER, error, "two answers of ANSWER bytes"
 bits:       .byte 1, 2, 4, 8, 16, 32, 64, 128
 
-        .segment "HICODE"
+        .segment "DEBUG"
 
 ; ------------------------------------------------------------------------
 ; The wrappers: dbg_ and the entry's name, which the jump table goes to.

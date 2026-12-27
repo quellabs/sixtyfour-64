@@ -9,7 +9,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../tests/clear_zp ext frame o65 decrunch memory kext devices keyboard events zp io program view group draw rect math dirty shared deskzp
+; links: ../tests/clear_zp ext frame o65 decrunch memory kext devices keyboard events zp io dos program view group draw rect math dirty shared deskzp
 
         .include "memory.inc"
         .include "tag.inc"
@@ -166,8 +166,8 @@ routines_end:
         sta     left
         lda     #>(last - first)
         sta     left + 1
-        lda     #<read_file
-        ldx     #>read_file
+        lda     #<next_byte
+        ldx     #>next_byte
         ldy     #OWNER_SYSTEM
         jsr     o65_load
         bcs     :+
@@ -625,7 +625,7 @@ make_jump_table:
 ;
 ; @return A  the byte; C set when there is none. Keeps X and Y.
 ; ------------------------------------------------------------------------
-read_file:
+next_byte:
         lda     left
         ora     left + 1
         bne     @byte

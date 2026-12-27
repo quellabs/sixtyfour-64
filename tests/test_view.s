@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: view group program draw rect math dirty events keyboard zp io ext frame o65 decrunch memory kext shared deskzp
+; links: view group program draw rect math dirty events keyboard zp io dos ext frame o65 decrunch memory kext shared deskzp
 
         .include "view.inc"
         .include "event.inc"
@@ -28,7 +28,9 @@
         .import enable_all_commands, msg_info, queue_flush, queue_put
         .import full_paint_area
         .import draw_view, dirty, dirty_count
-        .importzp r0
+        .import cursor_start, cursor_stop, cursor_at, cursor_on, blink
+        .import paint
+        .importzp r0, ticks
 
 ID = V_HELP                     ; a logging view's number
 
@@ -52,6 +54,7 @@ pre:    VIEW  log_class, 0, 24, 1, 1, SF_VISIBLE, OF_PRE_PROCESS, $FF
 post:   VIEW  log_class, 39, 24, 1, 1, SF_VISIBLE, OF_POST_PROCESS, $FF
 dialog: GROUP group_class, 10, 10, 20, 5, SF_VISIBLE, OF_SELECTABLE, $FF
 leaf5:  VIEW  log_class, 1, 1, 5, 1, SF_VISIBLE, OF_SELECTABLE, $FF
+cover:  VIEW  log_class, 13, 11, 1, 1, SF_VISIBLE, 0, $FF
 
         .segment "RODATA"
 
@@ -66,6 +69,16 @@ log:    .res 16
 log_n:  .res 1
 
         .segment "CODE"
+
+; Fails the test unless the byte at address holds value.
+.macro EXPECT_BYTE address, value
+        inc     check
+        lda     address
+        cmp     #value
+        beq     :+
+        jmp     fail
+:
+.endmacro
 
 ; Fails the test unless the word at address holds value.
 .macro EXPECT_WORD address, value
@@ -199,6 +212,7 @@ _main:
         jsr     modal_checks
         jsr     move_checks
         jsr     mark_checks
+        jsr     blink_checks
         lda     #0
         tax
         rts
@@ -372,6 +386,127 @@ mark_checks:
         lda     #0
         sta     dirty_count
         jmp     draw_view
+
+; ------------------------------------------------------------------------
+; 36-63: the blinking cursor. Until its view's draw has told where it is
+; (cursor_at), a blink marks all of the view; once told, the cell is
+; reversed on the screen, its colour kept, and nothing is marked. Another
+; view's telling counts for nothing; a cell a view in front covers is
+; left, one under a shadow stays as the shadow shows it, and nothing is
+; done when the cursor is out of sight. After a cell was reversed a view
+; is drawn as ever, anywhere on the screen. Another view does not stop
+; the cursor; its own does. Started again, it is not told again. leaf5
+; is at (11,11) on the screen, 5 by 1, leaf1 at (3,3).
+; ------------------------------------------------------------------------
+CELL    = $C000 + 11 * 40 + 13          ; leaf5's column 2
+HUE     = $D800 + 11 * 40 + 13
+
+blink_checks:
+        PUT     dialog, root
+        lda     #SF_VISIBLE
+        sta     leaf5 + V_STATE
+        lda     #'A'
+        sta     CELL
+        lda     #'B'
+        sta     CELL - 2
+        lda     #5
+        sta     HUE
+        SELF    leaf5
+        jsr     cursor_start
+        EXPECT_BYTE cursor_on, 1
+        jsr     @blink                  ; not told where: all of leaf5
+        EXPECT_BYTE dirty_count, 1
+        EXPECT_WORD dirty + 0, $0B0B
+        EXPECT_WORD dirty + 2, $0C10
+        EXPECT_BYTE CELL, 'A'
+        EXPECT_BYTE cursor_on, 0
+
+        ldx     #2                      ; told, as leaf5's draw would
+        lda     #0
+        jsr     cursor_at
+        jsr     @blink
+        EXPECT_BYTE dirty_count, 0
+        EXPECT_BYTE CELL, 'A' | $80
+        EXPECT_BYTE HUE, 5
+        EXPECT_BYTE cursor_on, 1
+        lda     #'C'                    ; a view is drawn as ever after it
+        sta     $C000 + 3 * 40 + 3
+        SELF    leaf1
+        jsr     paint
+        EXPECT_BYTE $C000 + 3 * 40 + 3, ' '
+        jsr     cursor_stop             ; not leaf1's to stop
+        SELF    leaf5
+        jsr     @blink
+        EXPECT_BYTE CELL, 'A'
+
+        SELF    leaf1                   ; not the view whose cursor blinks
+        ldx     #0
+        lda     #0
+        jsr     cursor_at
+        SELF    leaf5
+        jsr     @blink
+        EXPECT_BYTE CELL, 'A' | $80
+        EXPECT_BYTE CELL - 2, 'B'
+
+        PUT     cover, root             ; in front of the cell
+        SELF    leaf5
+        jsr     @blink
+        EXPECT_BYTE CELL, 'A' | $80
+        EXPECT_BYTE cursor_on, 0
+        lda     #12                     ; beside the cell, with its shadow
+        sta     cover + V_X             ; on it: the cell stays as the
+        lda     #10                     ; shadow shows it
+        sta     cover + V_Y
+        lda     #SF_VISIBLE | SF_SHADOW
+        sta     cover + V_STATE
+        jsr     @blink
+        EXPECT_BYTE CELL, 'A' | $80
+        lda     #0                      ; and gone again
+        sta     cover + V_STATE
+        jsr     @blink
+        EXPECT_BYTE CELL, 'A'
+
+        ldx     #0
+        lda     #OUT_OF_SIGHT
+        jsr     cursor_at
+        jsr     @blink
+        EXPECT_BYTE dirty_count, 0
+        EXPECT_BYTE CELL, 'A'
+        EXPECT_BYTE CELL - 2, 'B'
+
+        lda     #'D'                    ; a column past the view, and one
+        sta     CELL + 3                ; before it: no cell of its
+        sta     CELL - 3
+        ldx     #5
+        lda     #0
+        jsr     cursor_at
+        jsr     @blink
+        EXPECT_BYTE CELL + 3, 'D'
+        ldx     #$FF
+        lda     #0
+        jsr     cursor_at
+        jsr     @blink
+        EXPECT_BYTE CELL - 3, 'D'
+        EXPECT_BYTE dirty_count, 0
+
+        jsr     cursor_start
+        jsr     @blink
+        EXPECT_BYTE dirty_count, 1
+        EXPECT_BYTE CELL, 'A'
+
+        jsr     cursor_stop             ; its own: no blink after it
+        jsr     @blink
+        EXPECT_BYTE dirty_count, 0
+        EXPECT_BYTE cursor_on, 0
+        rts
+@blink:
+        lda     #0
+        sta     dirty_count
+        lda     ticks
+        clc
+        adc     #20                     ; a blink's frames on
+        sta     ticks
+        jmp     blink
 
 ; ------------------------------------------------------------------------
 ; Puts a key in the queue, as key_frame would.

@@ -77,12 +77,12 @@ read:
         stx     kind
         jsr     take
         jsr     start_command
-        jsr     read_file
+        jsr     read_records
         bcc     @done
         jsr     start_command
         ldx     #text_tmp
         jsr     add_text
-        jsr     read_file
+        jsr     read_records
         bcc     @done
 
         ; Neither: a file with no records.
@@ -108,7 +108,7 @@ read:
 ;
 ; @return C  set when it is not good; r2 the buffer
 ; ------------------------------------------------------------------------
-read_file:
+read_records:
         ldx     #text_read
         jsr     add_text
         jsr     open

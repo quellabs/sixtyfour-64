@@ -322,8 +322,8 @@ load_file:
         inc     loads
         jsr     find_file
         bcs     @done
-        lda     #<read_file
-        ldx     #>read_file
+        lda     #<next_byte
+        ldx     #>next_byte
         ldy     save_y
         jsr     o65_load
 @done:
@@ -380,7 +380,7 @@ find_file:
 ;
 ; @return A  the byte; C set at the end. Keeps X and Y.
 ; ------------------------------------------------------------------------
-read_file:
+next_byte:
         lda     left
         ora     left + 1
         beq     @end

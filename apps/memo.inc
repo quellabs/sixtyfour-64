@@ -1099,8 +1099,13 @@ show_cursor:
 ; ------------------------------------------------------------------------
 ; Draws the memo: what is selected reversed, or else the cursor's cell,
 ; while it has the focus and the blinking cursor is in its shown half.
+; It tells where that cell is (cursor_at), so the blink reverses it
+; without the memo being drawn: nowhere, unless put_char passes it.
 ; ------------------------------------------------------------------------
 draw_memo:
+        ldx     #0
+        lda     #OUT_OF_SIGHT
+        jsr     cursor_at
         jsr     load_fields
         jsr     selection
         lda     #0
@@ -1197,6 +1202,8 @@ put_char:
 @cursor:
         jsr     pos_is_cursor
         bne     @done
+        lda     row
+        jsr     cursor_at               ; X: the column (kept)
         ldy     #V_STATE
         lda     (self),y
         and     #SF_FOCUSED

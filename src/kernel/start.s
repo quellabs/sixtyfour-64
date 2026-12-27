@@ -12,6 +12,9 @@
         .import __HICODE_LOAD__, __HICODE_RUN__, __HICODE_SIZE__
         .import __VECTORS_LOAD__, __VECTORS_RUN__, __VECTORS_SIZE__
         .import __BOOT_LOAD__, __BOOT_RUN__, __BOOT_SIZE__
+        .ifdef DEBUG
+        .import __DEBUG_LOAD__, __DEBUG_RUN__, __DEBUG_SIZE__
+        .endif
 
 ; Zero page bytes for copying, used only before the system starts.
 copy_src  = $FB
@@ -86,6 +89,18 @@ copy_system:
         ldx     #<__BOOT_SIZE__
         ldy     #>__BOOT_SIZE__
         jsr     copy
+
+        ; The debug build's checks, in the heap's top (debug.s).
+        .ifdef DEBUG
+        lda     #<__DEBUG_LOAD__
+        ldx     #>__DEBUG_LOAD__
+        ldy     #<__DEBUG_RUN__
+        jsr     set_source
+        lda     #>__DEBUG_RUN__
+        ldx     #<__DEBUG_SIZE__
+        ldy     #>__DEBUG_SIZE__
+        jsr     copy
+        .endif
 
         ; The first part last: it lands over this code's load place at
         ; $0801, and below it, which a forward copy allows.

@@ -41,6 +41,10 @@ SF_DISABLED     = %00100000
 SF_MODAL        = %01000000     ; runs modally: execute gets the events
 SF_CURSOR       = %10000000     ; shows its cursor (step 6)
 
+; cursor_at's row for a cursor that is not shown: outside any view, and
+; off the screen wherever the view is.
+OUT_OF_SIGHT    = 64
+
 ; Options (Turbo Vision's ofXxxx).
 OF_SELECTABLE   = %00000001
 OF_TOP_SELECT   = %00000010     ; selecting it brings it to the front
