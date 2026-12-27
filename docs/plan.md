@@ -4660,6 +4660,47 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
       a negative size passed, and dropping the outline there left the
       window with it.
 
+  Relocation kept to its part (2026-12-27): a relocation table can no
+  longer have the loader change a byte outside the part it is for. 17
+  bytes of the kernel's code (1,223 free in the high area after); the
+  zero page as it was.
+  - **What was wrong** (found the same day, *The table check gone*):
+    `relocate` fixed the byte each entry pointed at wherever that was,
+    so a garbled or damaged table could step past the part's end and
+    change the next block's header or another program.
+  - **Now** `relocate` gets the part's length (`start_part`, which sets
+    `left`) and counts each distance off it before it fixes anything
+    there, with `take_sequence`, the routine that counts a sequence for
+    the decruncher (the distance goes in `zp_len_lo`, which is at rest
+    by then). `left` is the bytes the part has after the last address;
+    a word must have one more for its high byte. A table that leaves
+    its part fails (`O65_BAD`). The data's table is held to the data,
+    not the bss after it.
+  - **Not done:** a table unpacked into a block (libraries, widgets,
+    segments) is still read up to its end mark, unchecked (`mem_byte`),
+    so one that has lost it is read on in the memory after the block.
+    That is only read, and what it has the loader fix stays in the
+    part. Counting those reads would cost some 12-16 bytes (an
+    estimate). Inside its part a garbled table still fixes wrong bytes.
+  - Measured as before (sim65, the packed sample, one load a run): of
+    300 loads with one random byte of the tables' stream changed, and
+    300 with two, none broke the heap or ran on (before: 2 and 2); the
+    four files that did are refused now. 3,000 garbled loads over the
+    three streams in all, none with the heap broken or a byte written
+    outside it.
+  - Tests: `test_o65` garbles the tables' stream too now (400 rounds
+    over the three streams), and loads three copies of the plain sample
+    with another table for its text, which the build makes
+    (`build\reloc_*.o65`): a fix in the byte after the text and a word
+    on the text's last byte are refused, the heap whole; a fix in the
+    last byte alone and a word in the last two bytes load. On the
+    loader before this the first two are loaded and the garbling breaks
+    the heap. 45 of 45 tests pass.
+  - In VICE, as before the change: with FILER, CALC64 and NOTEPAD 5,034
+    bytes free in 19 pieces, the largest 3,163; CALC64 quit and started
+    again lies where it was, its library kept. Both orders of loading,
+    and with an REU. Not on a real C64.
+
   The table check gone (2026-12-27): the loader no longer checks the
   table a stream starts with. 41 bytes of the kernel's code (1,240 free
   in the high area after) and a zero page byte (49 in use).
@@ -4700,9 +4741,8 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     anywhere. Of 300 loads with one random byte of the tables' stream
     changed 2 broke the heap, and 2 of 300 with two (one of them fixed
     bytes all through memory); the same files did the same with the
-    table check in. Not changed here. Bounding `relocate` to its part
-    would cost some 20-25 bytes (an estimate, not built). For the user
-    to decide.
+    table check in. Not changed with this; done the same day
+    (*Relocation kept to its part*).
   - Tests: `test_o65` garbles the packed sample 400 times (two random
     bytes: in the text's stream's first 32 bytes, anywhere in the
     data's stream, anywhere in the text's), loads it, gives it back

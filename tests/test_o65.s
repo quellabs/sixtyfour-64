@@ -83,9 +83,22 @@ table_bad:  .incbin "spoilt_table.o65"
 table_bad_end:
 
 ; Where packed_rest's three streams start in it (build.ps1): the text's,
-; the data's and the tables'.
+; the data's and the tables', and where the last ends.
 streams:    .incbin "packed_rest.at"
-garbled:    .byte 0, 2, 0, 0    ; the stream a round garbles: its place in streams
+garbled:    .byte 0, 2, 4, 0    ; the stream a round garbles: its place in streams
+
+; The plain sample with another relocation table for its text (build.ps1),
+; of one entry: a high byte fixed in the byte after the text, a word on the
+; text's last byte, a high byte in that last byte, and a word in the last
+; two bytes.
+reloc_past: .incbin "reloc_past.o65"
+reloc_past_end:
+reloc_word: .incbin "reloc_word.o65"
+reloc_word_end:
+reloc_last: .incbin "reloc_last.o65"
+reloc_last_end:
+reloc_ends: .incbin "reloc_ends.o65"
+reloc_ends_end:
 
 ; Garbling it (garbled_checks).
 ROUNDS      = 400               ; (some 170,000 cycles each, of the 200 million a test gets)
@@ -197,6 +210,7 @@ _main:
         jsr     big_bss_checks
         jsr     exact_checks
         jsr     garbled_checks
+        jsr     reloc_checks
 
         lda     #0
         tax
@@ -574,14 +588,13 @@ exact_checks:
 ; ------------------------------------------------------------------------
 ; Garbled streams: the sample packed with its tables, two bytes of it
 ; changed, other ones each round, by a random number: in the table the
-; text's stream starts with, anywhere in the data's stream, or anywhere in
-; the text's. Whatever the loader makes of it (refused, or loaded with
-; wrong bytes and given back), the heap is whole after, all of it is free
-; again and the bytes after the heap are as they were: no stream, whatever
-; its table says, has the decruncher write past its part.
-; The relocation tables' stream is left as it is: the loader fixes what a
-; relocation table says (relocate), so a garbled one that unpacks to its
-; size may have it change bytes anywhere.
+; text's stream starts with, anywhere in the data's stream, anywhere in
+; the relocation tables', or anywhere in the text's. Whatever the loader
+; makes of it (refused, or loaded with wrong bytes and given back), the
+; heap is whole after, all of it is free again and the bytes after the
+; heap are as they were: no stream, whatever its table says, has the
+; decruncher write past its part, and no relocation table, whatever a
+; garbled stream unpacks to, has the loader fix a byte outside its part.
 ; ------------------------------------------------------------------------
 garbled_checks:
         lda     #<TEST_END
@@ -634,9 +647,10 @@ garbled_checks:
         dex
         bne     @copy
 
-        ; The round's two low bits: the text's stream (0, 2, 3) or the
-        ; data's (1), up to where the next one starts; of the text's only
-        ; its first 32 bytes (0), its table (26 bytes) among them.
+        ; The round's two low bits: the text's stream (0, 3), the data's
+        ; (1) or the tables' (2), up to where the next one starts; of the
+        ; text's only its first 32 bytes (0), its table (26 bytes) among
+        ; them.
         lda     rounds
         and     #3
         tay
@@ -724,6 +738,33 @@ garbled_checks:
         rts
 @fail:
         jmp     fail
+
+; ------------------------------------------------------------------------
+; A relocation table that leaves its part: the plain sample with a table
+; for its text that fixes a byte after the text, or a word on the text's
+; last byte (its high byte after it), is refused, nothing outside the
+; text changed (the next block's header is right after it); one that
+; fixes the last byte alone, or a word in the last two bytes, loads.
+; ------------------------------------------------------------------------
+reloc_checks:
+        ; 112-119: refused, the heap whole, all free.
+        SPOILT  reloc_past, reloc_past_end
+        SPOILT  reloc_word, reloc_word_end
+
+        ; 120-125: the last byte's loads, and the last two bytes'.
+        LOAD    reloc_last, reloc_last_end, 0
+        EXPECT_CC
+        jsr     o65_give_back
+        jsr     heap_walk
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+        LOAD    reloc_ends, reloc_ends_end, 0
+        EXPECT_CC
+        jsr     o65_give_back
+        jsr     heap_walk
+        jsr     mem_largest
+        EXPECT_AX_VAR before
+        rts
 
 ; ------------------------------------------------------------------------
 ; Makes seed the next random number: 8 steps of a shift register of 16
