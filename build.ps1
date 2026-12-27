@@ -467,6 +467,20 @@ function Pack-O65([string]$o65, [switch]$PackRest, [switch]$Always) {
     [IO.File]::WriteAllBytes($o65, [byte[]]($head + $option + @([byte]0) + $packed))
 }
 
+# Gives where the relocation table that starts at $at ends: its end mark.
+function Find-TableEnd([byte[]]$table, [int]$at) {
+    while ($table[$at] -ne 0) {
+        if ($table[$at] -eq 255) {
+            $at++
+        } elseif (($table[$at + 1] -band 0xF0) -eq 0x40) {
+            $at += 3
+        } else {
+            $at += 2
+        }
+    }
+    return $at
+}
+
 # Links an o65 program, with its icon when there is an .icn of its name
 # beside its source, and a copy of its tag first; packed when asked, its
 # relocation tables too with -PackRest.
@@ -755,16 +769,7 @@ if ($Test) {
     # and a word in the last two bytes (ends). The loader must refuse the
     # first two and take the others.
     $textLength = $plain[10] + 256 * $plain[11]
-    $end = 2                # the text's table, after the count of references
-    while ($rest[$end] -ne 0) {
-        if ($rest[$end] -eq 255) {
-            $end++
-        } elseif (($rest[$end + 1] -band 0xF0) -eq 0x40) {
-            $end += 3
-        } else {
-            $end += 2
-        }
-    }
+    $end = Find-TableEnd $rest 2    # the text's table, after the count of references
     foreach ($table in @(@('past', ($textLength + 1), @(0x42, 0)), @('word', $textLength, @(0x82)),
             @('last', $textLength, @(0x42, 0)), @('ends', ($textLength - 1), @(0x82)))) {
         $steps = @()
@@ -774,6 +779,26 @@ if ($Test) {
         [IO.File]::WriteAllBytes((Join-Path $build ('reloc_' + $table[0] + '.o65')),
             [byte[]]($plain[0..($at - 1)] + $rest[0..1] + $steps + @($way) + $table[2] +
                 $rest[$end..($rest.Length - 1)]))
+    }
+    # The sample packed with its tables, the tables shorter (build\rest_*.o65):
+    # up to the end mark of the data's table and no further (ends), and
+    # without that mark (cut). The loader must take the first and refuse
+    # the second, whatever lies after the block it unpacks the tables into.
+    # In test_o65 a 0 lies there, which would do for the mark: the bss is
+    # made so long that the data block is 256 bytes with its header (6
+    # bytes), and that header, which starts with the size's low byte,
+    # comes right after the tables' block when fixed blocks go to the
+    # heap's top.
+    $mark = Find-TableEnd $rest ($end + 1)
+    foreach ($cut in @(@('ends', $mark), @('cut', ($mark - 1)))) {
+        $short = [byte[]]$rest[0..$cut[1]]
+        $file = [byte[]]$bytes[0..($starts[2] - 1)]
+        $file[18] = [byte](256 - 6 - ($plain[14] + 256 * $plain[15]))
+        $file[19] = 0
+        $file[$option + 2] = [byte]($short.Length -band 0xFF)
+        $file[$option + 3] = [byte]($short.Length -shr 8)
+        [IO.File]::WriteAllBytes((Join-Path $build ('rest_' + $cut[0] + '.o65')),
+            [byte[]]($file + (Pack-Stream $short)))
     }
 
     $failed = 0
