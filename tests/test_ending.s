@@ -17,7 +17,7 @@
 ; again and goes back to the loop, so there the test starts it too.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
-; check that failed.
+; check that failed (its low 8 bits, 255 for 0: there are more than 255).
 ;
 ; links: owner desk sound clip main fullscreen app seg timer dos library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error shared deskzp settings
 
@@ -47,6 +47,7 @@
         .import timer_set, every, cursor_start, cursor_stop, cursor_view, pending
         .import message_box, queue_put, queue_flush, post_command, the_desktop
         .import begin_io, do_io, io_queue, io_drop, io_reply, io_take_reply
+        .import io_cancel
         .import io_lo, io_hi, idle_chain, o65_load
         .importzp o65_want
         .import frame_hook, hook_count, hook_lo, hook_hi, hooks_run
@@ -420,6 +421,136 @@ _main:
         sta     drive + 1
         jsr     nothing_left
 
+        ; One request cancelled (io_cancel): it leaves the drive, be it
+        ; the last, the first or the only one there, and the others stay
+        ; in their order.
+        START
+        BEGIN   other
+        jsr     app_request
+        jsr     begin_io
+        BEGIN   kernels
+        jsr     app_request             ; the one in the middle
+        jsr     io_cancel
+        EXPECT  drive, <other
+        EXPECT  drive + 1, >other
+        EXPECT  drive + 2, <kernels
+        EXPECT  drive + 3, >kernels
+        EXPECT  other + RQ_NEXT, <kernels
+        EXPECT  other + RQ_NEXT + 1, >kernels
+        EXPECT  kernels + RQ_NEXT + 1, 0
+        lda     #<other                 ; the first
+        ldx     #>other
+        jsr     io_cancel
+        EXPECT  drive, <kernels
+        EXPECT  drive + 1, >kernels
+        EXPECT  drive + 2, <kernels
+        EXPECT  drive + 3, >kernels
+        jsr     app_request             ; one that is not there: nothing
+        jsr     io_cancel
+        EXPECT  drive, <kernels
+        EXPECT  drive + 1, >kernels
+        lda     #<kernels               ; the only one
+        ldx     #>kernels
+        jsr     io_cancel
+        EXPECT  drive + 1, 0
+
+        ; Whatever Y holds, the one request alone goes: the application's
+        ; stays when another is cancelled.
+        jsr     app_request
+        jsr     begin_io
+        BEGIN   other
+        lda     #<other
+        ldx     #>other
+        ldy     #OWNER
+        jsr     io_cancel
+        jsr     app_request
+        inc     check
+        cmp     drive
+        beq     :+
+        jmp     fail
+:       inc     check
+        cpx     drive + 1
+        beq     :+
+        jmp     fail
+:       inc     check
+        cpx     drive + 3
+        beq     :+
+        jmp     fail
+:       jsr     io_cancel
+        EXPECT  drive + 1, 0
+
+        ; One that is done but not told of is told of no more; another's
+        ; reply still comes.
+        jsr     app_request
+        jsr     io_reply
+        lda     #<other
+        ldx     #>other
+        jsr     io_reply
+        jsr     app_request
+        jsr     io_cancel
+        jsr     io_take_reply
+        inc     check
+        bcs     :+
+        jmp     fail
+:       inc     check
+        cmp     #<other
+        beq     :+
+        jmp     fail
+:       inc     check
+        cpx     #>other
+        beq     :+
+        jmp     fail
+:       jsr     io_take_reply
+        EXPECT_CC
+
+        ; With no request, all of an owner's go: at the drive and done;
+        ; those of no application stay.
+        BEGIN   kernels
+        jsr     app_request
+        jsr     begin_io
+        BEGIN   other
+        ldx     #0
+        ldy     #OWNER
+        jsr     io_cancel
+        EXPECT  drive, <kernels
+        EXPECT  drive + 1, >kernels
+        EXPECT  drive + 2, <other
+        EXPECT  drive + 3, >other
+        EXPECT  kernels + RQ_NEXT, <other
+        EXPECT  kernels + RQ_NEXT + 1, >other
+        jsr     app_request
+        jsr     io_reply
+        ldx     #0
+        ldy     #OWNER
+        jsr     io_cancel
+        jsr     io_take_reply
+        EXPECT_CC
+        lda     #<kernels
+        ldx     #>kernels
+        jsr     io_cancel
+
+        ; After a request was cancelled do_io waits as before. The one
+        ; cancelled last is as any other when it is handed over again: it
+        ; stays when the application ends, with nothing of that left.
+        inc     at_once
+        lda     #<kernels
+        ldx     #>kernels
+        jsr     do_io
+        php
+        inc     check
+        plp
+        beq     :+                      ; IO_OK
+        jmp     fail
+:       dec     at_once
+        lda     #<other
+        ldx     #>other
+        jsr     io_cancel
+        EXPECT  drive + 1, 0
+        BEGIN   other
+        BREAK
+        jsr     only_other
+        jsr     nothing_left
+
         ; With a dialog open.
         START
         lda     #<question
@@ -685,8 +816,10 @@ _main:
         jmp     _exit
 
 fail:
-        lda     check
-        ldx     #0
+        lda     check                   ; a byte: the number's low 8 bits
+        bne     :+
+        lda     #255                    ; never 0, which is a pass
+:       ldx     #0
         jmp     _exit
 
 ; ------------------------------------------------------------------------
@@ -983,8 +1116,8 @@ load_file:
         sta     left
         lda     files + 3,x
         sta     left + 1
-        lda     #<read_file
-        ldx     #>read_file
+        lda     #<next_byte
+        ldx     #>next_byte
         ldy     save_y
         jsr     o65_load
         lda     #WANT_ANY               ; keeps C
@@ -1036,7 +1169,7 @@ load_segment:
         rts
 
 ; The reading routine: the next byte at src; C set after the last.
-read_file:
+next_byte:
         lda     left
         ora     left + 1
         sec

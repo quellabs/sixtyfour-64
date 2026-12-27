@@ -21,7 +21,8 @@ ONE_MS          = 4             ; 1024 cycles
 ; send_byte's wait for a listener, in tries of some 400 cycles.
 READY_POLLS     = 16            ; looks at DATA with CLK let go, 11 cycles each
 SETTLE          = 30            ; 5 cycles each: a listener's answer to CLK
-READY_TRIES     = 25000         ; some 10 seconds
+READY_TRIES     = $610A         ; some 10 seconds; its low byte alone is a
+                                ; moment, some 4 milliseconds (patient)
 
 ; Commands under ATN.
 LISTEN          = $20

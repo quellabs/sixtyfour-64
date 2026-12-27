@@ -22,6 +22,7 @@
         .import buf_code, buf_color, buf_at     ; shared.s
         .export write_row, view_origin, origin_x, origin_y, clip_of
         .export self_rect, vrect, paint, paint_area, full_paint_area
+        .export flip_cell
         .export owner_x                 ; owner_y after it (window.s)
         .export full_screen
         .export outline, invert_outline, row_low, row_high
@@ -265,16 +266,7 @@ build_mask:
 ; HIDDEN cells are left, SHADED ones written reversed in the shadow colour.
 ; ------------------------------------------------------------------------
 put_cells:
-        ; r0 and r1: the row in screen and colour RAM.
-        ldx     row
-        lda     row_low,x
-        sta     r0
-        sta     r1
-        lda     row_high,x
-        sta     r0+1
-        clc
-        adc     #>(COLOR_RAM - SCREEN)
-        sta     r1+1
+        jsr     row_pointers
 
         ; Screen column Y reads buffer cell X, Y less base.
         ldy     lo
@@ -303,6 +295,21 @@ put_cells:
         iny
         cpy     hi
         bne     @cell
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 and r1 at row in screen and colour RAM.
+; ------------------------------------------------------------------------
+row_pointers:
+        ldx     row
+        lda     row_low,x
+        sta     r0
+        sta     r1
+        lda     row_high,x
+        sta     r0+1
+        clc
+        adc     #>(COLOR_RAM - SCREEN)
+        sta     r1+1
         rts
 
 ; ------------------------------------------------------------------------
@@ -682,8 +689,65 @@ paint:
         jsr     up_a_level
         bcs     @in_front
 
+flip_test:
+        lda     #0                      ; not 0 while flip_cell paints
+        bne     flip
         ldy     #CLASS_DRAW
         jmp     call_method
+
+; ------------------------------------------------------------------------
+; paint's end for flip_cell: the cell at clip's top left, which self may
+; write, is reversed on the screen, through the mask as any cell written:
+; where a view in front covers it, it is left, and under a shadow it
+; stays as the shadow shows it.
+; ------------------------------------------------------------------------
+flip:
+        ldx     clip + RECT_AY
+        stx     row
+        jsr     row_pointers
+        ldy     clip + RECT_AX
+        sty     lo
+        sty     base
+        lda     (r0),y
+        eor     #REVERSED
+        sta     buf_code
+        lda     (r1),y
+        sta     buf_color
+        iny
+        sty     hi
+        jmp     build_mask
+
+; ------------------------------------------------------------------------
+; Reverses a cell of self on the screen, unless self is not visible there
+; or a view in front covers the cell: the blinking cursor's (program.s),
+; which so costs no draw. Changes r0 to r2. Keeps self.
+;
+; @param X  the column, in self
+; @param Y  the row
+; ------------------------------------------------------------------------
+flip_cell:
+        .assert RECT_AX = 0 && RECT_AY = 1 && RECT_BX = 2 && RECT_BY = 3, error
+        .if origin_y - origin_x <> 1
+        .error "flip_cell needs origin_y after origin_x"
+        .endif
+        stx     paint_area + RECT_AX
+        sty     paint_area + RECT_AY
+        jsr     view_origin
+        ldx     #1
+@axis:
+        lda     paint_area,x            ; on the screen: the cell,
+        clc
+        adc     origin_x,x
+        sta     paint_area,x
+        clc
+        adc     #1
+        sta     paint_area + RECT_BX,x  ; and the corner past it
+        dex
+        bpl     @axis
+        inc     flip_test + 1
+        jsr     paint
+        dec     flip_test + 1
+        jmp     full_paint_area
 
 ; ------------------------------------------------------------------------
 ; Reverses the on-screen cells along the edge of outline, as the Mac's XOR

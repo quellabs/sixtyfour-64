@@ -9,6 +9,20 @@
 ;   mask, want          wait_line's
 ;   count               2 bytes: wait_line's and send_byte's
 ;
+; and, if the includer has one before this is included:
+;
+;   patient             the high byte of READY_TRIES: send_byte waits for a
+;                       listener that is not ready. Or 0: after a moment
+;                       it gives NOT_READY, with the lines as they were,
+;                       for its caller to come back with the same byte;
+;                       unlisten and untalk then return with C set.
+;   offered             send_byte's, with patient: not 0 after NOT_READY,
+;                       until it is called again. The includer clears it
+;                       when that byte is not sent after all. A step under
+;                       ATN that comes back starts with its first byte
+;                       again: a device that answered meanwhile takes it
+;                       as one more command byte, which does no harm.
+;
 ; Interrupts must not come from CIA 1's timer B.
 
 ; ------------------------------------------------------------------------
@@ -91,19 +105,29 @@ talk:
 
 ; ------------------------------------------------------------------------
 ; Ends listening: UNLISTEN, then all lines let go.
+;
+; @return C  with patient 0: set when the device is not ready for it yet
+;            (nothing is let go: again later), else clear
 ; ------------------------------------------------------------------------
 unlisten:
         lda     #UNLISTEN
-        jsr     under_atn
-        jmp     release
+        bne     ending                  ; always
 
 ; ------------------------------------------------------------------------
 ; Ends talking: the C64 takes CLK, UNTALK, then all lines let go.
+;
+; @return C  as unlisten's
 ; ------------------------------------------------------------------------
 untalk:
         jsr     clk_low
         lda     #UNTALK
+ending:
         jsr     under_atn
+        .ifdef patient
+        cmp     #NOT_READY
+        bne     release                 ; (C clear, and release keeps it)
+        rts
+        .endif
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -164,19 +188,41 @@ under_atn:
 ;
 ; Interrupts are off only for such a moment and for the bits.
 ;
-; @return A  IO_OK, IO_NO_DEVICE or IO_TIMEOUT
+; With patient 0 the moments end after some 4 milliseconds: NOT_READY,
+; with CLK pulled and byte as it was, so the same byte can be sent again
+; whenever the caller likes. The last byte is waited for all the same.
+; A listener may answer the last of those moments just after it ended:
+; when the byte comes again (offered) DATA let go means that it is ready
+; and waits for the bits, not that no one listens.
+;
+; @return A  IO_OK, IO_NO_DEVICE or IO_TIMEOUT; NOT_READY (patient 0)
 ; ------------------------------------------------------------------------
 send_byte:
-        ; Someone listening holds DATA.
+        ; Someone listening holds DATA: or has answered a byte offered
+        ; before.
         jsr     bus
+        .ifdef patient
+        ldx     offered
+        lda     #0
+        sta     offered                 ; (C is still bus's)
+        bcc     @held
+        txa
+        beq     @no_device
+@held:
+        .else
         bcs     @no_device
+        .endif
         php                             ; the I flag, for between the tries
         lda     eoi
         bne     @last
 
         lda     #<READY_TRIES
         sta     count
+        .ifdef patient
+        lda     patient
+        .else
         lda     #>READY_TRIES
+        .endif
         sta     count + 1
 @try:
         sei
@@ -204,6 +250,14 @@ send_byte:
         lda     count
         ora     count + 1
         bne     @try
+        .ifdef patient
+        lda     patient
+        bne     @late
+        plp
+        inc     offered
+        lda     #NOT_READY              ; the caller comes back
+        rts
+        .endif
 @late:
         plp
 @timeout:

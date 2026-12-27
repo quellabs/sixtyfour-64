@@ -316,7 +316,7 @@ system puts the screen and its character set in bank 3:
 | `$C400`–`$C43F` | the mouse pointer's sprite, in the same block; after it, to `$C7FF`, the heap |
 | `$C800`–`$CFFF` | the character set |
 | `$D000`–`$DFFF` | I/O and colour RAM; under them 4 KiB of the system's data (below) |
-| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (1.2 KiB free) |
+| `$E000`–`$FFF9` | the kernel: its code, constant data, data and variables (`HIBSS`, `BSS`), where the KERNAL ROM was (0.8 KiB free) |
 | `$FFFA`–`$FFFF` | the NMI, reset and IRQ vectors, now in RAM: the system's own |
 
 **The RAM under the I/O chips** can only be reached with the chips banked
@@ -622,7 +622,7 @@ size it has.
   release, where it was 63 within the first second; a window dragged,
   the menu, and the arrow of a list held go as before.
 
-### The cursor's blink in one cell (noted 2026-12-26, not built)
+### The cursor's blink in one cell (noted 2026-12-26, built 2026-12-27)
 
 A blink marks the whole view that has the cursor, to change one cell. For
 an input line or CALC64's line that is one row. For a memo it is all its
@@ -639,7 +639,17 @@ user, 2026-12-26), until what it costs matters:
   later, where it shows in the next frame otherwise. A run of keys is
   not held up: each key starts the blink anew.
 
-What it takes:
+**As built (2026-12-27),** when it came to matter: a file read or saved
+in the background took a quarter to a half longer with the cursor
+blinking. The view says where its cursor is, as noted below
+(`cursor_at`); but the desktop then reverses that cell on the screen
+itself, and the view is not drawn at all. So the memo leaves out no rows,
+and the input line and CALC64 tell as well, in a few bytes each. A blink
+takes 4 to 8 ms, where the memo's took 116 to 290. *Loading and saving in
+the background*, "The cursor's blink", says how and what it cost. Not
+built: marking only the line that changed for a key typed.
+
+What it was thought to take:
 
 - **The view says where its cursor is:** a call of the desktop's, one
   more entry in its jump table, with the cell in the view. `blink` then
@@ -5779,8 +5789,14 @@ has what a programmer sees of it (`docs/programs.md`, *Memory*).
   A fault stops the system with the error page: the check, the block, the
   caller's address, and whether the heap was whole before the call (so
   whether the call broke it or something written since the last one).
-- **Room.** The debug kernel is some 950 bytes larger and leaves 77 bytes
-  of the high area. That is why the entries that only set a flag
+- **Room.** The debug kernel is some 950 bytes larger, more than the high
+  area has free since the kernel reads and writes whole files (2026-12-27).
+  So the checks' code and texts (`debug.s`, 713 bytes) have a segment of
+  their own, `DEBUG`, at `$C440`, above the pointer's sprite: the last 960
+  bytes of what is heap in the usual build, which the debug build's heap
+  does not take (`boot_done`, `system.s`). The start copies it there
+  (`start.s`). The debug build leaves 561 bytes of the high area. Room
+  was scarce before that (77 bytes), which is why the entries that only set a flag
   (`mem_set_purgeable` and the like) are not wrapped, why owners are told
   apart by their low five bits, and why a master pointer is not checked
   to lie in a group. `mem_owner_of` must stay unwrapped: the NMI asks it
@@ -5882,7 +5898,7 @@ is that they work together, above all on documents.
 | Talking to each other | the clipboard; broadcasts to the desktop's windows; `app_open`, which starts an application or tells the running one, with one byte, and a document's name beside it (built, below) | Messages between two applications: when two need them |
 | Services outside the applications | the clipboard, settings, file dialogs, starting programs, libraries, documents to applications (below) | printing (*Printing: open*). No notification service: a message box does |
 | Documents | file dialogs; `FILER` opens a document in its application (built, below) | |
-| Requests that do not wait | `begin_io`, queues, `CM_IO_DONE`, errors, time limits, dropping those of a program that ends | **no application uses it:** all wait in `do_io`, and everything stands still. Dropping one request |
+| Requests that do not wait | `begin_io`, queues, `CM_IO_DONE`, errors, time limits, cancelling one request or all of a program's (`io_cancel`); `NOTEPAD` reads and writes its files with them (built, below) | the other applications wait in `do_io`. `IEC` stands still while a drive is busy |
 | Seeing the system | `MEMMAP`: memory and the REU by owner, libraries' users (*Seeing it*) | requests out |
 
 **1. Opening a document.** A double click on one in `FILER` starts the
@@ -5909,12 +5925,14 @@ must refuse to close and its text to change meanwhile, and a request of
 its own be dropped when the user cancels. On a 1541 the gain is that the
 other applications go on; the file comes no sooner, rather later.
 
+Built for `NOTEPAD`: *Loading and saving in the background*, below.
+
 **Not wanted** (the notes agree): permissions, protected processes, users,
 a manager of services.
 
 **Order, a proposal:** *Robustness* first, then opening documents (built),
-then loading and saving in the background. The rest when
-something needs it.
+then loading and saving in the background (built for `NOTEPAD`). The rest
+when something needs it.
 
 ### Opening a document
 
@@ -6040,6 +6058,284 @@ drives, a disk changed in between.
    unless the user saves.
 3. *One drive*: the message, and the application started first; no box
    that asks for the disks.
+
+### Loading and saving in the background
+
+(Built 2026-12-27 for `NOTEPAD`, twice. The first build had `NOTEPAD`
+hand four requests to the drive and work out the result, and kept the
+waiting call for the save before a window closes. The user's objection:
+a file in the background is one kernel call pointed at a buffer and an
+event when it is done or failed, and it is only worth having if the
+waiting way goes. So the kernel got `read_file` and `write_file` (one
+call at first, `begin_file`, with the command in the block; two at the
+user's choice, as the names say what is done), `NOTEPAD` was rebuilt
+on them with no waiting call left, and the serial bus extension no longer
+stands still for a busy drive. No interrupt does the work, the user's
+choice: it is done in the idle time of the event loop. Along the way the
+kernel got `io_cancel`, the user's idea: the call that drops a program's
+requests takes the one to cancel, and without one cancels all; and the
+desktop reverses the blinking cursor's cell itself, where it drew the
+cursor's whole view.)
+
+**What the user sees.** Open and Save come back at once. The window's
+title says `Reading...` or `Saving...` until the file is done, and its
+name after; the other windows work meanwhile. Until then the text takes
+no keys, clicks or paste, the File menu's four commands are grey, and the
+window does not close: Quit from the system menu is refused without a
+question. RUN/STOP stops a file that is being read, at once. *Save the
+changes?* answered with Yes saves in the background too, and what was
+asked for (the window closed, `NOTEPAD` ended, another file opened, a
+document from `FILER` taken) follows when the text is saved; when it
+could not be saved, the box says so and the window stays. What went wrong
+is said in a box once the window has the focus: at once when it is the
+one in use, else when it is brought forward; what follows a save waits
+for the focus the same way.
+
+**The kernel's calls: `read_file` and `write_file`** (jump table,
+entries 67 and 68, `API_VERSION` 29; `src/io/dos.s`). The program fills
+in a *file block* (`sdk/request.inc`, macro `FILE_BLOCK`): a request with
+the drive, the buffer and its length and the view to tell, and behind it
+the name (a pointer, up to 16 characters) and the type (`S`, `P` or
+`U`): 22 bytes. `read_file` reads the file into the buffer, `write_file`
+writes the buffer as the file; each notes in the block's `RQ_COMMAND`
+which it is and returns at once, and the two are one routine from there
+on. When the
+file is done or could not be, the view gets `CM_IO_DONE` with the block:
+`RQ_ERROR` says which and `RQ_ACTUAL` how many bytes. The program holds
+no request of its own, waits for nothing and measures no time.
+
+- *What the kernel does.* It makes the name the drive wants in its status
+  buffer (`@0:` before it for a file that is written, the type and `R` or
+  `W` after) and hands four requests to the drive's extension at once:
+  its own open on unit 14, the block itself, its own close, and its
+  status request on unit 15. Nothing of another program comes between
+  them, which the fast loader needs: it does not know of files open on
+  the drive. The extension's reply for the block is held back; when the
+  status is in, the idle work (`file_work`, from `ext_idle`) works out
+  the result and tells the view.
+- *The result.* `IO_OK`; `IO_NO_FILE` (the drive's status 62);
+  `IO_DRIVE` (any other status from 20 on: a full or protected disk);
+  `IO_TOO_LONG` (a read that filled the buffer with the file going on:
+  both storage extensions end a read that got the whole file with
+  `IO_END`, so no byte more is read to find out); or what the bus said
+  (`IO_NO_DEVICE`, `IO_TIMEOUT`).
+- *One file at a time.* A second file, of any program, waits in
+  a queue and is begun the idle time after the first was told. The
+  status call that waits (`dos_status`, which `FILER` and the others
+  use) waits until no file is in flight: the status buffer and unit 15
+  are the file's until then.
+- *A drive that does it at once* (the RAM disk, or no drive at all): the
+  result is worked out inside the call, `RQ_DONE` is 1 when it
+  returns, and the event comes at the loop's next turn. `NOTEPAD` leaves
+  its title alone then.
+- *Cancelling.* `io_cancel` takes a file block as it takes a request. A
+  file that waits is not begun; one in flight is left where it is, and
+  the kernel's close and status still run, so the drive has no file left
+  open. Neither is told of. A program that ends has its files dropped the
+  same way (`file_drop`, from `io_end`).
+- *Two rules for programs.* The buffer must not move while the file is in
+  flight (a handle is locked), and a block is not begun again before its
+  program was told of it.
+
+**`NOTEPAD`** has one file block and no waiting call. `start` locks the
+text's handle, points the block at it and calls `read_file` or
+`write_file`; `io_done` takes the reply. For a read the old text goes first, after the question
+about its changes, and the handle is made as large as the largest free
+block allows (`mem_largest`), up to the 3,072 bytes a text may have; it
+is shrunk to the file's length after. A file that is not there leaves an
+empty Untitled text.
+
+- *The save that is offered.* `valid` has to answer at once whether the
+  window may close, and a save is not done at once: so Yes starts the
+  save, answers no, and notes the command that asked (`then`:
+  `CM_CLOSE`, Quit, Open, or the document `FILER` sent). When the text is
+  saved and the window has the focus, `NOTEPAD` sends itself that
+  command; the text is unchanged by then, so no question comes. A save
+  that fails forgets the command.
+- *RUN/STOP while a file is read* cancels the block, lets the handle go,
+  drops what was read, and the window is empty and Untitled at once, with
+  no event to wait for. **A file that is written is not stopped:** its
+  start would be on the disk in the old file's place.
+- *The File commands* are disabled in the set in force while the window
+  is selected, else in the window's own set, which is loaded when it is
+  selected again.
+- *A box only with the focus.* A reply is delivered wherever events are
+  waited for, in another application's dialog too. `NOTEPAD` takes the
+  result there, but keeps what it has to say, and the command that
+  follows a save, until its window has the focus and gets an event: the
+  desktop has one message box, and the stack may be deep there.
+
+**The serial bus extension no longer stands still.** A 1541 that makes a
+file, closes one or stores a sector does not take the next byte for up
+to some seconds, and `IEC` waited for it inside the idle work with the
+desktop standing still: 13.1 of a save's 17.4 s. Now `send_byte` offers
+the byte for some 4 ms and says `NOT_READY`; the extension leaves the
+bus as it is and comes back to the same step the next idle time
+(`retry`; `state` says which step), for as long as a drive may take
+(`ROUNDS` times `PATIENCE` ticks, 15 s). Reading already worked so: the
+C64 looks whether the drive has its next byte for up to 4 ms (`MOMENT`),
+which makes a piece of 8 bytes take 20 ms, the bus's own speed. Only a
+file's last byte is waited for, and all of reading fast (programs), where
+the caller waits anyway.
+
+- *An answer that comes late.* The byte is offered by letting CLK go for
+  a moment. A drive that sees it at the very end of the last moment lets
+  DATA go just after the C64 stopped looking, and then waits for the
+  bits. When the extension came back, DATA let go looked like no drive
+  at all: a save in the debug build ended with `IO_NO_DEVICE` after
+  2,097 of 2,543 bytes. `send_byte` now notes that the byte was offered
+  (`offered`): DATA let go then means the drive is ready, and the bits
+  are sent. A step under ATN that comes back starts with its first byte
+  again, which a drive that answered takes as one more command byte.
+  With the moments made five times shorter, so that every byte is
+  offered more often, a save failed at its first byte without this and
+  goes well with it.
+
+**The desktop's event loop.** `get_event` draws the dirty parts before
+the extensions' piece of work, where it drew them after: the title that
+says a file is written shows before the bus has its turn.
+
+**Stopping a request: `io_cancel`.** The kernel dropped all of a
+program's requests when it ends (`io_end`), and no single one. Now
+`io_cancel` (jump table, entry 66) takes a request and cancels that one,
+wherever it is: in an extension's queue, being worked on, or done and
+not yet told of. No reply comes for it, and its `RQ_DONE` stays 0.
+Without a request (X 0) all of the owner in Y go, which is what
+`owner_end` does.
+
+- *One way for both.* `io_drop`, which extensions call for their queues,
+  took out the requests in an ending owner's memory and the one `do_io`
+  waited for. A single request is cancelled as that one: the kernel
+  notes it as waited for, with an owner no block has. So `io_drop` and
+  the extensions are unchanged: `IEC` lets the bus go when the request it
+  worked on is gone, as it did. 19 bytes in the kernel.
+- *None is waited for after.* That is cleared when the call ends, also
+  after a program was ended by force inside `do_io`, where it was left
+  standing until the next `do_io`.
+
+**What it gives on a 1541,** measured in VICE as turns of the event loop
+(each one event, or one round of idle work) on the emulator's clock, with
+a file of 2,541 bytes, near the longest a text may be:
+
+| | waited for (one `do_io`) | in the background |
+|---|---|---|
+| read | 10.1 s, the desktop standing still | 10.6 s in some 800 turns |
+| saved | 17.0 s, standing still | 17.3 s in some 1,960 turns |
+
+- *The longest turn* is the first, 0.42 to 0.44 s, and it is the
+  desktop's: the window drawn again as the dialog closes or the title
+  changes (0.41 to 0.43 s), with 0.02 s of the extension's. After it no
+  turn of a save takes more than 0.03 s, and none of a read more than
+  0.11 s (the text drawn when it is there). So the pointer, the menus
+  and the other windows answer all through a file.
+- *Against waiting:* 5 percent more on a read and 2 on a save, the
+  desktop's own turn of the loop between pieces.
+- *A file that is not there:* the box after 2.4 s.
+- *RUN/STOP* two seconds into a read: the window is free at once, the
+  kernel has closed the file 0.8 s later, and the file is read whole
+  after it.
+- *The save before Quit,* answered with Yes: 15.2 s in the background,
+  then `NOTEPAD` ends.
+- *The RAM disk:* a text saved, read back, and a file that is not there,
+  each done inside the call; the title never changes.
+
+**The cursor's blink: `cursor_at`.** `blink` called `draw_view` for the
+view with the cursor: all of it marked, and drawn through its class at
+the next turn. A text view draws every row for that, one cell of which
+changes: 0.12 s for an empty text and 0.29 s for a full window of it, of
+every 0.4 s, which made the first build's files half again as slow as
+waiting. Now the desktop reverses that cell on the screen itself, and the
+view is not drawn:
+
+- *The view tells where its cursor is.* In its draw it calls `cursor_at`
+  (the desktop's jump table, entry 66) with the column and row of the
+  cell, in its own coordinates, or with `OUT_OF_SIGHT` as the row when
+  the cursor is not shown (scrolled away, or text is selected). It tells
+  in both halves of the blink. From a view that does not have the
+  blinking cursor the call does nothing, so a draw need not ask.
+- *What the cell must be.* While `cursor_on` is 1 the draw shows the cell
+  reversed from what it is without the cursor: bit 7 of its code changed,
+  the colour the same. The input line, `NOTEPAD`'s text and `CALC64`'s
+  input row all did.
+- *The blink* (`flip_cell`, draw.s) runs `paint` for the view with the
+  paint area that one cell, so the clip, the owners and the list of views
+  in front are worked out as for any draw; in place of the view's draw,
+  the cell is read from the screen and written back reversed through the
+  mask. A cell under a window in front is left; one under a shadow stays
+  as the shadow shows it.
+- *A view that never tells* is drawn whole for each blink, as before
+  (`tests/demo.s` does). `cursor_start` forgets what was told.
+- *Why not a dirty cell drawn by the view.* That was built first: the
+  blink marked the one cell, and the text view drew only the rows asked
+  for. A blink then took 31 ms with an empty text and 96 ms with the
+  cursor in the last row of a full window, as the view passes over every
+  line above the cursor to find it; and each view with a cursor needed
+  such code, 86 bytes in `NOTEPAD`.
+
+A blink takes 4 to 8 ms now, wherever the cursor is (116 to 290 ms
+before): in `NOTEPAD`'s text, in a dialog's input line and in `CALC64`
+exactly one cell of the screen changes. It costs 124 bytes in the
+desktop, 13 in `NOTEPAD` and 5 in `CALC64`.
+
+**What it costs.** The kernel 378 bytes for the two calls and what goes
+with them (more than the 200 to 250 first reckoned; 13 of them for two
+calls in place of one) and 19 for
+`io_cancel`: the system is 10,015 bytes, 7,775 packed, and 807 bytes of
+the kernel's high area are free (1,191 before the file calls). The debug
+build no longer fitted there with them; its checks moved out of the high
+area (*A build that shows mistakes*). `NOTEPAD` is 4,097 bytes on the
+disk (4,298 with its four requests, 4,014 before any of this) and has 63
+bytes fewer variables. `IEC` 3,979 bytes on the disk (3,877 before it
+stopped standing still). The desktop 124 bytes and 2 of variables, all
+for the blink; `CALC64` 5. With `FILER`, `CALC64` and `NOTEPAD` 4,811
+bytes are free, the largest piece 2,908. While a file is read the text's
+handle takes up to 3 KB of what is free. Two jump table entries are
+left before the status buffer.
+
+**Tests.** `test_file`, new, 224 checks of the kernel's part with a
+scripted drive in the extension's place: the four requests, their order,
+drive and unit; a block read, written and read again, the call saying
+which; each result (a status of 62, of 26, an error at the
+open, in the data, at the status; a read that ends, one that fills the
+buffer); the names made, with and without `@0:`, 16 characters and
+more; two and three files in turn, of two drives; a drive that does it
+at once; `dos_status` waiting for a file in flight; cancelled while it
+waits, in flight and done; an owner that ends. Fifty-one ways of
+breaking the kernel's code each fail a check; one found a real mistake,
+a status of 62 that could fall through to the data's error.
+`test_notepad`, reworked, with stand-ins for the two calls: a slow drive
+while reading and while saving (the title, the text held, the commands
+in both sets, keys, paste and clicks not taken, close and quit refused);
+the reply; each result and its box; the save before closing, before
+Quit, before Open and before a document, with a named and an unnamed
+text, the command sent once the text is saved and not after a save that
+failed, and waiting for the focus; RUN/STOP while reading, while saving
+and with no file, and a reply that comes after it; a file done at once.
+Fifty-seven ways of breaking `NOTEPAD` each fail a check. `test_view`, 28
+checks of the blink, fifteen ways of breaking it each failing one.
+`test_ending`: one request cancelled at the drive (the first, one in the
+middle, the only one, one that is not there), one done and not told of,
+all of an owner's, and that another's stay whatever Y holds; five ways
+of breaking `io_cancel` each fail a check. All 46 unit tests pass.
+
+In VICE with a 1541, on the final code: a file that is not there; the
+long file read; two letters typed and the text saved; RUN/STOP two
+seconds into a read and the file read again; a letter typed, Quit, Yes;
+the file on the disk read back with c1541 and the same as what was
+typed; the three applications started together, `CALC64` ended and
+started again. With an REU and the RAM disk: saved, read back, a file
+that is not there. The debug build: started, the long file read, changed
+and saved, the file on the disk right (run before the last three lines
+of the bus code changed). Not tested: real drives, a 1571 or 1581, a
+disk that cannot be written or is full, a disk changed in between, two
+programs with a file each, the depth of the stack at the box (114 to 121
+bytes below the main loop with the first build).
+
+**Left.** `FILER`, `CALC64`, `EXTMANAGER` and the directory and records
+libraries still wait for their files (26 waiting calls). With those on
+`read_file` and `write_file` the kernel's waiting call could go. A window whose title
+changes is drawn whole, 0.4 s for a full text: the longest turn there
+is.
 
 ## Risks
 

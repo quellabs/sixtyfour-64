@@ -13,13 +13,16 @@
 ; the listener acknowledges with a pulse on DATA.
 ;
 ; Requests are worked off one at a time, in pieces of up to PIECE bytes
-; each time the system is idle. Reading never stops the machine between
-; bytes: the drive, as talker, waits for the C64 to be ready, and the C64
-; looks once and comes back next time, for up to PATIENCE ticks. Writing
-; waits for the drive, which may open a file or store a sector meanwhile
-; (up to a few seconds), but with interrupts on, so the pointer moves on
-; (see send_byte); the same goes for the bytes under ATN, which a busy
-; drive takes only when it is done.
+; each time the system is idle. Neither reading nor writing stops the
+; machine for a drive that is not ready. Reading: the drive, as talker,
+; waits for the C64 to be ready, and the C64 looks for a moment and comes
+; back next time, for up to PATIENCE ticks. Writing, and the bytes under
+; ATN: a drive may make a file or store a sector meanwhile (up to some
+; seconds), and takes the next byte only when it is done; send_byte tries
+; for a moment and says NOT_READY, and the work comes back to the same
+; step next time (retry; state says which step). Only a file's last byte
+; is waited for, and all of reading fast, where the caller waits anyway
+; (patient).
 ;
 ; A file opened with UNIT_FAST (the system's loader does, for programs)
 ; is read fast from a drive that runs a 1541's DOS (a 1571 too): the boot loader's
@@ -49,8 +52,10 @@ DOS_1541        = 1             ; dos_kind: runs a 1541's DOS
 DOS_OTHER       = 2             ; does not (0: not asked yet)
 
 PIECE           = 8             ; bytes a piece
+MOMENT          = 4 * ONE_MS    ; a talker's next byte is waited for this long
 PLACES_SIZE     = 6             ; d_first, d_count, d_upload and d_at
 PATIENCE        = 250           ; ticks the other side may take to get ready
+ROUNDS          = 3             ; and so many times that, when it is busy
 
         .segment "TAG"
 
@@ -61,7 +66,14 @@ PATIENCE        = 250           ; ticks the other side may take to get ready
 first:      .res 2              ; the requests, a queue: the one worked on
 last:       .res 2              ; and the newest (io_queue)
 was_first:  .res 2              ; drop's
-state:      .res 1              ; 0 before its device was called
+state:      .res 1              ; 0 before its device was called; 1 while
+                                ; bytes go; 2 when it is to be let go
+result:     .res 1              ; do_read's: the request's error, for then
+rounds:     .res 1              ; retry's: times PATIENCE ran out
+patient:    .res 1              ; 0: send_byte comes back from a listener
+                                ; that is not ready (buscode.inc)
+offered:    .res 1              ; send_byte's: the byte was offered, and the
+                                ; listener may have answered since
 device:     .res 1
 secondary:  .res 1
 taking:     .res 1              ; start's: the drive it looks at
@@ -126,7 +138,8 @@ start:
 ; ------------------------------------------------------------------------
 ; Takes a request (its begin_io): it waits its turn behind the others.
 ;
-; @param A  the request, low byte (X high byte; 0: none, a program ends)
+; @param A  the request, low byte (X high byte; 0: none, requests are
+;           cancelled)
 ; ------------------------------------------------------------------------
 take_request:
         ldy     #<first
@@ -138,7 +151,8 @@ take_request:
         jmp     io_queue
 
 ; ------------------------------------------------------------------------
-; Drops the requests of a program that ends. When the one worked on goes,
+; Drops the requests that are cancelled: one, or those of a program that
+; ends (io_drop knows which). When the one worked on goes,
 ; the bus is let go: a drive that was talking or listening forgets that at
 ; the next ATN.
 ;
@@ -160,6 +174,8 @@ drop:
         lda     #0
         sta     state
         sta     pending
+        sta     offered
+        sta     rounds
         lda     fast_device
         beq     @release
         jmp     fast_drop               ; its drive must be told
@@ -174,6 +190,8 @@ drop:
 work:
         lda     first + 1
         beq     @done
+        lda     #0                      ; until a file is read fast
+        sta     patient
         jsr     current_r0
         ldy     #RQ_DEVICE
         lda     (r0),y
@@ -223,8 +241,8 @@ work:
         jmp     fast_close
 
 ; ------------------------------------------------------------------------
-; IO_OPEN: the name to the unit, all at once (it is short). Only a file
-; read fast is read from a place on.
+; IO_OPEN: the name to the unit, as an IO_WRITE's bytes go to it. Only a
+; file read fast is read from a place on.
 ; ------------------------------------------------------------------------
 open_named:
         ldy     #RQ_UNIT
@@ -235,13 +253,69 @@ open_named:
         jmp     finish
 do_open:
         lda     #SA_OPEN
+        .byte   $2C                     ; bit: passes over do_write's lda
+        ; fall through
+
+; ------------------------------------------------------------------------
+; IO_WRITE, and IO_OPEN's name: the device made listener, then up to
+; PIECE bytes a piece, the last with EOI, then UNLISTEN.
+; ------------------------------------------------------------------------
+        .assert SA_DATA = $60, error, "do_open's bit reads $60A9"
+do_write:
+        lda     #SA_DATA
+        ldx     state
+        bne     @listening
         jsr     listen
-        bcs     @failed
-        jsr     send_all
-        bcs     @failed
+        bcs     retry
+        inc     state
+@listening:
+        lda     state
+        lsr
+        bcc     @all                    ; 2: all sent
+        lda     #PIECE
+        sta     left
+@byte:
+        jsr     current_r0
+        lda     pending
+        bne     @send
+        jsr     sent_all
+        bcs     @sent
+@send:
+        jsr     send_next
+        bcs     retry
+        dec     left
+        bne     @byte
+        rts
+@sent:
+        inc     state
+@all:
         jsr     unlisten
+        bcs     retry
         lda     #IO_OK
         jmp     finish
+
+; ------------------------------------------------------------------------
+; A step that did not take place. The device was not ready for it
+; (NOT_READY): the work comes back to the step next time, as state says,
+; for as long as a drive may take over a file it makes or closes: ROUNDS
+; times PATIENCE ticks. Or it failed.
+;
+; @param A  NOT_READY, or the error
+; ------------------------------------------------------------------------
+retry:
+        cmp     #NOT_READY
+        bne     @failed
+        jsr     out_of_patience
+        bcc     @again
+        lda     ticks
+        sta     waited
+        inc     rounds
+        lda     rounds
+        cmp     #ROUNDS
+        lda     #IO_TIMEOUT
+        bcs     @failed
+@again:
+        rts
 @failed:
         jmp     fail
 
@@ -249,52 +323,35 @@ do_open:
 ; IO_CLOSE.
 ; ------------------------------------------------------------------------
 do_close:
+        lda     state
+        bne     @listening
         lda     #SA_CLOSE
         jsr     listen
-        bcs     @failed
+        bcs     retry
+        inc     state
+@listening:
         jsr     unlisten
+        bcs     retry
         lda     #IO_OK
         jmp     finish
-@failed:
-        jmp     fail
-
-; ------------------------------------------------------------------------
-; Sends all RQ_LENGTH bytes at RQ_DATA, the last with EOI.
-;
-; @return C  set when the drive failed (A: the error)
-; ------------------------------------------------------------------------
-send_all:
-        lda     pending
-        bne     @send
-        jsr     sent_all
-        bcs     @done
-@send:
-        jsr     send_next
-        bcc     send_all
-        cmp     #NOT_READY
-        beq     send_all
-        rts
-@done:
-        clc
-        rts
 
 ; ------------------------------------------------------------------------
 ; IO_READ: the device made talker, then up to PIECE bytes a piece, until
-; RQ_LENGTH are read or the file ends.
+; RQ_LENGTH are read or the file ends, then UNTALK.
 ; ------------------------------------------------------------------------
 do_read:
         lda     state
-        bne     @bytes
+        bne     @talking
         lda     #SA_DATA
         jsr     talk
-        bcc     @talking
-        jmp     fail
-@talking:
+        bcs     retry
         inc     state
         lda     ticks
         sta     waited
-
-@bytes:
+@talking:
+        lda     state
+        lsr
+        bcc     end_read                ; 2: read
         lda     #PIECE
         sta     left
 @byte:
@@ -309,7 +366,18 @@ do_read:
         cmp     #NOT_READY
         bne     @timeout
 
-        ; Not ready yet: again next time, unless it is taking too long.
+        ; Not ready yet. A drive has its next byte some 3 milliseconds
+        ; after the last, so it is waited for a moment: a piece that ended
+        ; here took one byte, and a file two thirds as fast.
+        lda     #MOMENT
+        jsr     start_timer
+@soon:
+        jsr     bus
+        bmi     @receive                ; CLK let go: ready
+        jsr     expired
+        beq     @soon
+
+        ; Again next time, unless it is taking too long.
         jsr     out_of_patience
         bcs     @timeout
         rts
@@ -336,47 +404,15 @@ do_read:
 ; @param A  the request's error
 ; ------------------------------------------------------------------------
 finish_read:
-        pha
-        jsr     untalk
-        pla
-        jmp     finish
-
-; ------------------------------------------------------------------------
-; IO_WRITE: the device made listener, then up to PIECE bytes a piece, the
-; last with EOI.
-; ------------------------------------------------------------------------
-do_write:
-        lda     state
-        bne     @bytes
-        lda     #SA_DATA
-        jsr     listen
-        bcs     @failed
+        sta     result
         inc     state
-@bytes:
-        lda     #PIECE
-        sta     left
-@byte:
-        jsr     current_r0
-        lda     pending
-        bne     @send
-        jsr     sent_all
-        bcs     @all
-@send:
-        jsr     send_next
-        bcc     @sent
-        cmp     #NOT_READY
-        bne     @failed
-        rts                             ; again next time
-@sent:
-        dec     left
-        bne     @byte
-        rts
-@all:
-        jsr     unlisten
-        lda     #IO_OK
+end_read:
+        jsr     untalk
+        bcs     @retry
+        lda     result
         jmp     finish
-@failed:
-        jmp     fail
+@retry:
+        jmp     retry
 
 ; ------------------------------------------------------------------------
 ; Tells whether RQ_ACTUAL has reached RQ_LENGTH.
@@ -435,8 +471,10 @@ store_next:
 ; ------------------------------------------------------------------------
 ; Sends the next byte to write, with EOI when it is the last. A drive
 ; still busy with the last command may take a while to listen (hold
-; DATA): until it does the byte waits in byte (pending) for the next
-; call. Then send_byte waits for the drive to be ready for data.
+; DATA), and one that listens may not be ready for the byte (send_byte):
+; until it is the byte waits in byte (pending) for the next call. Once
+; the byte was offered (send_byte), DATA let go no longer means that no
+; one listens: the drive may have answered since, and waits for the bits.
 ;
 ; @return C  clear when it was sent; else A is NOT_READY or the error
 ; ------------------------------------------------------------------------
@@ -458,18 +496,22 @@ send_next:
 @listening:
         jsr     bus
         bcc     @send
+        lda     offered
+        bne     @send
         jsr     out_of_patience
-        bcs     @no_device
+        lda     #IO_NO_DEVICE
+        bcs     @done
         lda     #NOT_READY
+        sec
         rts
 @send:
-        lda     #0
-        sta     pending
         jsr     send_byte
+        cmp     #NOT_READY
+        beq     @done                   ; (C set) it waits on
+        ldx     #0
+        stx     pending
         cmp     #IO_OK + 1              ; C set when not IO_OK
-        rts
-@no_device:
-        lda     #IO_NO_DEVICE
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -516,6 +558,8 @@ finish:
         lda     #0
         sta     state
         sta     pending
+        sta     offered
+        sta     rounds
         lda     r0
         ldx     r0+1
         jmp     io_reply
@@ -921,6 +965,8 @@ memory_head:
 ; ------------------------------------------------------------------------
 send_command:
         sta     cmd_len
+        lda     #>READY_TRIES           ; the caller waits anyway
+        sta     patient
         lda     #SA_DATA
         jsr     listen
         bcs     @done
@@ -1311,6 +1357,8 @@ for_fast:
 ; to its DOS, then UNLISTEN under it.
 ; ------------------------------------------------------------------------
 stop_fast:
+        lda     #>READY_TRIES           ; waited for
+        sta     patient
         lda     f_busy
         ora     #ATN_OUT
         sta     CIA2_PRA

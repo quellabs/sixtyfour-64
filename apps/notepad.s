@@ -6,12 +6,26 @@
 ; offers to save changes. A document FILER opens (document.inc) is read as
 ; File's Open reads one.
 ;
+; A file is read or written by the kernel (read_file, write_file): Notepad names the
+; file and the text's memory in a file block, and the window is told when
+; all of it is done (CM_IO_DONE), so the other applications go on
+; meanwhile, and Notepad waits for nothing. Until then the title says
+; what goes on, the text takes no changes, the File menu's commands are
+; disabled and the window does not close; RUN/STOP stops a file that is
+; being read. A save it offers before it closes or opens another file is
+; begun as any, and what was asked for is done when the window hears that
+; the text is saved (then). A box that says what went wrong, and what
+; follows a save, wait until the window has the focus.
+;
 ; quit has nothing to do: the system removes the window and frees its
 ; memory. The file's name is kept in the window's title.
 ;
 ; The text is in a handle that grows by GROW as it fills, so it takes
 ; only the memory it needs, and may move between events; it is locked
-; while the memo draws or takes an event. The handle is not marked
+; while the memo draws or takes an event, and while a file is read into
+; it or written from it. A file is read into a handle as large as the
+; free memory allows, as it cannot grow meanwhile; what the text does
+; not need is given back once it is read. The handle is not marked
 ; swappable: a text waiting in expansion memory with no room to come back
 ; would be lost.
 
@@ -34,14 +48,19 @@ TEXT_SIZE       = 3072          ; the most the memo holds, a multiple of GROW
 GROW            = 256           ; the text's handle grows by this
 NAME_MAX        = 16            ; a file name's characters
 DEVICE          = 8             ; the drive at first; then the file's
-                                ; (open_rq's, set_drive)
-UNIT            = 2             ; the channel files go through
 
 ; Its own commands.
 CM_OPEN         = CM_USER
 CM_SAVE         = CM_USER + 1
 CM_SAVE_AS      = CM_USER + 2
 CM_NOTEPAD_QUIT = CM_USER + 3
+CM_DOCUMENT     = CM_USER + 4   ; not in a menu: the document kept is read
+
+; Where those four are in a command set (file_commands).
+FILE_BYTE       = CM_OPEN / 8
+FILE_BITS       = %00001111 << (CM_OPEN & 7)
+        .assert (CM_OPEN & 7) <= 4, error, "the File menu's commands in one byte of a set"
+        .assert (CM_OPEN & 3) = 0, error, "file_commands adds the command with ORA"
 
         .include "memo.inc"
 
@@ -62,10 +81,10 @@ bar_name    = need_2           ; the tag's names
 fd_run:     jmp     $0000           ; FILEDLG's FD_RUN and SCROLLBAR's SB_SET,
 bar_set:    jmp     $0000           ; found at init
 
-open_rq:    REQUEST DEVICE, UNIT, IO_OPEN, command, 0, 0
-read_rq:    REQUEST DEVICE, UNIT, IO_READ, 0, 0, 0
-write_rq:   REQUEST DEVICE, UNIT, IO_WRITE, 0, 0, 0
-close_rq:   REQUEST DEVICE, UNIT, IO_CLOSE, 0, 0, 0
+; The file read or written: the kernel does all of it, and tells the
+; window (read_file, write_file). Its drive is the last one a file was chosen on; the
+; text's place and length, and whether to read or write, are set at start.
+file:       FILE_BLOCK DEVICE, 'S', name, 0, 0, window
 
 ; The window's title: the file's name (named its length), or Untitled.
 title:      .byte " Untitled", 0
@@ -74,6 +93,12 @@ name        = title + 1         ; the name, ending in 0
 
 block:      .word 0             ; the text's handle; high byte 0: none yet
 held:       .byte 0             ; how many times hold has locked it
+busy:       .byte 0             ; IO_READ or IO_WRITE while a file is read or
+                                ; written
+then:       .byte 0             ; the command the window gets once the text
+                                ; is saved (ask); 0: none
+saying:     .word 0             ; what a box is still to say (settle); high
+                                ; byte 0: nothing
 
         .segment "RODATA"
 
@@ -112,9 +137,9 @@ copy_text:      .byte "Copy", 0
 paste_text:     .byte "Paste", 0
 open_title:     .byte " Open ", 0
 save_as_title:  .byte " Save as ", 0
+reading_title:  .byte " Reading...", 0
+saving_title:   .byte " Saving...", 0
 dialog_name     = need_1
-write_prefix:   .byte "@0:"
-suffix:         .byte ",S,"         ; then R or W
 save_question:  .byte "Save the changes?", 0
 untitled:       .byte "Untitled", 0
 no_memory:      .byte "There is not enough memory.", 0
@@ -133,11 +158,10 @@ owner:      .res 1
 document:   .res 1              ; init's: the drive of one to open, or 0
 commands:   .res 32             ; the window's command set
 named:      .res 1              ; the name's length; 0: none yet
-missing:    .res 1              ; 1 when open_name found no such file
-chosen:     .res FD_NAME_MAX + 1 ; the file dialog's
+chosen:     .res FD_NAME_MAX + 1 ; the file dialog's; or the document's name
+        .assert FD_NAME_MAX >= DOC_NAME_MAX, error
 pages:      .res 1              ; grow_to's
 needed:     .res 2              ; paste's: the text's length after it
-command:    .res NAME_MAX + 7   ; the open command: "@0:", name, ",S,W"
 
         .segment "CODE"
 
@@ -187,7 +211,8 @@ init:
         jsr     open_window
         lda     document
         beq     @none
-        jmp     open_document
+        jsr     keep_document
+        jmp     open_kept
 @none:
         rts
 
@@ -216,9 +241,18 @@ draw_text:
 ; the handle is full makes it grow first; without memory for that the
 ; character is refused, and a box says so. At TEXT_SIZE the memo refuses
 ; it by itself, and one that replaces what is selected needs no room.
+;
+; While a file is read or written the text stays as it is: only what the
+; memo is told (the scroll bar, the focus) gets by.
 ; ------------------------------------------------------------------------
 text_event:
         lda     event + EVENT_TYPE
+        ldx     busy
+        beq     @free
+        cmp     #EV_BROADCAST
+        beq     @pass
+        rts
+@free:
         cmp     #EV_COMMAND
         beq     edit_command
         cmp     #EV_KEY_DOWN
@@ -523,89 +557,6 @@ drop_text:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads the open file into the memo, emptied first, growing the text as
-; it comes.
-;
-; @return X  0 when all of it was read, else what to say, high byte (A low
-;            byte): the text is then only a part of the file
-; ------------------------------------------------------------------------
-read_text:
-        jsr     drop_text
-@more:
-        jsr     is_full
-        bne     @room
-        jsr     grow
-        bcs     @full
-@room:
-        lda     memo + M_SIZE           ; as much as there is room for
-        sec
-        sbc     memo + M_LENGTH
-        sta     read_rq + RQ_LENGTH
-        lda     memo + M_SIZE + 1
-        sbc     memo + M_LENGTH + 1
-        sta     read_rq + RQ_LENGTH + 1
-        jsr     hold
-        lda     memo + M_TEXT
-        clc
-        adc     memo + M_LENGTH
-        sta     read_rq + RQ_DATA
-        lda     memo + M_TEXT + 1
-        adc     memo + M_LENGTH + 1
-        sta     read_rq + RQ_DATA + 1
-        jsr     read_piece
-        pha
-        jsr     let_go
-        pla
-        cmp     #IO_END + 1
-        bcs     @failed
-        tax
-        lda     memo + M_LENGTH
-        adc     read_rq + RQ_ACTUAL     ; C clear
-        sta     memo + M_LENGTH
-        lda     memo + M_LENGTH + 1
-        adc     read_rq + RQ_ACTUAL + 1
-        sta     memo + M_LENGTH + 1
-        txa
-        beq     @more                   ; IO_OK
-@all:
-        ldx     #0
-        rts
-
-        ; No more room: a byte more tells whether the file ends here.
-@full:
-        lda     #1
-        sta     read_rq + RQ_LENGTH
-        lda     #0
-        sta     read_rq + RQ_LENGTH + 1
-        lda     #<chosen
-        sta     read_rq + RQ_DATA
-        lda     #>chosen
-        sta     read_rq + RQ_DATA + 1
-        jsr     read_piece
-        cmp     #IO_END + 1
-        bcs     @failed
-        lda     read_rq + RQ_ACTUAL
-        beq     @all
-        lda     memo + M_SIZE + 1
-        cmp     #>TEXT_SIZE
-        lda     #<not_all
-        ldx     #>not_all
-        bcc     @done
-        lda     #<too_long
-        ldx     #>too_long
-@done:
-        rts
-@failed:
-        lda     #<not_read
-        ldx     #>not_read
-        rts
-
-read_piece:
-        lda     #<read_rq
-        ldx     #>read_rq
-        jmp     do_io
-
-; ------------------------------------------------------------------------
 ; Takes the text's name away: the title says Untitled, and Save asks for
 ; a name.
 ; ------------------------------------------------------------------------
@@ -621,14 +572,23 @@ no_name:
 
 ; ------------------------------------------------------------------------
 ; The window's events, then the File menu's commands: the routine's
-; address is pushed, for clear_event's rts to go to.
+; address is pushed, for clear_event's rts to go to. They do nothing while
+; a file is read or written. What waited for the window's focus comes
+; first (settle), in the event's place. RUN/STOP stops a file that is
+; being read.
 ; ------------------------------------------------------------------------
 notepad_handle_event:
+        jsr     settle
+        bcs     quit
         jsr     window_handle_event
         lda     event + EVENT_TYPE
         cmp     #EV_BROADCAST
         beq     told
+        cmp     #EV_KEY_DOWN
+        beq     key
         cmp     #EV_COMMAND
+        bne     quit
+        lda     busy
         bne     quit
         lda     event + EVENT_COMMAND
         sec
@@ -644,48 +604,262 @@ notepad_handle_event:
         jmp     clear_event
 
 ; ------------------------------------------------------------------------
+; A key the text did not take. RUN/STOP while a file is read cancels it:
+; the window is not told of it any more, nothing of the file is kept, the
+; text has no name, and nothing is said. A file that is written is not
+; stopped: its start would be on the disk in the old file's place.
+; ------------------------------------------------------------------------
+key:
+        lda     event + EVENT_CODE
+        cmp     #KEY_STOP
+        bne     quit
+        lda     busy
+        cmp     #IO_READ
+        bne     quit
+        jsr     clear_event
+        lda     #<file
+        ldx     #>file
+        jsr     io_cancel
+        jsr     let_go
+        jsr     drop_text               ; (A 0)
+        sta     busy
+        tax                             ; nothing to say
+        jmp     unread
+
+; ------------------------------------------------------------------------
 ; Ends Notepad: nothing to do.
 ; ------------------------------------------------------------------------
 quit:
         rts
 
 ; ------------------------------------------------------------------------
-; A broadcast to the window (self): CM_APP_OPEN with Notepad's owner brings
-; it forward and opens the document, once the changes are saved or let go.
+; A broadcast to the window (self). CM_IO_DONE: the file is read or
+; written (io_done). CM_APP_OPEN with Notepad's owner brings it forward
+; and opens the document, once the changes are saved or let go; while a
+; file is read or written it is only brought forward (ask). The
+; document's name is kept, as doc_name is another's after this, and the
+; text may first be saved.
 ; ------------------------------------------------------------------------
 told:
         lda     event + EVENT_COMMAND
+        cmp     #CM_IO_DONE
+        beq     io_done
         cmp     #CM_APP_OPEN
         bne     quit
         lda     event + EVENT_INFO
         cmp     owner
         bne     quit
         lda     event + EVENT_INFO + 1
-        pha
+        sta     document
         jsr     clear_event
         jsr     select
-        lda     #CM_CLOSE
-        jsr     notepad_valid
-        pla
+        lda     #CM_DOCUMENT
+        jsr     ask
+        php
+        jsr     keep_document           ; after ask, whose dialog has chosen too
+        plp
         bcs     quit
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Reads the document in doc_name into the memo.
-;
-; @param A  its drive
+; CM_DOCUMENT: reads the document kept (keep_document; its drive in
+; document) into the memo.
 ; ------------------------------------------------------------------------
-open_document:
-        jsr     set_drive
-        ldx     #$FF
-@char:
-        inx
-        lda     doc_name,x
-        sta     name,x
-        bne     @char
-        stx     named
-        .assert NAME_MAX = DOC_NAME_MAX, error
-        beq     read_named              ; always
+open_kept:
+        lda     document
+        jsr     take_chosen
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Reads the file named into the memo (start; read has the rest). The
+; text's handle cannot grow while the drive fills it, so it is made as
+; large as the memory that is free now allows, up to TEXT_SIZE; room is
+; made only for its first page.
+; ------------------------------------------------------------------------
+read_named:
+        jsr     drop_text
+        jsr     mem_largest             ; X: the pages to be had as it is
+        cpx     #>TEXT_SIZE
+        bcc     @pages
+        ldx     #>TEXT_SIZE
+@pages:
+        txa
+        bne     @take
+        inx                             ; a page at least
+@take:
+        jsr     grow_to
+        bcc     @room
+        ldx     pages
+        dex
+        bne     @take
+        lda     #<no_memory
+        ldx     #>no_memory
+        bne     unread                  ; always
+@room:
+        lda     #0                      ; as much as the handle holds
+        sta     file + RQ_LENGTH
+        lda     memo + M_SIZE + 1
+        sta     file + RQ_LENGTH + 1
+        lda     #IO_READ
+        jmp     start
+
+; ------------------------------------------------------------------------
+; CM_IO_DONE: the file is read or written, or could not be. The text is
+; let go, and read or written looks at what came of it.
+; ------------------------------------------------------------------------
+io_done:
+        lda     busy
+        beq     quit                    ; none was begun
+        jsr     clear_event
+        jsr     let_go
+        ldx     busy
+        lda     #0
+        sta     busy
+        cpx     #IO_WRITE
+        beq     written
+        ; fall through
+
+; ------------------------------------------------------------------------
+; A file was read: the text is as long as what came, and its handle only
+; as large as that needs. One not read, or only in part, does not give
+; the text its name (Save would write over it), and a box says why. The
+; window gets its title and commands back, and the memo starts on the
+; text.
+;
+; unread: no file was read; A/X what to say (X 0: nothing).
+; ------------------------------------------------------------------------
+read:
+        lda     file + RQ_ACTUAL
+        sta     memo + M_LENGTH
+        cmp     #1                      ; C set when not 0
+        lda     file + RQ_ACTUAL + 1
+        sta     memo + M_LENGTH + 1
+        adc     #0                      ; its pages, rounded up
+        bne     @pages
+        lda     #1                      ; a page at least
+@pages:
+        tax
+        jsr     grow_to                 ; no larger: that does not fail
+
+        ; What came of it: all of the file (nothing to say), none, its
+        ; start, or something went wrong.
+        ldx     #0
+        ldy     file + RQ_ERROR
+        beq     show
+        lda     #<not_found
+        ldx     #>not_found
+        cpy     #IO_NO_FILE
+        beq     unread
+        lda     #<not_read
+        ldx     #>not_read
+        cpy     #IO_TOO_LONG
+        bne     unread
+        lda     #<not_all               ; the handle is full, and the file
+        ldx     #>not_all               ; goes on
+        ldy     memo + M_SIZE + 1
+        cpy     #>TEXT_SIZE
+        bcc     unread
+        lda     #<too_long
+        ldx     #>too_long
+unread:
+        pha
+        txa
+        pha
+        jsr     no_name
+        pla
+        tax
+        pla
+show:
+        pha
+        txa
+        pha
+        jsr     own_title
+        jsr     reset_memo
+        jmp     say
+
+; ------------------------------------------------------------------------
+; A file was written: the text is no longer changed, or a box says that it
+; could not be, and what was to follow the save does not. The window gets
+; its title and commands back.
+; ------------------------------------------------------------------------
+written:
+        lda     file + RQ_ERROR
+        bne     @failed
+        sta     memo + M_CHANGED        ; A 0
+        tax
+        beq     @show                   ; always
+@failed:
+        lda     #0
+        sta     then
+        lda     #<not_written
+        ldx     #>not_written
+@show:
+        pha
+        txa
+        pha
+        jsr     own_title
+        ; fall through
+
+; Has a box say what is on the stack (the text's high byte, 0 for nothing,
+; above its low byte) when the window has the focus (settle). What was
+; still to be said of a file before is not said any more.
+say:
+        pla
+        sta     saying + 1
+        pla
+        sta     saying
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Does what waits for the window to have the focus, when it has: the File
+; menu's commands are enabled if they are not, the box that is still to
+; be shown is shown, or the window gets the command that waited for the
+; text to be saved (then): it closes, Notepad ends, or another file is
+; opened. The window is told that its file is done wherever events are
+; waited for, which may be in a dialog: another application's, deep in
+; the stack, or the system's, over this window. A box cannot be opened
+; there, as the desktop has one message box, and the commands in force
+; there are put back as they were when the dialog ends. With the focus no
+; dialog is open. Nothing is done while a file is read or written: the
+; commands stay off, and a box of the file before waits, until say puts
+; the next in its place.
+;
+; @return C  set when a box was shown, or the command given: the event
+;            is no longer looked at
+; ------------------------------------------------------------------------
+settle:
+        lda     busy
+        bne     settled
+        lda     window + V_STATE
+        and     #SF_FOCUSED
+        beq     settled
+        lda     #CM_OPEN
+        jsr     command_enabled
+        bcs     @box
+        jsr     file_commands           ; (C clear: enabled)
+@box:
+        ldx     saying + 1
+        beq     @then
+        lda     #0
+        sta     saying + 1
+        lda     saying
+        jmp     error_box               ; (C set)
+@then:
+        ldx     then
+        beq     settled
+        lda     #0
+        sta     then
+        lda     #<window                ; CM_CLOSE says which
+        sta     r1
+        lda     #>window
+        sta     r1 + 1
+        lda     #EV_COMMAND
+        jsr     send_message
+        sec
+        rts
+settled:
+        clc
+        rts
 
 ; ------------------------------------------------------------------------
 ; File, Quit Notepad.
@@ -696,37 +870,58 @@ notepad_quit:
 
 ; ------------------------------------------------------------------------
 ; Tells whether the window may close or Notepad end, offering to save
-; unsaved changes first.
+; unsaved changes first (ask). Neither may be while a file is read or
+; written.
 ;
 ; @param A  the command: CM_CLOSE, CM_QUIT, ...
 ; @return C  set when it may not
 ; ------------------------------------------------------------------------
 notepad_valid:
         cmp     #CM_CLOSE
-        beq     @ask
+        beq     ask
         cmp     #CM_QUIT
-        bne     @may
-@ask:
-        lda     memo + M_CHANGED
-        beq     @may
+        bne     may
+        lda     #CM_NOTEPAD_QUIT
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Tells whether the text may go, offering to save unsaved changes first.
+; A save is begun as any, and is not waited for: the answer is no for
+; now, and the window gets the command again once the text is saved
+; (then, settle), when the answer is yes.
+;
+; @param A  the command to give the window then: what was asked for
+; @return C  set when the text may not go (yet)
+; ------------------------------------------------------------------------
+ask:
+        ldx     busy
+        bne     may_not
+        ldx     memo + M_CHANGED
+        beq     may
+        pha
         lda     #<save_question
         sta     r1
         lda     #>save_question
         sta     r1 + 1
         lda     #MB_YES_NO_CANCEL | MB_CONFIRMATION
         jsr     message_box
-        cmp     #CM_NO
-        beq     @may
-        cmp     #CM_YES
-        bne     @may_not
+        tax
+        pla
+        cpx     #CM_NO
+        beq     may
+        cpx     #CM_YES
+        bne     may_not
+        pha
         jsr     save_file
-        lda     memo + M_CHANGED        ; still changed: not saved
-        bne     @may_not
-@may:
-        clc
-        rts
-@may_not:
+        pla
+        ldx     busy
+        beq     may_not                 ; no name was given: nothing is saved
+        sta     then
+may_not:
         sec
+        rts
+may:
+        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -734,75 +929,21 @@ notepad_valid:
 ; changes are saved or let go.
 ; ------------------------------------------------------------------------
 open_file:
-        lda     #CM_CLOSE
-        jsr     notepad_valid
-        bcs     @done
+        lda     #CM_OPEN
+        jsr     ask
+        bcs     may_not
         lda     #<open_title
         ldx     #>open_title
         jsr     ask_name
-        bcc     read_named
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Reads the file named into the memo. One not read, or only in part, does
-; not give the text its name: Save would write over it.
-; ------------------------------------------------------------------------
-read_named:
-        ldx     #0
-        lda     #'R'
-        jsr     open_name
-        bcs     @failed
-
-        jsr     read_text
-        pha
-        txa
-        pha
-        jsr     close_file
-        tsx
-        lda     $0101,x                 ; read_text's X
-        beq     @named
-        jsr     no_name
-@named:
-        jsr     draw_window
-        jsr     hold
-
-        ; The memo reset onto the text read.
-        lda     #<memo
-        sta     target
-        lda     #>memo
-        sta     target + 1
-        lda     #<memo_reset
-        ldx     #>memo_reset
-        jsr     target_call
-        jsr     let_go
-        jsr     arrow
-        pla
-        tax
-        pla
-        cpx     #0
-        bne     @box
-@done:
-        rts
-@failed:
-        jsr     arrow
-        jsr     no_name
-        jsr     draw_window
-        lda     #<not_read
-        ldx     #>not_read
-        ldy     missing
-        beq     @box
-        lda     #<not_found
-        ldx     #>not_found
-@box:
-        jmp     error_box
+        bcs     may_not
+        jmp     read_named
 
 ; ------------------------------------------------------------------------
 ; File, Save: writes the memo to its file, asking for a name if none.
 ; ------------------------------------------------------------------------
 save_file:
         lda     named
-        bne     write_file
+        bne     write_text
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -812,143 +953,140 @@ save_as:
         lda     #<save_as_title
         ldx     #>save_as_title
         jsr     ask_name
-        bcs     done
-        jsr     draw_window
+        bcs     may_not
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Writes the memo to the file named, replacing it ("@0:"); clears the
-; changed flag on success.
+; Writes the memo to the file named, in the place of one of that name
+; (start; written has the rest).
 ; ------------------------------------------------------------------------
-write_file:
-        ldx     #0
-@prefix:
-        lda     write_prefix,x
-        sta     command,x
-        inx
-        cpx     #3
-        bcc     @prefix
-        lda     #'W'
-        jsr     open_name
-        bcs     @failed
-
+write_text:
         lda     memo + M_LENGTH
-        sta     write_rq + RQ_LENGTH
+        sta     file + RQ_LENGTH
         lda     memo + M_LENGTH + 1
-        sta     write_rq + RQ_LENGTH + 1
+        sta     file + RQ_LENGTH + 1
+        lda     #IO_WRITE
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Begins reading or writing the file named: the kernel does all of it
+; (read_file, write_file), with the text held until the window is told (CM_IO_DONE:
+; io_done). Until then its title says what goes on and the File menu's
+; commands are disabled.
+;
+; @param A  IO_READ or IO_WRITE; the length is set
+; ------------------------------------------------------------------------
+start:
+        sta     busy
         jsr     hold
         lda     memo + M_TEXT
-        sta     write_rq + RQ_DATA
+        sta     file + RQ_DATA
         lda     memo + M_TEXT + 1
-        sta     write_rq + RQ_DATA + 1
-        lda     #<write_rq
-        ldx     #>write_rq
-        jsr     do_io
-        pha
-        jsr     let_go
-        jsr     close_file
-        pla
-        bne     @failed
-        lda     open_rq + RQ_DEVICE
-        jsr     dos_status
-        bcs     @failed
-        lda     #0
-        sta     memo + M_CHANGED
-        jmp     arrow
-@failed:
-        lda     #<not_written
-        ldx     #>not_written
-        jmp     error_box
-done:
-        rts
-
-; ------------------------------------------------------------------------
-; Opens the file named: command gets the name, ",S," and the mode, after
-; X characters; then checks the drive's status.
-;
-; @param A  the mode: 'R' or 'W'
-; @param X  where the name goes in command
-; @return C  set when it failed (the file is closed again; missing set
-;            when the status was 62, FILE NOT FOUND)
-; ------------------------------------------------------------------------
-open_name:
-        pha
-        ldy     #0
-@name:
-        lda     name,y
-        beq     @suffix
-        sta     command,x
-        inx
-        iny
-        bne     @name
-@suffix:
-        ldy     #0
-@char:
-        lda     suffix,y
-        sta     command,x
-        inx
-        iny
-        cpy     #3
-        bcc     @char
-        pla
-        sta     command,x
-        inx
-
-        stx     open_rq + RQ_LENGTH     ; (its high byte stays 0)
-        lda     #0
-        sta     missing
-        lda     #POINTER_BUSY
-        jsr     pointer_set
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     do_io
-        cmp     #IO_OK
-        bne     @failed
-        lda     open_rq + RQ_DEVICE
-        jsr     dos_status
-        bcc     @done
-
-        ldy     #0
-        lda     (r1),y
-        cmp     #'6'
-        bne     @close
-        iny
-        lda     (r1),y
-        cmp     #'2'
-        bne     @close
-        inc     missing
-@close:
-        jsr     close_file
-@failed:
+        sta     file + RQ_DATA + 1
+        lda     #<file
+        ldx     #>file
+        ldy     busy
+        cpy     #IO_READ
+        bne     @write
+        jsr     read_file
+        lda     #<reading_title
+        ldx     #>reading_title
+        bne     @begun                  ; always: not in page 0
+@write:
+        jsr     write_file
+        lda     #<saving_title
+        ldx     #>saving_title
+@begun:
+        ldy     file + RQ_DONE          ; done already (a RAM disk): the
+        bne     @done                   ; window is told before it shows
         sec
+        jmp     retitle
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the arrow pointer again.
+; Gives the window its own title back, with the File menu's commands; or
+; (retitle) the title A/X, with them enabled when C is clear and disabled
+; when it is set. The window is drawn again.
 ; ------------------------------------------------------------------------
-arrow:
-        lda     #POINTER_ARROW
-        jmp     pointer_set
+own_title:
+        lda     #<title
+        ldx     #>title
+        clc
+retitle:
+        sta     window + W_TITLE
+        stx     window + W_TITLE + 1
+        jsr     file_commands
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Closes the file.
+; Draws the window again, its title with the name.
 ; ------------------------------------------------------------------------
-close_file:
-        lda     #<close_rq
-        ldx     #>close_rq
-        jmp     do_io
+draw_window:
+        lda     #<window
+        ldx     #>window
+        jmp     draw_view_of
 
 ; ------------------------------------------------------------------------
-; Makes a drive the file's: the requests' device.
+; Enables the File menu's commands, or disables them. The set in force is
+; the window's only while it is selected (its commands are then changed
+; as any are); else its own waits in commands. Selected under a dialog,
+; what is enabled does not last: settle does it again.
 ;
-; @param A  the drive
+; @param C  set to disable them
 ; ------------------------------------------------------------------------
-set_drive:
-        sta     open_rq + RQ_DEVICE
-        sta     read_rq + RQ_DEVICE
-        sta     write_rq + RQ_DEVICE
-        sta     close_rq + RQ_DEVICE
+file_commands:
+        lda     window + V_STATE
+        and     #SF_SELECTED
+        bne     @in_force
+        lda     commands + FILE_BYTE
+        ora     #FILE_BITS
+        bcc     @store
+        eor     #FILE_BITS
+@store:
+        sta     commands + FILE_BYTE
+        rts
+@in_force:
+        ldx     #FILE_COMMANDS - 1
+@each:
+        php
+        txa
+        pha
+        ora     #CM_OPEN                ; (keeps C)
+        jsr     set_command
+        pla
+        tax
+        plp
+        dex
+        bpl     @each
+        rts
+
+; ------------------------------------------------------------------------
+; Starts the memo on the text there is now: cursor and view at its start,
+; nothing changed.
+; ------------------------------------------------------------------------
+reset_memo:
+        jsr     hold
+        lda     #<memo
+        sta     target
+        lda     #>memo
+        sta     target + 1
+        lda     #<memo_reset
+        ldx     #>memo_reset
+        jsr     target_call
+        jmp     let_go
+
+; ------------------------------------------------------------------------
+; Keeps the name of the document to open: doc_name is another's once the
+; event is done.
+; ------------------------------------------------------------------------
+keep_document:
+        ldx     #DOC_NAME_MAX
+@char:
+        lda     doc_name,x
+        sta     chosen,x
+        dex
+        bpl     @char
         rts
 
 ; ------------------------------------------------------------------------
@@ -976,15 +1114,22 @@ ask_name:
         sta     r1
         lda     #>chosen
         sta     r1 + 1
-        lda     open_rq + RQ_DEVICE     ; the file's drive first
+        lda     file + RQ_DEVICE        ; the file's drive first
         sta     r2
         pla
         ldy     #FD_SEQ
         jsr     fd_run
         cmp     #CM_OK
-        bne     @no
+        bne     not_chosen
         lda     r2                      ; the drive chosen
-        jsr     set_drive
+        ; fall through
+
+; Makes the name in chosen the text's, and a drive the file's.
+;
+; @param A  the drive
+; @return C  clear
+take_chosen:
+        sta     file + RQ_DEVICE
         ldx     #0
 @name:
         lda     chosen,x
@@ -999,22 +1144,17 @@ ask_name:
         stx     named
         clc
         rts
-@no:
+not_chosen:
         sec
         rts
-
-; ------------------------------------------------------------------------
-; Draws the window again, its title with the name.
-; ------------------------------------------------------------------------
-draw_window:
-        lda     #<window
-        ldx     #>window
-        jmp     draw_view_of
 
         .segment "RODATA"
 
 ; The File menu's commands, from CM_OPEN on (less 1, for rts).
 routines:
         .word   open_file - 1, save_file - 1, save_as - 1, notepad_quit - 1
+        .word   open_kept - 1
 COMMANDS = (* - routines) / 2
+FILE_COMMANDS = 4               ; those in the File menu (file_commands)
         .assert CM_SAVE = CM_OPEN + 1 && CM_SAVE_AS = CM_OPEN + 2 && CM_NOTEPAD_QUIT = CM_OPEN + 3, error, "commands in the routines' order"
+        .assert CM_DOCUMENT = CM_OPEN + 4, error, "commands in the routines' order"

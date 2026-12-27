@@ -229,10 +229,12 @@ boot_done:
         ldx     #>(POINTER_SPRITE + 64)
         jsr     set_r1
         jsr     mem_grow_fixed
-        lda     #<HEAP_END
-        ldx     #>HEAP_END
         .assert HEAP_END = CHARSET, error, "the heap goes up to the character set"
+        .ifndef DEBUG                   ; the debug build's checks are there
+        lda     #<HEAP_END              ; (debug.s): its heap ends here
+        ldx     #>HEAP_END
         jsr     grow_to
+        .endif
         jmp     main_run
 
 grow_to:

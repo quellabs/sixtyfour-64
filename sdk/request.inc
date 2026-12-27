@@ -5,9 +5,14 @@
 ; and replies: RQ_DONE becomes 1, and the view in RQ_REPLY, if any, gets
 ; CM_IO_DONE as a broadcast with the request as its info.
 ;
+; A whole file is read or written with one call, read_file or write_file,
+; and a file block (below): the kernel makes the requests, and the view is
+; told once.
+;
 ; Storage commands, for drives on the serial bus:
 ;
-;   IO_OPEN   opens a channel (RQ_UNIT: the secondary address, 0 to 14)
+;   IO_OPEN   opens a channel (RQ_UNIT: the secondary address, 0 to 13;
+;             14 is read_file's and write_file's)
 ;             with the name at RQ_DATA, RQ_LENGTH characters: a file
 ;             ("NAME,S,R"), or "$" on unit 0 for the directory as LOAD"$"
 ;             gives it
@@ -63,6 +68,17 @@ RQ_SKIP         = RQ_LENGTH     ; 1: blocks to pass over (UNIT_PLACE: no name)
 RQ_DATA         = 17            ; 2: where the data or the name is
 RQ_SIZE         = 19
 
+; A file block, for read_file and write_file: a request, then the file's
+; name. The program fills in RQ_DEVICE, RQ_DATA (the buffer), RQ_LENGTH
+; (what to write, or the most to read), RQ_REPLY (the view to tell),
+; FL_NAME and FL_TYPE; the kernel does the rest, RQ_COMMAND too:
+; RQ_ERROR is IO_OK when all of the file is read or written, and RQ_ACTUAL
+; how much that was. A file written takes the place of one of that name.
+FL_NAME         = RQ_SIZE       ; 2: the name's address; it ends with a 0,
+                                ;    and has at most 16 characters
+FL_TYPE         = RQ_SIZE + 2   ; 1: the file's type: 'S', 'P' or 'U'
+FL_SIZE         = RQ_SIZE + 3
+
 UNIT_FAST       = $40           ; IO_OPEN: read fast if the drive can
 UNIT_PLACE      = $20           ; read from a place; or tell places
 UNIT_AT         = $10           ; read from block RQ_BLOCK on; or tell the
@@ -81,7 +97,12 @@ IO_END          = 1             ; the end of the file: not a failure
 IO_NO_DEVICE    = 2             ; no device there, or no extension for it
 IO_TIMEOUT      = 3             ; the device did not answer in time
 IO_BAD_COMMAND  = 4
-IO_NO_FILE      = 5             ; a file opened with UNIT_FAST is not there
+IO_NO_FILE      = 5             ; a file opened with UNIT_FAST is not there,
+                                ; or one that read_file was to read
+IO_TOO_LONG     = 6             ; read_file: the file goes on after
+                                ; RQ_LENGTH bytes, which were read
+IO_DRIVE        = 7             ; read_file, write_file: the drive's
+                                ; status says an error (20 or more)
 
 ; Declares a request.
 .macro REQUEST device, unit, command, data, length, reply
@@ -91,4 +112,11 @@ IO_NO_FILE      = 5             ; a file opened with UNIT_FAST is not there
         .byte   device, unit, command
         .dword  0
         .word   length, data
+.endmacro
+
+; Declares a file block.
+.macro FILE_BLOCK device, type, name, data, length, reply
+        REQUEST device, 0, 0, data, length, reply
+        .word   name
+        .byte   type
 .endmacro

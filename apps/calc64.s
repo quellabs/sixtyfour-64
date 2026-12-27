@@ -784,15 +784,18 @@ draw_input:
         ldx     #COLOR_WHITE
         jsr     buf_text
 
-        ; The text cursor, reversed in the blink's shown half.
+        ; The text cursor, reversed in the blink's shown half; where it
+        ; is, told in the other half too (the blink reverses that cell).
         lda     editing
         beq     @write
         lda     sheet + V_STATE
         and     #SF_FOCUSED
         beq     @write
+        ldx     col
+        lda     #0                      ; the line's one row
+        jsr     cursor_at               ; keeps X
         lda     cursor_on
         beq     @write
-        ldx     col
         lda     buf_code,x
         eor     #REVERSED
         sta     buf_code,x
@@ -4946,7 +4949,7 @@ line_parts:
 ; ------------------------------------------------------------------------
 save_file:
         lda     name
-        bne     write_file
+        bne     write_named
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -4963,7 +4966,7 @@ save_as:
 ; ------------------------------------------------------------------------
 ; Writes the sheet to the file named, replacing it ("@0:").
 ; ------------------------------------------------------------------------
-write_file:
+write_named:
         ldx     #2
 @prefix:
         lda     write_prefix,x

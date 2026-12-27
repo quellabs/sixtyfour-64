@@ -180,8 +180,8 @@ ext_has_kind:
         sta     left
         lda     #>(last - (first) - cut)
         sta     left + 1
-        lda     #<read_file
-        ldx     #>read_file
+        lda     #<next_byte
+        ldx     #>next_byte
         ldy     #OWNER
         jsr     o65_load
 .endmacro
@@ -1004,7 +1004,7 @@ run:
 ;
 ; @return A  the byte; C set when there is none. Keeps X and Y.
 ; ------------------------------------------------------------------------
-read_file:
+next_byte:
         lda     left
         ora     left + 1
         bne     @byte

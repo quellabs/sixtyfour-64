@@ -2,19 +2,23 @@
 ; that took its device, do_io waits for one, io_reply says one is done.
 ; Replies (requests with RQ_REPLY set) wait in a list until the main
 ; program takes them, so a reply is heard of between events, never in
-; the middle of an extension's work.
+; the middle of an extension's work. Whole files (read_file) are dos.s's;
+; their queue is here, beside the replies'.
 
         .include "request.inc"
         .include "tag.inc"
         .include "nmi.inc"
 
         .export begin_io, do_io, io_reply, io_queue, io_take_reply, drive_known
-        .export io_end, io_drop
+        .export io_cancel, io_end, io_drop
         .export nmi_later, nmi_asked, nmi_again
         .export io_lo, io_hi            ; ext.s's, filled at the start
+        .export io_take, reply_r0, goes ; dos.s's, for whole files
+        .export file_queue, file_flying, FILE_QUEUE_AT
 
-        .import ext_idle
-        .import set_r1, owned           ; memory.s's
+        .import ext_work                ; ext.s's
+        .import file_drop               ; dos.s's
+        .import set_r1, owned, owner_to_end ; memory.s's
         .importzp r0, r1, r2, r3
 
 DRIVE_FIRST     = 8
@@ -28,6 +32,13 @@ DRIVES          = 9             ; 8 to 15, and 16: the RAM disk
 first:      .res 2              ; the oldest
 last:       .res 2              ; and the newest
         .assert last = first + 2, error, "a queue is its first, then its last"
+
+; The whole files that wait their turn (dos.s), a queue as the replies';
+; and the one in flight: its own request replies to no one until the
+; whole file is done (io_reply). A high byte of 0: none.
+file_queue:  .res 4
+file_flying: .res 2
+FILE_QUEUE_AT   = file_queue - first    ; io_take's X for it
 
         .segment "BSS"
 
@@ -116,6 +127,13 @@ io_reply:
         sta     r0
         stx     r0+1
 reply_r0:
+        lda     r0                      ; a whole file's request: not yet
+        cmp     file_flying
+        bne     @done
+        lda     r0+1
+        cmp     file_flying + 1
+        beq     queue_done
+@done:
         lda     #1
         ldy     #RQ_DONE
         sta     (r0),y
@@ -199,18 +217,28 @@ r2_at_r1:
 ; @return C  set when there was one: A/X the request
 ; ------------------------------------------------------------------------
 io_take_reply:
-        lda     first + 1
+        ldx     #0
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Takes the oldest request off a queue of those here.
+;
+; @param X  0: the replies'; FILE_QUEUE_AT: the whole files'
+; @return C  set when there was one: A/X the request, and r0
+; ------------------------------------------------------------------------
+io_take:
+        lda     first + 1,x
         clc
         beq     @done
         sta     r0+1
-        lda     first
+        lda     first,x
         sta     r0
         ldy     #RQ_NEXT
         lda     (r0),y
-        sta     first
+        sta     first,x
         iny
         lda     (r0),y
-        sta     first + 1
+        sta     first + 1,x
         lda     r0
         ldx     r0+1
         sec
@@ -234,8 +262,8 @@ do_io:
         ldy     #RQ_DONE
         jsr     @request
         bne     @done
-        jsr     ext_idle
-        bcs     @wait                   ; always: ext_idle ends with C set
+        jsr     ext_work                ; (no whole file is begun meanwhile)
+        bcs     @wait                   ; always: ext_work ends with C set
 @request:
         lda     $FFFF,y                 ; the request, written above
         rts
@@ -288,21 +316,45 @@ nmi_later:
         rti
 
 ; ------------------------------------------------------------------------
-; Forgets the requests of the programs that end (owner_end), before their
-; memory goes: the replies waiting, and what the storage extensions hold.
+; Cancels a request (jump table), wherever it is: waiting for its turn,
+; worked on (its extension lets the device go), or done and waiting to be
+; told of. It is the program's again and no reply comes for it: its
+; RQ_DONE is still 0, unless it was done already. With no request all of
+; an owner's are cancelled.
 ;
-; The one do_io waited for goes too, whoever made it (the kernel, reading
-; a file for the program): a program ended by force leaves do_io, as the
-; stack is started again. One that ends otherwise has none.
+; io_end is owner_end's: the requests of the owners that end (owned,
+; memory.s), before their memory goes.
 ;
-; The programs are the allocator's owners that end (owned, memory.s).
+; The replies waiting are gone through, the whole files (file_drop), and
+; what the storage extensions hold: io_drop tells which go. With an
+; owner's, the one do_io waited for goes too, whoever made it (the kernel, reading a file for the program):
+; a program ended by force leaves do_io, as the stack is started again.
+; One that ends otherwise has none. A single request is cancelled as that
+; one, with an owner no block has. None is waited for after.
+;
+; Not from a frame hook, nor from an extension's work.
+;
+; @param A  the request, low byte (X high byte); X 0: none, and
+; @param Y  the owner whose requests go
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
+NO_OWNER        = $FF
+
+io_cancel:
+        cpx     #0
+        beq     @owner
+        sta     waited_for
+        stx     waited_for + 1
+        ldy     #NO_OWNER
+@owner:
+        jsr     owner_to_end
+        ; fall through
 io_end:
         lda     #<first
         ldx     #>first
         jsr     set_r1
         jsr     io_drop
+        jsr     file_drop
 
         ; Each drive's extension's begin_io, with no request (X 0).
         ldx     #DRIVES - 1
@@ -319,13 +371,13 @@ io_end:
 @next:
         dex
         bpl     @drive
+        inx                             ; 0
+        stx     waited_for + 1
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the requests that io_end is about out of a queue (jump table, for
-; extensions: only when begin_io is called with X 0): the one do_io waited
-; for, and those that are, or whose view to reply to is, in the memory of
-; an owner that ends.
+; Takes the requests that are cancelled out of a queue (jump table, for
+; extensions: only when begin_io is called with X 0): goes tells which.
 ;
 ; @param r1  the queue, as io_queue's
 ; Changes r0 to r3.
@@ -343,32 +395,15 @@ io_drop:
         lda     #0
         sta     (r1),y
 
-        ; The one after it and its view wait on the stack: io_queue clears
-        ; the first, and r2.
-        .assert RQ_NEXT = RQ_REPLY + 2, error, "io_drop takes RQ_REPLY and RQ_NEXT as one"
+        ; The one after it waits on the stack: io_queue clears it, and r2.
 @request:
         ldy     #RQ_NEXT + 1
-@keep:
         lda     (r2),y
         pha
         dey
-        cpy     #RQ_REPLY
-        bcs     @keep
-        pla
-        tay
-        pla
-        tax
-        tya
-        jsr     owned                   ; its view's owner ends: it goes
-        bcc     @next
-        lda     r2
-        ldx     r2+1
-        cpx     waited_for + 1
-        bne     @owner
-        cmp     waited_for
-        beq     @next
-@owner:
-        jsr     owned
+        lda     (r2),y
+        pha
+        jsr     goes
         bcc     @next
         lda     r3
         ldx     r3+1
@@ -382,5 +417,35 @@ io_drop:
         pla
         sta     r2+1
         bne     @request
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether a request is cancelled: the one do_io waited for, which
+; io_cancel's one request is too, or one that is, or whose view to reply
+; to is, in the memory of an owner that ends.
+;
+; @param r2  the request
+; @return C  clear when it is
+; Keeps r2 and r3.
+; ------------------------------------------------------------------------
+goes:
+        ldy     #RQ_REPLY + 1
+        lda     (r2),y
+        tax
+        dey
+        lda     (r2),y
+        jsr     owned                   ; its view's owner ends
+        bcc     @done
+        lda     r2
+        ldx     r2+1
+        cpx     waited_for + 1
+        bne     @owner
+        cmp     waited_for
+        beq     @gone
+@owner:
+        jmp     owned
+@gone:
+        clc
 @done:
         rts

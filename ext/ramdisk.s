@@ -320,12 +320,13 @@ start:
 ; ------------------------------------------------------------------------
 ; A request: done at once, and replied to.
 ;
-; @param A  the request, low byte (X high byte; 0: none, a program ends)
+; @param A  the request, low byte (X high byte; 0: none, requests are
+;           cancelled)
 ; ------------------------------------------------------------------------
 take_request:
         cpx     #0
         bne     @request
-        rts                             ; a program ends: none waits here
+        rts                             ; cancelled: none waits here
 @request:
         sta     get + 1
         stx     get + 2

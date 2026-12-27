@@ -18,7 +18,7 @@
         .import buf_code
         .import fill_row, write_first_row, mark_end     ; view.s
         .import mouse_rel, rel_x, focus_set_state
-        .import cursor_start, cursor_stop, cursor_on
+        .import cursor_start, cursor_stop, cursor_on, cursor_at
 
         .segment "BSS"
 
@@ -83,21 +83,25 @@ draw_input_line:
         sta     buf_code - 1,x
 
         ; The cursor, an unreversed cell, while the line has the focus (it
-        ; is white) and the blink is in its shown half.
+        ; is white) and the blink is in its shown half; where it is, told
+        ; in the other half too (the blink reverses that cell), and when
+        ; it is past the line's width, where the blink finds no cell.
 @cursor:
         pla
         cmp     #COLOR_WHITE
         bne     @write
-        lda     cursor_on
-        beq     @write
         ldy     #IL_POS
         lda     (self),y
         ldy     #IL_FIRST
         sec
         sbc     (self),y
-        cmp     mark_end
-        bcs     @write
         tax
+        lda     #0                      ; the line's one row
+        jsr     cursor_at               ; keeps X
+        cpx     mark_end
+        bcs     @write
+        lda     cursor_on
+        beq     @write
         lda     buf_code,x
         and     #$FF ^ REVERSED
         sta     buf_code,x

@@ -24,11 +24,12 @@
         .include "o65.inc"
 
         .export ext_add, ext_start_all, ext_count, ext_tag
-        .export ext_idle, device_ext, drive_message, device_take, device_message
+        .export ext_idle, ext_work, device_ext, drive_message, device_take, device_message
         .export ext_start_over, ext_has_kind
         .export idle_chain              ; for the tests
         .import kext_none
         .import io_lo, io_hi
+        .import file_work               ; dos.s's
 
         .import o65_give_back, frame_hook
         .importzp o65_handle, o65_text
@@ -585,13 +586,18 @@ ext_start_over:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; The idle chain, from the event loop when idle and from do_io: calls
-; each started extension's idle routine. Keeps all it needs on the stack,
-; as one may come here again. Changes r0 to r3.
+; The idle work, from the event loop when idle (jump table): the whole
+; files' (file_work: one that is done is told of, the next one begun),
+; then the idle chain. do_io comes to the chain alone (ext_work), so that
+; no file is begun between the requests of whoever waits there. The chain
+; calls each started extension's idle routine, and keeps all it needs on
+; the stack, as one may come here again. Changes r0 to r3.
 ;
 ; @return C  set (do_io counts on it)
 ; ------------------------------------------------------------------------
 ext_idle:
+        jsr     file_work
+ext_work:
         ldx     #0
 @link:
         ldy     idle_chain + 1,x

@@ -13,13 +13,15 @@
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
         .export cursor_start, cursor_stop, cursor_forget, send_message
+        .export cursor_at
         .import pointer_set
         .import end_asked, app_break    ; app.s
         .import cursor_on               ; shared.s
-        .export pending, io_deliver, cursor_view ; for the tests
+        .export pending, io_deliver, cursor_view, blink ; for the tests
 
         .importzp r1, self, target, event, ticks
         .import take_event, redraw, dirty_count, call_method, draw_view
+        .import flip_cell               ; draw.s
         .import io_take_reply, ext_idle
         .import timer_deliver           ; timer.s
         .import sound_follow            ; sound.s
@@ -45,6 +47,8 @@ BLINK = 20                      ; frames between changes of the cursor
 
 cursor_view:    .res 2          ; the view whose cursor blinks, or 0
 blink_from:     .res 1          ; ticks at the last change, its low byte
+cursor_cell:    .res 2          ; its cell in that view: the column, the row
+                                ; (cursor_at); a row from 128 on: not told
 
 command_set:      .res COMMAND_SET_SIZE
 commands_changed: .res 1        ; not 0 once the set changed
@@ -87,9 +91,10 @@ io_deliver:
 ; Waits for the next event and puts it in event (TProgram::getEvent): one
 ; put back first, then the queue's. While there is none, a changed
 ; command set is broadcast, replies are delivered (CM_IO_DONE), the
-; extensions do a piece of work, the cursor blinks, the sound follows the
-; active window, a timer event that is
-; due is sent (CM_TIMER), and dirty parts are drawn.
+; cursor blinks, the sound follows the active window, a timer event that
+; is due is sent (CM_TIMER), dirty parts are drawn, and the extensions do
+; a piece of work: last, as that may wait for a drive, and the screen
+; should be right by then.
 ; ------------------------------------------------------------------------
 get_event:
         ldy     end_asked               ; RUN/STOP+RESTORE, put off until now
@@ -124,13 +129,14 @@ get_event:
         ; Each reply as its own event.
         jsr     io_deliver
         bcs     get_event
-        jsr     ext_idle
         jsr     blink
         jsr     sound_follow
         jsr     timer_deliver
         lda     dirty_count
-        beq     get_event
+        beq     @work
         jsr     redraw
+@work:
+        jsr     ext_idle
         jmp     get_event
 @end:
         jmp     app_break
@@ -139,13 +145,15 @@ get_event:
 
 ; ------------------------------------------------------------------------
 ; Shows the blinking cursor of self, which has the focus, on at first.
-; Keeps self and X.
+; Where it is, self's draw tells (cursor_at). Keeps self and X.
 ; ------------------------------------------------------------------------
 cursor_start:
         lda     self
         sta     cursor_view
         lda     self+1
         sta     cursor_view + 1
+        lda     #$FF                    ; not told yet
+        sta     cursor_cell + 1
         lda     #1
         sta     cursor_on
         ; fall through
@@ -162,11 +170,7 @@ blink_now:
 ; Stops the blinking cursor, if it is self's. Keeps self and X.
 ; ------------------------------------------------------------------------
 cursor_stop:
-        lda     cursor_view
-        cmp     self
-        bne     cursor_kept
-        lda     cursor_view + 1
-        cmp     self+1
+        jsr     has_cursor
         bne     cursor_kept
         ; fall through
 
@@ -182,9 +186,39 @@ cursor_kept:
         rts
 
 ; ------------------------------------------------------------------------
-; Toggles the blinking cursor when its time has come and redraws its
-; view through the dirty parts, so a view in front is never drawn over.
-; Keeps self.
+; Tells, in self's draw, the cell its cursor is in, which the draw shows
+; reversed from what it is without the cursor while cursor_on is 1: when
+; the cursor blinks, that cell is reversed on the screen, and self is
+; not drawn. Until a draw has told, all of the view is drawn again for
+; each blink. A cell outside self (OUT_OF_SIGHT as its row): the cursor
+; is not shown, and nothing is done. From a view whose cursor is not the
+; one blinking it does nothing. Keeps X.
+;
+; @param X  the column, in self
+; @param A  the row
+; ------------------------------------------------------------------------
+cursor_at:
+        jsr     has_cursor
+        bne     cursor_kept
+        stx     cursor_cell
+        sta     cursor_cell + 1
+        rts
+
+; Z set: self is the view whose cursor blinks. Keeps A and X.
+has_cursor:
+        ldy     self
+        cpy     cursor_view
+        bne     @no
+        ldy     self+1
+        cpy     cursor_view + 1
+@no:
+        rts
+
+; ------------------------------------------------------------------------
+; Toggles the blinking cursor when its time has come: its cell is
+; reversed on the screen (flip_cell: not where a view in front covers
+; it). While no draw has told where that is (cursor_at), its view is
+; drawn again instead, through the dirty parts. Keeps self.
 ;
 ; The frames since the last change are counted in a byte, unsigned, so
 ; after a long wait without idling (a disk read) the next change comes
@@ -206,6 +240,11 @@ blink:
         lda     cursor_view
         ldx     cursor_view + 1
         jsr     with_view               ; the rest with self the view
+        ldy     cursor_cell + 1
+        bmi     @all
+        ldx     cursor_cell
+        jmp     flip_cell
+@all:
         jmp     draw_view
 @done:
         rts

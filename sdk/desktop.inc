@@ -103,3 +103,6 @@
         J       clip_done               ; the new one takes the old one's place
         J       clip_open               ; A/X the header, to read from; C empty, or no room
         J       clip_close              ; read
+
+        ; The blinking cursor's cell (program.s), from API_VERSION 28.
+        J       cursor_at               ; in a draw: X the column, A the row of self's cursor: its blink reverses that cell, with no draw
