@@ -43,6 +43,13 @@ F_OPEN          = 3             ; nothing yet: it is open, its part is next
 F_PASS          = 4             ; bytes before its part are passed over
 F_LAST          = $80           ; its last requests: the close, the status
 NAME_MAX        = 16            ; a file's name
+
+; A command to a drive waits its turn among the files, and in flight has a
+; place of its own after theirs, which is never open: so many times the
+; drive is asked for its status, when it is still busy each time.
+COMMAND_PLACE   = FP_SIZE * FILES_MAX
+ASKED_MAX       = 20
+        .assert STATUS_UNIT = UNIT_DOS && STATUS_MAX = COMMAND_STATUS, error, "request.inc's"
         .assert 3 + NAME_MAX + 4 <= STATUS_MAX, error, "a whole file's name is made in status_text"
 
         .segment "DATA"
@@ -74,7 +81,8 @@ status_text     = FRAME_RATE - STATUS_MAX - 1
 
 file_slot:  .res 1              ; which of files the one in flight is: 0,
                                 ; FP_SIZE
-files:      .res FP_SIZE * FILES_MAX
+files:      .res FP_SIZE * (FILES_MAX + 1) ; the last: a command's
+asks:       .res 1              ; times its status is still asked for
 
         .segment "RODATA"
 
@@ -137,16 +145,7 @@ dos_status:
         cmp     #IO_END + 1
         bcs     @no_answer
 
-        ldx     status_rq + RQ_ACTUAL   ; RETURNs become 0
-@end:
-        lda     #0
-        sta     status_text,x
-        dex
-        bmi     @check
-        lda     status_text,x
-        cmp     #KEY_RETURN
-        beq     @end
-@check:
+        jsr     status_ends
         lda     status_text
         cmp     #'2'                    ; C set from "20" on
         lda     #<status_text
@@ -157,6 +156,22 @@ dos_status:
         lda     #<no_answer             ; C set
         ldx     #>no_answer
         bcs     @text
+
+; ------------------------------------------------------------------------
+; Ends the status read with a 0, in place of its RETURNs.
+; ------------------------------------------------------------------------
+status_ends:
+        ldx     status_rq + RQ_ACTUAL
+@end:
+        lda     #0
+        sta     status_text,x
+        dex
+        bmi     @done
+        lda     status_text,x
+        cmp     #KEY_RETURN
+        beq     @end
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Reads a file, or a part of it, into a buffer, or writes one from it
@@ -180,6 +195,13 @@ dos_status:
 ; before it, the file is closed and opened again. A file is written from
 ; its start to its end only: a part written elsewhere is refused
 ; (IO_BAD_COMMAND).
+;
+; A block written on UNIT_DOS is no file but a command to the drive
+; (a request does: it needs no name): sent in its turn, with no file
+; opened or closed; then the drive's status is read, however long the
+; drive works (up to ASKED_MAX times the time the bus allows a drive),
+; and put where the command was, as text ending in 0 (COMMAND_STATUS + 1
+; bytes at most). RQ_ERROR is judged by that status as a file's.
 ;
 ; Two files are open at a time (FILES_MAX), each on a channel of its
 ; own, so that a program reads one and writes another in turns. One is
@@ -268,6 +290,9 @@ f_back:
         ldy     #FL_MORE
         lda     (r0),y
         beq     f_end
+        ldx     file_slot
+        cpx     #COMMAND_PLACE          ; (a command has no FL_MORE)
+        beq     f_end
         ldy     #RQ_ACTUAL
         lda     (r0),y
         pha
@@ -291,13 +316,6 @@ f_back:
 file_idle:
         rts
 
-        ; An open file with no program: its drive and channel, then as
-        ; any that ends, with no one to tell.
-f_gone:
-        stx     file_slot
-        jsr     f_units
-        ; fall through
-
         ; The file is closed and the drive's status read: its last
         ; requests. Its place is free from here.
 f_end:
@@ -306,9 +324,12 @@ f_end:
         sta     files + FP_DRIVE,x
         lda     #F_LAST
         sta     file_step
+        cpx     #COMMAND_PLACE          ; a command: nothing to close
+        beq     f_status
         lda     #<close_rq
         ldx     #>close_rq
         jsr     begin_io
+f_status:
         lda     #<status_rq
         ldx     #>status_rq
         jsr     begin_io
@@ -320,6 +341,11 @@ f_end:
         ; all of it read or written, and IO_TOO_LONG for a file that goes
         ; on after RQ_LENGTH bytes read.
 f_judge:
+        ldx     file_slot
+        cpx     #COMMAND_PLACE
+        bne     f_result
+        jmp     f_command
+f_result:
         lda     #0
         sta     file_flying + 1         ; its reply goes out now
         lda     open_rq + RQ_ERROR
@@ -356,6 +382,13 @@ file_set:
         ldy     #RQ_ERROR
         sta     (r0),y
         jmp     reply_now
+
+        ; An open file with no program: its drive and channel, then as
+        ; any that ends, with no one to tell.
+f_gone:
+        stx     file_slot
+        jsr     f_units
+        jmp     f_end
 
         ; No file in flight. An open file whose program is gone is
         ; closed. Else the first that waits goes: on with its file when
@@ -398,6 +431,15 @@ f_none:
         pla
         tax                             ; its place, or none (below 0)
         bcc     f_rts                   ; none waits
+        ldy     #RQ_UNIT                ; a command goes, whatever is open
+        lda     (r0),y
+        eor     #UNIT_DOS
+        bne     @file
+        ldx     #ASKED_MAX
+        stx     asks
+        ldx     #COMMAND_PLACE
+@file:
+        txa
         bpl     f_place
         ; fall through
 
@@ -441,6 +483,10 @@ f_work:
         lda     #IO_OK                  ; an open file was opened well; a new
         sta     open_rq + RQ_ERROR      ; one's open says how it was
         jsr     f_units
+        cpx     #COMMAND_PLACE          ; a command is sent as it is
+        bne     @unit
+        jmp     f_part
+@unit:
         ldy     #RQ_UNIT
         sta     (r0),y
         ; fall through
@@ -565,21 +611,54 @@ file_on:
 
 @opened:
         lda     pass_rq + RQ_LENGTH
-        beq     @part
+        beq     f_part
         lda     #F_PASS                 ; passed over, into the status's text
         sta     file_step
         lda     #<pass_rq
         ldx     #>pass_rq
         jmp     begin_io
 
-        ; The part itself.
-@part:
+        ; The part itself, or a command.
+f_part:
         lda     #F_PART
         sta     file_step
         lda     r0
         ldx     r0+1
         jsr     begin_io
         jmp     file_work               ; back already (a RAM disk): on
+
+; ------------------------------------------------------------------------
+; A command's status that did not come in time: the drive is still at it,
+; and is asked again. One that came goes to the program, where its command
+; was; then what came of it, as a file's.
+;
+; @param r0  the command's request
+; ------------------------------------------------------------------------
+f_command:
+        lda     status_rq + RQ_ERROR
+        cmp     #IO_TIMEOUT
+        bne     @came
+        dec     asks
+        beq     @out
+        jmp     f_status
+@came:
+        cmp     #IO_END + 1             ; no drive there: nothing to give
+        bcs     @out
+        jsr     status_ends
+        ldy     #RQ_DATA + 1
+        lda     (r0),y
+        tax
+        dey
+        lda     (r0),y
+        jsr     set_r1
+        ldy     #$FF
+@char:
+        iny
+        lda     status_text,y
+        sta     (r1),y
+        bne     @char
+@out:
+        jmp     f_result
 
 ; ------------------------------------------------------------------------
 ; Moves where the file in flight stands on.
@@ -634,7 +713,7 @@ file_drop:
         ldx     #>file_queue
         jsr     set_r1
         jsr     io_drop
-        ldx     #FP_SIZE * (FILES_MAX - 1)
+        ldx     #COMMAND_PLACE
 @place:
         lda     files + FP_BLOCK,x
         sta     r2

@@ -10,7 +10,8 @@
 ; and two files open at a time, each on its channel, worked on in the
 ; order their parts are asked for; and a file's block with its open, for
 ; the extension to see what a file written takes, and what the program
-; is told when the extension refuses it.
+; is told when the extension refuses it; and commands to a drive, sent as
+; files wait their turn, without one opened or closed.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -43,6 +44,7 @@ A_READ          = 14 * 16 + IO_READ
 A_WRITE         = 14 * 16 + IO_WRITE
 A_CLOSE         = 14 * 16 + IO_CLOSE
 A_STATUS        = 15 * 16 + IO_READ
+A_COMMAND       = 15 * 16 + IO_WRITE
 ANOTHERS        = 2 * 16 + IO_READ      ; the request named other
 ; The same of the second file open at a time: the channel below.
 OPEN_2          = 13 * 16 + IO_OPEN
@@ -95,6 +97,7 @@ twin:       .res 2              ; a block in another page than f6, its
                                 ; address ending as f6's
 room:       .res 512 + FL_SIZE  ; where it is
 count:      .res 1
+said:       .res COMMAND_STATUS + 2 ; a command, then its status
 
         .segment "DATA"
 
@@ -107,6 +110,8 @@ f4:     FILE_BLOCK 11, 'S', name1, buffer, 10, view     ; no such drive
 f5:     FILE_BLOCK 8, 'S', name1, buffer, 100, view     ; read in parts
 f6:     FILE_BLOCK 9, 'P', name2, buffer, 60, view      ; written in parts
 other:  REQUEST 8, 2, IO_READ, buffer, 4, 0
+c1:     REQUEST 8, UNIT_DOS, IO_WRITE, said, 5, view
+c2:     REQUEST 11, UNIT_DOS, IO_WRITE, said, 5, view   ; no such drive
 
         .segment "RODATA"
 
@@ -372,6 +377,7 @@ _main:
         jsr     two_open
         jsr     two_end
         jsr     open_says
+        jsr     commands
 
         lda     #0
         tax
@@ -2114,6 +2120,8 @@ two_end:
         EXPECT  logged, 1
         SERVED  0, A_STATUS
         EXPECT  log_dev, 9
+        EXPECT  status_text + 11, '0'   ; its RETURN is its end
+        EXPECT  status_text + 12, 0
         lda     #0
         sta     f5 + FL_MORE
         READ    f5
@@ -2505,6 +2513,240 @@ open_says:
         lda     #0
         sta     f6 + FL_MORE
         AT      f6, 0
+        rts
+
+; ------------------------------------------------------------------------
+; Commands: sent on the command channel, nothing opened or closed, the
+; status read and given to the program in the command's place, asked for
+; again while the drive is busy; in their turn, but not kept waiting by
+; open files; and cancelled.
+; ------------------------------------------------------------------------
+.macro SAID text, length
+        ldx     #length
+:       lda     text,x
+        cmp     #13
+        bne     :+
+        lda     #0
+:       cmp     said,x
+        beq     :+
+        lda     check
+        jmp     fail
+:       dex
+        bpl     :---
+        inc     check
+.endmacro
+
+commands:
+        ; 819 on: sent, its status after it, the program told; the text
+        ; without its RETURN.
+        FORGET
+        STATUS  s_scratch
+        WRITE   c1
+        AT_DRIVE 1
+        EXPECT  c1 + RQ_DONE, 0
+        SERVE   IO_OK, 5
+        SERVED  0, A_COMMAND, c1
+        EXPECT  log_len, 5
+        jsr     ext_idle
+        AT_DRIVE 1
+        NO_REPLY
+        SERVE   IO_END
+        SERVED  1, A_STATUS
+        EXPECT  log_dev + 1, 8
+        jsr     ext_idle
+        EXPECT  c1 + RQ_ERROR, IO_OK
+        EXPECT  c1 + RQ_UNIT, UNIT_DOS
+        SAID    s_scratch, 25
+        REPLY_IS c1
+        EXPECT  file_drive, 0
+        EXPECT  file_drive_2, 0
+        jsr     ext_idle
+        AT_DRIVE 0
+
+        ; What the drive says is the error, and the text comes with it.
+        STATUS  s_full
+        WRITE   c1
+        SERVE   IO_OK, 5
+        jsr     ext_idle
+        SERVE   IO_END
+        jsr     ext_idle
+        EXPECT  c1 + RQ_ERROR, IO_DRIVE
+        SAID    s_full, 18
+        REPLY_IS c1
+        STATUS  s_missing
+        WRITE   c1
+        SERVE   IO_OK, 5
+        jsr     ext_idle
+        SERVE   IO_END
+        jsr     ext_idle
+        EXPECT  c1 + RQ_ERROR, IO_NO_FILE
+        REPLY_IS c1
+
+        ; A drive that is still at it: asked again, the program told of
+        ; nothing meanwhile; the status that comes then counts.
+        FORGET
+        STATUS  s_ok
+        lda     #'x'
+        sta     said
+        WRITE   c1
+        SERVE   IO_OK, 5
+        jsr     ext_idle
+        SERVE   IO_TIMEOUT
+        jsr     ext_idle
+        AT_DRIVE 1
+        NO_REPLY
+        EXPECT  said, 'x'
+        SERVE   IO_TIMEOUT
+        jsr     ext_idle
+        SERVE   IO_END
+        SERVED  3, A_STATUS
+        jsr     ext_idle
+        EXPECT  c1 + RQ_ERROR, IO_OK
+        REPLY_IS c1
+
+        ; But not for ever: 20 times, and nothing is given.
+        lda     #'x'
+        sta     said
+        WRITE   c1
+        SERVE   IO_OK, 5
+        lda     #20
+        sta     twin
+@busy:
+        jsr     ext_idle
+        NO_REPLY
+        dec     check                   ; (one check, however many)
+        SERVE   IO_TIMEOUT
+        dec     twin
+        bne     @busy
+        inc     check
+        jsr     ext_idle
+        AT_DRIVE 0
+        EXPECT  c1 + RQ_ERROR, IO_TIMEOUT
+        EXPECT  said, 'x'
+        REPLY_IS c1
+
+        ; A command that was not taken is said to have failed, whatever
+        ; the status after it; no drive: that.
+        WRITE   c1
+        SERVE   IO_TIMEOUT
+        jsr     ext_idle
+        SERVE   IO_END
+        jsr     ext_idle
+        EXPECT  c1 + RQ_ERROR, IO_TIMEOUT
+        REPLY_IS c1
+        lda     #'x'
+        sta     said
+        WRITE   c2
+        AT_DRIVE 0
+        EXPECT  c2 + RQ_ERROR, IO_NO_DEVICE
+        EXPECT  said, 'x'
+        REPLY_IS c2
+
+        ; A drive that does its work at once (a RAM disk).
+        inc     at_once
+        STATUS  s_ok
+        WRITE   c1
+        EXPECT  c1 + RQ_DONE, 1
+        EXPECT  c1 + RQ_ERROR, IO_OK
+        dec     at_once
+        REPLY_IS c1
+
+        ; With both places taken by open files a command goes all the
+        ; same, and leaves them as they are.
+        lda     #1
+        sta     f5 + FL_MORE
+        sta     f6 + FL_MORE
+        AT      f5, 0
+        AT      f6, 0
+        READ    f5
+        SERVE   IO_OK
+        SERVE   IO_OK, 100
+        jsr     ext_idle
+        REPLY_IS f5
+        WRITE   f6
+        SERVE   IO_OK
+        SERVE   IO_OK, 60
+        jsr     ext_idle
+        REPLY_IS f6
+        FORGET
+        WRITE   c1
+        AT_DRIVE 1
+        SERVE   IO_OK, 5
+        SERVED  0, A_COMMAND, c1
+        jsr     ext_idle
+        SERVE   IO_END
+        SERVED  1, A_STATUS
+        jsr     ext_idle
+        REPLY_IS c1
+        EXPECT  file_drive, 8
+        EXPECT  file_drive_2, 9
+        EXPECT  file_at, 100
+        EXPECT  file_at_2, 60
+
+        ; In its turn: behind a part under way, and the part asked for
+        ; after it behind the command.
+        FORGET
+        READ    f5
+        WRITE   c1
+        WRITE   f6
+        AT_DRIVE 1
+        SERVE   IO_OK, 100
+        SERVED  0, A_READ, f5
+        jsr     ext_idle
+        REPLY_IS f5
+        jsr     ext_idle
+        SERVE   IO_OK, 5
+        SERVED  1, A_COMMAND, c1
+        AT_DRIVE 0
+        jsr     ext_idle
+        SERVE   IO_END
+        jsr     ext_idle
+        REPLY_IS c1
+        jsr     ext_idle
+        SERVE   IO_OK, 60
+        SERVED  3, WRITE_2, f6
+        jsr     ext_idle
+        REPLY_IS f6
+
+        ; Cancelled at the drive, and while its status is read: no one
+        ; is told, the open files stay, and the next command goes.
+        FORGET
+        WRITE   c1
+        CANCEL  c1
+        AT_DRIVE 0
+        EXPECT  file_flying + 1, 0
+        WRITE   c1
+        SERVE   IO_OK, 5
+        jsr     ext_idle
+        CANCEL  c1
+        EXPECT  file_flying + 1, 0
+        lda     #'x'
+        sta     said
+        SERVE   IO_END
+        jsr     ext_idle
+        NO_REPLY
+        EXPECT  said, 'x'
+        WRITE   c1
+        SERVE   IO_OK, 5
+        SERVED  2, A_COMMAND, c1
+        jsr     ext_idle
+        SERVE   IO_END
+        jsr     ext_idle
+        REPLY_IS c1
+        EXPECT  file_drive, 8
+        EXPECT  file_drive_2, 9
+        CANCEL  f5
+        CANCEL  f6
+        jsr     ext_idle
+        SERVE   IO_OK
+        SERVE   IO_OK
+        jsr     ext_idle
+        SERVE   IO_OK
+        SERVE   IO_OK
+        jsr     ext_idle
+        NO_REPLY
+        EXPECT  file_drive, 0
+        EXPECT  file_drive_2, 0
         rts
 
 ; Counts the requests at the drive, into count.

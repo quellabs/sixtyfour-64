@@ -121,6 +121,18 @@ FL_ROOM         = RQ_SIZE + 4   ; 2: a file written in parts: what it will
                                 ;    they are); 0: not known
 FL_SIZE         = RQ_SIZE + 6
 
+; A DOS command (S0:name, R0:new=old, V0) sent without waiting for it:
+; write_file with a REQUEST on UNIT_DOS, RQ_DATA the command and
+; RQ_LENGTH its length. It waits its turn among the files, and its view
+; is told when the drive has done it, however long that takes. RQ_ERROR
+; is then IO_OK, or by the drive's status (20 and up) IO_NO_FILE (62) or
+; IO_DRIVE, or IO_NO_DEVICE or IO_TIMEOUT when no status came. Where the
+; command was is the status, as text ending in 0, whenever one came: the
+; buffer has COMMAND_STATUS + 1 bytes, and stays the request's until its
+; view is told.
+UNIT_DOS   = 15            ; a drive's command channel
+COMMAND_STATUS   = 40            ; the most a status is long
+
 UNIT_FILES      = 14            ; the kernel's own, and the one below it:
                                 ; read_file, write_file
 UNIT_FAST       = $40           ; IO_OPEN: read fast if the drive can

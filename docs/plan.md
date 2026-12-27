@@ -6672,17 +6672,89 @@ under way, one of the copies having left a stray blinking cursor.)
 - *Left:* a Cancel button for each copy (not built: four more buttons
   and their code). The box after a copy that failed does not name the
   file, and comes with the next key or click in one of the filer's
-  windows. A copy that fails halfway leaves what was written. A copy
-  stopped that was to replace a file leaves neither. A document opened
-  from `FILER` waits for the copy under way, as two files are open.
+  windows. A copy that fails halfway leaves what was written, and one
+  stopped that was to replace a file leaves neither (both ended below).
+  A document opened from `FILER` waits for the copy under way, as two
+  files are open.
   Taking a stopped copy off its disk waits for the drive.
 
-**Left.** The directory, DOS commands, the status and an application's
-start still wait, in `FILER` and the libraries; `EXTMANAGER` too. A DOS
-command that keeps a drive busy for more than 15 s (Delete, above) gets
-the wrong answer; a kernel call that sends the command, does not wait,
-and tells the program with the drive's status when it is done would end
-both.
+**Commands that are not waited for, and copies under a name of their own**
+(2026-12-27, after the above: what it left.)
+
+- *The kernel's call.* `write_file` with a request on `UNIT_DOS` (15) is
+  a command to the drive. It waits its turn among the files, takes
+  neither of their two places, and is sent as it is; then the drive's
+  status is read. A drive still at work answers that with `IO_TIMEOUT`
+  after 15 s and is asked again, 20 times at most (some 5 minutes). The
+  status goes where the command was. `API_VERSION` 32; 97 bytes of the
+  kernel and 8 of its variables. The waiting `dos_command` is as it was.
+- *`FILER`'s Delete and Rename* use it: the busy pointer shows, the
+  desktop goes on, one command at a time, and no drive's window closes
+  meanwhile. A file of 140 blocks deleted on a 1541: 27 s to the new
+  list, with no "The drive does not answer."
+- *A copy* is written as `UNFINISHED COPY` and gets its name when it is
+  whole (`R0:`). When the drive says 63, there is a file of that name:
+  that one is deleted (`S0:`) and the copy named again. So what a copy is
+  to replace stays until the copy is whole, at Cancel, a failure or a
+  disk taken out. A copy stopped or failed is deleted; what cannot be is
+  there under that name, and the next copy to that disk takes its place.
+  If the drive fails between the delete and the second naming, the copy
+  is kept under that name. A locked file (63 again) stays, the copy goes.
+- *Names.* A copy's name with `*`, `?`, `,`, `:` or `=` is refused, as
+  `S0:` would delete by it; so is `UNFINISHED COPY`, and a file of that
+  name has to be renamed before it is copied.
+- *A fault found: copies on a 1581's own drive were wrong, with nothing
+  said.* The listing `IEC` asks for the blocks free, before the copy's
+  open, made the 1581 lose its place in the file being read: from the
+  third block on it gave the disk's own blocks (5,000 bytes came out as
+  2,032). A 1541 has no such trouble. `IEC` now follows one rule for all
+  drives: a drive is asked only while no file is open there, so also
+  before a file to be read in parts is opened. The count is kept for
+  each drive, and what a file written gets comes off it. A file read in
+  parts takes the listing's time longer to begin (two to three seconds
+  on a 1541).
+- *`FILER`'s windows in memory.* With all this `CALC64` no longer started
+  after `FILER` and `NOTEPAD` ("Not enough memory for DECIMAL"). The
+  records of five drives' windows, 117 bytes each, were there from the
+  start; now each is made in a block of its own when its drive is opened
+  first (`make_window`), and kept until `FILER` ends. The three
+  applications start in both orders again. The margin is small: the
+  largest free piece before `CALC64` is loaded is 11,588 bytes, and
+  11,392 was too little (12,026 before all this).
+- *Seen in VICE,* files read back with c1541:
+
+  | | |
+  |---|---|
+  | 5,000 bytes copied over a file of 1,867, on a 1541's own drive | 54 s; right; 269 blocks free, and the same after a validate |
+  | the same, Cancel halfway | the old file as it was; no block lost |
+  | the same on a 1581's own drive | right (wrong before, above) |
+  | copied over a file on a second 1541 | right; its open window lists the new size |
+  | the second disk taken out halfway | the box; on it the old file as it was, and `UNFINISHED COPY` not closed |
+  | another copy to that disk | right; 13 blocks stay taken until a validate |
+  | a disk with 19 blocks free, a file of 20 copied on its own drive, 1541 and 1581 | "There is no room on the disk.", nothing written |
+
+  Not tried there: the RAM disk (its rename, 63 and delete have their
+  unit test), and a real drive.
+- *Tests.* `test_file` and `test_filer` have the commands, each way a
+  copy ends, the names refused, and a drive's window made. Of 347 ways of
+  breaking the new code of the kernel and `FILER` 343 fail a check.
+  `IEC` has no unit test: VICE only. All 48 unit tests pass.
+- *Sizes.* `FILER` 4,002 bytes on the disk (3,606), `IEC` 5,031 (4,877),
+  the system 10,548 (8,167 packed); 250 bytes of the kernel's high area
+  are free.
+- *Left:* the box after a failed copy, which does not name the file and
+  waits for a `FILER` window to have the focus; a document opened during
+  a copy; a validate in `FILER`.
+- *Open: a program started from a 1581 sometimes does not load.* In VICE,
+  `FILER` started from a 1581 as drive 8, over and over from one
+  snapshot of the desktop, at different moments: 2 of 39 starts ended
+  with "could not be started" (once "It needs DIRECTORY"). Without the
+  changes above it was 2 of 15, and there the system stopped. The cause
+  is not known. Not counted on a 1541, nor tried on a real drive.
+
+**Left.** The directory, the status and an application's start still
+wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
+commands.
 
 ## Risks
 

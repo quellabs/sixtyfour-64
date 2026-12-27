@@ -65,6 +65,7 @@ PATIENCE        = 250           ; ticks the other side may take to get ready
 ROUNDS          = 3             ; and so many times that, when it is busy
 ROOM_NAME       = 4             ; the characters of the listing asked for
 NO_FILE         = $FF           ; a name no file has
+UNKNOWN         = $FF           ; kept_hi: more blocks than a drive has
 
         .segment "TAG"
 
@@ -122,6 +123,9 @@ room        = need + 3          ; and the most one may have there
 spare:      .res 3              ; remaining's
 free:       .res 2              ; the drive's blocks free: the number of
                                 ; the listing's last line so far
+kept_lo:    .res 8              ; each device's blocks free when it was
+kept_hi:    .res 8              ; asked last, less what files written
+                                ; since were given; UNKNOWN
 w_dev:      .res 2              ; the kernel's two channels: the drive a
                                 ; file is written to there, or 0,
 w_most:     .res 6              ; how long it may get, in bytes (the low
@@ -909,13 +913,19 @@ open_now:
 ; refused with it, so that nothing goes to a channel that is not open.
 ; A file that fits is opened, RQ_FILE made 0 so that it is not looked at
 ; again, and what it takes is kept for it (w_most) until it is closed:
-; write_part sends no part that goes past it, and a file opened on the
-; other channel meanwhile, to the same disk, gets what is left beside
-; it. A file in parts whose program does not say what it takes has all
-; there is, as far as it goes.
+; write_part sends no part that goes past it. A file in parts whose program
+; does not say what it takes has all there is, as far as it goes.
 ;
 ; A listing that does not come to its end, or has no two lines, refuses
 ; nothing, and nothing is kept.
+;
+; A drive is asked only while no file of the kernel's is open there: a
+; 1581 loses its place in an open file for a listing, and gives the disk's
+; own blocks as the file's from then on. So it is asked before a file to
+; be read in parts (FL_MORE) is opened too, as that one stays open, and
+; the blocks free are kept (kept); what a file written gets comes off
+; them. A file opened to be written while another is open is held to what
+; is left of them.
 ;
 ; @param r0  the request worked on: an IO_OPEN without UNIT_FAST
 ; @return C  clear: it is opened now; set: not now, or not at all
@@ -935,9 +945,26 @@ ask_room:
         ldy     #RQ_COMMAND
         lda     (r1),y
         cmp     #IO_WRITE
-        bne     open_now
+        beq     @written
+
+        ; Read: asked now if it cannot be while the file is open.
+        ldy     #FL_MORE
+        lda     (r1),y
+        beq     @now
+        ldx     device
+        lda     files - 8,x
+        bne     @now
+        lda     asked
+        bne     @counted
+        jmp     @ask
+@counted:
+        jsr     keep_count
+        jmp     @open
+@now:
+        jmp     open_now
 
         ; What the file takes, in bytes. 0: its program does not say.
+@written:
         ldy     #FL_MORE
         lda     (r1),y
         beq     @whole
@@ -963,6 +990,18 @@ ask_room:
         ; here again when they are done.
         lda     asked
         bne     @answer
+        ldx     device
+        lda     files - 8,x
+        beq     @ask
+        lda     kept_lo - 8,x           ; a file is open there: by what
+        sta     free                    ; was kept
+        lda     kept_hi - 8,x
+        sta     free + 1
+        cmp     #UNKNOWN
+        beq     @open
+        bne     @most                   ; always
+@ask:
+        lda     #0
         inc     asked
         sta     room_open + RQ_ACTUAL   ; (A 0) the name from its start,
         sta     room_read + RQ_ACTUAL   ; and the listing from its own
@@ -994,18 +1033,13 @@ ask_room:
         ; The listing is in: read to its end, the disk's name and the
         ; blocks free, two lines at least, or nothing is known.
 @answer:
-        lda     #0
-        sta     asked
-        lda     room_read + RQ_ERROR
-        eor     #IO_END
-        bne     @open
-        lda     lines
-        cmp     #2
-        bcc     @open
+        jsr     keep_count
+        bcs     @open
 
         ; The most a file there may have: 254 bytes a block, less one,
         ; as the drive takes the block after a full one. That is
         ; 256 * free - 2 * free - 1.
+@most:
         lda     free
         asl     a
         sta     spare
@@ -1025,39 +1059,10 @@ ask_room:
         lda     free + 1
         sbc     spare + 2
         sta     room + 2
-        bcc     @none                   ; no block free
-
-        ; A file written to this disk on the other channel has what it
-        ; may still take, and a block with that: the one it is in.
-        jsr     slot
-        txa
-        eor     #1
-        tax
-        lda     w_dev,x
-        cmp     device
-        bne     @alone
-        jsr     remaining
-        bcc     @alone
-        ldx     #<-3                    ; (C set)
-@less:
-        lda     a:room + 3 - 256,x
-        sbc     a:spare + 3 - 256,x
-        sta     a:room + 3 - 256,x
-        inx
-        bne     @less
-@none:
-        bcc     @full
-        lda     room + 1
-        bne     @page
-        lda     room + 2
-        beq     @full
-        dec     room + 2
-@page:
-        dec     room + 1
+        bcc     @full                   ; no block free
 
         ; Said: no more than there is. Not said: all there is (Y: which
         ; of the two is kept for it).
-@alone:
         ldy     #0
         lda     need
         ora     need + 1
@@ -1089,6 +1094,7 @@ ask_room:
         iny
         lda     (r0),y
         sta     w_fb_hi,x
+        jsr     grant
         jmp     @open
 
 @full:
@@ -1110,6 +1116,72 @@ ask_room:
         jsr     finish
 @refused:
         sec
+        rts
+
+; ------------------------------------------------------------------------
+; The listing is in: the device's blocks free are kept, or UNKNOWN: it was
+; not read to its end, or lacks the disk's name or the blocks free.
+;
+; @return C  set when they are not known; else free is them
+; ------------------------------------------------------------------------
+keep_count:
+        lda     #0
+        sta     asked
+        ldx     device
+        lda     room_read + RQ_ERROR
+        eor     #IO_END
+        bne     @unknown
+        lda     lines
+        cmp     #2
+        bcc     @unknown
+        lda     free
+        sta     kept_lo - 8,x
+        lda     free + 1
+        sta     kept_hi - 8,x
+        clc
+        rts
+@unknown:
+        lda     #UNKNOWN
+        sta     kept_hi - 8,x
+        sec
+        rts
+
+; ------------------------------------------------------------------------
+; Takes what a file written gets off the blocks kept for its device: for
+; need bytes at most a 256th of them, a 128th of that and two. All there
+; are when its program did not say (need 0).
+;
+; Changes need.
+; ------------------------------------------------------------------------
+grant:
+        ldx     device
+        lda     need
+        ora     need + 1
+        ora     need + 2
+        beq     @all
+        lda     need + 1
+        asl     a
+        lda     need + 2
+        rol     a
+        clc
+        adc     #2
+        adc     need + 1                ; (C clear: a file has some
+        sta     need + 1                ; 3,200 blocks at most)
+        bcc     @take
+        inc     need + 2
+@take:
+        lda     kept_lo - 8,x
+        sec
+        sbc     need + 1
+        sta     kept_lo - 8,x
+        lda     kept_hi - 8,x
+        sbc     need + 2
+        bcs     @set
+@all:
+        lda     #0
+        sta     kept_lo - 8,x
+@set:
+        sta     kept_hi - 8,x
         rts
 
 ; ------------------------------------------------------------------------

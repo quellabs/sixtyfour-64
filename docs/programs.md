@@ -257,7 +257,22 @@ the command, Y its length) sends one and reads the status; `dos_status`
 (A the drive) reads it alone. Both leave r1 at the status as text,
 ending in 0, and C set when it is an error (20 and up) or the drive did
 not answer; `jsr dos_status` then `lda r1`/`ldx r1 + 1`/`jmp error_box`
-shows it as the drive gives it. `drive_known` (A the device) says
+shows it as the drive gives it. Both wait for the drive.
+
+To go on meanwhile, give `write_file` a request on `UNIT_DOS` with the
+command: it returns at once, and the reply view gets `CM_IO_DONE` when
+the drive has done it, however long that takes.
+
+```asm
+delete:     REQUEST 8, UNIT_DOS, IO_WRITE, text, TEXT_LEN, view ; "S0:NOTES"
+```
+
+`RQ_ERROR` is then `IO_OK`, `IO_DRIVE` (or `IO_NO_FILE`) for an error the
+drive's status tells, or `IO_NO_DEVICE` or `IO_TIMEOUT` when none came.
+The status, as text ending in 0, takes the command's place, so the
+buffer has `COMMAND_STATUS` + 1 bytes and is left alone until then.
+
+`drive_known` (A the device) says
 whether a drive answered when the system started.
 
 `do_io` and `load_file` return when the drive's work is done; until then

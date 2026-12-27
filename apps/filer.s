@@ -32,6 +32,16 @@
 ; windows. Its Cancel gives all of them up; a copy stopped halfway is
 ; taken off its disk again.
 ;
+; A copy is written under a name of its own (part_name) and gets the name
+; asked for when it is whole. So a file it is to replace stays as it was
+; until then, whatever happens to the copy: only when the drive says that
+; there is a file of that name is it deleted, and the copy then renamed.
+; A copy that fails is taken off its disk; what cannot be (the disk is
+; out) is there under that name, and the next copy to it takes its place.
+;
+; DOS commands (Delete, Rename, and a copy's) are not waited for either:
+; the kernel sends them and tells the window (UNIT_DOS, request.inc).
+;
 ; The files are listed by name; the View menu lists them by type or as on
 ; the disk instead, or the largest first, in every window (DIRECTORY's DIR_SORT, which does not
 ; read the disk again).
@@ -85,6 +95,14 @@ J_TYPE          = J_TO + 1      ; 1: the type's first letter
 J_BLOCKS        = J_TYPE + 1    ; 2: the file's blocks: the copy's room
 JOB_SIZE        = J_BLOCKS + 2
         .assert JOBS * JOB_SIZE < 256, error, "the copies are indexed with a byte"
+
+; The commands for a copy that is written (tidying), in their order: it
+; gets its name; when there is a file of that name, that one is deleted
+; and the copy named again. T_OFF: it is given up, and deleted.
+T_NAME          = 1
+T_OLD           = 2
+T_AGAIN         = 3
+T_OFF           = 4
 MARK_LEN        = .strlen(DOC_MARK)
 HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
                                 ; application, its space too
@@ -93,24 +111,20 @@ HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
 
         APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
-; A drive's window: its list box and scroll bar, then which drive window
-; it is (DRIVE_INDEX). Every drive's opens at the same place.
-.macro DRIVE_WINDOW number
-        WINDOW_OF filer_class, 1, 1, 26, 16, .ident(.sprintf("title%d", number)), WF_ALL, menu_list, 0
-        LIST_BOX 1, 1, 23, 14, .ident(.sprintf("bar%d", number)), GF_GROW_SIZE, draw_size
-.ident(.sprintf("bar%d", number)):
-        SCROLL_BAR 24, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
-        .byte   number
-.endmacro
-
         .segment "DATA"
 
-window0:    DRIVE_WINDOW 0
-window1:    DRIVE_WINDOW 1
-window2:    DRIVE_WINDOW 2
-window3:    DRIVE_WINDOW 3
-window4:    DRIVE_WINDOW 4
-DRIVE_SIZE  = window1 - window0
+; A drive's window, as each is before it is made (make_window): its list
+; box and scroll bar, then which drive window it is (DRIVE_INDEX). Every
+; drive's opens at the same place.
+pattern:
+        WINDOW_OF filer_class, 1, 1, 26, 16, 0, WF_ALL, menu_list, 0
+        LIST_BOX 1, 1, 23, 14, 0, GF_GROW_SIZE, draw_size
+        SCROLL_BAR 24, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
+        .byte   0
+DRIVE_SIZE  = * - pattern
+.if DRIVE_SIZE > 128
+        .error "make_window counts its bytes down with bpl"
+.endif
 DRIVE_INDEX = DRIVE_SIZE - 1                                    ; which one it is
 BAR         = DRIVE_INDEX - SCROLLBAR_SIZE                      ; its bar
 LIST        = BAR - LISTBOX_SIZE                                ; its list box
@@ -155,14 +169,21 @@ jobs_cancel: BUTTON JOBS_W + 2, JOBS - 1, 10, cancel_text, CM_CANCEL, 0
 ; of the copies asked for, by the names it has, and tell the copy window.
 ; look's drive and the window to tell are filled in each time; so are
 ; the two's drives, type and block, and how long the part written is.
-; The filer tells the three apart by their addresses' low bytes (told).
+; asked is the user's DOS command, tidy the one for the copy that goes,
+; each with its text after it, which the drive's status takes the place
+; of. The filer tells the five apart by their addresses' low bytes (told).
 look:       FILE_BLOCK 8, DIR_SEQ, doc_name, head, HEAD, 0
 from:       FILE_BLOCK 8, 0, jobs + J_FROM, 0, COPY_BLOCK, jobs_window, 1
-copy:       FILE_BLOCK 8, 0, jobs + J_NAME, 0, 0, jobs_window
+copy:       FILE_BLOCK 8, 0, part_name, 0, 0, jobs_window
+asked:      REQUEST 8, UNIT_DOS, IO_WRITE, asked_text, 0, 0
+asked_text: .res COMMAND_STATUS + 1
+tidy:       REQUEST 8, UNIT_DOS, IO_WRITE, tidy_text, 0, jobs_window
+tidy_text:  .res COMMAND_STATUS + 1
+        .assert COMMAND_MAX <= COMMAND_STATUS, error, "a command must fit"
 copying     = from + RQ_DATA + 1 ; not 0 while copies are asked for: the
                                 ; block of memory they go through
         .assert COPY_BLOCK < 256, error, "a part's length is one byte (told)"
-.if copy - look > 255
+.if tidy_text + COMMAND_STATUS + 1 - look > 255
         .error "told tells the files apart by their low bytes"
 .endif
 
@@ -200,7 +221,6 @@ jobs_class:
         .word   view_draw, jobs_handle_event, window_set_state
         .word   group_change_bounds, group_valid, view_shutdown
 
-windows:    .word window0, window1, window2, window3, window4
 
 ; The copies asked for, as the copy window's list has them, and where
 ; each one is.
@@ -273,6 +293,10 @@ no_room:        .byte "There is not enough memory.", 0
 list_full:      .byte "No more copies can wait.", 0
 no_space:       .byte "There is no room on the disk.", 0
 own_name:       .byte "The copy needs another name.", 0
+part_name:      .byte "UNFINISHED COPY", 0 ; a copy's, until it is whole
+not_whole:      .byte "Give this file another name first.", 0
+wild:           .byte "*?,:="          ; in no copy's name: a drive takes
+WILD            = * - wild              ; them for more than a name
 mark:           .byte DOC_MARK
 notepad_name:   .byte "NOTEPAD", 0
 dir_name        = need_1        ; the tag's names
@@ -282,6 +306,8 @@ bar_name        = need_3
         .segment "BSS"
 
 owner:      .res 1
+windows:    .res 2 * WINDOWS    ; the drives' windows: a block each, made
+                                ; when it is opened first; 0 before that
 block_lo:   .res WINDOWS        ; each window's directory: a block, or 0
 block_hi:   .res WINDOWS
 table_lo:   .res WINDOWS        ; and the table of its names
@@ -307,16 +333,18 @@ sum:        .res 2              ; and what there is towards the next
 .if cells - stopping <> 1 || sum - stopping <> 2
         .error "start_copy clears the four"
 .endif
-relist:     .res WINDOWS + 1    ; not 0: the window's drive got a copy,
-                                ; and is to be listed again (the last:
-                                ; a drive with no window)
+tidying:    .res 1              ; what tidy is under way for (T_)
+ordered:    .res 1              ; not 0: asked is under way
+relist:     .res WINDOWS + 1    ; not 0: the window's drive changed, and
+                                ; is to be listed again (the last: a
+                                ; drive with no window)
 saying:     .res 2              ; what a box is still to say (settle); high
                                 ; byte 0: nothing
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Starts the filer: finds its widgets, builds its windows and opens the
+; Starts the filer: finds its widgets, builds its dialogs and opens the
 ; drive asked for; if that drive did not answer at start, says so and
 ; ends.
 ;
@@ -331,12 +359,6 @@ init:
 @first:
         pha                             ; the window to open
         jsr     find_widgets
-@window:                                ; index starts at 0 (BSS)
-        jsr     put_together
-        inc     index
-        lda     index
-        cmp     #WINDOWS
-        bcc     @window
         jsr     put_dialogs
 
         pla
@@ -391,11 +413,53 @@ bar_class:  .res 2              ; SCROLLBAR's, right after (put_part)
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Builds window index: its frame, list box and bar, the list current.
-; Not on the desktop yet.
+; Makes window index, in a block of its own that it keeps until the filer
+; ends: its frame, list box and bar, the list current. Not on the desktop
+; yet.
+;
+; @return self  the window; C  set when there is no memory
 ; ------------------------------------------------------------------------
-put_together:
-        jsr     window_to_self
+make_window:
+        lda     #DRIVE_SIZE
+        ldx     #0
+        ldy     owner
+        jsr     mem_new_block
+        bcs     @done
+        sta     self
+        stx     self + 1
+        lda     index
+        asl     a
+        tax
+        lda     self
+        sta     windows,x
+        lda     self + 1
+        sta     windows + 1,x
+        ldy     #DRIVE_SIZE - 1
+@byte:
+        lda     pattern,y
+        sta     (self),y
+        dey
+        bpl     @byte
+        ldy     #DRIVE_INDEX
+        lda     index
+        sta     (self),y
+        ldy     #W_TITLE                ; its name in the copy dialog, with
+        lda     drive_items,x           ; the space before that
+        sec
+        sbc     #1
+        sta     (self),y
+        iny
+        lda     drive_items + 1,x
+        sbc     #0
+        sta     (self),y
+        lda     #BAR
+        jsr     part_to_target
+        ldy     #LIST + LB_BAR
+        lda     target
+        sta     (self),y
+        iny
+        lda     target + 1
+        sta     (self),y
         jsr     window_init
         lda     #LIST
         ldx     #0
@@ -404,7 +468,10 @@ put_together:
         ldx     #bar_class - list_class
         jsr     put_part
         lda     #0
-        jmp     select_next
+        jsr     select_next
+        clc
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Gives the view A bytes into self its class and inserts it.
@@ -472,8 +539,10 @@ window_to_self:
         sta     self
         lda     windows + 1,x
         sta     self + 1
+        beq     @done                   ; not made yet
         ldy     #V_OWNER + 1
         lda     (self),y
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -592,7 +661,8 @@ app_opened:
 ; open. Keeps self.
 ;
 ; @param A  the window (drive_to_window)
-; @return C  set when the drive did not answer at start (said so)
+; @return C  set when the drive did not answer at start, or there is no
+;            memory for its window (said so)
 ; ------------------------------------------------------------------------
 open_drive:
         sta     index
@@ -605,6 +675,11 @@ open_drive:
         jsr     select
         jmp     @back
 @open:
+        lda     self + 1
+        bne     @made
+        jsr     make_window
+        bcs     @no_room
+@made:
         jsr     read_list
         lda     self
         ldx     self + 1
@@ -614,6 +689,11 @@ open_drive:
         POP_SELF
         clc
         rts
+@no_room:
+        POP_SELF
+        lda     #<no_room
+        ldx     #>no_room
+        jmp     error_box
 
 ; ------------------------------------------------------------------------
 ; Says the drive did not answer at start.
@@ -657,11 +737,12 @@ read_list:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Shows the arrow pointer again; not while a document is looked at, which
-; the busy pointer says until it is opened.
+; Shows the arrow pointer again; not while a document is looked at, or the
+; user's command is under way, which the busy pointer says.
 ; ------------------------------------------------------------------------
 arrow:
         lda     looking
+        ora     ordered
         bne     busy
         lda     #POINTER_ARROW
         .byte   $2C                     ; bit abs: skips the lda
@@ -716,14 +797,21 @@ open_document:
 ; ended with it; a part written moves its bar on (step) and is followed
 ; by the next one read.
 ;
-; A copy that is to stop (Cancel) stops here, at its next part. With
-; nothing of it written that is all; else its file is closed, by a last
-; part of one byte, and when the kernel tells of that, taken off its
-; disk again (S0:name): closed, so the disk needs no validating after.
-; The one byte is for the 1541, which takes the next block as soon as
-; one is full and keeps it, in no file, when the file is closed there.
+; A copy that is to stop (Cancel, or its file cannot be read on) stops
+; here, at its next part. With nothing of it written that is all; else
+; its file is closed, by a last part of one byte, and when the kernel
+; tells of that, taken off its disk again (T_OFF): closed, so the disk
+; needs no validating after. The one byte is for the 1541, which takes
+; the next block as soon as one is full and keeps it, in no file, when
+; the file is closed there. One that could not be written is taken off
+; as well.
 ;
-; After the last part, or when one failed, the file still open is closed
+; After its last part it gets its name (T_NAME and on). Cancel still ends
+; it until the file it replaces is to go; from there on it is finished.
+; When the drive does not name it although that file is gone, the copy
+; stays as it is, being all there is.
+;
+; Then the file still open, if any, is closed
 ; (io_cancel; the kernel closed the other), the copy leaves the list,
 ; and the next one that waits goes. With none left the memory is given
 ; back; the copy window closes then (jobs_handle_event). What is to be
@@ -742,91 +830,163 @@ told:
         cmp     #<from
         beq     @read
         cmp     #<copy
-        beq     @written
+        beq     copy_written
+        cmp     #<tidy
+        beq     @tidied
+        cmp     #<asked
+        beq     @ordered
         cmp     #<look
         bne     @done
         inc     looking                 ; read: to be opened
 @done:
+        rts
+@tidied:
+        jmp     tidied
+
+        ; The user's command is done: its drive is listed again, and what
+        ; the drive said of it shown when that is an error.
+@ordered:
+        dec     ordered
+        jsr     arrow
+        lda     asked + RQ_DEVICE
+        jsr     drive_changed
+        ldy     asked + RQ_ERROR
+        beq     @done
+        lda     #<not_there             ; (no status came)
+        ldx     #>not_there
+        cpy     #IO_NO_FILE
+        bcc     @say
+        lda     #<asked_text
+        ldx     #>asked_text
+@say:
+        sta     saying
+        stx     saying + 1
         rts
 
 @read:
         ldx     from + RQ_ERROR
         beq     @write                  ; the file's end: the last part
         cpx     #IO_TOO_LONG            ; more of it follows
-        bne     @unread
+        bne     copy_unread
 @write:
         lda     stopping
-        bne     @stop
+        bne     copy_stop
         stx     copy + FL_MORE
         lda     from + RQ_ACTUAL
-@part:
+copy_last:
         sta     copy + RQ_LENGTH
         lda     #<copy
         ldx     #>copy
         jmp     write_file
 
-@written:
+copy_written:
         ldx     copy + RQ_ERROR
-        bne     @unwritten
+        bne     copy_unwritten
         lda     copy + FL_MORE
-        beq     @closed                 ; the last part: its file is closed
+        beq     copy_closed             ; the last part: its file is closed
         jsr     step
         lda     stopping
-        bne     @stop
+        bne     copy_stop
         lda     #<from
         ldx     #>from
         jmp     read_file
 
-@stop:
+copy_stop:
         lda     copy + RQ_POSITION      ; how much of it is written
         ora     copy + RQ_POSITION + 1
         ora     copy + RQ_POSITION + 2
-        tax                             ; (0: nothing to say)
-        beq     @end
+        bne     @close
+        jmp     no_copy
+@close:
         lda     #0                      ; closed, by a last part of one
         sta     copy + FL_MORE          ; byte
         lda     #1
-        bne     @part                   ; always
+        bne     copy_last               ; always
 
-@closed:
-        ldx     stopping
-        beq     @end                    ; (X 0: nothing to say)
-        lda     #'S'                    ; stopped: off its disk again
-        jsr     command_start
-        lda     #<(jobs + J_NAME)
-        sta     r2
-        lda     #>(jobs + J_NAME)
-        sta     r2 + 1
-        jsr     add_r2
-        lda     jobs + J_TO
-        jsr     run_command
-        ldx     #0
-        beq     @end                    ; always
-@unwritten:
+copy_closed:
+        ldy     #T_NAME                 ; whole: it gets its name; stopped:
+        lda     stopping                ; off its disk again
+        beq     copy_tidy
+copy_off:
+        ldy     #T_OFF
+copy_tidy:
+        jmp     tidy_up
+
+        ; Not written: the kernel closed what there is of it.
+copy_unwritten:
+        lda     #<no_space              ; (refused: nothing of it was)
+        ldy     #>no_space
         cpx     #IO_FULL
-        beq     @full
+        beq     copy_failed
         lda     #<not_written
-        ldx     #>not_written
-        bne     @end                    ; always: not in page 0
-@full:
-        lda     #<no_space              ; refused: nothing of it was written
-        ldx     #>no_space
-        bne     @end                    ; always
-@unread:
-        lda     #<not_read
-        ldx     #>not_read
-@end:
-        cpx     #0                      ; a box that waits to say more stays
-        beq     @quiet
+        ldy     #>not_written
+copy_failed:
         sta     saying
-        stx     saying + 1
-@quiet:
+        sty     saying + 1
+        inc     stopping
+        bne     copy_off                ; always
+
+        ; Not read: what is written of the copy is closed first.
+copy_unread:
+        lda     #<not_read
+        sta     saying
+        lda     #>not_read
+        sta     saying + 1
+        inc     stopping
+        jmp     copy_stop
+
+        ; The copy's command is done.
+tidied:
+        ldx     tidy + RQ_ERROR
+        ldy     tidying
+        cpy     #T_OFF
+        beq     @is_off
+        cpy     #T_OLD
+        beq     @next                   ; whatever came of it: named again,
+        cpx     #0                      ; which tells
+        beq     @named
+        lda     tidy_text               ; not named: there is a file of
+        eor     #'6'                    ; that name (63)?
+        bne     @unnamed
+        lda     tidy_text + 1
+        eor     #'3'
+        bne     @unnamed
+        cpx     #IO_DRIVE               ; (a status that came)
+        bne     @unnamed
+        cpy     #T_AGAIN
+        beq     @kept                   ; and it stays (locked)
+        lda     stopping
+        bne     copy_off                ; Cancel: it does
+@next:
+        iny
+        bne     copy_tidy               ; always
+
+@unnamed:
+        cpy     #T_NAME
+        beq     @kept
+        lda     #<not_written           ; the old file is gone: the copy
+        sta     saying                  ; stays, under part_name
+        lda     #>not_written
+        sta     saying + 1
+@named:
+        lda     #0                      ; finished, Cancel or not
+        sta     stopping
+        beq     no_copy                 ; always
+@kept:
+        lda     #<not_written
+        ldy     #>not_written
+        bne     copy_failed             ; always: not in page 0
+
+@is_off:
+        txa                             ; it could not be: its drive is
+        beq     no_copy                 ; listed, with it
+        lda     #0
+        sta     stopping
+no_copy:
         lda     stopping                ; one stopped left its disk as it
         bne     @same                   ; was: not listed again
         lda     jobs + J_TO
-        jsr     drive_to_window
-        tax
-        inc     relist,x
+        jsr     drive_changed
 @same:
         lda     #<from                  ; the one still open, if any, is
         ldx     #>from                  ; closed
@@ -845,6 +1005,84 @@ told:
         lda     #0
         sta     copying
         rts
+
+; ------------------------------------------------------------------------
+; Notes that a drive's window is to be listed again (settle does it).
+;
+; @param A  the drive
+; ------------------------------------------------------------------------
+drive_changed:
+        jsr     drive_to_window
+        tax
+        inc     relist,x
+        rts
+
+; ------------------------------------------------------------------------
+; Sends the command for the copy that goes: the copy named as was asked
+; (R0:name=part_name), or the file of that name deleted (S0:name), or
+; the copy (S0:part_name).
+;
+; @param Y  which: T_
+; ------------------------------------------------------------------------
+tidy_up:
+        sty     tidying
+        tya
+        lsr     a
+        lda     #'R'
+        bcs     @start                  ; T_NAME, T_AGAIN
+        lda     #'S'
+@start:
+        jsr     command_start
+        lda     tidying
+        cmp     #T_OFF
+        beq     @part
+        lda     #<(jobs + J_NAME)
+        ldx     #>(jobs + J_NAME)
+        jsr     add_text
+        lda     tidying
+        cmp     #T_OLD
+        beq     @send
+        lda     #'='
+        jsr     add_char
+@part:
+        lda     #<part_name
+        ldx     #>part_name
+        jsr     add_text
+@send:
+        lda     jobs + J_TO
+        ldx     #tidy - asked
+        .assert T_NAME & 1 && T_AGAIN & 1 && !(T_OLD & 1) && !(T_OFF & 1), error, "tidy_up's lsr"
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Has the kernel send the command, copied to the request's own text, to a
+; drive; the request's view is told when the drive has done it.
+;
+; @param A  the drive
+; @param X  the request, less asked
+; ------------------------------------------------------------------------
+send:
+        sta     asked + RQ_DEVICE,x
+        lda     command_len
+        sta     asked + RQ_LENGTH,x
+        txa
+        pha
+        ldy     #0
+@char:
+        lda     command,y
+        sta     asked_text,x
+        inx
+        iny
+        cpy     command_len
+        bcc     @char
+        pla
+        ldx     #>asked
+        clc
+        adc     #<asked
+        bcc     @page
+        inx
+@page:
+        jmp     write_file
 
 ; ------------------------------------------------------------------------
 ; The first of the copies asked for goes: its files' drives, type and
@@ -1103,6 +1341,8 @@ filer_valid:
         bne     @not
         ldx     looking
         bne     @not
+        ldx     ordered
+        bne     @not
 @may:
         jmp     group_valid
 @not:
@@ -1263,7 +1503,7 @@ POWERS      = * - powers_hi
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; The View menu: chooses an order, marks it in the menu and lists the
+; The View menu: chooses an asked, marks it in the menu and lists the
 ; files of every open window by it. Keeps self.
 ; ------------------------------------------------------------------------
 sort_command:
@@ -1381,7 +1621,7 @@ filer_shutdown:
 
 ; ------------------------------------------------------------------------
 ; Builds the dialogs from dialog_views (each dialog, its views in tab
-; order, 0; a final 0), each with its first control current.
+; asked, 0; a final 0), each with its first control current.
 ; ------------------------------------------------------------------------
 put_dialogs:
         ldx     #0
@@ -1472,8 +1712,9 @@ no:
 ; ------------------------------------------------------------------------
 ; File, Copy: asks for the copy's name and drive, and puts the copy
 ; among those asked for (copy_across). On its own drive the copy needs a
-; name of its own, which a box says; so does one, that no more copies
-; can wait.
+; name of its own, and none may have a character that means more to a
+; drive, or be the one a copy has until it is whole, which a box says; so
+; does one, that no more copies can wait.
 ; ------------------------------------------------------------------------
 copy_file:
         jsr     focused_file
@@ -1485,6 +1726,18 @@ copy_file:
         ldx     #>list_full
         jmp     error_box
 @free:
+        ldy     #$FF                    ; a copy that was not finished: the
+@part:                                  ; next one would be written over it
+        iny
+        lda     part_name,y
+        cmp     (r2),y
+        bne     @whole
+        tax
+        bne     @part
+        lda     #<not_whole
+        ldx     #>not_whole
+        jmp     error_box
+@whole:
         ldx     #copy_input - name_input
         jsr     file_to_input
         lda     index
@@ -1497,22 +1750,30 @@ copy_file:
         bne     no
         lda     copy_input + IL_LEN
         beq     no
+        tay
+@typed:
+        lda     copy_input + IL_DATA - 1,y
+        ldx     #WILD - 1
+@wild:
+        cmp     wild,x
+        beq     @another
+        dex
+        bpl     @wild
+        dey
+        bne     @typed
+        lda     #<part_name             ; nor what a copy has meanwhile
+        sta     r2
+        lda     #>part_name
+        sta     r2 + 1
+        jsr     is_typed
+        beq     @another
         lda     to_drive + CL_VALUE
         cmp     index
         bne     copy_across
         jsr     file_to_r2              ; its own drive: the same name?
-        ldy     #$FF
-@same:
-        iny
-        cpy     copy_input + IL_LEN
-        bcs     @end
-        lda     (r2),y
-        cmp     copy_input + IL_DATA,y
-        beq     @same
-        bne     @other                  ; always
-@end:
-        lda     (r2),y                  ; the line's end: the name's too?
+        jsr     is_typed
         bne     @other
+@another:
         lda     #<own_name
         ldx     #>own_name
         jmp     error_box
@@ -1631,6 +1892,26 @@ copy_across:
         jmp     show_jobs
 
 ; ------------------------------------------------------------------------
+; Tells whether a name is the one typed in the copy dialog.
+;
+; @param r2  the name, ending in 0
+; @return Z  set when it is
+; ------------------------------------------------------------------------
+is_typed:
+        ldy     #$FF
+@same:
+        iny
+        cpy     copy_input + IL_LEN
+        bcs     @end
+        lda     (r2),y
+        cmp     copy_input + IL_DATA,y
+        beq     @same
+        rts
+@end:
+        lda     (r2),y                  ; the line's end: the name's too?
+        rts
+
+; ------------------------------------------------------------------------
 ; Puts the focused file's name in an input line.
 ;
 ; @param X   the line, less name_input
@@ -1693,8 +1974,11 @@ command_clear:
 ; Adds the focused file's name to the command.
 ; ------------------------------------------------------------------------
 add_file:
-        jsr     file_to_r2
-add_r2:                                 ; a name in r2
+        lda     file
+        ldx     file + 1
+add_text:                               ; a name at A/X
+        sta     r2
+        stx     r2 + 1
         ldy     #0
         lda     #$FF                    ; no count: to the name's end
         bne     add_chars
@@ -1742,16 +2026,24 @@ add_chars:
         rts
 
 ; ------------------------------------------------------------------------
-; Sends the command to the file's drive, shows any error and rereads its
-; window's directory.
+; Has the command sent to the file's drive; the window is told when it is
+; done (told), and its directory then read again. One at a time: another
+; meanwhile, as the busy pointer says, is not taken.
 ; ------------------------------------------------------------------------
 send_command:
+        lda     ordered
+        bne     @done
+        inc     ordered
+        lda     self
+        sta     asked + RQ_REPLY
+        lda     self + 1
+        sta     asked + RQ_REPLY + 1
         jsr     busy
         lda     drive
-        jsr     run_command
-        jsr     show_error
-        lda     index
-        ; fall through
+        ldx     #0
+        jmp     send
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Rereads a drive's directory, if its window is open. Keeps self.
@@ -1767,33 +2059,4 @@ refresh_window:
         jsr     read_list
 @closed:
         POP_SELF
-        rts
-
-; ------------------------------------------------------------------------
-; Sends the command to a drive.
-;
-; @param A  the drive
-; @return r1 C  as dos_command gives them
-; ------------------------------------------------------------------------
-run_command:
-        ldx     #<command
-        stx     r1
-        ldx     #>command
-        stx     r1 + 1
-        ldy     command_len
-        jmp     dos_command
-
-; ------------------------------------------------------------------------
-; Shows the status from dos_status or dos_command, if an error.
-;
-; @param r1  the status
-; @param C   set when it is an error
-; @return C  as it was
-; ------------------------------------------------------------------------
-show_error:
-        bcc     @done
-        lda     r1
-        ldx     r1 + 1
-        jmp     error_box
-@done:
         rts
