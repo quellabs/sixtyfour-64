@@ -5,14 +5,16 @@
 ; and replies: RQ_DONE becomes 1, and the view in RQ_REPLY, if any, gets
 ; CM_IO_DONE as a broadcast with the request as its info.
 ;
-; A whole file is read or written with one call, read_file or write_file,
-; and a file block (below): the kernel makes the requests, and the view is
-; told once.
+; A file is read or written with one call, read_file or write_file, and
+; a file block (below): the kernel makes the requests, and the view is
+; told once. A file too long for one buffer goes a part at a time, the
+; same call for each (FL_MORE).
 ;
 ; Storage commands, for drives on the serial bus:
 ;
-;   IO_OPEN   opens a channel (RQ_UNIT: the secondary address, 0 to 13;
-;             14 is read_file's and write_file's)
+;   IO_OPEN   opens a channel (RQ_UNIT: the secondary address, 0 to 12;
+;             13 and 14, UNIT_FILES and the one below, are read_file's
+;             and write_file's)
 ;             with the name at RQ_DATA, RQ_LENGTH characters: a file
 ;             ("NAME,S,R"), or "$" on unit 0 for the directory as LOAD"$"
 ;             gives it
@@ -30,7 +32,9 @@
 ; any drive meanwhile (another request stops it: its reads fail). The
 ; drive's status is not to be asked about it; a file that is not there
 ; gives IO_NO_FILE. The extension takes UNIT_FAST away when it opens the
-; file the usual way instead.
+; file the usual way instead: on a drive that cannot, and while the
+; kernel has a file open on the drive (read_file, write_file), whose
+; buffers in the drive reading fast would take.
 ;
 ; A file read fast can be read from a place on: what a place is, only the
 ; extension that gave it knows (4 bytes; the first is never 0). It is
@@ -74,11 +78,30 @@ RQ_SIZE         = 19
 ; FL_NAME and FL_TYPE; the kernel does the rest, RQ_COMMAND too:
 ; RQ_ERROR is IO_OK when all of the file is read or written, and RQ_ACTUAL
 ; how much that was. A file written takes the place of one of that name.
+;
+; A part of a file: the RQ_LENGTH bytes from RQ_POSITION on (0, as the
+; macro leaves it: the file's start). With FL_MORE not 0 the file stays
+; open when there is more of it, and the kernel moves RQ_POSITION on past
+; the part, so that the same call with the block as it is gives the part
+; after it. A read then ends with IO_TOO_LONG while the file goes on, and
+; with IO_OK at its end (RQ_ACTUAL may be less than asked for, or 0); a
+; part written ends with IO_OK, and the last part is the one written
+; with FL_MORE 0. A program that stops before the end gives the block to
+; io_cancel, which closes the file. To read from another place, put it
+; in RQ_POSITION; a file is written from its start to its end only.
+;
+; Two files are open at a time, so that a program reads one and writes
+; another in turns (a copy); a file that finds both places taken waits
+; until one is closed.
 FL_NAME         = RQ_SIZE       ; 2: the name's address; it ends with a 0,
                                 ;    and has at most 16 characters
 FL_TYPE         = RQ_SIZE + 2   ; 1: the file's type: 'S', 'P' or 'U'
-FL_SIZE         = RQ_SIZE + 3
+FL_MORE         = RQ_SIZE + 3   ; 1: not 0: more of the file is to follow
+                                ;    this part, and it stays open
+FL_SIZE         = RQ_SIZE + 4
 
+UNIT_FILES      = 14            ; the kernel's own, and the one below it:
+                                ; read_file, write_file
 UNIT_FAST       = $40           ; IO_OPEN: read fast if the drive can
 UNIT_PLACE      = $20           ; read from a place; or tell places
 UNIT_AT         = $10           ; read from block RQ_BLOCK on; or tell the
@@ -115,8 +138,12 @@ IO_DRIVE        = 7             ; read_file, write_file: the drive's
 .endmacro
 
 ; Declares a file block.
-.macro FILE_BLOCK device, type, name, data, length, reply
+.macro FILE_BLOCK device, type, name, data, length, reply, more
         REQUEST device, 0, 0, data, length, reply
         .word   name
-        .byte   type
+.ifblank more
+        .byte   type, 0
+.else
+        .byte   type, more
+.endif
 .endmacro

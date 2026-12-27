@@ -13,8 +13,8 @@
         .export io_cancel, io_end, io_drop
         .export nmi_later, nmi_asked, nmi_again
         .export io_lo, io_hi            ; ext.s's, filled at the start
-        .export io_take, reply_r0, goes ; dos.s's, for whole files
-        .export file_queue, file_flying, FILE_QUEUE_AT
+        .export io_take, reply_now, queue_r0, goes ; dos.s's, for files
+        .export file_queue, file_flying, file_step, FILE_QUEUE_AT
 
         .import ext_work                ; ext.s's
         .import file_drop               ; dos.s's
@@ -33,11 +33,12 @@ first:      .res 2              ; the oldest
 last:       .res 2              ; and the newest
         .assert last = first + 2, error, "a queue is its first, then its last"
 
-; The whole files that wait their turn (dos.s), a queue as the replies';
-; and the one in flight: its own request replies to no one until the
-; whole file is done (io_reply). A high byte of 0: none.
+; The files that wait their turn (dos.s), a queue as the replies'; the
+; one in flight: its own request replies to no one, as the kernel tells
+; of it (io_reply). A high byte of 0: none. Then what it waits for.
 file_queue:  .res 4
 file_flying: .res 2
+file_step:   .res 1
 FILE_QUEUE_AT   = file_queue - first    ; io_take's X for it
 
         .segment "BSS"
@@ -127,13 +128,15 @@ io_reply:
         sta     r0
         stx     r0+1
 reply_r0:
-        lda     r0                      ; a whole file's request: not yet
-        cmp     file_flying
-        bne     @done
+        lda     r0                      ; a file's own request: its part is
+        cmp     file_flying             ; back, which the kernel tells of
+        bne     reply_now               ; (file_work)
         lda     r0+1
         cmp     file_flying + 1
-        beq     queue_done
-@done:
+        bne     reply_now
+        inc     file_step
+        rts
+reply_now:
         lda     #1
         ldy     #RQ_DONE
         sta     (r0),y

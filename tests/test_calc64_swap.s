@@ -4,8 +4,8 @@
 ; stand-in for the REU as test_swap's, plain memory at FAKE.
 ;
 ; A sheet several times the heap, as BIG (the sheet tried in VICE) in
-; small, is read from a file (read_sheet, the file a block at a time
-; from a stand-in for do_io): ROWS_IN rows, each A to Y its row's number
+; small, is read from a file (read_named, the file a part at a time
+; from a stand-in for read_file): ROWS_IN rows, each A to Y its row's number
 ; and Z their SUM; under them a SUM and a COUNT of all of them. Worked
 ; out by recalc, they must be right (every cell kept, through its band
 ; going out and coming back), some band must be out, and no band left
@@ -16,8 +16,9 @@
 ; for it is refused: the cell and the text typed stay, and it goes in once
 ; there is memory.
 ;
-; Built with STOP defined (1 after reading, 2 after working out, 3 after
-; a change), it ends there: sim65 -c then gives the cycles so far.
+; Built with STOP defined (1 after reading, with which the formulas are
+; worked out; 2 after working them out once more; 3 after a change), it
+; ends there: sim65 -c then gives the cycles so far.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -46,14 +47,14 @@ REU_REU         = $DF04
 REU_LENGTH      = $DF07
 REU_CONTROL     = $DF0A
 
-        .segment "ROOM"                 ; the desktop's error_box, upper and
-                                        ; pointer_set, at their entries
-        .res    error_box - MAIN_ROOM
+        .segment "ROOM"                 ; the desktop's error_box and upper
+                                        ; at their entries; the others do
+                                        ; nothing (no pointer, no drawing)
+        .res    error_box - MAIN_ROOM, $60
         jmp     t_error                 ; an error shown: the check fails
-        .res    upper - error_box - 3
+        .res    upper - error_box - 3, $60
         jmp     t_upper
-        .res    pointer_set - upper - 3
-        rts                             ; no pointer here
+        .res    MAIN_ROOM + $0100 - upper - 3, $60
 
         .segment "ZEROPAGE"
 
@@ -64,7 +65,7 @@ wanted: .res 2                          ; t_shows's text
         .segment "RODATA"
 
 ; The file: its first line, ROWS_IN rows of cells, the SUM and COUNT.
-file:
+t_file:
         .byte   "64:CALC64 1", KEY_RETURN
         .repeat ROWS_IN, row
         .repeat COLUMNS - 1, col
@@ -74,7 +75,7 @@ file:
         .endrepeat
         .byte   .sprintf("A%d =SUM(A1:Z%d)", ROWS_IN + 1, ROWS_IN), KEY_RETURN
         .byte   .sprintf("B%d =COUNT(A1:Z%d)", ROWS_IN + 1, ROWS_IN), KEY_RETURN
-file_end:
+t_file_end:
 BLOCK           = 254           ; a sector's bytes, as a drive gives them
 sum_wanted:     .byte "23250", 0        ; 50 times 1 + ... + 30
 sum_less:       .byte "23248", 0        ; A1 cleared: and Z1 1 less
@@ -90,7 +91,7 @@ LONG            = * - long_text
 t_check:    .res 1                      ; the number of the check running
 t_refuse:   .res 1                      ; not 0: an error is to be shown
 left:       .res 2                      ; the stand-in's bytes to go
-file_at:    .res 2                      ; t_do_io's: the next byte of file
+t_file_at:  .res 2                      ; t_read_file's: the next byte of file
 stash:      .res 1                      ; not 0: the C64 to the REU
 t_heap:     .res HEAP
 
@@ -140,17 +141,25 @@ _main:
         sta     t_check
         sta     t_refuse
 
-        ; 1: the file read: no failure.
-        lda     #<t_do_io               ; do_io the stand-in
-        sta     do_io + 1
-        lda     #>t_do_io
-        sta     do_io + 2
-        lda     #<file
-        sta     file_at
-        lda     #>file
-        sta     file_at + 1
+        ; 1: the file read, the window told of each part: no failure.
+        lda     #$4C                    ; read_file the stand-in
+        sta     read_file
+        lda     #<t_read_file
+        sta     read_file + 1
+        lda     #>t_read_file
+        sta     read_file + 2
+        lda     #<t_file
+        sta     t_file_at
+        lda     #>t_file
+        sta     t_file_at + 1
         inc     t_check
-        jsr     read_sheet
+        jsr     read_named
+@part:
+        lda     busy
+        beq     @read
+        jsr     got
+        jmp     @part
+@read:
         lda     io_failed
         beq     :+
         jmp     t_fail
@@ -388,13 +397,13 @@ t_fail:
         jmp     _exit
 
 ; ------------------------------------------------------------------------
-; The stand-in for do_io, for read_sheet's request: the file's next
-; BLOCK bytes (or what is left) into its data, IO_END with the last.
+; The stand-in for read_file, for the sheet's file block: the file's next
+; BLOCK bytes (or what is left) into its data, with IO_TOO_LONG while
+; the file goes on and IO_OK with the last.
 ;
-; @param A  the request, low byte (X high byte)
-; @return A  IO_OK, or IO_END
+; @param A  the file block, low byte (X high byte)
 ; ------------------------------------------------------------------------
-t_do_io:
+t_read_file:
         sta     r0
         stx     r0 + 1
         ldy     #RQ_DATA
@@ -403,16 +412,16 @@ t_do_io:
         iny
         lda     (r0),y
         sta     to + 1
-        lda     file_at
+        lda     t_file_at
         sta     from
-        lda     file_at + 1
+        lda     t_file_at + 1
         sta     from + 1
-        lda     #<file_end              ; what is left, at most BLOCK
+        lda     #<t_file_end              ; what is left, at most BLOCK
         sec
-        sbc     file_at
+        sbc     t_file_at
         tax
-        lda     #>file_end
-        sbc     file_at + 1
+        lda     #>t_file_end
+        sbc     t_file_at + 1
         bne     @block
         cpx     #BLOCK
         bcc     @rest
@@ -427,10 +436,10 @@ t_do_io:
         sta     (r0),y
         txa
         clc
-        adc     file_at
-        sta     file_at
+        adc     t_file_at
+        sta     t_file_at
         bcc     :+
-        inc     file_at + 1
+        inc     t_file_at + 1
 :       ldy     #0
 @copy:
         cpy     #0                      ; X bytes
@@ -443,16 +452,22 @@ t_do_io:
         dex
         jmp     :-
 @copied:
-        lda     file_at
-        cmp     #<file_end
-        bne     @ok
-        lda     file_at + 1
-        cmp     #>file_end
-        bne     @ok
-        lda     #IO_END
-        rts
-@ok:
-        lda     #IO_OK
+        ldx     #IO_TOO_LONG
+        lda     t_file_at
+        cmp     #<t_file_end
+        bne     @more
+        lda     t_file_at + 1
+        cmp     #>t_file_end
+        bne     @more
+        ldx     #IO_OK
+@more:
+        txa
+        ldy     #RQ_ERROR
+        sta     (r0),y
+        iny
+        lda     #1
+        sta     (r0),y
+        .assert RQ_DONE = RQ_ERROR + 1, error
         rts
 
 ; ------------------------------------------------------------------------

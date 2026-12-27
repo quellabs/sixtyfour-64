@@ -4,10 +4,13 @@
 ; file that is not a sheet, and one that is not there; another's owner.
 ;
 ; The desktop's jump table is a stand-in, every entry doing nothing but
-; error_box (counted), message_box (answers t_answer), select (counted)
-; and lib_find (DECIMAL's entries for both libraries; no file dialog is
-; opened here). do_io plays a drive whose file is t_sheet, or t_text when
-; t_other is set.
+; error_box (counted), message_box (answers t_answer), select (counted),
+; send_message (the command kept, and given to the window by t_run) and
+; lib_find (DECIMAL's entries for both libraries; no file dialog is
+; opened here). read_file and write_file play the kernel, on a drive
+; whose file is t_sheet, or t_text when t_other is set, or is not there
+; (t_failing): the file in one part, the window told of it by t_run
+; (CM_IO_DONE).
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -43,7 +46,6 @@ t_text:     .byte "CALC64 1", KEY_RETURN
 T_TEXT      = * - t_text
 t_long:     .byte "SIXTEENLETTERSAB", 0
 t_short:    .byte "COSTS", 0, "..........."
-t_not_found: .byte "62,FILE NOT FOUND,00,00", 0
 
         .segment "BSS"
 
@@ -52,9 +54,11 @@ t_errors:   .res 1              ; the boxes shown
 t_asked:    .res 1              ; times message_box asked
 t_answer:   .res 1              ; and what it answers
 t_front:    .res 1              ; times the window came forward
-t_saves:    .res 1              ; times the file was opened to write
+t_saves:    .res 1              ; times a file was written
+t_sent:     .res 1              ; the command sent to the window, or 0
+t_cancels:  .res 1              ; times the file was let go
 t_other:    .res 1              ; not 0: the file is no sheet
-t_failing:  .res 1              ; not 0: the drive's status is an error
+t_failing:  .res 1              ; not 0: the file is not there
 t_heap:     .res HEAP
 
         .segment "CODE"
@@ -119,8 +123,10 @@ _main:
         inx
         bne     @room
         POKE_JMP error_box, t_box
-        POKE_JMP dos_status, t_status
-        POKE_JMP do_io, t_do_io
+        POKE_JMP read_file, t_read_file
+        POKE_JMP write_file, t_write_file
+        POKE_JMP send_message, t_send
+        POKE_JMP io_cancel, t_cancel
         POKE_JMP message_box, t_message
         POKE_JMP clear_event, t_clear
         POKE_JMP select, t_select
@@ -140,17 +146,23 @@ _main:
         EXPECT  name, 0
         EXPECT  len_lo, 0
 
-        ; Started with one.
+        ; Started with one: read once the window is told of it. The
+        ; window has the focus from here on: its boxes show.
         lda     #T_OWNER
         ldx     #9
         jsr     init
+        lda     #SF_FOCUSED
+        sta     window + V_STATE
+        EXPECT  busy, IO_READ
+        jsr     t_run
+        EXPECT  busy, 0
         EXPECT  owner, T_OWNER
         EXPECT  name, 'S'
         EXPECT  name + 15, 'B'
         EXPECT  name + 16, 0
         EXPECT  title + 1, 'S'
-        EXPECT  open_rq + RQ_DEVICE, 9
-        EXPECT  read_rq + RQ_DEVICE, 9
+        EXPECT  file + RQ_DEVICE, 9
+        EXPECT  file + FL_MORE, 1
         EXPECT  t_errors, 0
         EXPECT  changed, 0
         SHEET_READ
@@ -166,7 +178,7 @@ _main:
         TELL    T_OWNER, 16
         EXPECT  name, 'C'
         EXPECT  name + 5, 0
-        EXPECT  open_rq + RQ_DEVICE, 16
+        EXPECT  file + RQ_DEVICE, 16
         EXPECT  t_front, 1
         EXPECT  t_asked, 0
         EXPECT  event + EVENT_TYPE, EV_NOTHING
@@ -180,18 +192,36 @@ _main:
         TELL    T_OWNER, 8
         EXPECT  t_asked, 1
         EXPECT  name, 'C'
-        EXPECT  open_rq + RQ_DEVICE, 16
+        EXPECT  file + RQ_DEVICE, 16
         EXPECT  changed, 1
         EXPECT  t_saves, 0
 
-        ; At Yes it is saved first, then the document read.
+        ; At Yes it is saved first, to its own file; once that is
+        ; written the window gets the command, and the document is read.
         lda     #CM_YES
         sta     t_answer
-        TELL    T_OWNER, 8
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_APP_OPEN
+        sta     event + EVENT_COMMAND
+        lda     #T_OWNER
+        sta     event + EVENT_INFO
+        lda     #8
+        sta     event + EVENT_INFO + 1
+        jsr     calc_handle_event
         EXPECT  t_saves, 1
+        EXPECT  busy, IO_WRITE
+        EXPECT  name, 'C'
+        EXPECT  file + RQ_DEVICE, 16
+        EXPECT  then, CM_DOCUMENT
+        EXPECT  changed, 1
+        jsr     t_run
+        EXPECT  busy, 0
+        EXPECT  then, 0
         EXPECT  name, 'S'
-        EXPECT  open_rq + RQ_DEVICE, 8
+        EXPECT  file + RQ_DEVICE, 8
         EXPECT  changed, 0
+        EXPECT  t_errors, 0
         SHEET_READ
 
         ; At No it is not saved.
@@ -212,13 +242,35 @@ _main:
         EXPECT  name, 0
         SHEET_READ
 
-        ; One without the mark is no sheet: a box, no name, no cells.
+        ; One without the mark is no sheet: a box, no name, and the sheet
+        ; stays too.
         dec     t_failing
         inc     t_other
         TELL    T_OWNER, 8
         EXPECT  t_errors, 2
         EXPECT  name, 0
-        EXPECT  len_lo, 0
+        EXPECT  t_cancels, 1
+        SHEET_READ
+
+        ; While a file is read the window is only brought forward: the
+        ; document is not asked about, nor read after.
+        dec     t_other
+        DOCUMENT t_short
+        lda     #IO_READ
+        sta     busy
+        lda     #0
+        sta     t_front
+        lda     #T_OWNER
+        sta     event + EVENT_INFO
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_APP_OPEN
+        sta     event + EVENT_COMMAND
+        jsr     calc_handle_event
+        EXPECT  t_front, 1
+        EXPECT  busy, IO_READ
+        EXPECT  name, 0
+        EXPECT  t_asked, 3
 
         lda     #0
         tax
@@ -289,7 +341,42 @@ t_tell:
         sta     event + EVENT_TYPE
         lda     #CM_APP_OPEN
         sta     event + EVENT_COMMAND
-        jmp     calc_handle_event
+        jsr     calc_handle_event
+        ; fall through
+
+; The event loop's part: the window is told of its file while one is read
+; or written, and gets the command sent to it.
+t_run:
+        lda     busy
+        beq     @sent
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_IO_DONE
+        sta     event + EVENT_COMMAND
+        jsr     calc_handle_event
+        jmp     t_run
+@sent:
+        lda     t_sent
+        beq     @done
+        sta     event + EVENT_COMMAND
+        lda     #EV_COMMAND
+        sta     event + EVENT_TYPE
+        lda     #0
+        sta     t_sent
+        jsr     calc_handle_event
+        jmp     t_run
+@done:
+        rts
+
+; send_message: a command for the window.
+t_send:
+        stx     t_sent
+        rts
+
+; io_cancel: the file is let go.
+t_cancel:
+        inc     t_cancels
+        rts
 
 t_box:
         inc     t_errors
@@ -316,43 +403,17 @@ t_lib_find:
         clc
         rts
 
-t_status:
-        lda     #<t_not_found
-        sta     r1
-        lda     #>t_not_found
-        sta     r1 + 1
-        lda     t_failing
-        cmp     #1
-        rts
-
-; The drive: the whole file at once into the data read; what is written is
-; not looked at.
-t_do_io:
-        sta     r0
-        stx     r0 + 1
-        ldy     #RQ_COMMAND
-        lda     (r0),y
-        cmp     #IO_READ
-        beq     @read
-        cmp     #IO_OPEN
-        bne     @ok
-        ldx     open_rq + RQ_LENGTH
-        lda     command - 1,x
-        cmp     #'W'
-        bne     @ok
-        inc     t_saves
-@ok:
-        lda     #IO_OK
-        rts
-@read:
+; read_file: the kernel reads the file's part: all of it at once, or it is
+; not there.
+t_read_file:
         ldx     #T_SHEET
         ldy     t_other
         beq     @length
         ldx     #T_TEXT
 @length:
-        stx     read_rq + RQ_ACTUAL
+        stx     file + RQ_ACTUAL
         ldx     #0
-        stx     read_rq + RQ_ACTUAL + 1
+        stx     file + RQ_ACTUAL + 1
 @byte:
         lda     t_sheet,x
         ldy     t_other
@@ -361,7 +422,23 @@ t_do_io:
 @put:
         sta     io_buf,x
         inx
-        cpx     read_rq + RQ_ACTUAL
+        cpx     file + RQ_ACTUAL
         bne     @byte
-        lda     #IO_END
+        lda     #IO_OK
+        ldy     t_failing
+        beq     t_replied
+        lda     #0
+        sta     file + RQ_ACTUAL
+        lda     #IO_NO_FILE
+t_replied:
+        sta     file + RQ_ERROR
+        lda     #1
+        sta     file + RQ_DONE
         rts
+
+; write_file: the kernel writes the part; what is written is not looked
+; at.
+t_write_file:
+        inc     t_saves
+        lda     #IO_OK
+        beq     t_replied               ; always
