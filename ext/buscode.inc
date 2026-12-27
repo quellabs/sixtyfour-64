@@ -146,6 +146,12 @@ release:
 ; Sends a byte with ATN: every device listens, and must answer by pulling
 ; DATA within a millisecond. ATN stays asserted.
 ;
+; ATN is pulled before DATA is let go. At UNTALK the C64 still holds DATA
+; from the last byte, and the talker has its next one ready: DATA let go
+; first tells it to send that. A fast drive (the 1581) then began now and
+; then before ATN stopped it, and after the next TALK sent that byte with
+; its first bit gone.
+;
 ; @param A  the byte
 ; @return C  set when no device answers (A: the error), else A = IO_OK
 ; ------------------------------------------------------------------------
@@ -153,9 +159,9 @@ under_atn:
         sta     byte
         php
         sei
-        jsr     data_high
         jsr     atn_on
         jsr     clk_low
+        jsr     data_high
         plp
         lda     #ONE_MS
         jsr     start_timer

@@ -6745,12 +6745,17 @@ under way, one of the copies having left a stray blinking cursor.)
 - *Left:* the box after a failed copy, which does not name the file and
   waits for a `FILER` window to have the focus; a document opened during
   a copy; a validate in `FILER`.
-- *Open: a program started from a 1581 sometimes does not load.* In VICE,
-  `FILER` started from a 1581 as drive 8, over and over from one
-  snapshot of the desktop, at different moments: 2 of 39 starts ended
-  with "could not be started" (once "It needs DIRECTORY"). Without the
-  changes above it was 2 of 15, and there the system stopped. The cause
-  is not known. Not counted on a 1541, nor tried on a real drive.
+- *A second fault found: a program started from a 1581 now and then did
+  not load,* or stopped the system. In VICE 5 of 60 starts of `FILER`
+  failed. Every byte logged showed it: the first byte after a `TALK` came
+  with its first bit gone ($42 as $A1). The kernel reads a program in
+  parts, with `UNTALK` and `TALK` between them. `under_atn`
+  (`ext/buscode.inc`) let DATA go before it pulled ATN; at `UNTALK` that
+  tells the talker to send its next byte. A 1581 looking just then began,
+  and it turns the byte over in its own buffer bit by bit ($ADEB in its
+  ROM), so the byte it sent after the next `TALK` was a bit short. ATN is
+  pulled first now, at no cost in bytes; the boot loader has the same
+  code. 96 of 96 starts are right with it. Not tried on a real drive.
 
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
