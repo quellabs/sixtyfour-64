@@ -8,17 +8,18 @@
 ; size in the drive's blocks. A double click on
 ; an application (a USR file), SPACE or File's Open starts it from that
 ; drive; on a SEQ file it opens the file in the application its first
-; line names, or else in NOTEPAD (document.inc). Rename, Delete and Copy
-; use the drive's DOS commands (R, S, C), whose errors are shown as the
-; drive gives them. Another drive's window is opened from its icon on the
+; line names, or else in NOTEPAD (document.inc). Rename and Delete use
+; the drive's DOS commands (R, S), whose errors are shown as the drive
+; gives them. Another drive's window is opened from its icon on the
 ; desktop.
 ;
-; A document's first line, and a file copied to another drive, are read
-; and written by the kernel (read_file, write_file) while the desktop
-; goes on: the filer waits for neither, and goes on with them when a
-; window of its is told (settle). A file is copied a part at a time,
-; read and written in turns through one small block of memory, however
-; long it is.
+; A document's first line, and a file that is copied, are read and
+; written by the kernel (read_file, write_file) while the desktop goes
+; on: the filer waits for neither, and goes on with them when a window
+; of its is told (settle). A file is copied a part at a time, read and
+; written in turns through one small block of memory, however long it
+; is, to another drive or under another name on its own: a drive's own
+; copy command (C) keeps it busy for longer than the bus waits for it.
 ;
 ; The files are listed by name; the View menu lists them by type or as on
 ; the disk instead, or the largest first, in every window (DIRECTORY's DIR_SORT, which does not
@@ -206,6 +207,7 @@ not_read:       .byte "The file could not be read.", 0
 not_written:    .byte "The file could not be written.", 0
 no_room:        .byte "There is not enough memory.", 0
 one_copy:       .byte "A file is being copied.", 0
+own_name:       .byte "The copy needs another name.", 0
 mark:           .byte DOC_MARK
 notepad_name:   .byte "NOTEPAD", 0
 dir_name        = need_1        ; the tag's names
@@ -634,7 +636,7 @@ open_document:
 ; Goes on with a file the kernel reads or writes for the filer, when the
 ; event is the kernel telling the window that asked (CM_IO_DONE, the
 ; file's block with it). A document's first bytes are noted as read. A
-; part read of a file that is copied is written to the other drive, under
+; part read of a file that is copied is written to its copy, under
 ; the name the copy dialog still holds (no other copy is begun
 ; meanwhile), as the last part when the file ended with it; a part
 ; written is followed by the next one read. After the last part, or when
@@ -1172,10 +1174,10 @@ no:
         rts
 
 ; ------------------------------------------------------------------------
-; File, Copy: asks for the copy's name and drive. On the same drive the
-; DOS copies it (C0:new=old); to another it is read and written
-; (copy_across). While a file is copied to another drive none is copied:
-; the dialog holds that copy's name and drive.
+; File, Copy: asks for the copy's name and drive, and has the file read
+; and written (copy_across). On its own drive the copy needs a name of
+; its own, which a box says. While a file is copied none is copied: the
+; dialog holds that copy's name and drive.
 ; ------------------------------------------------------------------------
 copy_file:
         jsr     focused_file
@@ -1201,18 +1203,32 @@ copy_file:
         lda     to_drive + CL_VALUE
         cmp     index
         bne     copy_across
-        lda     #'C'
-        jsr     command_start
-        lda     #<copy_input
-        ldx     #>copy_input
-        jmp     new_is_old
+        jsr     file_to_r2              ; its own drive: the same name?
+        ldy     #$FF
+@same:
+        iny
+        cpy     copy_input + IL_LEN
+        bcs     @end
+        lda     (r2),y
+        cmp     copy_input + IL_DATA,y
+        beq     @same
+        bne     @other                  ; always
+@end:
+        lda     (r2),y                  ; the line's end: the name's too?
+        bne     @other
+        lda     #<own_name
+        ldx     #>own_name
+        jmp     error_box
+@other:
+        lda     index
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Copies the file to another drive with the same type, while the desktop
-; goes on: the kernel reads its first part into a block of memory
-; (read_file), and each time the window is told settle has the part
-; written (write_file) or the next one read, both files open on their
-; drives until the last part. Only without the memory for that block
+; Copies the file with the same type, to another drive or on its own,
+; while the desktop goes on: the kernel reads its first part into a block
+; of memory (read_file), and each time the window is told settle has the
+; part written (write_file) or the next one read, both files open on
+; their drives until the last part. Only without the memory for that block
 ; nothing is copied, and a box says so. Until the copy is done the
 ; window's title says so, no window of the filer's closes, and no other
 ; file is copied.
