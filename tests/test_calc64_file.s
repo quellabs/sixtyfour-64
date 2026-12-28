@@ -23,9 +23,10 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/decimal ../tests/memtable memory kext zp
+; links: ../libraries/decimal ../tests/memtable memory kext zp document
 
         .include "../apps/calc64.s"
+        .include "docwindow_env.inc"
 
         .export _main
         .import _exit
@@ -132,6 +133,13 @@ t_src:      .res 2              ; the file read, or looked for,
 t_len:      .res 2              ; and its length
 t_out_len:  .res 2              ; the bytes written
 t_last      = t_out_len + 1
+t_title:    .res 2              ; what the file dialog was given: its title,
+t_listed:   .res 1              ; the files to list,
+t_first_drive: .res 1           ; the drive,
+t_first:    .res 1              ; and the name's first two characters
+t_second:   .res 1
+t_question: .res 3              ; message_box's text, and its buttons
+t_events:   .res 1              ; events the window's own class got
 t_out:      .res T_OUT
 t_heap:     .res HEAP
 
@@ -197,7 +205,7 @@ t_heap:     .res HEAP
 ; Asks whether the window may take a command; t_carry is the answer.
 .macro VALID command
         lda     #command
-        jsr     calc_valid
+        jsr     window_valid
         lda     #0
         rol
         sta     t_carry
@@ -229,11 +237,13 @@ _main:
         sta     MAIN_ROOM,x
         inx
         bne     @room
+        DOCUMENT_ENTRY
         POKE_JMP error_box, t_box
         POKE_JMP read_file, t_read_file
         POKE_JMP write_file, t_write_file
         POKE_JMP io_cancel, t_cancel
         POKE_JMP send_message, t_send
+        POKE_JMP window_handle_event, t_window_class
         POKE_JMP message_box, t_message
         POKE_JMP clear_event, t_clear
         POKE_JMP lib_find, t_lib_find
@@ -254,10 +264,6 @@ _main:
         sta     window + V_STATE        ; boxes show), but is not selected:
         lda     #$FF                    ; its commands are its own set's
         sta     commands + FILE_BYTE
-        lda     #<t_dialog              ; the file dialog
-        sta     fd_run + 1
-        lda     #>t_dialog
-        sta     fd_run + 2
 
         ; Told of a file when none was begun: nothing, and the event
         ; stays.
@@ -367,9 +373,17 @@ _main:
         EXPECT  t_cancels, 0
         EXPECT  name, 'S'
 
-        ; Not busy, the sheet takes the key.
+        ; Not busy: another event with a command's number is none, and the
+        ; window's own class gets every event.
         lda     #0
         sta     busy
+        sta     t_events
+        WINDOW_GETS EV_MOUSE_DOWN, CM_NEW
+        EXPECT  t_events, 1
+        EXPECT  t_asked, 0
+        EXPECT  event + EVENT_TYPE, EV_MOUSE_DOWN
+
+        ; Not busy, the sheet takes the key.
         lda     #EV_KEY_DOWN
         ldx     #KEY_DOWN
         jsr     t_event
@@ -404,9 +418,9 @@ _main:
         inc     changed
         VALID   CM_QUIT
         EXPECT  t_carry, 1
-        EXPECT  then, CM_CALC_QUIT
+        EXPECT  then, CM_DOC_QUIT
         jsr     t_run
-        EXPECT  t_command, CM_CALC_QUIT
+        EXPECT  t_command, CM_DOC_QUIT
         EXPECT  changed, 0
 
         ; Another command may be: no question.
@@ -483,7 +497,7 @@ _main:
         EXPECT  name, 'S'
         jsr     t_run
         EXPECT  t_command, CM_NEW
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  band_hi, 0
         EXPECT  changed, 0
         WRITTEN
@@ -502,8 +516,9 @@ _main:
         EXPECT  busy, 0
         EXPECT  t_parts, 3
         EXPECT  t_errors, 1
-        EXPECT  io_failed, FAILED_READ
-        EXPECT  name, 0
+        EXPECT  t_said, <not_read
+        EXPECT  t_said + 1, >not_read
+        EXPECT  named, 0
         EXPECT  title + 1, 'U'
         EXPECT  changed, 0
         EXPECT  t_cancels, 0
@@ -526,9 +541,10 @@ _main:
         jsr     read_named
         jsr     t_run
         EXPECT  t_errors, 1
-        EXPECT  io_failed, FAILED_FOUND
+        EXPECT  t_said, <not_found
+        EXPECT  t_said + 1, >not_found
         EXPECT  first_line, 1
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  t_parts, 1
         EXPECT  changed, 1
         jsr     t_named
@@ -547,7 +563,7 @@ _main:
         EXPECT  t_cancels, 1
         EXPECT  t_errors, 1
         EXPECT  io_failed, FAILED_SHEET
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  busy, 0
         jsr     t_named
         jsr     t_reset
@@ -584,7 +600,7 @@ _main:
         EXPECT  t_errors, 1
         EXPECT  io_failed, FAILED_SHEET
         EXPECT  first_line, 1
-        EXPECT  name, 0
+        EXPECT  named, 0
         DIFFER  band_hi, 0
 
         ; A line longer than one may be is cut: nothing past the line's
@@ -634,7 +650,7 @@ _main:
         EXPECT  busy, 0
         EXPECT  t_cancels, 1
         EXPECT  event + EVENT_TYPE, EV_NOTHING
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  band_hi, 0
         EXPECT  t_errors, 0
         EXPECT  saying + 1, 0
@@ -715,6 +731,12 @@ _main:
         WINDOW_GETS EV_COMMAND, CM_SAVE_AS
         dec     t_slow
         EXPECT  t_dialogs, 1
+        EXPECT  t_title, <save_as_title ; it starts from the name and the
+        EXPECT  t_title + 1, >save_as_title ; drive the sheet has
+        EXPECT  t_listed, FD_SEQ
+        EXPECT  t_first_drive, 8
+        EXPECT  t_first, 'S'
+        EXPECT  t_second, 'H'
         EXPECT  busy, IO_WRITE
         EXPECT  name, 'N'
         EXPECT  name + 3, 0
@@ -741,12 +763,16 @@ _main:
         ; A sheet without a name, closed with changes, and Yes: asked for
         ; a name; cancelled, nothing is saved and no command waits.
         lda     #0
-        sta     name
+        sta     named
         inc     changed
         lda     #CM_YES
         sta     t_answer
         jsr     t_reset
         VALID   CM_CLOSE
+        EXPECT  t_question, <save_question
+        EXPECT  t_question + 1, >save_question
+        EXPECT  t_question + 2, MB_YES_NO_CANCEL | MB_CONFIRMATION
+        EXPECT  t_first, 0              ; no name to start from
         EXPECT  t_carry, 1
         EXPECT  t_dialogs, 1
         EXPECT  busy, 0
@@ -770,6 +796,8 @@ _main:
         jsr     t_named
         jsr     t_reset
         WINDOW_GETS EV_COMMAND, CM_OPEN
+        EXPECT  t_title, <open_title
+        EXPECT  t_title + 1, >open_title
         EXPECT  t_dialogs, 1
         EXPECT  busy, IO_READ
         EXPECT  name, 'N'
@@ -782,19 +810,6 @@ _main:
         EXPECT  t_dialogs, 1
         EXPECT  busy, 0
         EXPECT  t_parts, 0
-
-        ; A name that does not end is cut to a name's length.
-        ldx     #FD_NAME_MAX
-        lda     #'A'
-@fill:
-        sta     chosen,x
-        dex
-        bpl     @fill
-        lda     #10
-        jsr     take_chosen
-        EXPECT  name + NAME_MAX - 1, 'A'
-        EXPECT  name + NAME_MAX, 0
-        EXPECT  file + RQ_DEVICE, 10
 
         lda     #0
         tax
@@ -812,6 +827,7 @@ t_named:
         sta     name,x
         dex
         bpl     @char
+        stx     named                   ; (not 0)
         rts
 
 ; Before a file: nothing read or written yet, no part fails, nothing
@@ -880,7 +896,7 @@ t_event:
 ; Gives the window an event.
 t_window:
         jsr     t_event
-        jmp     calc_handle_event
+        jmp     window_event
 
 ; The event loop's part: the window is told of its file while one is read
 ; or written, and gets the command sent to it.
@@ -905,6 +921,12 @@ t_run:
 t_send:
         stx     t_sent
         inc     t_sends
+        clc
+        rts
+
+; window_handle_event
+t_window_class:
+        inc     t_events
         rts
 
 ; io_cancel: the window's file is let go.
@@ -920,6 +942,11 @@ t_box:
         rts
 
 t_message:
+        sta     t_question + 2
+        lda     r1
+        sta     t_question
+        lda     r1 + 1
+        sta     t_question + 1
         inc     t_asked
         lda     t_answer
         rts
@@ -930,14 +957,36 @@ t_clear:
         rts
 
 t_lib_find:
+        sta     t_from
+        stx     t_from + 1
+        ldy     #0
+        lda     (t_from),y
+        cmp     #'F'                    ; FILEDLG
+        beq     @dialog
         lda     #<entries
         ldx     #>entries
+        clc
+        rts
+@dialog:
+        lda     #<t_dialog
+        ldx     #>t_dialog
         clc
         rts
 
 ; The file dialog: t_dialog_name on drive 9, or cancelled.
 t_dialog:
         inc     t_dialogs
+        sta     t_title
+        stx     t_title + 1
+        sty     t_listed
+        lda     r2
+        sta     t_first_drive
+        ldy     #0
+        lda     (r1),y
+        sta     t_first
+        iny
+        lda     (r1),y
+        sta     t_second
         lda     t_dialog_no
         bne     @no
         ldy     #T_DIALOG_NAME - 1

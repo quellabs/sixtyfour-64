@@ -15,9 +15,10 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: ../libraries/decimal ../tests/memtable memory kext zp
+; links: ../libraries/decimal ../tests/memtable memory kext zp document
 
         .include "../apps/calc64.s"
+        .include "docwindow_env.inc"
 
         .export _main
         .import _exit
@@ -122,6 +123,7 @@ _main:
         sta     MAIN_ROOM,x
         inx
         bne     @room
+        DOCUMENT_ENTRY
         POKE_JMP error_box, t_box
         POKE_JMP read_file, t_read_file
         POKE_JMP write_file, t_write_file
@@ -143,7 +145,7 @@ _main:
         lda     #T_OWNER
         ldx     #0
         jsr     init
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  len_lo, 0
 
         ; Started with one: read once the window is told of it. The
@@ -171,6 +173,17 @@ _main:
         DOCUMENT t_short
         TELL    T_OWNER + 1, 16
         EXPECT  name, 'S'
+        EXPECT  t_front, 0
+        EXPECT  event + EVENT_TYPE, EV_BROADCAST
+
+        ; Nor any other broadcast with the owner in it.
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_APP_ENDED
+        sta     event + EVENT_COMMAND
+        lda     #T_OWNER
+        sta     event + EVENT_INFO
+        jsr     window_event
         EXPECT  t_front, 0
         EXPECT  event + EVENT_TYPE, EV_BROADCAST
 
@@ -208,7 +221,7 @@ _main:
         sta     event + EVENT_INFO
         lda     #8
         sta     event + EVENT_INFO + 1
-        jsr     calc_handle_event
+        jsr     window_event
         EXPECT  t_saves, 1
         EXPECT  busy, IO_WRITE
         EXPECT  name, 'C'
@@ -239,7 +252,7 @@ _main:
         inc     t_failing
         TELL    T_OWNER, 8
         EXPECT  t_errors, 1
-        EXPECT  name, 0
+        EXPECT  named, 0
         SHEET_READ
 
         ; One without the mark is no sheet: a box, no name, and the sheet
@@ -248,7 +261,7 @@ _main:
         inc     t_other
         TELL    T_OWNER, 8
         EXPECT  t_errors, 2
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  t_cancels, 1
         SHEET_READ
 
@@ -266,10 +279,11 @@ _main:
         sta     event + EVENT_TYPE
         lda     #CM_APP_OPEN
         sta     event + EVENT_COMMAND
-        jsr     calc_handle_event
+        jsr     window_event
         EXPECT  t_front, 1
+        EXPECT  event + EVENT_TYPE, EV_NOTHING
         EXPECT  busy, IO_READ
-        EXPECT  name, 0
+        EXPECT  named, 0
         EXPECT  t_asked, 3
 
         lda     #0
@@ -341,7 +355,7 @@ t_tell:
         sta     event + EVENT_TYPE
         lda     #CM_APP_OPEN
         sta     event + EVENT_COMMAND
-        jsr     calc_handle_event
+        jsr     window_event
         ; fall through
 
 ; The event loop's part: the window is told of its file while one is read
@@ -353,7 +367,7 @@ t_run:
         sta     event + EVENT_TYPE
         lda     #CM_IO_DONE
         sta     event + EVENT_COMMAND
-        jsr     calc_handle_event
+        jsr     window_event
         jmp     t_run
 @sent:
         lda     t_sent
@@ -363,10 +377,12 @@ t_run:
         sta     event + EVENT_TYPE
         lda     #0
         sta     t_sent
-        jsr     calc_handle_event
+        jsr     window_event
         jmp     t_run
 @done:
         rts
+
+t_dialog    = t_fail            ; none is asked for
 
 ; send_message: a command for the window.
 t_send:
@@ -398,8 +414,19 @@ t_select:
         rts
 
 t_lib_find:
+        sta     t_from
+        stx     t_from + 1
+        ldy     #0
+        lda     (t_from),y
+        cmp     #'F'                    ; FILEDLG
+        beq     @dialog
         lda     #<entries
         ldx     #>entries
+        clc
+        rts
+@dialog:
+        lda     #<t_dialog
+        ldx     #>t_dialog
         clc
         rts
 

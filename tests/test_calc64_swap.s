@@ -4,7 +4,7 @@
 ; stand-in for the REU as test_swap's, plain memory at FAKE.
 ;
 ; A sheet several times the heap, as BIG (the sheet tried in VICE) in
-; small, is read from a file (read_named, the file a part at a time
+; small, is read from a file (read_sheet, the file a part at a time
 ; from a stand-in for read_file): ROWS_IN rows, each A to Y its row's number
 ; and Z their SUM; under them a SUM and a COUNT of all of them. Worked
 ; out by recalc, they must be right (every cell kept, through its band
@@ -153,13 +153,17 @@ _main:
         lda     #>t_file
         sta     t_file_at + 1
         inc     t_check
-        jsr     read_named
+        lda     #<io_buf
+        sta     file + RQ_DATA
+        lda     #>io_buf
+        sta     file + RQ_DATA + 1
+        jsr     read_sheet
 @part:
-        lda     busy
-        beq     @read
+        lda     #<file
+        ldx     #>file
+        jsr     read_file
         jsr     got
-        jmp     @part
-@read:
+        bcs     @part
         lda     io_failed
         beq     :+
         jmp     t_fail

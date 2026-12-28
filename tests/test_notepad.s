@@ -24,7 +24,7 @@
 ; The desktop's jump table is a stand-in, every entry doing nothing but
 ; error_box (counted), message_box (answers t_answer: No at first),
 ; target_call (the routine called), draw_view (draws the memo) and
-; write_row (checks that the text is locked while it is drawn). fd_run
+; write_row (checks that the text is locked while it is drawn). the file dialog
 ; chooses t_name, or is cancelled (t_no_name); read_file and write_file play the
 ; kernel and a drive with one file of t_size bytes, byte n being n + its
 ; high byte, that does a file at once; t_reply tells the window that it
@@ -35,9 +35,10 @@
 ; check that failed (98: before the first). The checks of reading and
 ; writing in the background are numbered by the group.
 ;
-; links: ../tests/memtable memory kext zp
+; links: ../tests/memtable memory kext zp document
 
         .include "../apps/notepad.s"
+        .include "docwindow_env.inc"
 
         .export _main
         .import _exit
@@ -94,7 +95,7 @@ t_sent:     .res 1              ; the commands sent to the window
 t_sent_command: .res 1          ; the last one
 t_quits:    .res 1              ; times Notepad was to quit
 t_no_name:  .res 1              ; not 0: the file dialog is cancelled
-t_file:     .res 4              ; the File menu's commands: 1 when enabled
+t_file:     .res 5              ; the File menu's commands: 1 when enabled
 t_cancelled: .res 1             ; how often the reading was cancelled
 t_heap:     .res HEAP
 
@@ -198,7 +199,7 @@ over:
 .macro REFUSED command
         inc     t_check
         lda     #command
-        jsr     notepad_valid
+        jsr     window_valid
         bcs     :+
         jmp     t_fail
 :
@@ -207,7 +208,7 @@ over:
 .macro ALLOWED command
         inc     t_check
         lda     #command
-        jsr     notepad_valid
+        jsr     window_valid
         bcc     :+
         jmp     t_fail
 :
@@ -256,13 +257,14 @@ _main:
         sta     MAIN_ROOM,x
         inx
         bne     @room
+        DOCUMENT_ENTRY
         POKE_JMP error_box, t_box
         POKE_JMP read_file, t_read_file
         POKE_JMP write_file, t_write_file
         POKE_JMP io_cancel, t_cancel
         POKE_JMP send_message, t_send
         POKE_JMP app_quit, t_quit
-        POKE_JMP fd_run, t_fd_run
+        POKE_JMP lib_find, t_widget
         POKE_JMP bar_set, t_done
         POKE_JMP draw_view, t_draw_view
         POKE_JMP cursor_at, t_at_cell
@@ -285,11 +287,12 @@ _main:
         sta     self + 1
         lda     #T_OWNER
         sta     owner
+        sta     window + W_OWNER
         lda     window + V_STATE        ; the window is the one in use
         ora     #IN_USE
         sta     window + V_STATE
         lda     #1                      ; and its commands are enabled
-        ldx     #3
+        ldx     #FILE_COMMANDS - 1
 @enabled:
         sta     t_file,x
         dex
@@ -344,7 +347,7 @@ _main:
         OPEN_FILE 300
         EXPECT_WORD memo + M_LENGTH, 300
         EXPECT  memo + M_SIZE + 1, 2
-        EXPECT  named, 6
+        EXPECT  named, D_NAME + 6
         EXPECT  t_errors, 0
         inc     t_check
         jsr     file_right
@@ -363,7 +366,7 @@ _main:
         ; 25-29: a file of just TEXT_SIZE: all of it.
         OPEN_FILE TEXT_SIZE
         EXPECT_WORD memo + M_LENGTH, TEXT_SIZE
-        EXPECT  named, 6
+        EXPECT  named, D_NAME + 6
         EXPECT  t_errors, 0
         inc     t_check
         jsr     file_right
@@ -399,7 +402,7 @@ _main:
         ; 42-44: an empty file is no failure.
         OPEN_FILE 0
         EXPECT  t_errors, 0
-        EXPECT  named, 6
+        EXPECT  named, D_NAME + 6
         EXPECT  held, 0
         ; 45-47: a shifted letter shows as its capital, reversed only by the
         ; cursor on it, and stays as it is in the text.
@@ -675,7 +678,6 @@ t_lines:
         jsr     mem_dispose_block
         jsr     drop_text
         jsr     no_name
-        POKE_JMP widget_find, t_widget
         POKE_JMP select, t_select
         lda     #0
         sta     t_errors
@@ -695,7 +697,7 @@ t_lines:
         jsr     init
         jsr     t_reply
         EXPECT  owner, T_OWNER
-        EXPECT  named, 16
+        EXPECT  named, D_NAME + 16
         EXPECT  name, 'S'
         EXPECT  name + 15, 'B'
         EXPECT  name + 16, 0
@@ -712,14 +714,14 @@ t_lines:
         ; Told of one, for another application: nothing.
         DOCUMENT t_name
         TELL    T_OWNER + 1, 16
-        EXPECT  named, 16
+        EXPECT  named, D_NAME + 16
         EXPECT  t_front, 0
         EXPECT  event + EVENT_TYPE, EV_BROADCAST
 
         ; For it: forward, not asked as nothing changed, and read.
         TELL    T_OWNER, 16
         jsr     t_reply
-        EXPECT  named, 6
+        EXPECT  named, D_NAME + 6
         EXPECT  file + RQ_DEVICE, 16
         EXPECT  t_front, 1
         EXPECT  t_asked, 0
@@ -732,7 +734,7 @@ t_lines:
         sta     t_answer
         TELL    T_OWNER, 8
         EXPECT  t_asked, 1
-        EXPECT  named, 6
+        EXPECT  named, D_NAME + 6
         EXPECT  file + RQ_DEVICE, 16
         EXPECT  memo + M_CHANGED, 1
         ALSO    then, 0
@@ -750,7 +752,7 @@ t_lines:
         ALSO    busy, IO_WRITE
         ALSO    then, CM_DOCUMENT
         ALSO    t_drive, 16
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         DOCUMENT t_name                 ; doc_name is another's by then
         jsr     t_reply
         EXPECT  t_saves, 1
@@ -761,7 +763,7 @@ t_lines:
         ALSO    t_drive, 8
         jsr     t_reply
         EXPECT  t_wrong, 0
-        EXPECT  named, 16
+        EXPECT  named, D_NAME + 16
         EXPECT  file + RQ_DEVICE, 8
         EXPECT  memo + M_CHANGED, 0
         ALSO    busy, 0
@@ -775,13 +777,13 @@ t_lines:
         DOCUMENT t_sixteen
         TELL    T_OWNER, 9
         ALSO    busy, IO_WRITE
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         ALSO    t_drive, 8
         jsr     t_reply
         ALSO    busy, IO_READ
         ALSO    t_drive, 9
         jsr     t_reply
-        ALSO    named, 16
+        ALSO    named, D_NAME + 16
         ALSO    name, 'S'
         ALSO    file + RQ_DEVICE, 9
         ALSO    t_saves, 2
@@ -801,7 +803,7 @@ t_lines:
         TELL    T_OWNER, 8
         jsr     t_reply
         EXPECT  t_saves, 1
-        EXPECT  named, 6
+        EXPECT  named, D_NAME + 6
         EXPECT  memo + M_CHANGED, 0
         EXPECT  t_errors, 0
 
@@ -879,7 +881,7 @@ t_lines:
         DOCUMENT t_sixteen
         TELL    T_OWNER, 9
         EXPECT  t_front, 1
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         ALSO    file + RQ_DEVICE, 8
         ALSO    busy, IO_READ
         ALSO    t_begun, 0
@@ -892,7 +894,7 @@ t_lines:
         ALSO_WORD window + W_TITLE, title
         ALSO_WORD memo + M_LENGTH, 300
         ALSO    memo + M_SIZE + 1, 2
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         ALSO    commands + FILE_BYTE, $FF
         ALSO    t_errors, 0
         inc     t_check
@@ -927,13 +929,13 @@ t_lines:
         EXPECT  event + EVENT_TYPE, EV_BROADCAST
         ALSO    t_errors, 0
 
-        ; The window selected: the set in force is its own, and the four
+        ; The window selected: the set in force is its own, and the five
         ; commands are disabled and enabled there.
         lda     window + V_STATE
         ora     #IN_USE
         sta     window + V_STATE
         lda     #1
-        ldx     #3
+        ldx     #FILE_COMMANDS - 1
 @on:
         sta     t_file,x
         dex
@@ -942,7 +944,7 @@ t_lines:
         EXPECT  t_file, 0
         ALSO    t_file + 1, 0
         ALSO    t_file + 2, 0
-        ALSO    t_file + 3, 0
+        ALSO    t_file + 4, 0
         ALSO    commands + FILE_BYTE, $FF
         TELL    T_OWNER + 1, 8          ; an event meanwhile: still off
         ALSO    t_file, 0
@@ -950,7 +952,7 @@ t_lines:
         EXPECT  t_file, 1
         ALSO    t_file + 1, 1
         ALSO    t_file + 2, 1
-        ALSO    t_file + 3, 1
+        ALSO    t_file + 4, 1
         dec     t_slow
 
         ; A file that cannot be written: a box, the text still changed,
@@ -961,7 +963,7 @@ t_lines:
         EXPECT  t_errors, 1
         ALSO_WORD t_said, not_written
         ALSO    memo + M_CHANGED, 1
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         ALSO    held, 0
 
         ; Closing, and Yes: the save is begun and not waited for, so the
@@ -1005,11 +1007,11 @@ t_lines:
         ; Quitting, and Yes: the same, and then Notepad is quit.
         inc     memo + M_CHANGED
         REFUSED CM_QUIT
-        ALSO    then, CM_NOTEPAD_QUIT
+        ALSO    then, CM_DOC_QUIT
         ALSO    t_quits, 0
         jsr     t_reply
         EXPECT  t_sent, 2
-        ALSO    t_sent_command, CM_NOTEPAD_QUIT
+        ALSO    t_sent_command, CM_DOC_QUIT
         ALSO    t_quits, 1
         ALSO    memo + M_CHANGED, 0
         ALLOWED CM_QUIT
@@ -1051,7 +1053,7 @@ t_lines:
         dec     t_no_name
         jsr     t_save                  ; named by the dialog
         EXPECT  t_sent, 3
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         ALSO    memo + M_CHANGED, 0
 
         ; Cancel: nothing begun, the window stays; No: it may close, the
@@ -1156,7 +1158,7 @@ t_lines:
         jsr     t_reply
         EXPECT  busy, 0
         ALSO_WORD memo + M_LENGTH, 300
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         dec     t_slow
         TELL    T_OWNER + 1, 8
         ALSO    t_errors, 0
@@ -1181,7 +1183,7 @@ t_lines:
         EXPECT  busy, 0
         ALSO    t_errors, 0
         lda     #0                      ; the dialog ends
-        ldx     #3
+        ldx     #FILE_COMMANDS - 1
 @back:
         sta     t_file,x
         dex
@@ -1196,7 +1198,7 @@ t_lines:
         EXPECT  t_errors, 1
         ALSO_WORD t_said, not_written
         ALSO    t_file, 1
-        ALSO    t_file + 3, 1
+        ALSO    t_file + 4, 1
         dec     t_failing
         dec     t_slow
         lda     #0
@@ -1274,10 +1276,31 @@ t_lines:
         ALSO    event + EVENT_TYPE, EV_KEY_DOWN
         jsr     t_reply
         ALSO    busy, 0
-        ALSO    named, 6
+        ALSO    named, D_NAME + 6
         jsr     t_stop
         ALSO    t_cancelled, 1
         dec     t_slow
+
+        ; New (in no menu of Notepad's yet, but a document window's all the
+        ; same): asked first; then no text, no name, no memory held.
+        inc     memo + M_CHANGED
+        lda     #CM_CANCEL
+        sta     t_answer
+        lda     #CM_NEW
+        jsr     t_file_command
+        EXPECT  named, D_NAME + 6
+        ALSO_WORD memo + M_LENGTH, 2
+        lda     #CM_NO
+        sta     t_answer
+        lda     #CM_NEW
+        jsr     t_file_command
+        EXPECT  named, 0
+        ALSO    name, 'U'
+        ALSO_WORD memo + M_LENGTH, 0
+        ALSO    memo + M_CHANGED, 0
+        ALSO    block + 1, 0
+        ALSO    held, 0
+        ALSO    busy, 0
 
         ; Memory for three pages only: a longer file's start, a box, no
         ; name.
@@ -1330,7 +1353,7 @@ t_tell:
         sta     event + EVENT_TYPE
         lda     #CM_APP_OPEN
         sta     event + EVENT_COMMAND
-        jmp     notepad_handle_event
+        jmp     window_event
 
 t_select:
         inc     t_front
@@ -1488,7 +1511,7 @@ t_stop:
         sta     event + EVENT_MODS
         lda     #EV_KEY_DOWN
         sta     event + EVENT_TYPE
-        jmp     notepad_handle_event
+        jmp     window_event
 
 ; io_cancel: only the window's file may be cancelled. It is taken back
 ; before it was done, a part of the file read.
@@ -1507,7 +1530,7 @@ t_cancel:
 ; command_enabled, of the File menu's commands only.
 t_is_enabled:
         sec
-        sbc     #CM_OPEN
+        sbc     #CM_NEW
         tay
         lda     t_file,y
         cmp     #1                      ; C set when it is
@@ -1519,7 +1542,7 @@ t_enable:
 t_disable:
         ldx     #0
 t_enabling:
-        cmp     #CM_OPEN
+        cmp     #CM_NEW
         bcs     @file
         sec
         sbc     #CM_CUT
@@ -1528,7 +1551,7 @@ t_enabling:
         sta     t_enabled,y
         rts
 @file:
-        sbc     #CM_OPEN                ; C set
+        sbc     #CM_NEW                 ; C set
         tay
         txa
         sta     t_file,y
@@ -1749,13 +1772,18 @@ t_no:
 
 ; Only the memo is ever the target.
 t_target:
-        ldy     target
-        sty     self
-        ldy     target + 1
-        sty     self + 1
         sta     t_call + 1
         stx     t_call + 2
-t_call: jmp     $0000
+        lda     self
+        pha
+        lda     self + 1
+        pha
+        lda     target
+        sta     self
+        lda     target + 1
+        sta     self + 1
+t_call: jsr     $0000
+        jmp     self_back
 
 t_box:
         sta     t_said
@@ -1773,7 +1801,7 @@ t_fd_run:
 @char:
         iny
         lda     t_name,y
-        sta     chosen,y
+        sta     (r1),y
         bne     @char
         lda     #8
         sta     r2
@@ -1929,7 +1957,7 @@ t_reply:
         sta     event + EVENT_INFO
         lda     #>file
         sta     event + EVENT_INFO + 1
-        jsr     notepad_handle_event
+        jsr     window_event
         pla
         sta     self + 1
         pla
@@ -1946,7 +1974,7 @@ t_file_command:
         sta     event + EVENT_COMMAND
         lda     #EV_COMMAND
         sta     event + EVENT_TYPE
-        jmp     notepad_handle_event
+        jmp     window_event
 
 ; ------------------------------------------------------------------------
 ; send_message: only a command for the window, with the window as its
@@ -1979,7 +2007,7 @@ t_send:
         sta     event + EVENT_INFO
         lda     r1 + 1
         sta     event + EVENT_INFO + 1
-        jsr     notepad_handle_event
+        jsr     window_event
         ldy     #0
 @back:
         pla
@@ -1993,6 +2021,10 @@ t_send:
 
 ; app_quit: counted.
 t_quit:
+        cpy     #T_OWNER
+        beq     :+
+        jmp     t_fail
+:
         inc     t_quits
         rts
 

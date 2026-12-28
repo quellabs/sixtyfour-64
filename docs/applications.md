@@ -420,11 +420,55 @@ its name in `doc_name` (17 bytes, ending in 0):
 `doc_name` stays as it is until `app_open` returns, so it may be read after
 the question. Little of the stack is left at `CM_APP_OPEN`, as FILER's
 handler waits below: some 50 bytes with a file dialog open over it. Keep
-what runs there as shallow as File, Open. NOTEPAD's `told` and
-`open_document` are an example.
+what runs there as shallow as File, Open. A document window (below) does
+all of this.
 
 To have a document opened, copy its name to `doc_name` and call `app_open`
 with the application's name and the drive.
+
+## Document windows
+
+An application with files makes its window a document window
+(`sdk/docwindow.inc`, class `document_class`). The desktop then does what is
+the same in all of them: New, Open, Save, Save as and Quit, the file
+dialog, the name in the title, "Save the changes?" before the document goes
+or the window closes, a document opened from FILER, the messages when a
+file cannot be read or written, and RUN/STOP while one is read. A file is
+read and written by the kernel while the other applications go on; until it
+is done (`D_BUSY`) the title says so, the File menu's commands are disabled
+and the window does not close, and the application leaves the document as
+it is.
+
+`DOCUMENT_WINDOW` declares the window, with its label: the place and size, the
+menu list, the command set, a table of four routines, and the address of a
+byte the application makes not 0 when something is changed:
+
+```
+            DOCUMENT_WINDOW window, 2, 3, 36, 18, menus, commands, for_file, changed
+file        = window + D_FILE           ; its file block (request.inc)
+for_file:   .word   read_text, write_text, text_done, no_text
+```
+
+The routines are called with `self` the window, and keep it:
+
+| Entry | When | It |
+|---|---|---|
+| `DE_READ` | a file is to be read | sets `RQ_DATA` and `RQ_LENGTH`, and `FL_MORE` to read in parts. C set refuses, A/X a text that says why |
+| `DE_WRITE` | the document is to be saved | sets the same, and `FL_ROOM` for a file in parts |
+| `DE_DONE` | all of it, or a part, is read or written (`D_BUSY` says which) | C set asks for the next part. C clear ends it; after a read A/X is a text that says what is wrong with the file, or X 0 |
+| `DE_EMPTY` | New, or RUN/STOP while a file was read | empties the document |
+
+After an error of the drive `DE_DONE` is called too (`RQ_ERROR`); it need
+only end, with X 0, and the desktop says what went wrong. A document read
+with an error or a text has no name, so that Save does not write over the
+file.
+
+In `init`, put X in `window + D_DRIVE`, call `window_init`, insert the views,
+and end with `doc_open`, Y the owner, in the place of `open_window`: it opens
+the window, and the document the application was started with. The tag names
+FILEDLG, and the File menu's items have the commands `CM_NEW`, `CM_OPEN`,
+`CM_SAVE`, `CM_SAVE_AS` and `CM_DOC_QUIT`, those the application wants. NOTEPAD
+reads a file at once, CALC64 in parts.
 
 ## The clipboard
 
@@ -592,6 +636,7 @@ anything, blocks may have moved too.
 | `app_quit` | Y the owner | ends it, when its windows agree |
 | `app_start` **R** | A/X a name, Y the drive it is on | starts that application; C failed |
 | `app_open` **R** | A/X a name, Y an argument | started from the system drive (init's X), or told with `CM_APP_OPEN` |
+| `doc_open` **R** (from `API_VERSION` 33) | `self` a document window, Y the owner | on the desktop, with the document its application was started with |
 | `desk_menus` | A/X menu list, r1 handler, Y owner | the desk's menus |
 | `desk_add` **R** | `target` a view | put on the desktop, in front of what is there |
 | **The clipboard** (from `API_VERSION` 22) | | |

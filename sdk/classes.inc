@@ -20,3 +20,4 @@
         CLASS   button_class, draw_button, button_handle_event, focus_set_state, view_change_bounds, view_valid, view_shutdown
         CLASS   input_line_class, draw_input_line, input_handle_event, input_set_state, view_change_bounds, view_valid, view_shutdown
         CLASS   cluster_class, draw_cluster, cluster_handle_event, focus_set_state, view_change_bounds, view_valid, view_shutdown
+        CLASS   document_class, view_draw, doc_handle_event, window_set_state, group_change_bounds, doc_valid, view_shutdown

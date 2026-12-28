@@ -6792,6 +6792,31 @@ that did not say clearly enough what had failed.
   `CALC64` is 11,624 bytes, where 11,392 was too little. The code has 4
   bytes left before the next page.
 
+**Document windows: the desktop has what files have in common**
+(2026-12-28.) `NOTEPAD` and `CALC64` each had their own copy of the File
+menu's work: the name, the file dialog, the title, the question before
+changes are lost, a save that is begun and what follows it, the messages. It
+is in the desktop now (`src/desk/document.s`, class `document_class`,
+`sdk/docwindow.inc`), and an application gives four short routines: read,
+write, a part is done, empty. `docs/applications.md` has how.
+
+- *In the desktop, not a library:* a library would be a block of its own,
+  with its name in every tag, for what most applications with files need.
+- *All of it is in the window's record,* so several may be busy at once.
+- *New* is there for every document window; `NOTEPAD`'s menu does not have
+  it.
+- *Sizes in memory.* `NOTEPAD` 825 bytes less, `CALC64` 866 less, the
+  desktop 1,043 more: with neither open that much less is free, with one
+  some 200 bytes less, with both some 650 more. All three start in both
+  orders after `FILER`.
+- *Tests.* The applications' tests are linked with the desktop's
+  `document.s` itself. Of its lines, taken out or turned round one at a
+  time, all but a few fail a check; those left are `rts` before a routine
+  that does no harm there, and the like.
+- *Seen in VICE,* on a 1541, both applications: typed, saved under a name,
+  changed, closed with Yes, the file right on the disk; opened again from
+  `FILER`. Not tried on a 1581, a RAM disk or a real drive.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.

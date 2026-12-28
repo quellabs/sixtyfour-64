@@ -106,3 +106,7 @@
 
         ; The blinking cursor's cell (program.s), from API_VERSION 28.
         J       cursor_at               ; in a draw: X the column, A the row of self's cursor: its blink reverses that cell, with no draw
+
+        ; Windows with a document (document.s, docwindow.inc), from
+        ; API_VERSION 33.
+        J       doc_open                ; self the window, Y the owner init got: opened, with the document it was started with
