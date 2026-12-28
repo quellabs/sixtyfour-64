@@ -6908,6 +6908,29 @@ not been swept before, and gave nearly all of it.
   copies between 1581s, one cancelled, a copy to the RAM disk, and
   `dos_command` called from the monitor. Not on a real C64.
 
+**`IEC`: a size sweep**
+(2026-12-28.) 295 bytes of memory less: 3,627 in place of 3,922 (3,954
+before the kernel's ninth pass). The boot loader has the bus's routines too
+and is 69 bytes smaller in memory.
+
+- *The bus* (`buscode.inc`): pulling a line and letting one go are each one
+  routine with three entries. `clk_low` takes the cycles it did, as the
+  moment with CLK let go must stay below the 200 microseconds of EOI. The
+  timer is looked at in place (`expired` is gone), and the two counted
+  waits count two bytes down with no test of both.
+- *Requests:* `field` and `unit_of` give a byte of the one worked on; the
+  end of a write and of a close is one; `finish_ok`.
+- *Over the start's code*, which is done once: the blocks kept for each
+  drive, and what the files written may take (26 bytes).
+- *A memory command's buffer* keeps its "M-", its address says where the
+  drive program goes, and what an `M-R` reads comes behind it.
+- *Reading fast:* a block's bytes are counted down; the file's unit is
+  noted once.
+- *Seen in VICE:* the scenarios of the ninth kernel pass again, on 1541s and
+  1581s, with the same screens and the files right. Programs load in the
+  same time from a 1541, and from a 1581 in some 1% more (4.17 seconds in
+  place of 4.12). Not on a real C64.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.

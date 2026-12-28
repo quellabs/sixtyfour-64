@@ -206,8 +206,7 @@ bus_byte:
         lda     ended
         bne     @none
         lda     #CLK_IN
-        tax
-        jsr     wait_line               ; let go: it has one
+        jsr     wait_high               ; let go: it has one
         bcs     @error
         jsr     receive_byte
         bcs     @error
@@ -244,11 +243,10 @@ call:
 ; @return C  set when none does
 ; ------------------------------------------------------------------------
 listens:
-        lda     #ONE_MS
-        jsr     start_timer
+        jsr     time_ms
 @wait:
-        jsr     expired
-        beq     @wait
+        lda     TIMER_B_HIGH
+        bmi     @wait
         jmp     bus
 
 ; ------------------------------------------------------------------------

@@ -75,31 +75,32 @@ UNKNOWN         = $FF           ; kept_hi: more blocks than a drive has
 
 first:      .res 2              ; the requests, a queue: the one worked on
 last:       .res 2              ; and the newest (io_queue)
-was_first:  .res 2              ; drop's
+
+; Where the request worked on is, 0 for a new one (new_request).
 state:      .res 1              ; 0 before its device was called; 1 while
                                 ; bytes go; 2 when it is to be let go
-result:     .res 1              ; do_read's: the request's error, for then
 rounds:     .res 1              ; retry's: times PATIENCE ran out
-patient:    .res 1              ; 0: send_byte comes back from a listener
-                                ; that is not ready (buscode.inc)
 offered:    .res 1              ; send_byte's: the byte was offered, and the
                                 ; listener may have answered since
+pending:    .res 1              ; 1: send_next's byte waits for a listener
+PROGRESS    = * - state
+
+result:     .res 1              ; do_read's: the request's error, for then
+patient:    .res 1              ; 0: send_byte comes back from a listener
+                                ; that is not ready (buscode.inc)
 device:     .res 1
 secondary:  .res 1
-taking:     .res 1              ; start's: the drive it looks at
 byte:       .res 1              ; the byte being sent or received
 eoi:        .res 1              ; 1: the last byte
 left:       .res 1              ; bytes left in this piece
 waited:     .res 1              ; ticks when the other side was last ready
-pending:    .res 1              ; 1: send_next's byte waits for a listener
 mask:       .res 1              ; wait_line's
 want:       .res 1
 count:      .res 2
 
 fast_device: .res 1             ; the drive a file is read fast from, or 0
 resident:   .res 1              ; the drive the program is still in, or 0
-fast_unit:  .res 1              ; and its unit
-f_unit_new: .res 1              ; do_fast_open's request's unit
+fast_unit:  .res 1              ; its unit, or that of the one to be opened
 f_state:    .res 1              ; F_MORE while the drive sends blocks
 f_buf:      .res 2              ; the block read (256 bytes of the system's)
 f_count:    .res 1              ; its bytes
@@ -111,10 +112,7 @@ dos_kind:   .res 8              ; devices 8 to 15: DOS_ or 0
 files:      .res 8              ; and not 0 while the kernel has a file
                                 ; open there (a bit for each of its two
                                 ; channels): no reading fast
-kind_at:    .res 1
-m_at:       .res 2              ; upload's: where the next chunk goes
-cmd_buf:    .res 6 + CHUNK      ; a memory command: "M-", R/W/E, address,
-cmd_len:    .res 1              ; count, data
+cmd_len:    .res 1
 cmd_at:     .res 1
 asked:      .res 1              ; ask_room's: 1 once the listing is asked
                                 ; for, for the open that is next
@@ -123,21 +121,32 @@ room        = need + 3          ; and the most one may have there
 spare:      .res 3              ; remaining's
 free:       .res 2              ; the drive's blocks free: the number of
                                 ; the listing's last line so far
-kept_lo:    .res 8              ; each device's blocks free when it was
-kept_hi:    .res 8              ; asked last, less what files written
-                                ; since were given; UNKNOWN
 w_dev:      .res 2              ; the kernel's two channels: the drive a
-                                ; file is written to there, or 0,
-w_most:     .res 6              ; how long it may get, in bytes (the low
-                                ; byte of each, then the next ones),
-w_fb_lo:    .res 2              ; and its file block
-w_fb_hi:    .res 2
+                                ; file is written to there, or 0
 line_at:    .res 1              ; where in a line the listing is: 0, 1 its
                                 ; link, 2, 3 its number, 4 its text; below
                                 ; 0: the load address
 lines:      .res 1              ; the lines whose number was read
 
+; Over the code of start, which is done once: what is not 0 at first, and
+; not read before it is written.
+kept_lo     = start             ; 8: each device's blocks free when it was
+kept_hi     = start + 8         ; 8: asked last, less what files written
+                                ; since were given; UNKNOWN
+w_most      = start + 16        ; 6: of the files at w_dev, how long each may
+                                ; get, in bytes (the low byte of each, then
+                                ; the next ones),
+w_fb_lo     = start + 22        ; 2: and its file block
+w_fb_hi     = start + 24        ; 2
+OVER_START  = 26
+
         .segment "DATA"
+
+; A memory command: "M-", R/W/E, address, count, data. What an M-R reads
+; comes in the place of the data (REPLY).
+cmd_buf:    .byte "M-"
+            .res 4 + CHUNK
+REPLY       = cmd_buf + 6
 
 ; The listing a drive is asked for before a file is written to it:
 ; requests of the extension's own, its open, its read and its close,
@@ -169,7 +178,6 @@ room_name:  .byte "$0:", NO_FILE
 ; @param A  the device
 ; @return C  clear
 ; ------------------------------------------------------------------------
-; ------------------------------------------------------------------------
 ; Takes every drive on the bus that answered at start and is not taken
 ; (its priority is low: one that knows a drive better takes it first).
 ;
@@ -177,20 +185,20 @@ room_name:  .byte "$0:", NO_FILE
 ; ------------------------------------------------------------------------
 start:
         lda     #8
-        sta     taking
 @drive:
-        lda     taking
+        sta     device
         jsr     device_message
         bcs     @next                   ; it did not answer
-        lda     taking
+        lda     device
         jsr     device_take
 @next:
-        inc     taking
-        lda     taking
+        inc     device
+        lda     device
         cmp     #16
         bcc     @drive
         clc
         rts
+        .assert * - start >= OVER_START, error, "start is too short for the variables over it"
 
 ; ------------------------------------------------------------------------
 ; Takes a request (its begin_io): it waits its turn behind the others.
@@ -219,28 +227,27 @@ drop:
         lda     #0                      ; a listing asked for may be for an
         sta     asked                   ; open that goes: asked for anew
         lda     first
-        sta     was_first
+        sta     @low + 1
         lda     first + 1
-        sta     was_first + 1
+        sta     @high + 1
         jsr     io_drop
         lda     first
-        cmp     was_first
+@low:
+        cmp     #0                      ; the first before it, both written above
         bne     @gone
         lda     first + 1
-        cmp     was_first + 1
+@high:
+        cmp     #0
         beq     @done
 @gone:
-        lda     #0
-        sta     state
-        sta     pending
-        sta     offered
-        sta     rounds
+        jsr     new_request
         lda     fast_device
         beq     @release
         jmp     fast_drop               ; its drive must be told
 @release:
         jmp     release
 @done:
+no_work:                                ; work's too
         rts
 
 ; ------------------------------------------------------------------------
@@ -248,56 +255,54 @@ drop:
 ; ------------------------------------------------------------------------
 work:
         lda     first + 1
-        beq     @done
+        beq     no_work
         lda     #0                      ; until a file is read fast
         sta     patient
-        jsr     current_r0
         ldy     #RQ_DEVICE
-        lda     (r0),y
+        jsr     field
         sta     device
-        ldy     #RQ_UNIT
+        .assert RQ_UNIT = RQ_DEVICE + 1, error, "work reads the unit after the device"
+        iny
         lda     (r0),y
         and     #$0F
         sta     secondary
         jsr     check_fast
         jsr     check_resident
-        jsr     current_r0
         ldy     #RQ_COMMAND
-        lda     (r0),y
-        cmp     #IO_OPEN
-        beq     @open
-        cmp     #IO_READ
-        beq     @read
-        cmp     #IO_WRITE
+        jsr     field
+        .assert IO_OPEN = 1 && IO_READ = 2 && IO_WRITE = 3 && IO_CLOSE = 4, error, "work counts the command down"
+        tax
+        dex
+        beq     work_open
+        dex
+        beq     work_read
+        dex
         bne     @not_write
         jmp     write_part
 @not_write:
-        cmp     #IO_CLOSE
-        beq     @close
+        dex
+        beq     work_close
+bad_command:
         lda     #IO_BAD_COMMAND
         jmp     finish
-@done:
-        rts
-
-@open:
-        ldy     #RQ_UNIT
-        lda     (r0),y
+work_open:
+        jsr     unit_of
         and     #UNIT_FAST
         beq     @usual_open
         jmp     do_fast_open
 @usual_open:
         jsr     ask_room
-        bcs     @done                   ; not yet, or not at all
+        bcs     no_work                 ; not yet, or not at all
         lda     #1
         jsr     note_file
         jmp     open_named
-@read:
+work_read:
         jsr     for_fast
         bne     @usual_read
         jmp     fast_read
 @usual_read:
         jmp     do_read
-@close:
+work_close:
         lda     #0
         jsr     note_file
         jsr     forget_places
@@ -310,13 +315,8 @@ work:
 ; file read fast is read from a place on.
 ; ------------------------------------------------------------------------
 open_named:
-        ldy     #RQ_UNIT
-        lda     (r0),y
-        and     #UNIT_PLACE | UNIT_AT
-        beq     do_open
-        lda     #IO_BAD_COMMAND
-        jmp     finish
-do_open:
+        jsr     asks_places
+        bne     bad_command
         lda     #SA_OPEN
         .byte   $2C                     ; bit: passes over do_write's lda
         ; fall through
@@ -325,7 +325,7 @@ do_open:
 ; IO_WRITE, and IO_OPEN's name: the device made listener, then up to
 ; PIECE bytes a piece, the last with EOI, then UNLISTEN.
 ; ------------------------------------------------------------------------
-        .assert SA_DATA = $60, error, "do_open's bit reads $60A9"
+        .assert SA_DATA = $60, error, "open_named's bit reads $60A9"
 do_write:
         lda     #SA_DATA
         ldx     state
@@ -336,11 +336,10 @@ do_write:
 @listening:
         lda     state
         lsr
-        bcc     @all                    ; 2: all sent
+        bcc     let_go                  ; 2: all sent
         lda     #PIECE
         sta     left
 @byte:
-        jsr     current_r0
         lda     pending
         bne     @send
         jsr     sent_all
@@ -353,9 +352,10 @@ do_write:
         rts
 @sent:
         inc     state
-@all:
+let_go:                                 ; do_close's too
         jsr     unlisten
         bcs     retry
+finish_ok:
         lda     #IO_OK
         jmp     finish
 
@@ -389,16 +389,12 @@ retry:
 ; ------------------------------------------------------------------------
 do_close:
         lda     state
-        bne     @listening
+        bne     let_go
         lda     #SA_CLOSE
         jsr     listen
         bcs     retry
         inc     state
-@listening:
-        jsr     unlisten
-        bcs     retry
-        lda     #IO_OK
-        jmp     finish
+        bne     let_go                  ; always
 
 ; ------------------------------------------------------------------------
 ; IO_READ: the device made talker, then up to PIECE bytes a piece, until
@@ -420,11 +416,10 @@ do_read:
         lda     #PIECE
         sta     left
 @byte:
-        jsr     current_r0
         jsr     sent_all                ; as many read as asked for?
         bcc     @receive
         lda     #IO_OK
-        jmp     finish_read
+        beq     finish_read             ; always
 @receive:
         jsr     receive_byte
         bcc     @got
@@ -439,8 +434,8 @@ do_read:
 @soon:
         jsr     bus
         bmi     @receive                ; CLK let go: ready
-        jsr     expired
-        beq     @soon
+        lda     TIMER_B_HIGH
+        bmi     @soon
 
         ; Again next time, unless it is taking too long.
         jsr     out_of_patience
@@ -458,7 +453,7 @@ do_read:
         rts
 @end:
         lda     #IO_END
-        jmp     finish_read
+        bne     finish_read             ; always
 @timeout:
         lda     #IO_TIMEOUT
         ; fall through
@@ -482,23 +477,23 @@ end_read:
 ; ------------------------------------------------------------------------
 ; Tells whether RQ_ACTUAL has reached RQ_LENGTH.
 ;
-; @return C  set when it has
+; @return C  set when it has; r0 the request
 ; ------------------------------------------------------------------------
 sent_all:
+        ldy     #RQ_ACTUAL
+        jsr     field
+        ldy     #RQ_LENGTH
+        cmp     (r0),y
         ldy     #RQ_ACTUAL + 1
         lda     (r0),y
         ldy     #RQ_LENGTH + 1
-        cmp     (r0),y
-        bne     @differ
-        ldy     #RQ_ACTUAL
-        lda     (r0),y
-        ldy     #RQ_LENGTH
-        cmp     (r0),y
-@differ:
+        sbc     (r0),y
         rts
 
 ; ------------------------------------------------------------------------
 ; Points r1 at RQ_DATA + RQ_ACTUAL, and counts the byte in RQ_ACTUAL.
+;
+; @return Y  0
 ; ------------------------------------------------------------------------
 next_place:
         ldy     #RQ_DATA
@@ -512,15 +507,15 @@ next_place:
         ldy     #RQ_ACTUAL + 1
         adc     (r0),y
         sta     r1+1
-        ldy     #RQ_ACTUAL
-        lda     (r0),y
-        clc
+        dey
+        lda     (r0),y                  ; (C clear)
         adc     #1
         sta     (r0),y
         iny
         lda     (r0),y
         adc     #0
         sta     (r0),y
+        dey
         rts
 
 ; ------------------------------------------------------------------------
@@ -536,7 +531,6 @@ store_next:
         beq     room_byte
 @keep:
         lda     byte
-        ldy     #0
         sta     (r1),y
         rts
 
@@ -592,7 +586,6 @@ send_next:
         lda     pending
         bne     @listening
         jsr     next_place
-        ldy     #0
         lda     (r1),y
         sta     byte
         jsr     sent_all
@@ -665,17 +658,38 @@ finish:
         iny
         lda     (r0),y
         sta     first + 1
-        lda     #0
-        sta     state
-        sta     pending
-        sta     offered
-        sta     rounds
+        jsr     new_request
         lda     r0
         ldx     r0+1
         jmp     io_reply
 
 ; ------------------------------------------------------------------------
-; Points r0 at the request being worked on.
+; Nothing of a request is done yet.
+; ------------------------------------------------------------------------
+new_request:
+        lda     #0
+        ldx     #PROGRESS - 1
+@clear:
+        sta     state,x
+        dex
+        bpl     @clear
+        rts
+
+; ------------------------------------------------------------------------
+; Gives a byte of the request being worked on: the one at Y, or its unit
+; (unit_of).
+;
+; @return A  it; r0 the request, Y its place. Keeps X.
+; ------------------------------------------------------------------------
+unit_of:
+        ldy     #RQ_UNIT
+field:
+        jsr     current_r0
+        lda     (r0),y
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at the request being worked on. Keeps X and Y.
 ; ------------------------------------------------------------------------
 current_r0:
         lda     first
@@ -713,7 +727,7 @@ do_fast_open:
         jmp     open_named              ; no place: refused
 @somewhere:
         lda     secondary
-        sta     f_unit_new
+        sta     fast_unit
         ldx     device                  ; a file of the kernel's is open in
         lda     files - 8,x             ; the drive: its buffers are left
         bne     usual_open              ; alone
@@ -734,16 +748,13 @@ do_fast_open:
         ; Started: the first block.
         lda     device
         sta     fast_device
-        lda     f_unit_new
-        sta     fast_unit
         lda     #F_MORE
         sta     f_state
         jsr     read_block
         lda     f_state
         cmp     #F_FAILED
         beq     @not_there
-        lda     #IO_OK
-        jmp     finish
+        jmp     finish_ok
 @not_there:
         jsr     fast_done
         lda     #IO_NO_FILE
@@ -755,23 +766,18 @@ do_fast_open:
         sta     resident
         jsr     release
         jsr     give_buffer
-        lda     device
-        sec
-        sbc     #8
-        tax
+        ldx     device
         lda     #DOS_OTHER
-        sta     dos_kind,x
+        sta     dos_kind - 8,x
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Opens the file the usual way, UNIT_FAST taken away from the request.
 ; ------------------------------------------------------------------------
 usual_open:
-        lda     f_unit_new
+        lda     fast_unit
         sta     secondary
-        jsr     current_r0
-        ldy     #RQ_UNIT
-        lda     (r0),y
+        jsr     unit_of
         and     #<~UNIT_FAST
         sta     (r0),y
         jmp     open_named
@@ -953,9 +959,7 @@ ask_room:
         lda     files - 8,x
         bne     @now
         lda     asked
-        bne     @counted
-        jmp     @ask
-@counted:
+        beq     @ask
         jsr     keep_count
         jmp     @open
 @now:
@@ -1057,25 +1061,24 @@ ask_room:
         lda     free + 1
         sbc     spare + 2
         sta     room + 2
-        bcc     @full                   ; no block free
+        bcc     no_room                 ; no block free
 
         ; Said: no more than there is. Not said: all there is (Y: which
         ; of the two is kept for it).
         ldy     #0
-        lda     need
-        ora     need + 1
-        ora     need + 2
+        jsr     is_said
         bne     @known
         ldy     #room - need
         bne     @keep                   ; always
 @known:
-        lda     room
-        cmp     need
-        lda     room + 1
-        sbc     need + 1
-        lda     room + 2
-        sbc     need + 2
-        bcc     @full
+        ldx     #<-3
+        sec
+@fits:
+        lda     room + 3 - $100,x
+        sbc     need + 3 - $100,x
+        inx
+        bne     @fits
+        bcc     no_room
 @keep:
         jsr     slot
         lda     need,y
@@ -1086,19 +1089,60 @@ ask_room:
         sta     w_most + 4,x
         lda     device
         sta     w_dev,x
-        ldy     #RQ_FILE
-        lda     (r0),y
+        lda     r1                      ; (still its file block)
         sta     w_fb_lo,x
-        iny
-        lda     (r0),y
+        lda     r1+1
         sta     w_fb_hi,x
-        jsr     grant
+
+        ; That is taken off the blocks kept for the device: for need bytes
+        ; at most a 256th of them, a 128th of that and two. All there are
+        ; when its program did not say (need 0).
+        ldx     device
+        jsr     is_said
+        beq     @all
+        lda     need + 1
+        asl     a
+        lda     need + 2
+        rol     a
+        clc
+        adc     #2
+        adc     need + 1                ; (C clear: a file has some
+        sta     need + 1                ; 3,200 blocks at most)
+        bcc     @take
+        inc     need + 2
+@take:
+        lda     kept_lo - 8,x
+        sec
+        sbc     need + 1
+        sta     kept_lo - 8,x
+        lda     kept_hi - 8,x
+        sbc     need + 2
+        bcs     @set
+@all:
+        lda     #0
+        sta     kept_lo - 8,x
+@set:
+        sta     kept_hi - 8,x
         jmp     @open
 
-@full:
+; ------------------------------------------------------------------------
+; ask_room's way out for a file there is no room for: it is not opened.
+; ------------------------------------------------------------------------
+no_room:
         lda     #IO_FULL
         jsr     finish
         sec
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether it is known what a file takes.
+;
+; @return Z  set when it is not (need 0)
+; ------------------------------------------------------------------------
+is_said:
+        lda     need
+        ora     need + 1
+        ora     need + 2
         rts
 
 ; ------------------------------------------------------------------------
@@ -1130,69 +1174,23 @@ keep_count:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes what a file written gets off the blocks kept for its device: for
-; need bytes at most a 256th of them, a 128th of that and two. All there
-; are when its program did not say (need 0).
-;
-; Changes need.
-; ------------------------------------------------------------------------
-grant:
-        ldx     device
-        lda     need
-        ora     need + 1
-        ora     need + 2
-        beq     @all
-        lda     need + 1
-        asl     a
-        lda     need + 2
-        rol     a
-        clc
-        adc     #2
-        adc     need + 1                ; (C clear: a file has some
-        sta     need + 1                ; 3,200 blocks at most)
-        bcc     @take
-        inc     need + 2
-@take:
-        lda     kept_lo - 8,x
-        sec
-        sbc     need + 1
-        sta     kept_lo - 8,x
-        lda     kept_hi - 8,x
-        sbc     need + 2
-        bcs     @set
-@all:
-        lda     #0
-        sta     kept_lo - 8,x
-@set:
-        sta     kept_hi - 8,x
-        rts
-
-; ------------------------------------------------------------------------
 ; Tells whether the device runs a 1541's DOS: asked once (M-R), then
 ; kept.
 ;
 ; @return C  clear when it does
 ; ------------------------------------------------------------------------
 is_1541:
-        lda     device
-        sec
-        sbc     #8
-        cmp     #8
-        bcs     @done                   ; not a drive: 8 to 15
-        sta     kind_at
-        tax
-        lda     dos_kind,x
+        ldx     device
+        lda     dos_kind - 8,x
         bne     @known
         jsr     ask_version
         lda     #DOS_1541
-        bcc     @keep
-        lda     #DOS_OTHER
-@keep:
-        ldx     kind_at
-        sta     dos_kind,x
+        .assert DOS_OTHER = DOS_1541 + 1, error, "is_1541 adds C"
+        adc     #0
+        ldx     device
+        sta     dos_kind - 8,x
 @known:
         cmp     #DOS_OTHER              ; C clear for DOS_1541
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1208,7 +1206,7 @@ ask_version:
         bcs     @done
         ldx     #DOS_TEXT_SIZE - 1
 @compare:
-        lda     cmd_buf,x
+        lda     REPLY,x
         eor     dos_text,x
         beq     @same
         cpx     #DOS_71_AT
@@ -1226,7 +1224,7 @@ ask_version:
         rts
 
 ; ------------------------------------------------------------------------
-; Reads some of the drive's memory (M-R) into cmd_buf. The unit must be 15.
+; Reads some of the drive's memory (M-R) into REPLY. The unit must be 15.
 ;
 ; @param A  how many bytes
 ; @param X  the address, low byte (Y high byte)
@@ -1234,7 +1232,6 @@ ask_version:
 ; ------------------------------------------------------------------------
 read_memory:
         sta     cmd_buf + 5
-        sta     left
         lda     #'R'
         jsr     memory_head
         lda     #6
@@ -1251,9 +1248,9 @@ read_memory:
         jsr     get_byte
         bcs     @other
         ldx     cmd_at
-        sta     cmd_buf,x
+        sta     REPLY,x
         inx
-        cpx     left
+        cpx     cmd_buf + 5
         bne     @byte
         jsr     untalk
         clc
@@ -1283,6 +1280,7 @@ get_byte:
 @failed:
         sec
 @done:
+not_started:                            ; start_program's too
         rts
 
 ; ------------------------------------------------------------------------
@@ -1296,7 +1294,7 @@ start_program:
         cmp     device
         beq     @name                   ; still there
         jsr     upload
-        bcs     @done
+        bcs     not_started
         lda     device
         sta     resident
 @name:
@@ -1308,11 +1306,10 @@ start_program:
         jsr     memory_head
         lda     #NAME_SIZE + 1          ; and d_skip
         sta     cmd_buf + 5
-        jsr     current_r0
         jsr     copy_name
         lda     #6 + NAME_SIZE + 1
         jsr     send_command
-        bcs     @done
+        bcs     not_started
 
         lda     #'E'
         ldx     #<D_CODE
@@ -1320,8 +1317,28 @@ start_program:
         jsr     memory_head
         lda     #5
         jsr     send_command
-        bcs     @done
-        jmp     wait_start
+        bcs     not_started
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Waits for the drive program to start: the C64 holds DATA (busy), the
+; program holds CLK once it runs. Keeps the lines' values for read_block
+; and the bad lines' scroll for byte_in.
+;
+; @return C  set when it did not start
+; ------------------------------------------------------------------------
+wait_start:
+        KEEP_LINES f_ready, f_busy, bi_fix, cmd_at
+        KEEP_SCROLL bi_scroll
+
+        lda     f_busy
+        sta     CIA2_PRA
+        lda     #CLK_IN
+        ldx     #0
+        jsr     wait_line
+        bcc     @done
+        lda     f_ready
+        sta     CIA2_PRA
 @done:
         rts
 
@@ -1332,9 +1349,7 @@ start_program:
 ; ------------------------------------------------------------------------
 copy_name:
         ldx     #0
-        ldy     #RQ_UNIT
-        lda     (r0),y
-        and     #UNIT_PLACE | UNIT_AT
+        jsr     asks_places
         beq     @named
         cmp     #UNIT_AT
         beq     @at
@@ -1372,18 +1387,15 @@ copy_name:
         bcs     @pad
         lda     (r1),y
         cmp     #','
-        beq     @pad
+        bne     @put
+        sty     cmd_len                 ; its end
+@pad:
+        lda     #NAME_PAD
+@put:
         sta     cmd_buf + 6,y
         iny
         cpy     #NAME_SIZE
         bne     @char
-        rts
-@pad:
-        lda     #NAME_PAD
-        sta     cmd_buf + 6,y
-        iny
-        cpy     #NAME_SIZE
-        bne     @pad
         rts
 
 ; ------------------------------------------------------------------------
@@ -1395,49 +1407,40 @@ copy_name:
 ; ------------------------------------------------------------------------
 upload:
         inc     drive_image + (d_upload - d_start)
-        lda     #<drive_image
-        sta     r1
-        lda     #>drive_image
-        sta     r1 + 1
-        lda     #<D_CODE
-        sta     m_at
-        lda     #>D_CODE
-        sta     m_at + 1
-@chunk:
         lda     #'W'
-        ldx     m_at
-        ldy     m_at + 1
-        jsr     memory_head
+        ldx     #<D_CODE
+        ldy     #>D_CODE
+        jsr     memory_head             ; its address: where a chunk goes
         lda     #CHUNK
         sta     cmd_buf + 5
-        ldy     #0
+@chunk:
+        lda     cmd_buf + 3
+        clc
+        adc     #<(drive_image - D_CODE)
+        sta     r1
+        lda     cmd_buf + 4
+        adc     #>(drive_image - D_CODE)
+        sta     r1 + 1
+        ldy     #CHUNK - 1
 @copy:
         lda     (r1),y
         sta     cmd_buf + 6,y
-        iny
-        cpy     #CHUNK
-        bne     @copy
+        dey
+        bpl     @copy
         lda     #6 + CHUNK
         jsr     send_command
         bcs     @done
 
         ; On to the next chunk, until the program is in.
-        lda     r1
+        lda     cmd_buf + 3
         clc
         adc     #CHUNK
-        sta     r1
-        bcc     @at
-        inc     r1 + 1
-@at:
-        lda     m_at
-        clc
-        adc     #CHUNK
-        sta     m_at
+        sta     cmd_buf + 3
         bcc     @more
-        inc     m_at + 1
+        inc     cmd_buf + 4
 @more:
         cmp     #<(D_CODE + DRIVE_SIZE)
-        lda     m_at + 1
+        lda     cmd_buf + 4
         sbc     #>(D_CODE + DRIVE_SIZE)
         bcc     @chunk
         clc
@@ -1445,7 +1448,8 @@ upload:
         rts
 
 ; ------------------------------------------------------------------------
-; Starts a memory command in cmd_buf: "M-", its letter, an address.
+; Starts a memory command in cmd_buf, after its "M-": its letter, an
+; address.
 ;
 ; @param A  the letter: R, W or E
 ; @param X  the address, low byte (Y high byte)
@@ -1454,10 +1458,6 @@ memory_head:
         sta     cmd_buf + 2
         stx     cmd_buf + 3
         sty     cmd_buf + 4
-        lda     #'M'
-        sta     cmd_buf
-        lda     #'-'
-        sta     cmd_buf + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -1480,47 +1480,22 @@ send_command:
         sta     byte
         inx
         stx     cmd_at
-        ldy     #0
         cpx     cmd_len
-        bne     @eoi
-        iny
-@eoi:
-        sty     eoi
+        lda     #0
+        rol     a
+        sta     eoi                     ; 1: the last
         jsr     send_byte
-        cmp     #IO_OK + 1
-        bcs     @failed
+        .assert IO_OK = 0, error, "send_command's bne"
+        bne     @failed
         ldx     cmd_at
         cpx     cmd_len
         bne     @byte
-        jsr     unlisten
-        clc
+        jsr     unlisten                ; (C clear, with patient set)
 @done:
         rts
 @failed:
         jsr     release
         sec
-        rts
-
-; ------------------------------------------------------------------------
-; Waits for the drive program to start: the C64 holds DATA (busy), the
-; program holds CLK once it runs. Keeps the lines' values for read_block
-; and the bad lines' scroll for byte_in.
-;
-; @return C  set when it did not start
-; ------------------------------------------------------------------------
-wait_start:
-        KEEP_LINES f_ready, f_busy, bi_fix, cmd_at
-        KEEP_SCROLL bi_scroll
-
-        lda     f_busy
-        sta     CIA2_PRA
-        lda     #CLK_IN
-        ldx     #0
-        jsr     wait_line
-        bcc     @done
-        lda     f_ready
-        sta     CIA2_PRA
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1531,12 +1506,10 @@ wait_start:
 read_block:
         lda     #0
         sta     f_pos
-        sta     f_count
 
         ; The drive asks whether to go on, once it has the block: yes.
         lda     #CLK_IN
-        tax
-        jsr     wait_line
+        jsr     wait_high
         bcs     @failed
         ldx     f_ready
         ldy     f_busy
@@ -1559,12 +1532,11 @@ read_block:
         beq     @ended
         cmp     #255
         beq     @failed
+        sta     f_got                   ; so many to come
         lda     f_buf
         sta     @store + 1
         lda     f_buf + 1
         sta     @store + 2
-        lda     #0
-        sta     f_got
 @byte:
         jsr     byte_in
 @store:
@@ -1573,9 +1545,7 @@ read_block:
         bne     @count
         inc     @store + 2
 @count:
-        inc     f_got
-        lda     f_got
-        cmp     f_count
+        dec     f_got
         bne     @byte
         jmp     nmi_free                ; RESTORE works again
 
@@ -1667,7 +1637,6 @@ bi_moved:
 ; next block in the next piece of work.
 ; ------------------------------------------------------------------------
 fast_read:
-        jsr     current_r0
         ldx     f_pos
         cpx     f_count
         bcc     @copy
@@ -1675,12 +1644,9 @@ fast_read:
         bne     @over
         jmp     read_block              ; the rest next time
 @over:
-        cmp     #F_ENDED
-        beq     @end
-        lda     #IO_TIMEOUT
-        jmp     finish
-@end:
-        lda     #IO_END
+        .assert IO_END = F_ENDED * 2 - 1 && IO_TIMEOUT = F_FAILED * 2 - 1, error, "fast_read makes the error of f_state"
+        asl     a
+        sbc     #0                      ; (C clear: less one)
         jmp     finish
 
 @copy:
@@ -1691,23 +1657,20 @@ fast_read:
 @byte:
         jsr     sent_all
         bcs     @full
-        jsr     next_place
+        ldy     f_pos                   ; the block used up: the next one only
+        cpy     f_count                 ; when more is asked for, so that a
+        beq     @used                   ; close tells its place as the one
+        jsr     next_place              ; after (tell_places)
         ldy     f_pos
         lda     (r2),y
         ldy     #0
         sta     (r1),y
         inc     f_pos
-        lda     f_pos
-        cmp     f_count
-        bne     @byte
-        ; The block used up: the next one only when more is asked for, so
-        ; that a close tells its place as the one after (tell_places).
-        jsr     sent_all
-        bcs     @full
-        rts
+        bne     @byte                   ; always: 254 bytes at most
 @full:
-        lda     #IO_OK
-        jmp     finish
+        jmp     finish_ok
+@used:
+        rts
 
 ; ------------------------------------------------------------------------
 ; IO_CLOSE on the file read fast: the drive is told to stop, if it has
@@ -1725,8 +1688,7 @@ fast_close:
         jsr     tell_places
 @told:
         jsr     fast_done
-        lda     #IO_OK
-        jmp     finish
+        jmp     finish_ok
 
 ; ------------------------------------------------------------------------
 ; Gives an IO_CLOSE with UNIT_PLACE or UNIT_AT the place it asks for, as
@@ -1750,16 +1712,16 @@ tell_places:
         jsr     asks_places
         cmp     #UNIT_AT
         bne     @first
-        lda     cmd_buf + 4             ; d_at in d_first's place
-        ldx     cmd_buf + 5
-        sta     cmd_buf
-        stx     cmd_buf + 1
+        lda     REPLY + 4               ; d_at in d_first's place
+        ldx     REPLY + 5
+        sta     REPLY
+        stx     REPLY + 1
 @first:
-        lda     cmd_buf
+        lda     REPLY
         beq     @done
         ldy     #RQ_PLACE
 @byte:
-        lda     cmd_buf - RQ_PLACE,y
+        lda     REPLY - RQ_PLACE,y
         sta     (r0),y
         iny
         cpy     #RQ_PLACE + PLACE_SIZE
@@ -1789,9 +1751,7 @@ forget_places:
 ; @return A  them, Z set when it has neither; r0 the request
 ; ------------------------------------------------------------------------
 asks_places:
-        jsr     current_r0
-        ldy     #RQ_UNIT
-        lda     (r0),y
+        jsr     unit_of
         and     #UNIT_PLACE | UNIT_AT
         rts
 
@@ -1822,13 +1782,11 @@ check_resident:
         bne     @done
         jsr     for_fast
         beq     @done
-        jsr     current_r0
         ldy     #RQ_COMMAND
-        lda     (r0),y
+        jsr     field
         cmp     #IO_OPEN
         bne     @forget
-        ldy     #RQ_UNIT
-        lda     (r0),y
+        jsr     unit_of
         and     #UNIT_FAST
         bne     @done
 @forget:
@@ -1843,16 +1801,12 @@ check_resident:
 ; @return Z  set when it is
 ; ------------------------------------------------------------------------
 for_fast:
-        lda     fast_device
-        beq     @no
+        lda     fast_device             ; (0: no device's)
         cmp     device
         bne     @done
         lda     fast_unit
         cmp     secondary
 @done:
-        rts
-@no:
-        lda     #1                      ; Z clear
         rts
 
 ; ------------------------------------------------------------------------
@@ -1871,7 +1825,6 @@ stop_fast:
         sta     f_state
         lda     #0
         sta     f_count
-        sta     f_pos
         rts
 
 ; ------------------------------------------------------------------------
@@ -1880,8 +1833,6 @@ stop_fast:
 fast_done:
         lda     #0
         sta     fast_device
-        lda     #F_ENDED
-        sta     f_state
         ; fall through
 
 ; ------------------------------------------------------------------------

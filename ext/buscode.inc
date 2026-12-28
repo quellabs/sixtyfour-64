@@ -36,8 +36,7 @@ listen:
         ldx     #LISTEN
         jsr     address
         bcs     @done
-        jsr     atn_off
-        clc
+        jsr     atn_off                 ; (C kept: clear)
 @done:
         rts
 
@@ -89,58 +88,16 @@ talk:
         jsr     data_low
         jsr     atn_off
         jsr     clk_high
-        lda     #ONE_MS
-        jsr     start_timer
+        jsr     time_ms
 @turned:
-        lda     CIA2_PRA
-        and     #CLK_IN
-        beq     @talking
-        jsr     expired
-        beq     @turned
+        bit     CIA2_PRA
+        bvc     @talking                ; CLK pulled
+        lda     TIMER_B_HIGH
+        bmi     @turned
 @talking:
-        plp
-        clc
+        plp                             ; (C clear)
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Ends listening: UNLISTEN, then all lines let go.
-;
-; @return C  with patient 0: set when the device is not ready for it yet
-;            (nothing is let go: again later), else clear
-; ------------------------------------------------------------------------
-unlisten:
-        lda     #UNLISTEN
-        bne     ending                  ; always
-
-; ------------------------------------------------------------------------
-; Ends talking: the C64 takes CLK, UNTALK, then all lines let go.
-;
-; @return C  as unlisten's
-; ------------------------------------------------------------------------
-untalk:
-        jsr     clk_low
-        lda     #UNTALK
-ending:
-        jsr     under_atn
-        .ifdef patient
-        cmp     #NOT_READY
-        bne     release                 ; (C clear, and release keeps it)
-        rts
-        .endif
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Lets every line go, ATN first.
-; ------------------------------------------------------------------------
-release:
-        jsr     atn_off
-        ldx     #10
-@wait:
-        dex
-        bne     @wait
-        jsr     clk_high
-        jmp     data_high
 
 ; ------------------------------------------------------------------------
 ; Sends a byte with ATN: every device listens, and must answer by pulling
@@ -163,11 +120,10 @@ under_atn:
         jsr     clk_low
         jsr     data_high
         plp
-        lda     #ONE_MS
-        jsr     start_timer
+        jsr     time_ms
 @wait:
-        jsr     expired
-        beq     @wait
+        lda     TIMER_B_HIGH
+        bmi     @wait
         lda     #0
         sta     eoi
         jsr     send_byte
@@ -225,11 +181,12 @@ send_byte:
         lda     #<READY_TRIES
         sta     count
         .ifdef patient
-        lda     patient
+        ldx     patient
+        inx
         .else
-        lda     #>READY_TRIES
+        ldx     #>READY_TRIES + 1
         .endif
-        sta     count + 1
+        stx     count + 1               ; (one more, as it is counted down)
 @try:
         sei
         jsr     bus
@@ -248,13 +205,9 @@ send_byte:
 @settle:
         dex
         bne     @settle
-        lda     count
-        bne     @low
-        dec     count + 1
-@low:
         dec     count
-        lda     count
-        ora     count + 1
+        bne     @try
+        dec     count + 1
         bne     @try
         .ifdef patient
         lda     patient
@@ -276,8 +229,7 @@ send_byte:
 @last:
         jsr     clk_high
         lda     #DATA_IN
-        tax
-        jsr     wait_line
+        jsr     wait_high
         bcs     @late
 
         ; EOI: not starting; the listener answers by pulling DATA for a
@@ -286,18 +238,16 @@ send_byte:
         ; pulse: one not seen within a millisecond was missed, and the
         ; listener already waits for the bits. (Waiting for it then lost
         ; the byte now and then: a name or a command cut short.)
-        lda     #ONE_MS
-        jsr     start_timer
+        jsr     time_ms
 @answer:
         lda     CIA2_PRA
         bpl     @answered               ; DATA pulled
-        jsr     expired
-        beq     @answer
-        bne     @bits
+        lda     TIMER_B_HIGH
+        bmi     @answer
+        bpl     @bits                   ; always
 @answered:
         lda     #DATA_IN
-        tax
-        jsr     wait_line
+        jsr     wait_high
         bcs     @late
 
 @bits:
@@ -336,13 +286,12 @@ send_byte:
         ; one called lets it go again after some 45 cycles, which a poll
         ; can miss: not seen in time, no one was called who is there.
         plp
-        lda     #ONE_MS
-        jsr     start_timer
+        jsr     time_ms
 @taken:
         lda     CIA2_PRA
         bpl     @ok                     ; DATA pulled
-        jsr     expired
-        beq     @taken
+        lda     TIMER_B_HIGH
+        bmi     @taken
         lda     CIA2_PRA                ; an interrupt may have taken the
         bpl     @ok                     ; millisecond: a listener holds it
         lda     #IO_TIMEOUT
@@ -443,16 +392,17 @@ receive_byte:
 ; @param X  what it must read: the line's bit (high) or 0 (low)
 ; @return C  set when it did not come
 ; ------------------------------------------------------------------------
+wait_high:                              ; as wait_line, for the line in A high
+        tax
 wait_line:
         sta     mask
         stx     want
         lda     #<WAIT_MS
         sta     count
-        lda     #>WAIT_MS
+        lda     #>WAIT_MS + 1           ; (one more, as it is counted down)
         sta     count + 1
 @millisecond:
-        lda     #ONE_MS
-        jsr     start_timer
+        jsr     time_ms
 @poll:
         lda     CIA2_PRA
         cmp     CIA2_PRA
@@ -460,15 +410,11 @@ wait_line:
         and     mask
         cmp     want
         beq     @came
-        jsr     expired
-        beq     @poll
-        lda     count
-        bne     @low
-        dec     count + 1
-@low:
+        lda     TIMER_B_HIGH
+        bmi     @poll
         dec     count
-        lda     count
-        ora     count + 1
+        bne     @millisecond
+        dec     count + 1
         bne     @millisecond
         sec
         rts
@@ -490,14 +436,16 @@ bus:
 
 ; ------------------------------------------------------------------------
 ; Starts CIA 1's timer B for a number of 256-cycle steps. It counts down
-; from there with bit 15 set, and on, so that bit tells when they have gone
-; by (for the next 32768 cycles). It is not a one-shot timer, stopped when
+; from there with bit 15 set, and on, so that bit, bit 7 of TIMER_B_HIGH,
+; is 0 when they have gone by (for the next 32768 cycles). It is not a one-shot timer, stopped when
 ; it runs out: one that does so just as it is started again stops the new
 ; one at once, and bytes some 1 ms apart, each with a wait of 1 ms, made
 ; that happen now and then.
 ;
-; @param A  the steps
+; @param A  the steps (time_ms: a millisecond's)
 ; ------------------------------------------------------------------------
+time_ms:
+        lda     #ONE_MS
 start_timer:
         ora     #TIMER_RUNNING
         sta     TIMER_B_HIGH
@@ -508,46 +456,74 @@ start_timer:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether the timer's steps have gone by.
-;
-; @return A  0 (Z set) until then
+; Pull a line. Each keeps X, Y and C. clk_low is the last, as it is the
+; soonest done: send_byte's moment with CLK let go must stay below the
+; pause that says EOI. (Each BIT abs, of RAM, skips the LDA after it.)
 ; ------------------------------------------------------------------------
-expired:
-        lda     TIMER_B_HIGH
-        and     #TIMER_RUNNING
-        eor     #TIMER_RUNNING
+atn_on:
+        lda     #ATN_OUT
+        .byte   $2C
+data_low:
+        lda     #DATA_OUT
+        .byte   $2C
+clk_low:
+        lda     #CLK_OUT
+        ora     CIA2_PRA
+        sta     CIA2_PRA
         rts
 
 ; ------------------------------------------------------------------------
-; Pull or let go of a line. Each keeps X and Y.
+; Ends listening: UNLISTEN, then all lines let go.
+;
+; @return C  with patient 0: set when the device is not ready for it yet
+;            (nothing is let go: again later), else clear
 ; ------------------------------------------------------------------------
-atn_on:
-        lda     CIA2_PRA
-        ora     #ATN_OUT
-        sta     CIA2_PRA
+unlisten:
+        lda     #UNLISTEN
+        bne     ending                  ; always
+
+; ------------------------------------------------------------------------
+; Ends talking: the C64 takes CLK, UNTALK, then all lines let go.
+;
+; @return C  as unlisten's
+; ------------------------------------------------------------------------
+untalk:
+        jsr     clk_low
+        lda     #UNTALK
+ending:
+        jsr     under_atn
+        .ifdef patient
+        cmp     #NOT_READY
+        bne     release                 ; (C clear, and release keeps it)
         rts
-atn_off:
-        lda     CIA2_PRA
-        and     #<~ATN_OUT
-        sta     CIA2_PRA
-        rts
-clk_low:
-        lda     CIA2_PRA
-        ora     #CLK_OUT
-        sta     CIA2_PRA
-        rts
-clk_high:
-        lda     CIA2_PRA
-        and     #<~CLK_OUT
-        sta     CIA2_PRA
-        rts
-data_low:
-        lda     CIA2_PRA
-        ora     #DATA_OUT
-        sta     CIA2_PRA
-        rts
+        .endif
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Lets every line go, ATN first.
+; ------------------------------------------------------------------------
+release:
+        jsr     atn_off
+        ldx     #10
+@wait:
+        dex
+        bne     @wait
+        jsr     clk_high
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Let go of a line. Each keeps X, Y and C. (Each BIT abs, of the RAM under
+; the KERNAL, skips the LDA after it. DATA is first: its would be a read of
+; the I/O at $DFA9.)
+; ------------------------------------------------------------------------
 data_high:
-        lda     CIA2_PRA
-        and     #<~DATA_OUT
+        lda     #<~DATA_OUT
+        .byte   $2C
+atn_off:
+        lda     #<~ATN_OUT
+        .byte   $2C
+clk_high:
+        lda     #<~CLK_OUT
+        and     CIA2_PRA
         sta     CIA2_PRA
         rts
