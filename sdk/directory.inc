@@ -21,7 +21,8 @@ DIR_READ        = 0             ; A the drive, Y the files listed: DIR_,
                                 ; (no room: nothing to give back)
 
 DIR_SORT        = 1             ; r1 a directory's table, A how many files,
-                                ; Y the order, DIR_BY_: the table sorted
+                                ; Y the order, DIR_BY_: the table sorted,
+                                ; r1 kept
                                 ; (from version 2)
 
 ; The orders. A directory comes as on the disk; only its table is sorted,

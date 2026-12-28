@@ -127,7 +127,9 @@ HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
 ; drive's opens at the same place.
 pattern:
         WINDOW_OF filer_class, 1, 1, 26, 16, 0, WF_ALL, menu_list, 0
+pattern_list:
         LIST_BOX 1, 1, 23, 14, 0, GF_GROW_SIZE, draw_size
+pattern_bar:
         SCROLL_BAR 24, 1, 1, 14, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
         .byte   0
 DRIVE_SIZE  = * - pattern
@@ -138,20 +140,21 @@ DRIVE_INDEX = DRIVE_SIZE - 1                                    ; which one it i
 BAR         = DRIVE_INDEX - SCROLLBAR_SIZE                      ; its bar
 LIST        = BAR - LISTBOX_SIZE                                ; its list box
 
-; The dialogs: a new name; a name and the drive to copy to. Both input
-; lines lie within a page of name_input (file_to_input).
-name_dialog: DIALOG 6, 7, 28, 8, rename_title
+; The dialog that asks for a new name (Rename), or for a name and the
+; drive to copy to (Copy): ask_name gives it the one's shape or the
+; other's. The name typed ends in a 0 (ask_name), which has a byte of its
+; own after the line.
+name_dialog: DIALOG 6, 5, 28, 13, copy_title
 name_label: LABEL  2, 2, 5, name_text, name_input
 name_input: INPUT_LINE 8, 2, 18, DIR_NAME_MAX
-name_ok:    BUTTON 3, 5, 10, ok_text, CM_OK, BF_DEFAULT
-name_cancel: BUTTON 15, 5, 10, cancel_text, CM_CANCEL, 0
-copy_dialog: DIALOG 6, 5, 28, 13, copy_title
-copy_label: LABEL  2, 2, 5, name_text, copy_input
-copy_input: INPUT_LINE 8, 2, 18, DIR_NAME_MAX
+            .byte   0
 to_label:   LABEL  2, 4, 9, to_text, to_drive
 to_drive:   RADIO_BUTTONS 2, 5, 14, WINDOWS, drive_items
-copy_ok:    BUTTON 3, 10, 10, ok_text, CM_OK, BF_DEFAULT
-copy_cancel: BUTTON 15, 10, 10, cancel_text, CM_CANCEL, 0
+name_ok:    BUTTON 3, 10, 10, ok_text, CM_OK, BF_DEFAULT
+name_cancel: BUTTON 15, 10, 10, cancel_text, CM_CANCEL, 0
+.if name_cancel + V_Y - name_dialog > 255
+        .error "ask_name indexes the dialog from its start"
+.endif
 
 ; The copy window, under where the drives' windows open, as a dialog:
 ; the copies asked for in a list box that only shows them (LIST_BOX's
@@ -166,9 +169,6 @@ jobs_list:  VIEW 0, 1, 1, JOBS_W, JOBS, SF_VISIBLE, 0, 0, 0
 jobs_cancel: BUTTON JOBS_W + 2, JOBS - 1, 10, cancel_text, CM_CANCEL, 0
 .if jobs_cancel - jobs_list <> LISTBOX_SIZE
         .error "jobs_list is a list box"
-.endif
-.if copy_input - name_input + IL_DATA + DIR_NAME_MAX > 255
-        .error "file_to_input indexes the input lines from name_input"
 .endif
 
 ; The files the kernel reads and writes for the filer (read_file,
@@ -254,6 +254,16 @@ routines_lo: .lobytes ROUTINES
 routines_hi: .hibytes ROUTINES
         .assert CM_SORT - CM_USER + SORTS = COMMANDS, error, "routines follow the commands"
 
+; What differs in name_dialog: where it is in it, then Rename's and Copy's.
+.define SHAPE V_X, V_Y, V_H, W_TITLE, W_TITLE + 1, W_FRAME + V_H, to_label + V_STATE - name_dialog, to_drive + V_STATE - name_dialog, name_ok + V_Y - name_dialog, name_cancel + V_Y - name_dialog
+shape_at:   .byte SHAPE
+SHAPES      = * - shape_at
+shapes:     .byte 6, 7, 8, <rename_title, >rename_title, 8, SF_DISABLED, SF_DISABLED, 5, 5
+RENAME_SHAPE = * - shapes - 1
+            .byte 6, 5, 13, <copy_title, >copy_title, 13, SF_VISIBLE, SF_VISIBLE, 10, 10
+COPY_SHAPE  = * - shapes - 1
+        .assert RENAME_SHAPE = SHAPES - 1 && COPY_SHAPE = 2 * SHAPES - 1, error, "two shapes"
+
 menu_list:  .byte 2
             .word file_menu, view_menu
 file_menu:  .word file_title
@@ -288,10 +298,6 @@ ok_text:        .byte "O~K~", 0
 cancel_text:    .byte "Cancel", 0
 drive_items:    .word title0 + 1, title1 + 1, title2 + 1, title3 + 1, title4 + 1
 delete_ask:     .byte "Delete this file?", 0
-dialog_views:   .word name_dialog, name_label, name_input, name_ok, name_cancel, 0
-                .word copy_dialog, copy_label, copy_input, to_label, to_drive
-                .word copy_ok, copy_cancel, 0
-                .word jobs_window, jobs_list, jobs_cancel, 0, 0
 view_title:     .byte "View", 0
 not_there:      .byte "The drive does not answer.", 0
 copying_title:  .byte " Copying ", 0
@@ -319,33 +325,11 @@ bar_name        = need_3
 owner:      .res 1
 windows:    .res 2 * WINDOWS    ; the drives' windows: a block each, made
                                 ; when it is opened first; 0 before that
-block_lo:   .res WINDOWS        ; each window's directory: a block, or 0
-block_hi:   .res WINDOWS
-table_lo:   .res WINDOWS        ; and the table of its names
-table_hi:   .res WINDOWS
-index:      .res 1              ; the window worked on
-drive:      .res 1              ; the drive of the file worked on
-file:       .res 2              ; its name, in its window's directory
-type:       .res 1              ; its type's first letter
-command_at: .res 1              ; the request a DOS command is put together
-                                ; in, less asked,
-command_end: .res 1             ; and with how long it is so far
-at:         .res 1              ; where in a list
-count:      .res 1              ; characters left to add, or a list's files
+block_lo:   .res WINDOWS        ; each window's directory: a block, or 0;
+block_hi:   .res WINDOWS        ; the table of its names is its list's
+copies:     .res 1              ; how many copies are asked for (jobs)
 looking:    .res 1              ; 1 while a document's first bytes are
                                 ; read, 2 until it is opened; 0: none
-head:       .res HEAD + 1       ; those bytes, and a 0
-jobs:       .res JOBS * JOB_SIZE ; the copies asked for: the first one
-                                ; goes, the others wait
-copies:     .res 1              ; how many
-to:         .res 1              ; the drive a copy asked for goes to
-stopping:   .res 1              ; not 0: the one that goes is to stop
-cells:      .res 1              ; its bar's cells that are full,
-sum:        .res 2              ; and what there is towards the next
-.if cells - stopping <> 1 || sum - stopping <> 2
-        .error "start_copy clears the four"
-.endif
-tidying:    .res 1              ; what tidy is under way for (T_)
 ordered:    .res 1              ; not 0: asked is under way
 relist:     .res WINDOWS + 1    ; not 0: the window's drive changed, and
                                 ; is to be listed again (the last: a
@@ -356,12 +340,42 @@ opening:    .res 1              ; not 0: the copy window is to open
 failures:   .res 2              ; and of the copies that failed: the last
                                 ; one's block (FAIL_), high byte 0: none
 
+; These lie over the code that starts the filer (init to started): it runs
+; once, and they are used only after it. So none is 0 at first.
+.macro OVER name, bytes
+        name = init + over
+        over .set over + bytes
+.endmacro
+over        .set 0
+        OVER    jobs, JOBS * JOB_SIZE   ; the copies asked for: the first one
+                                ; goes, the others wait
+        OVER    head, HEAD + 1  ; a document's first bytes, and a 0
+        OVER    index, 1        ; the window worked on
+        OVER    drive, 1        ; the drive of the file worked on
+        OVER    file, 2         ; its name, in its window's directory
+        OVER    type, 1         ; its type's first letter
+        OVER    command_at, 1   ; the request a DOS command is put together
+                                ; in, less asked,
+        OVER    command_end, 1  ; and with how long it is so far
+        OVER    count, 1        ; a list's files
+        OVER    to, 1           ; the drive a copy asked for goes to
+        OVER    stopping, 1     ; not 0: the copy that goes is to stop
+        OVER    cells, 1        ; its bar's cells that are full,
+        OVER    sum, 2          ; and what there is towards the next
+        .assert cells - stopping = 1 && sum - stopping = 2, error, "start_copy clears the four"
+        OVER    tidying, 1      ; what tidy is under way for (T_)
+
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Starts the filer: finds its widgets, builds its dialogs and opens the
 ; drive asked for; if that drive did not answer at start, says so and
 ; ends.
+;
+; What the tag loaded: DIRECTORY's entries, LISTBOX's class and
+; LB_NEW_LIST, and SCROLLBAR's class (widget_find gives classes in r1).
+;
+; Up to started this is variables afterwards.
 ;
 ; @param A  its owner
 ; @param X  the drive (app_open's argument), or 0 for drive 8
@@ -373,27 +387,7 @@ init:
         jsr     drive_to_window
 @first:
         pha                             ; the window to open
-        jsr     find_widgets
-        jsr     put_dialogs
 
-        pla
-        jsr     open_drive
-        bcc     quit
-        ldy     owner                   ; no window: nothing to show
-        jmp     app_quit
-
-; ------------------------------------------------------------------------
-; Ends the filer: the system frees its windows and memory, directory
-; blocks included.
-; ------------------------------------------------------------------------
-quit:
-        rts
-
-; ------------------------------------------------------------------------
-; Finds what the tag loaded: DIRECTORY's entries, LISTBOX's class and
-; LB_NEW_LIST, and SCROLLBAR's class (widget_find gives classes in r1).
-; ------------------------------------------------------------------------
-find_widgets:
         lda     #<dir_name
         ldx     #>dir_name
         jsr     widget_find
@@ -408,65 +402,122 @@ find_widgets:
         stx     r2 + 1
         WIDGET_ENTRY new_list, LB_NEW_LIST
         lda     r1
-        sta     list_class
+        sta     pattern_list + V_CLASS
         sta     jobs_list + V_CLASS     ; the copy window's list too
         lda     r1 + 1
-        sta     list_class + 1
+        sta     pattern_list + V_CLASS + 1
         sta     jobs_list + V_CLASS + 1
         lda     #<bar_name
         ldx     #>bar_name
         jsr     widget_find
         lda     r1
-        sta     bar_class
+        sta     pattern_bar + V_CLASS
         lda     r1 + 1
-        sta     bar_class + 1
-        rts
+        sta     pattern_bar + V_CLASS + 1
 
-        .segment "BSS"
-list_class: .res 2              ; LISTBOX's class tables (LISTBOX_CLASS 0)
-bar_class:  .res 2              ; SCROLLBAR's, right after (put_part)
-        .segment "CODE"
+        ; The dialogs, from dialog_views, each with its first control
+        ; current.
+        ldx     #0
+@dialog:
+        lda     dialog_views,x
+        sta     self
+        lda     dialog_views + 1,x
+        beq     @done
+        sta     self + 1
+        txa
+        pha
+        jsr     window_init
+@view:
+        pla
+        tax
+        inx
+        inx
+        lda     dialog_views,x
+        sta     target
+        lda     dialog_views + 1,x
+        beq     @end
+        sta     target + 1
+        txa
+        pha
+        jsr     insert
+        jmp     @view
+@end:
+        txa
+        pha
+        lda     #0
+        jsr     select_next
+        pla
+        tax
+        inx
+        inx
+        bne     @dialog                 ; always
+@done:
+        pla
+        jmp     started
+
+; Each dialog, its views in tab order, 0; a final 0.
+dialog_views:   .word name_dialog, name_label, name_input, to_label, to_drive
+                .word name_ok, name_cancel, 0
+                .word jobs_window, jobs_list, jobs_cancel, 0, 0
+
+started:
+        .assert started - init >= over, error, "the variables over the start are longer than it"
+        jsr     open_drive
+        bcc     quit
+        ldy     owner                   ; no window: nothing to show
+        jmp     app_quit
+
+; ------------------------------------------------------------------------
+; Ends the filer: the system frees its windows and memory, directory
+; blocks included.
+; ------------------------------------------------------------------------
+quit:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Makes window index, in a block of its own that it keeps until the filer
 ; ends: its frame, list box and bar, the list current. Not on the desktop
-; yet.
+; yet. Keeps self.
 ;
-; @return self  the window; C  set when there is no memory
+; @return target  the window; C  set when there is no memory
 ; ------------------------------------------------------------------------
 make_window:
         lda     #DRIVE_SIZE
         ldx     #0
         ldy     owner
         jsr     mem_new_block
-        bcs     @done
-        sta     self
-        stx     self + 1
+        bcs     made
+        sta     target
+        stx     target + 1
         lda     index
         asl     a
         tax
-        lda     self
+        lda     target
         sta     windows,x
-        lda     self + 1
+        lda     target + 1
         sta     windows + 1,x
         ldy     #DRIVE_SIZE - 1
 @byte:
         lda     pattern,y
-        sta     (self),y
+        sta     (target),y
         dey
         bpl     @byte
         ldy     #DRIVE_INDEX
         lda     index
-        sta     (self),y
+        sta     (target),y
         ldy     #W_TITLE                ; its name in the copy dialog, with
         lda     drive_items,x           ; the space before that
         sec
         sbc     #1
-        sta     (self),y
+        sta     (target),y
         iny
         lda     drive_items + 1,x
         sbc     #0
-        sta     (self),y
+        sta     (target),y
+        lda     #<@parts
+        ldx     #>@parts
+        jmp     target_call
+@parts:
         lda     #BAR
         jsr     part_to_target
         ldy     #LIST + LB_BAR
@@ -476,32 +527,16 @@ make_window:
         lda     target + 1
         sta     (self),y
         jsr     window_init
-        lda     #LIST
-        ldx     #0
-        jsr     put_part
+        jsr     list_to_target
+        jsr     insert
         lda     #BAR
-        ldx     #bar_class - list_class
-        jsr     put_part
+        jsr     part_to_target
+        jsr     insert
         lda     #0
         jsr     select_next
         clc
-@done:
+made:
         rts
-
-; ------------------------------------------------------------------------
-; Gives the view A bytes into self its class and inserts it.
-;
-; @param X  0 for the list box's class, 2 for the bar's
-; ------------------------------------------------------------------------
-put_part:
-        jsr     part_to_target
-        ldy     #V_CLASS
-        lda     list_class,x
-        sta     (target),y
-        iny
-        lda     list_class + 1,x
-        sta     (target),y
-        jmp     insert
 
 ; ------------------------------------------------------------------------
 ; A window's drive, and a drive's window: drive 8 to 11's the drive less
@@ -539,24 +574,24 @@ drive_to_window:
         rts
 
 ; ------------------------------------------------------------------------
-; Points self at window A, and tells whether it is
-; open; window_to_self does so for window index.
+; Points target at window A, and tells whether it is open;
+; window_to_target does so for window index.
 ;
 ; @return Z  clear when it is open
 ; ------------------------------------------------------------------------
-open_to_self:
+open_to_target:
         sta     index
-window_to_self:
+window_to_target:
         lda     index
         asl     a
         tax
         lda     windows,x
-        sta     self
+        sta     target
         lda     windows + 1,x
-        sta     self + 1
+        sta     target + 1
         beq     @done                   ; not made yet
         ldy     #V_OWNER + 1
-        lda     (self),y
+        lda     (target),y
 @done:
         rts
 
@@ -648,12 +683,10 @@ start_focused:
 @program:
         cmp     #DIR_USR
         bne     done
-        PUSH_SELF
         ldy     drive
         lda     file
         ldx     file + 1
-        jsr     app_start
-        POP_SELF
+        jmp     app_start
 done:
         rts
 
@@ -684,28 +717,31 @@ open_drive:
         jsr     window_to_drive
         jsr     drive_known
         bcs     not_answered
-        PUSH_SELF
-        jsr     window_to_self
+        jsr     window_to_target
         beq     @open
-        jsr     select
-        jmp     @back
-@open:
-        lda     self + 1
-        bne     @made
-        jsr     make_window
-        bcs     @no_room
-@made:
-        jsr     read_list
-        lda     self
-        ldx     self + 1
-        ldy     owner
-        jsr     open_window
-@back:
-        POP_SELF
+        lda     #<select
+        ldx     #>select
+        jsr     target_call
         clc
         rts
-@no_room:
-        POP_SELF
+@open:
+        lda     target + 1
+        bne     @made
+        jsr     make_window
+        bcs     no_memory
+@made:
+        lda     #<read_list
+        ldx     #>read_list
+        jsr     target_call             ; (keeps target)
+        lda     target
+        ldx     target + 1
+        ldy     owner
+        jsr     open_window
+        clc
+        rts
+
+; Says that there is no memory. C set.
+no_memory:
         lda     #<no_room
         ldx     #>no_room
         jmp     error_box
@@ -736,18 +772,12 @@ read_list:
         lda     #0                      ; none: an empty list
         tax
         tay
-        sta     r1
-        sta     r1 + 1
 @read:
         sty     count
         ldy     index
         sta     block_lo,y
         txa
         sta     block_hi,y
-        lda     r1
-        sta     table_lo,y
-        lda     r1 + 1
-        sta     table_hi,y
         jsr     show_list
         ; fall through
 
@@ -1369,7 +1399,12 @@ settle:
         sta     relist,x
         txa
         pha
-        jsr     refresh_window          ; (keeps self)
+        jsr     open_to_target          ; if its window is open
+        beq     @closed
+        lda     #<read_list
+        ldx     #>read_list
+        jsr     target_call             ; (keeps self)
+@closed:
         pla
         tax
 @listed:
@@ -1519,34 +1554,41 @@ document_app:
         rts
 
 ; ------------------------------------------------------------------------
-; Sorts window index's directory (self the window, count its files) and
-; shows it in its list box, from its first file. Keeps self.
+; Sorts the directory of a window (self) again and shows it.
+; ------------------------------------------------------------------------
+sort_again:
+        jsr     list_to_target
+        ldy     #LB_ITEMS
+        lda     (target),y
+        sta     r1
+        iny
+        lda     (target),y
+        sta     r1 + 1
+        iny                             ; LB_COUNT: at most 128
+        lda     (target),y
+        sta     count
+        .assert LB_COUNT = LB_ITEMS + 2, error, "sort_again's fields"
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Sorts a directory and shows it in the list box of a window (self), from
+; its first file. Keeps self.
+;
+; @param r1     its table
+; @param count  how many files
 ; ------------------------------------------------------------------------
 show_list:
-        ldx     index
-        lda     table_lo,x
-        sta     r1
-        lda     table_hi,x
-        sta     r1 + 1
         lda     count
         ldy     order
-        jsr     dir_sort
-        PUSH_SELF
+        jsr     dir_sort                ; (keeps r1)
         jsr     list_to_target
-        lda     target
-        sta     self
-        lda     target + 1
-        sta     self + 1
-        ldx     index
-        lda     table_lo,x
-        sta     r1
-        lda     table_hi,x
-        sta     r1 + 1
+        lda     #<@show
+        ldx     #>@show
+        jmp     target_call
+@show:
         lda     count
         ldx     #0
-        jsr     new_list
-        POP_SELF
-        rts
+        jmp     new_list
 
 ; ------------------------------------------------------------------------
 ; Adds a file's size to its row (the lists' LB_DETAIL): its blocks, up to
@@ -1650,22 +1692,18 @@ sort_command:
         lda     #CH_BULLET
         jsr     mark_order
 
-        PUSH_SELF
         lda     #WINDOWS - 1
 @window:
-        jsr     open_to_self
+        jsr     open_to_target
         beq     @next
-        jsr     list_to_target
-        ldy     #LB_COUNT               ; at most 128
-        lda     (target),y
-        sta     count
-        jsr     show_list
+        lda     #<sort_again
+        ldx     #>sort_again
+        jsr     target_call
 @next:
         ldx     index
         dex
         txa
         bpl     @window
-        POP_SELF
         rts
 
 ; Puts A in front of order X's text.
@@ -1722,15 +1760,16 @@ focused_file:
         lda     (target),y
         beq     @none
 
+        ldy     #LB_ITEMS
+        lda     (target),y
+        sta     r0
+        iny
+        lda     (target),y
+        sta     r0 + 1
         ldy     #LB_FOCUSED
         lda     (target),y
         asl     a
         tay
-        ldx     index
-        lda     table_lo,x
-        sta     r0
-        lda     table_hi,x
-        sta     r0 + 1
         lda     (r0),y
         sta     file
         sta     r2
@@ -1765,73 +1804,23 @@ filer_shutdown:
         jmp     view_shutdown
 
 ; ------------------------------------------------------------------------
-; Builds the dialogs from dialog_views (each dialog, its views in tab
-; asked, 0; a final 0), each with its first control current.
-; ------------------------------------------------------------------------
-put_dialogs:
-        ldx     #0
-@dialog:
-        lda     dialog_views + 1,x
-        beq     @done
-        sta     self + 1
-        lda     dialog_views,x
-        sta     self
-        stx     at
-        jsr     window_init
-@view:
-        inc     at
-        inc     at
-        ldx     at
-        lda     dialog_views + 1,x
-        beq     @end
-        sta     target + 1
-        lda     dialog_views,x
-        sta     target
-        jsr     insert
-        jmp     @view
-@end:
-        lda     #0
-        jsr     select_next
-        ldx     at
-        inx
-        inx
-        jmp     @dialog
-@done:
-        rts
-
-; ------------------------------------------------------------------------
 ; File, Rename: asks for a new name and renames (R0:new=old).
 ; ------------------------------------------------------------------------
 rename_file:
         jsr     may_order
         bcs     no
-        ldx     #0
         jsr     file_to_input
-        lda     #<name_dialog
-        ldx     #>name_dialog
-        jsr     dialog_run
-        cmp     #CM_OK
-        bne     no
-        lda     name_input + IL_LEN
+        lda     #RENAME_SHAPE
+        jsr     ask_name
         beq     no
         lda     #'R'
         jsr     order_start
-        lda     #<name_input
-        ldx     #>name_input
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Adds "new=old" to the command, new an input line's text and old the
-; focused file, and sends it.
-;
-; @param A  the line, low byte (X high byte)
-; ------------------------------------------------------------------------
-new_is_old:
-        jsr     add_input
+        lda     #<(name_input + IL_DATA)
+        ldx     #>(name_input + IL_DATA)
+        jsr     add_text
         lda     #'='
         jsr     add_char
-        jsr     add_file
-        jmp     send_command
+        jmp     send_file
 
 ; ------------------------------------------------------------------------
 ; File, Delete: confirms, then scratches the file (S0:name).
@@ -1849,8 +1838,7 @@ delete_file:
         bne     no
         lda     #'S'
         jsr     order_start
-        jsr     add_file
-        jmp     send_command
+        jmp     send_file
 no:
         rts
 
@@ -1871,33 +1859,22 @@ copy_file:
         ldx     #>list_full
         jmp     error_box
 @free:
-        ldy     #$FF                    ; a copy that was not finished: the
-@part:                                  ; next one would be written over it
-        iny
-        lda     part_name,y
-        cmp     (r2),y
+        jsr     file_to_input           ; a copy that was not finished: the
+        jsr     part_typed              ; next one would be written over it
         bne     @whole
-        tax
-        bne     @part
         lda     #<not_whole
         ldx     #>not_whole
         jmp     error_box
 @whole:
-        ldx     #copy_input - name_input
-        jsr     file_to_input
         lda     index
         sta     to_drive + CL_VALUE
         sta     to_drive + CL_SEL
-        lda     #<copy_dialog
-        ldx     #>copy_dialog
-        jsr     dialog_run
-        cmp     #CM_OK
-        bne     no
-        lda     copy_input + IL_LEN
+        lda     #COPY_SHAPE
+        jsr     ask_name
         beq     no
-        tay
+        ldy     name_input + IL_LEN
 @typed:
-        lda     copy_input + IL_DATA - 1,y
+        lda     name_input + IL_DATA - 1,y
         ldx     #WILD - 1
 @wild:
         cmp     wild,x
@@ -1906,11 +1883,7 @@ copy_file:
         bpl     @wild
         dey
         bne     @typed
-        lda     #<part_name             ; nor what a copy has meanwhile
-        sta     r2
-        lda     #>part_name
-        sta     r2 + 1
-        jsr     is_typed
+        jsr     part_typed              ; nor what a copy has meanwhile
         beq     @another
         lda     to_drive + CL_VALUE
         cmp     index
@@ -1953,71 +1926,56 @@ copy_across:
         ldy     owner
         jsr     mem_new_block
         bcc     @new
-        lda     #<no_room
-        ldx     #>no_room
-        jmp     error_box
+        jmp     no_memory
 @new:
         sta     from + RQ_DATA
         sta     copy + RQ_DATA
         stx     from + RQ_DATA + 1      ; (copying)
         stx     copy + RQ_DATA + 1
 @room:
-        ldx     copies                  ; its place: after the others
-        lda     job_at,x
-        clc
-        adc     #<jobs
-        sta     r1
-        lda     #>jobs
-        adc     #0
-        sta     r1 + 1
-        ldy     copy_input + IL_LEN     ; the copy's name, ending in 0,
-        lda     #0
-@name:
-        sta     (r1),y
-        dey
-        bmi     @named
-        lda     copy_input + IL_DATA,y
-        jmp     @name
-@named:
-        lda     r1                      ; then the file's,
-        clc
-        adc     #J_FROM
-        sta     r1
-        bcc     @from
-        inc     r1 + 1
-@from:
+        ldy     copies                  ; its place: after the others
+        ldx     job_at,y
+        lda     drive
+        sta     jobs + J_DRIVE,x
+        lda     to
+        sta     jobs + J_TO,x
+        lda     type
+        sta     jobs + J_TYPE,x
+        txa
+        pha
+        pha
+        ldy     #$FF
+@name:                                  ; the copy's name,
+        iny
+        lda     name_input + IL_DATA,y
+        sta     jobs + J_NAME,x
+        inx
+        cmp     #0
+        bne     @name
+        pla
+        tax
         jsr     file_to_r2
         ldy     #$FF
-@char:
+@char:                                  ; then the file's
         iny
         lda     (r2),y
-        sta     (r1),y
+        sta     jobs + J_FROM,x
+        inx
+        cmp     #0
         bne     @char
+        pla
+        tax
         iny                             ; after it its type, and its
         iny                             ; blocks, which is the room its
         lda     (r2),y                  ; copy takes: one at least
-        tax
+        sta     jobs + J_BLOCKS,x
         iny
         ora     (r2),y
         bne     @blocks
-        inx
+        inc     jobs + J_BLOCKS,x
 @blocks:
         lda     (r2),y
-        ldy     #J_BLOCKS + 1 - J_FROM
-        sta     (r1),y
-        txa
-        dey
-        sta     (r1),y
-        lda     type
-        dey
-        sta     (r1),y
-        lda     to
-        dey
-        sta     (r1),y
-        lda     drive
-        dey
-        sta     (r1),y
-        .assert J_TYPE = J_BLOCKS - 1 && J_TO = J_TYPE - 1 && J_DRIVE = J_TO - 1, error, "copy_across fills a copy in from its blocks down"
+        sta     jobs + J_BLOCKS + 1,x
         inc     copies
         ldx     copies
         dex
@@ -2027,49 +1985,89 @@ copy_across:
         jmp     show_jobs
 
 ; ------------------------------------------------------------------------
-; Tells whether a name is the one typed in the copy dialog.
+; Tells whether a name is the one in the dialog's line (ending in 0);
+; part_typed whether a copy's is, until it is whole. Changes r2 (part_typed).
 ;
 ; @param r2  the name, ending in 0
 ; @return Z  set when it is
 ; ------------------------------------------------------------------------
+part_typed:
+        lda     #<part_name
+        sta     r2
+        lda     #>part_name
+        sta     r2 + 1
 is_typed:
         ldy     #$FF
 @same:
         iny
-        cpy     copy_input + IL_LEN
-        bcs     @end
         lda     (r2),y
-        cmp     copy_input + IL_DATA,y
-        beq     @same
-        rts
-@end:
-        lda     (r2),y                  ; the line's end: the name's too?
+        cmp     name_input + IL_DATA,y
+        bne     @done
+        tax
+        bne     @same
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the focused file's name in an input line.
+; Puts the focused file's name in the dialog's line, its 0 too.
 ;
-; @param X   the line, less name_input
-; @param r2  the file's name (focused_file)
+; @param r2  the file's name (focused_file), at most DIR_NAME_MAX long
 ; ------------------------------------------------------------------------
 file_to_input:
-        stx     at
-        ldy     #0
+        ldy     #$FF
 @char:
-        lda     (r2),y
-        beq     @end
-        sta     name_input + IL_DATA,x
-        inx
         iny
-        cpy     #DIR_NAME_MAX
-        bcc     @char
-@end:
+        lda     (r2),y
+        sta     name_input + IL_DATA,y
+        bne     @char
+        sta     name_input + IL_FIRST
+        sty     name_input + IL_LEN
+        sty     name_input + IL_POS
+        rts
+
+; ------------------------------------------------------------------------
+; Runs the dialog in Rename's or Copy's shape, its name's line current
+; and a 0 put after what was typed. What Rename does not ask is out of
+; sight and disabled, so no letter chooses it.
+;
+; @param A  RENAME_SHAPE or COPY_SHAPE
+; @return Z  set when there is nothing to do: cancelled, or no name
+; ------------------------------------------------------------------------
+ask_name:
+        pha
+        lda     #<name_input
+        sta     target
+        lda     #>name_input
+        sta     target + 1
+        lda     #<select
+        ldx     #>select
+        jsr     target_call
+        pla
+        tax
+        ldy     #SHAPES - 1
+@field:
         tya
-        ldx     at
-        sta     name_input + IL_LEN,x
-        sta     name_input + IL_POS,x
+        pha
+        lda     shape_at,y
+        tay
+        lda     shapes,x
+        sta     name_dialog,y
+        pla
+        tay
+        dex
+        dey
+        bpl     @field
+        lda     #<name_dialog
+        ldx     #>name_dialog
+        jsr     dialog_run
+        eor     #CM_OK
+        bne     @no
+        ldx     name_input + IL_LEN
+        sta     name_input + IL_DATA,x
+        txa
+        rts
+@no:
         lda     #0
-        sta     name_input + IL_FIRST,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -2100,19 +2098,6 @@ add_char:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds the focused file's name to the command.
-; ------------------------------------------------------------------------
-add_file:
-        lda     file
-        ldx     file + 1
-add_text:                               ; a name at A/X
-        sta     r2
-        stx     r2 + 1
-        ldy     #0
-        lda     #$FF                    ; no count: to the name's end
-        bne     add_chars
-
-; ------------------------------------------------------------------------
 ; Points r2 at the focused file's name.
 ; ------------------------------------------------------------------------
 file_to_r2:
@@ -2123,42 +2108,14 @@ file_to_r2:
         rts
 
 ; ------------------------------------------------------------------------
-; Adds an input line's text to the command.
-;
-; @param A  the line, low byte (X high byte)
+; Adds the focused file's name to the command, and has it sent to the
+; file's drive; the window is told when it is done (told), and its
+; directory then read again.
 ; ------------------------------------------------------------------------
-add_input:
-        sta     r2
-        stx     r2 + 1
-        ldy     #IL_LEN
-        lda     (r2),y
-        ldy     #IL_DATA
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Adds characters from r2 + Y to the command, up to a 0.
-;
-; @param A  the most to add
-; ------------------------------------------------------------------------
-add_chars:
-        sta     count
-@char:
-        lda     count
-        beq     @done
-        dec     count
-        lda     (r2),y
-        beq     @done
-        jsr     add_char
-        iny
-        bne     @char
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Has the command sent to the file's drive; the window is told when it is
-; done (told), and its directory then read again.
-; ------------------------------------------------------------------------
-send_command:
+send_file:
+        lda     file
+        ldx     file + 1
+        jsr     add_text
         inc     ordered
         lda     self
         sta     asked + RQ_REPLY
@@ -2169,17 +2126,19 @@ send_command:
         jmp     send
 
 ; ------------------------------------------------------------------------
-; Rereads a drive's directory, if its window is open. Keeps self.
+; Adds a text, ending in 0, to the command.
 ;
-; @param A  the window
+; @param A  the text, low byte (X high byte)
 ; ------------------------------------------------------------------------
-refresh_window:
-        tax
-        PUSH_SELF
-        txa
-        jsr     open_to_self
-        beq     @closed
-        jsr     read_list
-@closed:
-        POP_SELF
+add_text:
+        sta     r2
+        stx     r2 + 1
+        ldy     #0
+@char:
+        lda     (r2),y
+        beq     @done
+        jsr     add_char
+        iny
+        bne     @char                   ; always
+@done:
         rts

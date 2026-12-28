@@ -6848,6 +6848,32 @@ of 15,531. No zero page was taken, and no call changed.
 - *Looked at:* code that is in the desktop more than once. What is left
   gives some 8 bytes at a time.
 
+**`FILER` and `SHELL`: the same sweep**
+(2026-12-28.) In memory `FILER` takes 506 bytes less (4,609 in place of
+5,115) and `SHELL` 141 less (345 in place of 486).
+
+- *FILER's start is variables afterwards* (191 bytes): the copies asked for,
+  a document's first bytes and the scratch variables lie over the code and
+  the table that find the widgets and build the dialogs (`OVER`). None of
+  them is 0 at first.
+- *One dialog for Rename and Copy*, in one shape or the other (`ask_name`).
+  What Rename does not ask is out of sight and disabled. A dialog now always
+  opens at its place and in the name's line; before, it kept the control
+  that was used last, so after a click on OK what was typed went nowhere.
+- *Less code.* `target_call` in place of saving self by hand. The table of a
+  directory's names is only in its list box, no longer in the filer too. A
+  name typed ends in a 0, so one routine adds, compares or copies any name.
+- *SHELL's icons are one view*, the column, in place of five of 30 bytes
+  each. A click redraws the column.
+- *Seen in VICE*, the build before and this one with the same clicks and keys
+  on two 1541s: icons, windows, the four orders, Rename, Delete, copies on a
+  drive and to the other (the files compared), a document opened in
+  `NOTEPAD`. No difference but the above and the listing's own sizes. The
+  RAM disk's icon, its window and a copy to it in this build only.
+  Also in this build, started from a 1581: copies between two 1581s and
+  from a 1541 to one, a file replaced, Rename, Delete, Cancel. The files
+  were right and Validate found nothing to free.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.

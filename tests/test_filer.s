@@ -77,6 +77,7 @@ t_stop:     .res 1              ; not 0: the part written next is the
 t_win:      .res DRIVE_SIZE     ; a window of the filer's, as far as looked at
 t_block:    .res 16             ; the copy's memory (its address counts)
 window0:    .res DRIVE_SIZE     ; the filer's windows, as if opened before
+t_items     = window0 + LIST + LB_ITEMS ; its list's table
 window1:    .res DRIVE_SIZE
 window2:    .res DRIVE_SIZE
 t_currents: .res 1              ; times its list was made the current one
@@ -346,6 +347,8 @@ t_documents:
         POKE_JMP dialog_run, t_dialog
         POKE_JMP window_handle_event, t_rts
         POKE_JMP clear_event, t_clear
+        POKE_JMP target_call, t_target_call
+        POKE_JMP select, t_select
         lda     #<t_rts                 ; DIRECTORY and LISTBOX: no files
         sta     dir_sort + 1
         sta     new_list + 1
@@ -663,7 +666,6 @@ this:   .byte   text, 0
 
 t_copies:
         POKE_JMP open_window, t_open
-        POKE_JMP select, t_select
         POKE_JMP window_handle_event, t_window
 
         ; The file is the one focused in window 0 (drive 8), the dialog
@@ -742,9 +744,9 @@ t_copies:
         lda     #$FF                    ; a list with a file focused
         sta     block_hi
         lda     #<t_table
-        sta     table_lo
+        sta     t_items
         lda     #>t_table
-        sta     table_hi
+        sta     t_items + 1
         lda     #1
         sta     window0 + LIST + LB_COUNT
         lda     #0
@@ -1517,9 +1519,9 @@ t_copies:
         ; A name the file's is the start of is another too; the short
         ; file's own is not.
         lda     #<t_table2
-        sta     table_lo
+        sta     t_items
         lda     #>t_table2
-        sta     table_hi
+        sta     t_items + 1
         COPY_AS t_part
         EXPECT  t_news, 1
         EXPECT  t_text, <no_room
@@ -1527,9 +1529,9 @@ t_copies:
         EXPECT  t_news, 0
         EXPECT  t_text, <own_name
         lda     #<t_table
-        sta     table_lo
+        sta     t_items
         lda     #>t_table
-        sta     table_hi
+        sta     t_items + 1
 
         ; No name: nothing, and nothing said.
         COPY_AS t_none
@@ -2020,9 +2022,9 @@ t_placed:
         ; Names a drive takes for more than one, and the one copies have
         ; meanwhile, are refused; so is a file of that name to be copied.
         lda     #<t_table
-        sta     table_lo
+        sta     t_items
         lda     #>t_table
-        sta     table_hi
+        sta     t_items + 1
         lda     #2
         sta     t_pick
         lda     #CM_OK
@@ -2047,9 +2049,9 @@ t_placed:
         EXPECT  t_news, 1
         EXPECT  t_text, <no_room
         lda     #<t_table3
-        sta     table_lo
+        sta     t_items
         lda     #>t_table3
-        sta     table_hi
+        sta     t_items + 1
         COPY_AS t_copy
         EXPECT  t_dialogs, 0
         EXPECT  t_news, 0
@@ -2057,16 +2059,16 @@ t_placed:
         EXPECT  t_text, <not_whole
         EXPECT  t_text + 1, >not_whole
         lda     #<t_table4              ; one that starts as that name is
-        sta     table_lo                ; copied as any
+        sta     t_items                ; copied as any
         lda     #>t_table4
-        sta     table_hi
+        sta     t_items + 1
         COPY_AS t_copy
         EXPECT  t_dialogs, 1
         EXPECT  t_news, 1
         lda     #<t_table
-        sta     table_lo
+        sta     t_items
         lda     #>t_table
-        sta     table_hi
+        sta     t_items + 1
 
         ; Delete: sent, the pointer busy, nothing read or said yet; no
         ; other command taken and no window closed until it is done; the
@@ -2115,6 +2117,45 @@ t_placed:
         jsr     rename_file
         EXPECT  t_commands, 2
         SENT    "R0:LETTER FROM HOME=LETTER FROM HOME"
+
+        ; Its dialog has no drive to choose, not by a letter either; a
+        ; copy's has. Left without a name, or not with OK: nothing.
+        EXPECT  name_dialog + V_H, 8
+        EXPECT  name_dialog + W_FRAME + V_H, 8
+        EXPECT  name_dialog + W_TITLE, <rename_title
+        EXPECT  name_dialog + W_TITLE + 1, >rename_title
+        EXPECT  to_drive + V_STATE, SF_DISABLED
+        EXPECT  to_label + V_STATE, SF_DISABLED
+        EXPECT  name_ok + V_Y, 5
+        EXPECT  name_cancel + V_Y, 5
+        lda     #COPY_SHAPE
+        jsr     ask_name
+        beq     t_bad_name
+        EXPECT  name_dialog + V_H, 13
+        EXPECT  name_dialog + W_FRAME + V_H, 13
+        EXPECT  name_dialog + W_TITLE, <copy_title
+        EXPECT  to_drive + V_STATE, SF_VISIBLE
+        EXPECT  to_label + V_STATE, SF_VISIBLE
+        EXPECT  name_cancel + V_Y, 10
+        lda     #CM_CANCEL
+        sta     t_answer
+        lda     #RENAME_SHAPE
+        jsr     ask_name
+        bne     t_bad_name
+        lda     #CM_OK
+        sta     t_answer
+        lda     #<t_none
+        sta     t_typed
+        lda     #>t_none
+        sta     t_typed + 1
+        lda     #RENAME_SHAPE
+        jsr     ask_name
+        beq     t_no_name
+t_bad_name:
+        jmp     t_failed
+t_no_name:
+        lda     #0
+        sta     t_typed + 1
         lda     #IO_DRIVE
         sta     asked + RQ_ERROR
         TELL    asked
@@ -2258,10 +2299,10 @@ t_yes:
 ; Puts COPY in the dialog's line.
 t_name_copy:
         ldx     #T_COPY
-        stx     copy_input + IL_LEN
+        stx     name_input + IL_LEN
 @name:
         lda     t_copy,x
-        sta     copy_input + IL_DATA,x
+        sta     name_input + IL_DATA,x
         dex
         bpl     @name
         rts
@@ -2482,11 +2523,11 @@ t_dialog:
 @char:
         lda     (r0),y
         beq     @typed
-        sta     copy_input + IL_DATA,y
+        sta     name_input + IL_DATA,y
         iny
         bne     @char
 @typed:
-        sty     copy_input + IL_LEN
+        sty     name_input + IL_LEN
 @pick:
         lda     t_pick
         bmi     @answer
@@ -2611,10 +2652,19 @@ t_open:
         sta     jobs_window + V_OWNER + 1
         rts
 
-; select: counted.
+; select: counted; of the dialog's line, not.
 t_select:
+        lda     self
+        cmp     #<name_input
+        bne     @count
+        lda     self + 1
+        cmp     #>name_input
+        beq     @done
+@count:
         inc     t_selects
+@done:
         rts
+
 
 ; window_handle_event: CM_CLOSE with no info closes the copy window, which
 ; self is, when it has WF_CLOSE and may (group_valid): counted, and not
@@ -3058,4 +3108,31 @@ t_move:
         adc     #0
         sta     t_at + 1,y
         sta     from + RQ_POSITION + 1,x
+        rts
+
+; target_call: A/X called with self target; self is kept, target is as it
+; was, and C comes back.
+t_target_call:
+        sta     @call + 1
+        stx     @call + 2
+        lda     self
+        pha
+        lda     self + 1
+        pha
+        lda     target
+        sta     self
+        lda     target + 1
+        sta     self + 1
+        bne     @call                   ; (one, not none)
+        jmp     t_failed
+@call:
+        jsr     $0000
+        lda     self
+        sta     target
+        lda     self + 1
+        sta     target + 1
+        pla
+        sta     self + 1
+        pla
+        sta     self
         rts
