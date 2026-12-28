@@ -5407,6 +5407,62 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     | Logo | 10.0, 12.1 s | 10.8, 13.0 s | 10.8, 11.2 s |
     | Main program | 48.8, 51.4 s | 49.6, 52.1 s | 89.5, 89.8 s |
 
+### For the adventure game (built 2026-12-28)
+
+The first game's engine ([its design](adventure.md)) asked what the kernel
+lacks. Two things, both small:
+
+- **Placed files** (`KIND_PLACED`, `src/io/o65.s`): a file's data goes
+  where it was linked for, unpacked straight there. A room's picture (9 KB
+  with its colours) would else need a block of its size on the way to the
+  screen, the most a game has free at any time. Only `load_file` asked for
+  that kind does so; for any other caller the file is refused, or its data
+  put in a block.
+- **`HOOK_FIRST`** (`src/kernel/frame.s`): a program's hook before the
+  extensions' routines. The list's first place is always there, an `rts`
+  while no program has a hook in it.
+
+**Raster splits, once more.** *No raster splits* stands: no lines of a
+program's own, nothing timed to the cycle. The user agreed to one change
+of mode a frame for this game, in the half-way round there is. An ordinary
+hook came at line 106 with the mouse, the joystick and the sound loaded,
+and later when a device moved; this one at 97.
+
+**Cost:** 46 bytes of the high area and 3 of variables; 365 are free after
+it. No jump table entry. `API_VERSION` 34.
+
+**Tests:** `test_placed`, new; `test_frame`, with the first place. Eleven
+ways of breaking the code each fail one of them. All 49 unit tests pass,
+in the debug build too. In VICE (PAL, 1541) a picture of 9,024 bytes, 15
+blocks packed, read twice: 7.0 s, then 5.5 s, its bytes' sum right and the
+heap as before; the hook at line 97 in each of 200 frames; the desktop
+starts.
+
+**Then on six machines** (VICE; PAL, NTSC and the older NTSC VIC-II, each
+with a 1541 and a 1581; run twice). Every picture was read right, the heap
+as before. The mouse's and the joystick's movement was made by the test
+program, in what `1351` and `JOY` read; 250 frames each:
+
+| | `HOOK_FIRST` | An ordinary hook |
+|---|---|---|
+| Nothing moved | 97 | 109 |
+| The mouse moved | 97 | 112 |
+| The joystick moved | 97 | 109 |
+| Both | 97 | 112 to 113 |
+| Both, 8 sprites on the line | 97 to 98 | 115 to 116 |
+
+The picture's first bad line is 99. (The ordinary hook's lines include the
+test's own work in the first.) **While a file is read the switch does not
+hold:** the bus keeps interrupts off, and it came after line 98 in 2 to 5
+frames of a read on a 1541, 75 to 208 on a 1581. A game hides its picture
+then. **The 1581 is slower:** 10.3 to 10.7 s for the 15 blocks, for 7.0 to
+7.2 and then 5.1 to 5.5 on a 1541. Not tested: real machines.
+
+**Weighed and left:** reading fast with every sprite shown, and reading
+ahead in the background (a large piece of work, for a later game); a
+kernel with parts left out (the room gained is not the heap's); the block
+at `$BFFA` moved (bank 1 does).
+
 ## Idea: office applications
 
 **Ideas, not decided** (talked over on 2026-12-25). Nothing here is

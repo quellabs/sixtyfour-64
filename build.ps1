@@ -200,10 +200,14 @@ function Invoke-Tool([string]$exe, [string[]]$arguments) {
 # address (cfg\check.cfg) in which its assertions are checked: a wrong one
 # stops the build there. ld65's warnings that it cannot evaluate them for
 # the o65 file are left out.
-function Invoke-ProgramLink([string]$out, [string]$obj) {
+function Invoke-ProgramLink([string]$out, [string]$obj, [string]$Place = '') {
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\check.cfg'), '-o', $out, $obj)
     $ErrorActionPreference = 'Continue'     # here only: ld65's warnings are no errors
-    & $ld65 '-C' (Join-Path $root 'cfg\program.cfg') '-o' $out $obj 2>&1 |
+    $config = @('-C', (Join-Path $root 'cfg\program.cfg'))
+    if ($Place) {
+        $config = @('-C', (Join-Path $root 'cfg\placed.cfg'), '-D', "__PLACE__=$Place")
+    }
+    & $ld65 $config '-o' $out $obj 2>&1 |
         ForEach-Object { "$_" } |
         Where-Object { $_ -notmatch 'Cannot evaluate this source code assertion|Note: The assert message is' } |
         Out-Host
@@ -501,10 +505,11 @@ function Find-TableEnd([byte[]]$table, [int]$at) {
 # beside its source, and a copy of its tag first; packed when asked, its
 # relocation tables too with -PackRest.
 # -KeepOptions leaves ld65's options in its header (for the tests, as the
-# loader skips them).
-function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$PackRest, [switch]$KeepOptions, [string]$Include = (Split-Path $src)) {
+# loader skips them). -Place is the address a placed file's data goes to
+# (cfg/placed.cfg).
+function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$PackRest, [switch]$KeepOptions, [string]$Include = (Split-Path $src), [string]$Place = '') {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', $Include, '-o', $obj, $src)
-    Invoke-ProgramLink $out $obj
+    Invoke-ProgramLink $out $obj $Place
     if (-not $KeepOptions) {
         Remove-LinkerOptions $out
     }
@@ -703,11 +708,13 @@ if ($Test) {
     # options, which the loader must skip.
     foreach ($src in Get-ChildItem (Join-Path $root 'tests\files') -Filter '*.s') {
         $obj = Join-Path $build ('file_' + $src.BaseName + '.o')
-        Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65')) -KeepOptions
+        $place = $(if ($src.BaseName -eq 'placed') { '0xC800' } else { '' })
+        Build-Program $src.FullName $obj (Join-Path $build ($src.BaseName + '.o65')) -KeepOptions -Place $place
     }
     # The sample, LIBONE and BIGBSS once more, packed: the sample with its
     # relocation tables plain and packed, the others with them packed.
     foreach ($copy in @(@('sample', 'packed', $false), @('sample', 'packed_rest', $true),
+            @('placed', 'placed_p', $true),
             @('libone', 'libone_p', $true), @('bigbss', 'bigbss_p', $true))) {
         $out = Join-Path $build ($copy[1] + '.o65')
         Copy-Item (Join-Path $build ($copy[0] + '.o65')) $out

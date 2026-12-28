@@ -1,6 +1,7 @@
 ; Unit test of the frame hooks (src/kernel/frame.s), run under sim65:
 ; hooks put in and taken out, which round calls which, and the first of
 ; the list (the system's own) kept when programs' are forgotten. Those
+; HOOK_FIRST's place is before those, one routine at a time. Hooks
 ; in an owner's memory taken out, the others kept in their order: the
 ; stand-in for the allocator's owned gives hook_a and hook_c one owner,
 ; hook_b another, and hook_d none.
@@ -31,6 +32,7 @@ calls_a: .res 1                 ; how often each hook was called
 calls_b: .res 1
 calls_c: .res 1
 calls_d: .res 1
+a_before: .res 1                ; hook_a's calls when hook_b was called
 round_b: .res 1                 ; the round hook_b got in A
 
         .segment "CODE"
@@ -62,6 +64,14 @@ _main:
         lda     #0
         sta     check
         jsr     hooks_forget
+        jsr     first_checks
+        jsr     hooks_forget
+        lda     #0
+        sta     calls_a
+        sta     calls_b
+        sta     calls_c
+        sta     calls_d
+        sta     check
 
         ; 1-3: hook_a in the frame's round, hook_b in both; the frame's
         ; round calls both, the half-way one hook_b alone, with its round.
@@ -99,11 +109,11 @@ _main:
         lda     #<hook_a
         ldx     #>hook_a
         jsr     frame_unhook
-        EXPECT  hook_count, 2
+        EXPECT  hook_count, 3
 
         ; 8: there is room for HOOKS_MAX, and one more is refused.
         jsr     hooks_forget
-        ldy     #<HOOKS_MAX
+        ldy     #<HOOKS_MAX - 1         ; the first place is there
 @fill:
         tya
         pha
@@ -128,7 +138,7 @@ _main:
 
         ; 9: forgetting takes them all out.
         jsr     hooks_forget
-        EXPECT  hook_count, 0
+        EXPECT  hook_count, 1
 
         ; 10-12: but for those kept: hook_b stays, and is called alone.
         lda     #<hook_b
@@ -144,13 +154,13 @@ _main:
         jsr     hooks_forget
         lda     #0
         jsr     hooks_run
-        EXPECT  hook_count, 1
+        EXPECT  hook_count, 2
         EXPECT  calls_b, 4
         EXPECT  calls_c, 1
 
         ; 13-: an owner's: first, two in a row, and last, the system's own
         ; among those left.
-        lda     #0
+        lda     #1
         sta     hooks_kept
         jsr     hooks_forget
         PUT     hook_a, HOOK_BOTH
@@ -161,14 +171,14 @@ _main:
         PUT     hook_c, HOOK_BOTH
         ldy     #T_OWNER + 2            ; one without any
         jsr     hooks_end
-        EXPECT  hook_count, 6
+        EXPECT  hook_count, 7
         ldy     #T_OWNER
         jsr     hooks_end
-        EXPECT  hook_count, 2
-        EXPECT  hook_lo, <hook_d
-        EXPECT  hook_hi, >hook_d
-        EXPECT  hook_lo + 1, <hook_b
-        EXPECT  hook_hi + 1, >hook_b
+        EXPECT  hook_count, 3
+        EXPECT  hook_lo + 1, <hook_d
+        EXPECT  hook_hi + 1, >hook_d
+        EXPECT  hook_lo + 2, <hook_b
+        EXPECT  hook_hi + 2, >hook_b
         lda     #1                      ; and their rounds came along
         jsr     hooks_run
         EXPECT  calls_b, 4
@@ -182,14 +192,78 @@ _main:
         ; The last ones taken out, and none there.
         ldy     #T_OTHER
         jsr     hooks_end
-        EXPECT  hook_count, 1
+        EXPECT  hook_count, 2
         jsr     hooks_forget
         ldy     #T_OWNER
         jsr     hooks_end
-        EXPECT  hook_count, 0
+        EXPECT  hook_count, 1
 
         lda     #0
         tax
+        rts
+
+; ------------------------------------------------------------------------
+; HOOK_FIRST: called in both rounds before one put in earlier; a second is
+; refused; taken out by its address, by its owner's end and by forgetting,
+; the others staying; and its place free again each time.
+; ------------------------------------------------------------------------
+first_checks:
+        PUT     hook_b, HOOK_BOTH       ; notes calls_a as it is called
+        PUT     hook_a, HOOK_FIRST
+        inc     check
+        bcc     :+
+        jmp     fail
+:       EXPECT  hook_count, 2
+        lda     #1
+        jsr     hooks_run
+        EXPECT  calls_a, 1
+        EXPECT  calls_b, 1
+        EXPECT  a_before, 1             ; hook_a came first
+        EXPECT  round_b, 1
+        lda     #0
+        jsr     hooks_run
+        EXPECT  calls_a, 2
+        EXPECT  a_before, 2
+        PUT     hook_c, HOOK_FIRST      ; taken
+        inc     check
+        bcs     :+
+        jmp     fail
+:       lda     #0
+        jsr     hooks_run
+        EXPECT  calls_a, 3
+        EXPECT  calls_c, 0
+
+        ; Out by its address; another in, out with its owner.
+        lda     #<hook_a
+        ldx     #>hook_a
+        jsr     frame_unhook
+        EXPECT  hook_count, 2
+        lda     #0
+        jsr     hooks_run
+        EXPECT  calls_a, 3
+        EXPECT  calls_b, 4
+        PUT     hook_c, HOOK_FIRST
+        inc     check
+        bcc     :+
+        jmp     fail
+:       ldy     #T_OWNER
+        jsr     hooks_end
+        EXPECT  hook_count, 2
+        lda     #1
+        jsr     hooks_run
+        EXPECT  calls_c, 0
+        EXPECT  calls_b, 5
+
+        ; Out as all are forgotten.
+        PUT     hook_a, HOOK_FIRST
+        inc     check
+        bcc     :+
+        jmp     fail
+:       jsr     hooks_forget
+        lda     #0
+        jsr     hooks_run
+        EXPECT  calls_a, 3
+        EXPECT  calls_b, 5
         rts
 
 ; The stand-ins for the allocator's: the owner that ends noted, and owned,
@@ -201,17 +275,25 @@ owner_to_end:
 owned:
         sta     r0
         stx     r1
-        cpx     #>hook_d
-        bne     @owned
-        cmp     #<hook_d
-        beq     @none
-@owned:
+        cpx     #>hook_b
+        bne     @first
         cmp     #<hook_b
         bne     @first
         lda     #T_OTHER
-        .byte   $2C                     ; bit abs: skips the lda
+        bne     @owner                  ; always
 @first:
+        cpx     #>hook_a
+        bne     @third
+        cmp     #<hook_a
+        beq     @mine
+@third:
+        cpx     #>hook_c
+        bne     @none                   ; hook_d, and the first place's rts
+        cmp     #<hook_c
+        bne     @none
+@mine:
         lda     #T_OWNER
+@owner:
         cmp     ending
         clc
         beq     @done
@@ -242,6 +324,8 @@ hook_d:
 
 hook_b:
         sta     round_b
+        lda     calls_a
+        sta     a_before
         inc     calls_b
         rts
 

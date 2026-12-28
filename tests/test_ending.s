@@ -50,7 +50,7 @@
         .import io_cancel
         .import io_lo, io_hi, idle_chain, o65_load
         .importzp o65_want
-        .import frame_hook, hook_count, hook_lo, hook_hi, hooks_run
+        .import frame_hook, hooks_forget, hook_count, hook_lo, hook_hi, hooks_run
         .import end_asked, nmi_asked, nmi_again, sound_follow
         .importzp r0, r1, self, target, event, ticks
 
@@ -291,6 +291,7 @@ _main:
         jsr     settings_boot
         jsr     desk_setup
         jsr     desk_put
+        jsr     hooks_forget            ; the list as at the start
         lda     #<strays_hook           ; one in no application's memory: stays
         ldx     #>strays_hook
         ldy     #HOOK_BOTH
@@ -848,9 +849,9 @@ run:
 ; as one in use would stay).
 ; ------------------------------------------------------------------------
 nothing_left:
-        EXPECT  hook_count, 1
-        EXPECT  hook_lo, <strays_hook
-        EXPECT  hook_hi, >strays_hook
+        EXPECT  hook_count, 2
+        EXPECT  hook_lo + 1, <strays_hook
+        EXPECT  hook_hi + 1, >strays_hook
         lda     #0
         sta     hooked
         jsr     hooks_run
