@@ -908,9 +908,7 @@ open_now:
 ;
 ; What the file takes is in its block: its length when it is written
 ; whole, FL_ROOM pages when in parts, if its program says. A file that
-; does not fit is refused (IO_FULL), and nothing of it is sent; the
-; kernel has the file's first part wait behind its open, which is
-; refused with it, so that nothing goes to a channel that is not open.
+; does not fit is refused (IO_FULL), and nothing of it is sent.
 ; A file that fits is opened, RQ_FILE made 0 so that it is not looked at
 ; again, and what it takes is kept for it (w_most) until it is closed:
 ; write_part sends no part that goes past it. A file in parts whose program
@@ -1098,23 +1096,8 @@ ask_room:
         jmp     @open
 
 @full:
-        ldy     #RQ_FILE                ; the file block: its part is next?
-        lda     (r0),y
-        sta     free
-        iny
-        lda     (r0),y
-        sta     free + 1
-        jsr     @refuse
-        lda     first
-        cmp     free
-        bne     @refused
-        lda     first + 1
-        cmp     free + 1
-        bne     @refused
-@refuse:
         lda     #IO_FULL
         jsr     finish
-@refused:
         sec
         rts
 

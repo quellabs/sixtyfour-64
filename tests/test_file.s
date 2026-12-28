@@ -27,8 +27,8 @@
         .import read_file, write_file, begin_io, do_io, io_queue, io_drop, io_reply
         .import io_take_reply, io_cancel, dos_status, status_text
         .import ext_idle, idle_chain, io_lo, io_hi
-        .import file_queue, file_flying, files, file_slot
-        .import FP_SIZE, FP_BLOCK, FP_DRIVE
+        .import file_queue, file_flying, file_slot
+        .import place_at, place_lo, place_hi, place_drive
         .importzp r0, r1
 
 TEST_HEAP       = $8000
@@ -52,14 +52,10 @@ READ_2          = 13 * 16 + IO_READ
 WRITE_2         = 13 * 16 + IO_WRITE
 CLOSE_2         = 13 * 16 + IO_CLOSE
 
-; Where the first of the open files stands, and the second; their blocks
-; and drives.
-file_at         = files
-file_at_2       = files + 7
-file_of         = files + 4
-file_of_2       = files + 7 + 4
-file_drive      = files + 6
-file_drive_2    = files + 7 + 6
+; Where the first of the open files stands, and the second, a byte of
+; each in turn; their blocks and drives.
+FIRST           = 1
+SECOND          = 2
 
         .segment "ZEROPAGE"
 
@@ -283,13 +279,16 @@ s_full:     .byte "72,DISK FULL,00,00", 13, 0
 .endmacro
 
 ; A whole file from its begin to the program told, which is a check: the
-; open's error, the data's error and how much, the idle time that begins
+; open's error, the data's error and how much (nothing is asked for when
+; the open failed), the idle time that begins
 ; the close and the status, and the status request's error.
 .macro FLY block, opened, data, actual, status
         BEGIN   block
         SERVE   opened
+    .if opened = IO_OK
         SERVE   data, actual
         jsr     ext_idle
+    .endif
         SERVE   IO_OK
         SERVE   status
         jsr     ext_idle
@@ -324,12 +323,9 @@ _main:
         dex
         bpl     @clear
         .assert file_flying = file_queue + 4, error
-        ldx     #2 * 7
-@places:
-        sta     file_slot,x             ; and files
-        dex
-        bpl     @places
-        .assert files = file_slot + 1, error
+        sta     file_slot
+        sta     place_drive + FIRST
+        sta     place_drive + SECOND
 
         lda     #<TEST_HEAP
         sta     r0
@@ -389,8 +385,8 @@ fail:
         jmp     _exit
 
 ; ------------------------------------------------------------------------
-; One file read: four requests, the open and the block at once, the close
-; and the status once the block is back; the program hears of it when
+; One file read: four requests, the open, then the block, the close and
+; the status once that is back; the program hears of it when
 ; all four are done, and the idle time comes.
 ; ------------------------------------------------------------------------
 a_file:
@@ -401,13 +397,12 @@ a_file:
         EXPECT  file_flying + 1, 0
         EXPECT  f1 + RQ_DONE, 0
 
-        ; 5 to 7: begun: the open and the block are there, and the block not
-        ; done.
+        ; 5 to 7: begun: the open is there, and the block not done.
         lda     #$FF
         sta     f1 + RQ_DONE
         sta     f1 + RQ_ERROR
         BEGIN   f1
-        AT_DRIVE 2
+        AT_DRIVE 1
         EXPECT  f1 + RQ_DONE, 0
         EXPECT  f1 + RQ_ERROR, 0
 
@@ -457,8 +452,8 @@ a_file:
         rts
 
 ; ------------------------------------------------------------------------
-; What the program is told: the open's error first, then the status
-; request's, then the status, then the data's.
+; What the program is told: the status request's error first, then the
+; status, then the open's or the data's.
 ; ------------------------------------------------------------------------
 results:
         ; 38 to 40: A file that goes on after the buffer.
@@ -494,12 +489,13 @@ results:
         EXPECT  f1 + RQ_ERROR, IO_DRIVE
         EXPECT  f1 + RQ_DONE, 1
 
-        ; 57 to 60: the open's error, before the status.
-        STATUS  s_missing
-        FLY     f1, IO_NO_DEVICE, IO_END, 9, IO_OK
-        EXPECT  f1 + RQ_ERROR, IO_NO_DEVICE
+        ; 57 to 60: the open's error, when the status has none.
+        STATUS  s_ok
         FLY     f1, IO_TIMEOUT, IO_END, 9, IO_OK
         EXPECT  f1 + RQ_ERROR, IO_TIMEOUT
+        STATUS  s_missing
+        FLY     f1, IO_TIMEOUT, IO_END, 9, IO_OK
+        EXPECT  f1 + RQ_ERROR, IO_NO_FILE
 
         ; 61 to 64: the status request's, before its text and the data.
         FLY     f1, IO_OK, IO_END, 9, IO_NO_DEVICE
@@ -598,7 +594,7 @@ in_turn:
         BEGIN   f1
         BEGIN   f2
         BEGIN   f3
-        AT_DRIVE 2
+        AT_DRIVE 1
         EXPECT  f2 + RQ_DONE, 0
         EXPECT  f3 + RQ_DONE, 0
         STATUS  s_missing
@@ -621,7 +617,7 @@ in_turn:
         STATUS  s_ok
         FORGET
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         jsr     devices_9
         SERVE   IO_OK
         NAMED   want2, WANT2
@@ -640,7 +636,7 @@ in_turn:
         ; 130 to 135: and the third.
         FORGET
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVE   IO_END, 10
         SERVED  1, A_READ, f3
@@ -728,8 +724,8 @@ devices_9:
 ; file's text, and begins none either.
 ; ------------------------------------------------------------------------
 waited:
-        ; 160 to 170: do_io behind f1: the open, the block and its own
-        ; served; f1 is not closed or told, f2 not begun.
+        ; 160 to 170: do_io behind f1's open: that and its own served; f1's
+        ; part and f2 are not begun.
         FORGET
         BEGIN   f1
         BEGIN   f2
@@ -738,16 +734,19 @@ waited:
         ldx     #>other
         jsr     do_io
         dec     auto
-        EXPECT  logged, 3
-        SERVED  1, A_READ, f1
-        SERVED  2, ANOTHERS, other
+        EXPECT  logged, 2
+        SERVED  0, AN_OPEN
+        SERVED  1, ANOTHERS, other
         EXPECT  other + RQ_DONE, 1
         EXPECT  f1 + RQ_DONE, 0
         AT_DRIVE 0
         NO_REPLY
 
-        ; 171 to 176: the idle time closes f1, the next tells of it, the
-        ; one after begins f2.
+        ; 171 to 176: the idle time begins f1's part, the next closes it, the
+        ; one after tells of it, and then f2 is begun.
+        jsr     ext_idle
+        SERVE   IO_OK
+        SERVED  2, A_READ, f1
         jsr     ext_idle
         AT_DRIVE 2
         EXPECT  f1 + RQ_DONE, 0
@@ -758,7 +757,7 @@ waited:
         EXPECT  f1 + RQ_ERROR, IO_TOO_LONG ; (the drive served it with IO_OK)
         REPLY_IS f1
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
 
         ; 177 to 185: dos_status with f2 in flight and f3 waiting: f2's
         ; four, then the status again; f2 told, f3 not begun.
@@ -784,7 +783,7 @@ waited:
         ; are under way, not before the file's own status request is
         ; done.
         jsr     ext_idle                ; f3
-        AT_DRIVE 2
+        AT_DRIVE 1
         CANCEL  f3
         AT_DRIVE 1
         FORGET
@@ -833,13 +832,13 @@ cancelled:
         BEGIN   f2
         BEGIN   f3
         CANCEL  f2
-        AT_DRIVE 2                      ; f1 flies on
+        AT_DRIVE 1                      ; f1 flies on
         LAND
         jsr     ext_idle
         REPLY_IS f1
         FORGET
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         NAMED   want3, WANT3            ; f3 is the next
 
@@ -873,7 +872,7 @@ cancelled:
         SERVE   IO_OK
         SERVE   IO_OK
         jsr     ext_idle                ; f1
-        AT_DRIVE 2
+        AT_DRIVE 1
         EXPECT  file_flying, <f1
 
         ; 218 to 221: done, not yet told of: forgotten.
@@ -898,12 +897,12 @@ cancelled:
         BEGIN   f1
         BEGIN   f2
         CANCEL  other
-        AT_DRIVE 2
+        AT_DRIVE 1
         EXPECT  file_flying, <f1
         LAND
         jsr     ext_idle
         jsr     ext_idle
-        AT_DRIVE 2                      ; f2
+        AT_DRIVE 1                      ; f2
         LAND
         jsr     ext_idle
         jsr     io_take_reply
@@ -957,7 +956,7 @@ owner_ends:
         ldx     #0
         ldy     #ANOTHER
         jsr     io_cancel
-        AT_DRIVE 2
+        AT_DRIVE 1
         EXPECT  file_flying + 1, >TEST_HEAP
         EXPECT  file_queue + 1, >TEST_HEAP
 
@@ -977,7 +976,7 @@ owner_ends:
         SERVE   IO_OK
         FORGET
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVE   IO_OK, 60
         SERVED  1, A_WRITE, f2
@@ -1006,7 +1005,7 @@ parts_read:
         lda     #$FF
         sta     f5 + RQ_ACTUAL
         READ    f5
-        AT_DRIVE 2
+        AT_DRIVE 1
         EXPECT  f5 + RQ_ACTUAL, 0
         SERVE   IO_OK
         SERVED  0, AN_OPEN
@@ -1029,10 +1028,10 @@ parts_read:
         NO_REPLY
         AT_DRIVE 0
         EXPECT  file_flying + 1, 0
-        EXPECT  file_of, <f5
-        EXPECT  file_of + 1, >f5
-        EXPECT  file_drive, 8
-        EXPECT  file_at, 100
+        EXPECT  place_lo + FIRST, <f5
+        EXPECT  place_hi + FIRST, >f5
+        EXPECT  place_drive + FIRST, 8
+        EXPECT  place_at + FIRST, 100
         EXPECT  f5 + RQ_UNIT, 14
 
         ; 266 to 274: the block's place is moved on past the part: asked for again
@@ -1046,8 +1045,8 @@ parts_read:
         SERVE   IO_OK, <300
         jsr     ext_idle
         EXPECT  f5 + RQ_ACTUAL + 1, >300
-        EXPECT  file_at, <400
-        EXPECT  file_at + 1, >400
+        EXPECT  place_at + FIRST, <400
+        EXPECT  place_at + FIRST + 2, >400
         EXPECT  f5 + RQ_POSITION, <400
         EXPECT  f5 + RQ_POSITION + 1, >400
         REPLY_IS f5
@@ -1056,23 +1055,23 @@ parts_read:
         jsr     ext_idle
         REPLY_IS f5
         lda     #100
-        sta     file_at
+        sta     place_at + FIRST
         lda     #0
-        sta     file_at + 1
+        sta     place_at + FIRST + 2
 
         ; 275 to 292: another file is begun while it is open: in the second place,
         ; on the channel below, where its close goes too; the first one's
         ; place is as it was.
         FORGET
         BEGIN   f1
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVED  0, OPEN_2
         SERVE   IO_END, 3
         SERVED  1, READ_2, f1
         EXPECT  f1 + RQ_UNIT, 13
-        EXPECT  file_of_2, <f1
-        EXPECT  file_drive_2, 8
+        EXPECT  place_lo + SECOND, <f1
+        EXPECT  place_drive + SECOND, 8
         EXPECT  file_flying, <f1
         jsr     ext_idle
         AT_DRIVE 2
@@ -1083,10 +1082,10 @@ parts_read:
         jsr     ext_idle
         EXPECT  f1 + RQ_ERROR, IO_OK
         REPLY_IS f1
-        EXPECT  file_drive_2, 0
-        EXPECT  file_drive, 8
-        EXPECT  file_of, <f5
-        EXPECT  file_at, 100
+        EXPECT  place_drive + SECOND, 0
+        EXPECT  place_drive + FIRST, 8
+        EXPECT  place_lo + FIRST, <f5
+        EXPECT  place_at + FIRST, 100
 
         ; 293 to 301: the part after it: the block alone.
         FORGET
@@ -1099,7 +1098,7 @@ parts_read:
         jsr     ext_idle
         EXPECT  f5 + RQ_ERROR, IO_TOO_LONG
         REPLY_IS f5
-        EXPECT  file_at, 200
+        EXPECT  place_at + FIRST, 200
         AT_DRIVE 0
 
         ; 302 to 314: the last: the file's end. Not told yet: closed, and its
@@ -1126,7 +1125,7 @@ parts_read:
         REPLY_IS f5
 
         ; 315, 316: its place is free, and nothing more comes.
-        EXPECT  file_drive, 0
+        EXPECT  place_drive + FIRST, 0
         jsr     ext_idle
         AT_DRIVE 0
 
@@ -1160,7 +1159,7 @@ parts_written:
         lda     #1
         sta     f6 + FL_MORE
         WRITE   f6
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         EXPECT  open_device, 9
         NAMED   want2, WANT2
@@ -1173,8 +1172,8 @@ parts_written:
         REPLY_IS f6
         AT_DRIVE 0
         EXPECT  file_flying + 1, 0
-        EXPECT  file_of, <f6
-        EXPECT  file_drive, 9
+        EXPECT  place_lo + FIRST, <f6
+        EXPECT  place_drive + FIRST, 9
 
         ; 341 to 348: the next: the block alone, its place moved on.
         FORGET
@@ -1186,7 +1185,7 @@ parts_written:
         jsr     ext_idle
         EXPECT  f6 + RQ_ERROR, IO_OK
         REPLY_IS f6
-        EXPECT  file_at, 120
+        EXPECT  place_at + FIRST, 120
 
         ; 349 to 355: the last, without FL_MORE: the block, the close and the
         ; status at once; a disk that is full at the close is said.
@@ -1237,7 +1236,7 @@ parts_written:
         EXPECT  f6 + RQ_ERROR, IO_BAD_COMMAND
         EXPECT  f6 + RQ_ACTUAL, 0
         EXPECT  file_flying + 1, 0
-        EXPECT  file_drive, 0
+        EXPECT  place_drive + FIRST, 0
         REPLY_IS f6
         jsr     ext_idle
         NO_REPLY
@@ -1279,7 +1278,7 @@ parts_written:
         EXPECT  f6 + RQ_DONE, 1
         EXPECT  f6 + RQ_ERROR, IO_BAD_COMMAND
         EXPECT  file_flying + 1, 0
-        EXPECT  file_drive, 0
+        EXPECT  place_drive + FIRST, 0
         REPLY_IS f6
         jsr     ext_idle
         AT_DRIVE 0
@@ -1315,12 +1314,12 @@ passes_over:
         sta     f5 + FL_MORE
         AT      f5, 100
         READ    f5
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVED  0, AN_OPEN
         jsr     ext_idle
         AT_DRIVE 1
-        EXPECT  file_at, 0
+        EXPECT  place_at + FIRST, 0
         SERVE   IO_OK, 40
         PASSED  1, 40
         EXPECT  f5 + RQ_DONE, 0
@@ -1366,7 +1365,7 @@ passes_over:
         sta     f5 + RQ_DEVICE
         AT      f5, 10
         READ    f5
-        AT_DRIVE 2
+        AT_DRIVE 1
         jsr     devices_9
         SERVE   IO_OK
         SERVE   IO_OK, 10
@@ -1433,7 +1432,7 @@ passes_over:
         jsr     ext_idle
         EXPECT  f5 + RQ_ERROR, IO_TOO_LONG
         REPLY_IS f5
-        EXPECT  file_at, 250
+        EXPECT  place_at + FIRST, 250
 
         ; 453 to 471: before where it stands: closed and its status read; then
         ; begun as a new file: opened, 30 passed over, the part.
@@ -1448,7 +1447,7 @@ passes_over:
         SERVED  1, A_STATUS
         NO_REPLY
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVED  2, AN_OPEN
         NAMED   want1, WANT1
@@ -1496,10 +1495,10 @@ passes_over:
         EXPECT  idles + 1, >1639
         EXPECT  f5 + RQ_ERROR, IO_TOO_LONG
         EXPECT  f5 + RQ_ACTUAL, 100
-        EXPECT  file_at, $69
-        EXPECT  file_at + 1, 0
-        EXPECT  file_at + 2, 1
-        EXPECT  file_at + 3, 0
+        EXPECT  place_at + FIRST, $69
+        EXPECT  place_at + FIRST + 2, 0
+        EXPECT  place_at + FIRST + 4, 1
+        EXPECT  place_at + FIRST + 6, 0
         REPLY_IS f5
 
         ; 481 to 486: and on from there: the block alone.
@@ -1516,20 +1515,20 @@ passes_over:
         ; 16,777,216 (the place set by hand, as the file is not that
         ; long).
         lda     #$9C
-        sta     file_at
+        sta     place_at + FIRST
         sta     f5 + RQ_POSITION
         lda     #$FF
-        sta     file_at + 1
-        sta     file_at + 2
+        sta     place_at + FIRST + 2
+        sta     place_at + FIRST + 4
         sta     f5 + RQ_POSITION + 1
         sta     f5 + RQ_POSITION + 2
         FORGET
         READ    f5
         EXPECT  logged, 1
-        EXPECT  file_at, 0
-        EXPECT  file_at + 1, 0
-        EXPECT  file_at + 2, 0
-        EXPECT  file_at + 3, 1
+        EXPECT  place_at + FIRST, 0
+        EXPECT  place_at + FIRST + 2, 0
+        EXPECT  place_at + FIRST + 4, 0
+        EXPECT  place_at + FIRST + 6, 1
         EXPECT  f5 + RQ_POSITION, 0
         EXPECT  f5 + RQ_POSITION + 1, 0
         EXPECT  f5 + RQ_POSITION + 2, 0
@@ -1564,8 +1563,8 @@ kept_cancelled:
         jsr     ext_idle
         CANCEL  f5
         NO_REPLY
-        EXPECT  file_of + 1, 0
-        EXPECT  file_drive, 8
+        EXPECT  place_hi + FIRST, 0
+        EXPECT  place_drive + FIRST, 8
         AT_DRIVE 0
         FORGET
         BEGIN   f1
@@ -1575,22 +1574,23 @@ kept_cancelled:
         SERVE   IO_OK
         SERVED  1, A_STATUS
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         LAND
         jsr     ext_idle
         REPLY_IS f1
 
-        ; 507 to 513: its part under way: the block leaves the drive, the open
-        ; stays; then the close and the status.
+        ; 507 to 513: its open under way, which stays; the close and the status
+        ; once it is done.
         AT      f5, 0
         READ    f5
-        AT_DRIVE 2
+        AT_DRIVE 1
         CANCEL  f5
         AT_DRIVE 1
         jsr     ext_idle
-        AT_DRIVE 3
+        AT_DRIVE 1
         FORGET
         SERVE   IO_OK
+        AT_DRIVE 2
         SERVE   IO_OK
         SERVED  1, A_CLOSE
         SERVE   IO_OK
@@ -1608,10 +1608,11 @@ kept_cancelled:
         CANCEL  f5
         AT_DRIVE 1
         jsr     ext_idle
-        AT_DRIVE 3
+        AT_DRIVE 1
         FORGET
         SERVE   IO_OK, 40
         PASSED  0, 40
+        jsr     ext_idle
         SERVE   IO_OK
         SERVED  1, A_CLOSE
         SERVE   IO_OK
@@ -1626,7 +1627,7 @@ kept_cancelled:
         AT      f5, 0
         FORGET
         READ    f5
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVE   IO_OK, 100
         SERVED  1, A_READ, f5
@@ -1643,12 +1644,12 @@ kept_cancelled:
         ldx     #0
         ldy     #ANOTHER
         jsr     io_cancel
-        EXPECT  file_of + 1, >f5
+        EXPECT  place_hi + FIRST, >f5
         ldx     #0
         ldy     #OWNER
         jsr     io_cancel
-        EXPECT  file_of + 1, 0
-        EXPECT  file_drive, 8
+        EXPECT  place_hi + FIRST, 0
+        EXPECT  place_drive + FIRST, 8
         AT_DRIVE 0
         FORGET
         jsr     ext_idle
@@ -1689,10 +1690,10 @@ kept_status:
         jmp     fail
 :       EXPECT  logged, 1
         SERVED  0, A_STATUS
-        EXPECT  file_of, <f5
-        EXPECT  file_of + 1, >f5
-        EXPECT  file_drive, 8
-        EXPECT  file_at, 100
+        EXPECT  place_lo + FIRST, <f5
+        EXPECT  place_hi + FIRST, >f5
+        EXPECT  place_drive + FIRST, 8
+        EXPECT  place_at + FIRST, 100
 
         ; 544 to 553: the part after it under way: the block, then the status;
         ; the program is told of the part.
@@ -1710,7 +1711,7 @@ kept_status:
         SERVED  1, A_STATUS
         EXPECT  f5 + RQ_DONE, 1
         EXPECT  f5 + RQ_ERROR, IO_TOO_LONG
-        EXPECT  file_at, 200
+        EXPECT  place_at + FIRST, 200
         REPLY_IS f5
         CANCEL  f5
         jsr     ext_idle
@@ -1736,7 +1737,7 @@ parts_at_once:
         EXPECT  logged, 2
         EXPECT  f5 + RQ_DONE, 1
         EXPECT  f5 + RQ_ERROR, IO_TOO_LONG
-        EXPECT  file_of, <f5
+        EXPECT  place_lo + FIRST, <f5
         REPLY_IS f5
         AT      f5, 100
         READ    f5
@@ -1788,7 +1789,7 @@ two_open:
         REPLY_IS f5
         FORGET
         WRITE   f6
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVED  0, OPEN_2
         EXPECT  open_device, 8          ; (only the first channel's open is kept)
@@ -1801,14 +1802,14 @@ two_open:
         EXPECT  f6 + RQ_ERROR, IO_OK
         REPLY_IS f6
         EXPECT  file_flying + 1, 0
-        EXPECT  file_of, <f5
-        EXPECT  file_of + 1, >f5
-        EXPECT  file_drive, 8
-        EXPECT  file_at, 100
-        EXPECT  file_of_2, <f6
-        EXPECT  file_of_2 + 1, >f6
-        EXPECT  file_drive_2, 9
-        EXPECT  file_at_2, 60
+        EXPECT  place_lo + FIRST, <f5
+        EXPECT  place_hi + FIRST, >f5
+        EXPECT  place_drive + FIRST, 8
+        EXPECT  place_at + FIRST, 100
+        EXPECT  place_lo + SECOND, <f6
+        EXPECT  place_hi + SECOND, >f6
+        EXPECT  place_drive + SECOND, 9
+        EXPECT  place_at + SECOND, 60
         AT_DRIVE 0
 
         ; 596 to 611: in turns: each part is its block alone, on its own drive and
@@ -1828,8 +1829,8 @@ two_open:
         EXPECT  log_dev + 1, 9
         jsr     ext_idle
         REPLY_IS f6
-        EXPECT  file_at, 200
-        EXPECT  file_at_2, 120
+        EXPECT  place_at + FIRST, 200
+        EXPECT  place_at + SECOND, 120
         EXPECT  f5 + RQ_POSITION, 200
         EXPECT  f6 + RQ_POSITION, 120
 
@@ -1852,8 +1853,8 @@ two_open:
         SERVED  1, WRITE_2, f6
         jsr     ext_idle
         REPLY_IS f6
-        EXPECT  file_at + 1, >300
-        EXPECT  file_at_2, 180
+        EXPECT  place_at + FIRST + 2, >300
+        EXPECT  place_at + SECOND, 180
 
         ; 627 to 636: the other way round: f6's part first, then f5's.
         FORGET
@@ -1920,21 +1921,21 @@ two_open:
         jsr     ext_idle
         EXPECT  f6 + RQ_ERROR, IO_OK
         REPLY_IS f6
-        EXPECT  file_drive_2, 0
-        EXPECT  file_drive, 8
+        EXPECT  place_drive + SECOND, 0
+        EXPECT  place_drive + FIRST, 8
 
         ; 663 to 684: the file that waited is begun in the place f6 left: the
         ; second, on channel 13, on its own drive. The bytes before its
         ; part are passed over on that channel, and move on where that
         ; file stands, not f5.
         jsr     ext_idle
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVED  3, OPEN_2
         EXPECT  log_dev + 3, 8
-        EXPECT  file_of_2, <f1
-        EXPECT  file_drive_2, 8
-        EXPECT  file_at_2, 0
+        EXPECT  place_lo + SECOND, <f1
+        EXPECT  place_drive + SECOND, 8
+        EXPECT  place_at + SECOND, 0
         SERVE   IO_OK, 40
         EXPECT  log_what + 4, READ_2
         EXPECT  log_len + 4, 40
@@ -1946,9 +1947,9 @@ two_open:
         EXPECT  log_what + 5, READ_2
         EXPECT  log_len + 5, 10
         jsr     ext_idle
-        EXPECT  file_at_2, 50
-        EXPECT  file_at, <500
-        EXPECT  file_at + 1, >500
+        EXPECT  place_at + SECOND, 50
+        EXPECT  place_at + FIRST, <500
+        EXPECT  place_at + FIRST + 2, >500
         SERVE   IO_END, 3
         SERVED  6, READ_2, f1
         jsr     ext_idle
@@ -1982,7 +1983,7 @@ two_open:
         EXPECT  f5 + RQ_ERROR, IO_OK
         EXPECT  f5 + RQ_ACTUAL, 7
         REPLY_IS f5
-        EXPECT  file_drive, 0
+        EXPECT  place_drive + FIRST, 0
         jsr     ext_idle
         AT_DRIVE 0
         NO_REPLY
@@ -2009,8 +2010,8 @@ two_open:
         SERVE   IO_OK
         SERVE   IO_OK
         jsr     ext_idle
-        EXPECT  file_drive, 0
-        EXPECT  file_drive_2, 9
+        EXPECT  place_drive + FIRST, 0
+        EXPECT  place_drive + SECOND, 9
         FORGET
         BEGIN   f1
         SERVE   IO_OK
@@ -2019,8 +2020,8 @@ two_open:
         SHUT
         jsr     ext_idle
         REPLY_IS f1
-        EXPECT  file_drive_2, 9
-        EXPECT  file_of_2, <f6
+        EXPECT  place_drive + SECOND, 9
+        EXPECT  place_lo + SECOND, <f6
         rts
 
 ; ------------------------------------------------------------------------
@@ -2051,19 +2052,19 @@ two_end:
         dey
         bpl     @twin
         lda     #1
-        sta     file_at + 2
+        sta     place_at + FIRST + 4
         FORGET
         STATUS  s_ok
         lda     twin
         ldx     twin + 1
         jsr     read_file
-        AT_DRIVE 2
+        AT_DRIVE 1
         SERVE   IO_OK
         SERVED  0, AN_OPEN
         SERVE   IO_END, 3
         EXPECT  log_what + 1, A_READ
         EXPECT  log_hi + 1, >room + 1
-        EXPECT  file_at + 2, 0
+        EXPECT  place_at + FIRST + 4, 0
         SHUT
         jsr     ext_idle
         inc     check
@@ -2074,8 +2075,8 @@ two_end:
         cpx     twin + 1
         beq     :+
         jmp     fail
-:       EXPECT  file_of_2, <f6
-        EXPECT  file_drive_2, 9
+:       EXPECT  place_lo + SECOND, <f6
+        EXPECT  place_drive + SECOND, 9
 
         ; 716 to 721: A file begun in the first place whose open fails: told so.
         ; f6's end after it is f6's own: all written.
@@ -2083,7 +2084,6 @@ two_end:
         BEGIN   f1
         SERVE   IO_TIMEOUT
         SERVED  0, AN_OPEN
-        SERVE   IO_TIMEOUT
         jsr     ext_idle
         SERVE   IO_OK
         SERVE   IO_OK
@@ -2100,7 +2100,7 @@ two_end:
         jsr     ext_idle
         EXPECT  f6 + RQ_ERROR, IO_OK
         REPLY_IS f6
-        EXPECT  file_drive_2, 0
+        EXPECT  place_drive + SECOND, 0
 
         ; 722 to 731: f5 open on drive 8; the status of drive 9 asked: read there,
         ; the file not waited for. f5's end reads drive 8's.
@@ -2161,8 +2161,8 @@ two_end:
         CANCEL  f5
         AT_DRIVE 1
         EXPECT  file_flying, <f6
-        EXPECT  file_of + 1, 0
-        EXPECT  file_of_2 + 1, >f6
+        EXPECT  place_hi + FIRST, 0
+        EXPECT  place_hi + SECOND, >f6
         SERVE   IO_OK, 60
         SERVED  0, WRITE_2, f6
         jsr     ext_idle
@@ -2178,15 +2178,15 @@ two_end:
         EXPECT  log_dev + 2, 8
         jsr     ext_idle
         NO_REPLY
-        EXPECT  file_drive, 0
-        EXPECT  file_drive_2, 9
+        EXPECT  place_drive + FIRST, 0
+        EXPECT  place_drive + SECOND, 9
         WRITE   f6
         AT_DRIVE 1
         SERVE   IO_OK, 60
         SERVED  3, WRITE_2, f6
         jsr     ext_idle
         REPLY_IS f6
-        EXPECT  file_at_2, 180
+        EXPECT  place_at + SECOND, 180
 
         ; 757 to 770: bytes passed over in the first place, for a file read from
         ; byte 50 on: that file is moved on, f6 stays where it stood.
@@ -2206,8 +2206,8 @@ two_end:
         SERVED  3, A_READ, f5
         jsr     ext_idle
         REPLY_IS f5
-        EXPECT  file_at, 150
-        EXPECT  file_at_2, 180
+        EXPECT  place_at + FIRST, 150
+        EXPECT  place_at + SECOND, 180
 
         ; 771 to 777: the cancelled one of two leaves the queue too: f5's next part
         ; asked for behind f6's, and cancelled before its turn.
@@ -2247,13 +2247,13 @@ two_end:
         ldx     #0
         ldy     #ANOTHER
         jsr     io_cancel
-        EXPECT  file_of + 1, >f5
-        EXPECT  file_of_2 + 1, >f6
+        EXPECT  place_hi + FIRST, >f5
+        EXPECT  place_hi + SECOND, >f6
         ldx     #0
         ldy     #OWNER
         jsr     io_cancel
-        EXPECT  file_of + 1, 0
-        EXPECT  file_of_2 + 1, 0
+        EXPECT  place_hi + FIRST, 0
+        EXPECT  place_hi + SECOND, 0
         AT_DRIVE 0
         FORGET
         jsr     ext_idle
@@ -2273,8 +2273,8 @@ two_end:
         jsr     ext_idle
         NO_REPLY
         AT_DRIVE 0
-        EXPECT  file_drive, 0
-        EXPECT  file_drive_2, 0
+        EXPECT  place_drive + FIRST, 0
+        EXPECT  place_drive + SECOND, 0
         jsr     ext_idle
         AT_DRIVE 0
         lda     #<view
@@ -2437,13 +2437,25 @@ serve:
         sta     (rq),y
         lda     rq
         ldx     rq + 1
-        jmp     io_reply
+        jsr     io_reply
+
+        ; A file opened: the idle time in which the kernel goes on with its
+        ; part, unless the drive serves by itself.
+        lda     at_once
+        ora     auto
+        bne     @done
+        ldy     #RQ_COMMAND
+        lda     (rq),y
+        cmp     #IO_OPEN
+        bne     @done
+        jmp     ext_idle
+@done:
+        rts
 
 ; ------------------------------------------------------------------------
 ; A file's open comes with its block (RQ_FILE), read or written, so that
 ; the drive's extension sees what a file written takes. An open it
-; refuses for want of room, and the part behind it with it, is what the
-; program is told.
+; refuses for want of room is what the program is told.
 ; ------------------------------------------------------------------------
 open_says:
         ; 797 to 801: read: its block with the open.
@@ -2473,10 +2485,9 @@ open_says:
         EXPECT  f2 + RQ_ERROR, IO_OK
         REPLY_IS f2
 
-        ; 806 to 810: refused, its part with it: closed, and told so.
+        ; 806 to 810: refused: closed, and told so.
         FORGET
         BEGIN   f2
-        SERVE   IO_FULL
         SERVE   IO_FULL
         SHUT
         jsr     ext_idle
@@ -2509,7 +2520,7 @@ open_says:
         EXPECT  f6 + RQ_POSITION, 60
         REPLY_IS f6
         AT_DRIVE 0
-        EXPECT  file_drive, 0
+        EXPECT  place_drive + FIRST, 0
         lda     #0
         sta     f6 + FL_MORE
         AT      f6, 0
@@ -2558,8 +2569,8 @@ commands:
         EXPECT  c1 + RQ_UNIT, UNIT_DOS
         SAID    s_scratch, 25
         REPLY_IS c1
-        EXPECT  file_drive, 0
-        EXPECT  file_drive_2, 0
+        EXPECT  place_drive + FIRST, 0
+        EXPECT  place_drive + SECOND, 0
         jsr     ext_idle
         AT_DRIVE 0
 
@@ -2678,10 +2689,10 @@ commands:
         SERVED  1, A_STATUS
         jsr     ext_idle
         REPLY_IS c1
-        EXPECT  file_drive, 8
-        EXPECT  file_drive_2, 9
-        EXPECT  file_at, 100
-        EXPECT  file_at_2, 60
+        EXPECT  place_drive + FIRST, 8
+        EXPECT  place_drive + SECOND, 9
+        EXPECT  place_at + FIRST, 100
+        EXPECT  place_at + SECOND, 60
 
         ; In its turn: behind a part under way, and the part asked for
         ; after it behind the command.
@@ -2733,8 +2744,8 @@ commands:
         SERVE   IO_END
         jsr     ext_idle
         REPLY_IS c1
-        EXPECT  file_drive, 8
-        EXPECT  file_drive_2, 9
+        EXPECT  place_drive + FIRST, 8
+        EXPECT  place_drive + SECOND, 9
         CANCEL  f5
         CANCEL  f6
         jsr     ext_idle
@@ -2745,8 +2756,8 @@ commands:
         SERVE   IO_OK
         jsr     ext_idle
         NO_REPLY
-        EXPECT  file_drive, 0
-        EXPECT  file_drive_2, 0
+        EXPECT  place_drive + FIRST, 0
+        EXPECT  place_drive + SECOND, 0
         rts
 
 ; Counts the requests at the drive, into count.

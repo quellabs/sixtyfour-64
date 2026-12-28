@@ -17,7 +17,7 @@
         .include "tag.inc"
         .include "segment.inc"
 
-        .export load_file, start_load, load_done, load_name, load_segment
+        .export dos_command, load_file, start_load, load_done, load_name, load_segment
 
         .importzp r0, r1
         .importzp o65_want, o65_text, o65_data, o65_kind, o65_owner
@@ -32,7 +32,8 @@ NAME_MAX        = 16
 
         .segment "DATA"
 
-; The one request that opens (chunk then its name), reads and closes.
+; The one request that opens (chunk then its name), reads and closes, and
+; sends a command (dos_command), as only one of them is ever done at a time.
 file_rq:    REQUEST 8, UNIT, IO_OPEN, chunk, 0, 0
 
         .segment "HIBSS"
@@ -410,11 +411,34 @@ open_unit:
         .assert UNIT_FAST = $40, error, "open_file reads UNIT_FAST as V"
         bit     file_rq + RQ_UNIT
         bvs     @done                   ; read fast: no status to ask
-        lda     file_rq + RQ_DEVICE
-        jsr     dos_status
+        jsr     drive_status
         bcs     close_failed
 @done:
         rts
+
+; ------------------------------------------------------------------------
+; Sends a command to a drive on its command channel (jump table; as
+; OPEN 15,8,15,"S:NAME" does), then reads its status.
+;
+; @param A   the drive
+; @param r1  the command
+; @param Y   its length, less than CHUNK
+; @return r1 C, as dos_status gives them
+; ------------------------------------------------------------------------
+dos_command:
+        sta     file_rq + RQ_DEVICE
+        sty     file_rq + RQ_LENGTH
+@byte:                                  ; (and the byte after it)
+        lda     (r1),y
+        sta     chunk,y
+        dey
+        bpl     @byte
+        lda     #IO_WRITE
+        ldx     #UNIT_DOS
+        jsr     request
+drive_status:                           ; the status of file_rq's drive
+        lda     file_rq + RQ_DEVICE
+        jmp     dos_status
 
 ; ------------------------------------------------------------------------
 ; Closes the file. When that of a segment, or of a program with them, was

@@ -39,7 +39,7 @@
         J       ext_idle                ; a piece of the extensions' work
         J       drive_known             ; A a device: C clear when a drive answered
         J       dos_status              ; A a drive: r1 its status as text; C an error
-        J       dos_command             ; A a drive, r1 the command, Y its length: as dos_status
+        J       dos_command             ; A a drive, r1 the command, Y its length (126 at most): as dos_status
 
         ; Programs and libraries (src/io/file.s, library.s); also named
         ; widget_find, ...

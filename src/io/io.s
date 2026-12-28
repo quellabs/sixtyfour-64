@@ -13,7 +13,8 @@
         .export io_cancel, io_end, io_drop
         .export nmi_later, nmi_asked, nmi_again
         .export io_lo, io_hi            ; ext.s's, filled at the start
-        .export io_take, reply_now, queue_r0, goes ; dos.s's, for files
+        .export io_take, reply_now, goes, start_request ; dos.s's, for files
+        .export queue_at, drop_at
         .export file_queue, file_flying, file_step, FILE_QUEUE_AT
 
         .import ext_work                ; ext.s's
@@ -40,6 +41,7 @@ file_queue:  .res 4
 file_flying: .res 2
 file_step:   .res 1
 FILE_QUEUE_AT   = file_queue - first    ; io_take's X for it
+        .assert >file_queue = >first, lderror, "queue_at and drop_at: both queues in one page"
 
         .segment "BSS"
 
@@ -80,16 +82,7 @@ drive_known:
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
 begin_io:
-        sta     r0
-        stx     r0+1
-        .assert RQ_ACTUAL = 0 && RQ_ERROR = 2 && RQ_DONE = 3, error, "begin_io clears the request's first four bytes"
-        lda     #0
-        ldy     #RQ_DONE
-@clear:
-        sta     (r0),y
-        dey
-        bpl     @clear
-
+        jsr     start_request
         ldy     #RQ_DEVICE
         lda     (r0),y
         jsr     drive_known             ; X the drive
@@ -109,6 +102,24 @@ to_extension:
         pha
         lda     r0
         ldx     r0+1
+        rts
+
+; ------------------------------------------------------------------------
+; Points r0 at a request, or a file's block (dos.s), and has it say that
+; nothing of it is done yet.
+;
+; @param A  the request, low byte (X high byte, kept)
+; ------------------------------------------------------------------------
+start_request:
+        sta     r0
+        stx     r0+1
+        .assert RQ_ACTUAL = 0 && RQ_ERROR = 2 && RQ_DONE = 3, error, "start_request clears the request's first four bytes"
+        lda     #0
+        ldy     #RQ_DONE
+@clear:
+        sta     (r0),y
+        dey
+        bpl     @clear
         rts
 
 no_device:
@@ -148,10 +159,18 @@ reply_now:
         beq     queue_done
 
         lda     #<first
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Puts the request r0 at the end of a queue of those here.
+;
+; @param A  the queue, low byte
+; @return Z  clear. Changes r1 and r2.
+; ------------------------------------------------------------------------
+queue_at:
         ldx     #>first
-        jsr     set_r1                  ; (keeps the flags)
-        .assert >first <> 0, error, "io_reply's bne needs first off page 0"
-        bne     queue_r0                ; always
+        jsr     set_r1
+        bne     queue_r0                ; always: >first is not 0
 
 ; ------------------------------------------------------------------------
 ; Puts a request at the end of a queue (jump table, for extensions): 4
@@ -354,9 +373,7 @@ io_cancel:
         ; fall through
 io_end:
         lda     #<first
-        ldx     #>first
-        jsr     set_r1
-        jsr     io_drop
+        jsr     drop_at
         jsr     file_drop
 
         ; Each drive's extension's begin_io, with no request (X 0).
@@ -377,6 +394,16 @@ io_end:
         inx                             ; 0
         stx     waited_for + 1
         rts
+
+; ------------------------------------------------------------------------
+; As io_drop, for a queue of those here.
+;
+; @param A  the queue, low byte
+; ------------------------------------------------------------------------
+drop_at:
+        ldx     #>first
+        jsr     set_r1
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Takes the requests that are cancelled out of a queue (jump table, for

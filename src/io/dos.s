@@ -1,9 +1,9 @@
-; A drive's DOS from programs (jump table): its status read and a command
-; sent, which wait, and a file read or written, whole or a part at a
-; time, which does not (read_file, write_file). One request and status
-; buffer serve all programs, as only one is ever in here at a time, and
-; the files as well: one is worked on at a time, and the status is not
-; read while one is in flight.
+; A drive's DOS from programs (jump table): its status read, which waits
+; (dos_command is file.s's), and a file read or written, whole or a part
+; at a time, which does not (read_file, write_file). One request and
+; status buffer serve all programs, as only one is ever in here at a
+; time, and the files as well: one is worked on at a time, and the status
+; is not read while one is in flight.
 
         .include "event.inc"
         .include "view.inc"
@@ -11,43 +11,36 @@
         .include "controls.inc"
         .include "tag.inc"
 
-        .export dos_status, dos_command, status_text
+        .export dos_status, status_text
         .export read_file, write_file, file_work, file_drop
 
         .importzp r0, r1, r2, r3
-        .import do_io, begin_io, queue_r0, io_take, io_drop, reply_now, goes
-        .import file_queue, file_flying, file_step, file_at, FILE_QUEUE_AT
+        .import do_io, begin_io, start_request, queue_at, drop_at
+        .import io_take, reply_now, goes
+        .import file_queue, file_flying, file_step, FILE_QUEUE_AT
         .import ext_idle
-        .import set_r1                  ; memory.s's
-        .export files, file_slot, FP_SIZE, FP_BLOCK, FP_DRIVE ; for the tests
+        .import set_r1, r1_at_r0        ; memory.s's
+        .export file_slot, place_at, place_lo, place_hi, place_drive ; for the tests
 
 STATUS_UNIT     = 15            ; a drive's command channel
 STATUS_MAX      = 40            ; its status: "62, FILE NOT FOUND,00,00"
-FILE_UNIT       = UNIT_FILES    ; the first file's channel; the second's is
-                                ; the one below it
 
-; The files that are open (files): FILES_MAX of them, each with where it
-; stands, its block and its drive. A drive of 0: none is open there. A
-; block with a high byte of 0: its program is gone, and it is closed.
+; The files that are open, each in a place, 1 to FILES_MAX; its channel
+; is 15 with the place's bits flipped: 14, 13. Place 0 is a command's,
+; which waits its turn among the files and is never open: channel 15.
 FILES_MAX       = 2
-FP_AT           = 0             ; 4: where the drive stands in it
-FP_BLOCK        = 4             ; 2: its block
-FP_DRIVE        = 6             ; 1: its drive
-FP_SIZE         = 7
-        .assert FILES_MAX = 2 && FP_SIZE = 7 && FILE_UNIT = 14, error, "f_units makes 14 and 13 of 0 and 7"
+        .assert UNIT_FILES = (UNIT_DOS ^ 1) && UNIT_FILES - 1 = (UNIT_DOS ^ 2), error, "f_units makes 14 and 13 of 1 and 2"
 
 ; What the file in flight waits for (file_step). 0: it is not open yet.
 F_PART          = 1             ; its part
 F_BACK          = 2             ; that part is back (io_reply adds 1)
-F_OPEN          = 3             ; nothing yet: it is open, its part is next
-F_PASS          = 4             ; bytes before its part are passed over
+F_OWN           = 4             ; the kernel's own request: its open, or the
+                                ; bytes before its part passed over
 F_LAST          = $80           ; its last requests: the close, the status
 NAME_MAX        = 16            ; a file's name
 
-; A command to a drive waits its turn among the files, and in flight has a
-; place of its own after theirs, which is never open: so many times the
-; drive is asked for its status, when it is still busy each time.
-COMMAND_PLACE   = FP_SIZE * FILES_MAX
+; So many times a drive is asked for the status of a command, when it is
+; still busy each time.
 ASKED_MAX       = 20
         .assert STATUS_UNIT = UNIT_DOS && STATUS_MAX = COMMAND_STATUS, error, "request.inc's"
         .assert 3 + NAME_MAX + 4 <= STATUS_MAX, error, "a whole file's name is made in status_text"
@@ -64,25 +57,39 @@ status_rq:
         .dword  0
         .word   STATUS_MAX, status_text
         .assert * - status_rq = RQ_SIZE, error
-command_rq: REQUEST 8, STATUS_UNIT, IO_WRITE, 0, 0, 0
 
-; A file's open, with its name in status_text until the status is read
-; into it, and its close: the drive and channel of the file in flight.
-open_rq:    REQUEST 8, FILE_UNIT, IO_OPEN, status_text, 0, 0
-close_rq:   REQUEST 8, FILE_UNIT, IO_CLOSE, 0, 0, 0
-
-; The bytes before a part are read into the status's text, and left.
-pass_rq:    REQUEST 8, FILE_UNIT, IO_READ, status_text, 0, 0
+; The file in flight's open, with its name in status_text until the status
+; is read into it; the bytes before its part, read into that text too, and
+; left; its close. One after another: done at first, and nothing goes on
+; with a file while it is not (file_work).
+own_rq:
+        .word   0
+        .byte   0, 1
+        .word   0, 0
+        .byte   8, UNIT_FILES, IO_OPEN
+        .dword  0
+        .word   0, status_text
+        .assert * - own_rq = RQ_SIZE, error
 
 ; In the jump table's page, after its entries (jumptab.s keeps them off).
 status_text     = FRAME_RATE - STATUS_MAX - 1
 
         .segment "MAINBSS"
 
-file_slot:  .res 1              ; which of files the one in flight is: 0,
-                                ; FP_SIZE
-files:      .res FP_SIZE * (FILES_MAX + 1) ; the last: a command's
-asks:       .res 1              ; times its status is still asked for
+file_slot:  .res 1              ; the place of the one in flight
+asks:       .res 1              ; times a command's status is still asked for
+
+; Each place's drive (0: no file is open there) and block (a high byte of
+; 0: its program is gone, and it is closed).
+place_drive: .res FILES_MAX + 1
+place_lo:   .res FILES_MAX + 1
+place_hi:   .res FILES_MAX + 1
+
+; Where the drive stands in each file, 4 bytes, each byte of all files in
+; turn: from place 1 on.
+place_at    = * - 1
+            .res 4 * FILES_MAX
+        .assert FILES_MAX = 2, error, "file_on steps by two"
 
         .segment "RODATA"
 
@@ -90,28 +97,6 @@ no_answer:  .byte "The drive does not answer.", 0
 replace:    .byte "@0:"         ; before a name: in place of the file there is
 
         .segment "HICODE"
-
-; ------------------------------------------------------------------------
-; Sends a command to a drive on its command channel (as OPEN 15,8,15,
-; "S:NAME" does), then reads its status.
-;
-; @param A   the drive
-; @param r1  the command
-; @param Y   its length
-; @return r1 C, as dos_status gives them
-; ------------------------------------------------------------------------
-dos_command:
-        sta     command_rq + RQ_DEVICE
-        sty     command_rq + RQ_LENGTH
-        lda     r1
-        sta     command_rq + RQ_DATA
-        lda     r1 + 1
-        sta     command_rq + RQ_DATA + 1
-        lda     #<command_rq
-        ldx     #>command_rq
-        jsr     do_io
-        lda     command_rq + RQ_DEVICE
-        ; Falls through to dos_status.
 
 ; ------------------------------------------------------------------------
 ; Reads a drive's status. Below 20 all is well ("00, OK", "01, FILES
@@ -166,11 +151,11 @@ status_ends:
         lda     #0
         sta     status_text,x
         dex
-        bmi     @done
+        bmi     none_waits
         lda     status_text,x
         cmp     #KEY_RETURN
         beq     @end
-@done:
+none_waits:                             ; f_none's too
         rts
 
 ; ------------------------------------------------------------------------
@@ -220,168 +205,22 @@ read_file:
         .byte   $2C                     ; bit: passes over write_file's ldy
 write_file:
         ldy     #IO_WRITE
-        sta     r0
-        stx     r0+1
-        tya
+        sty     r1
+        jsr     start_request           ; nothing done yet
+        lda     r1
         ldy     #RQ_COMMAND
         sta     (r0),y
-        .assert RQ_ACTUAL = 0 && RQ_DONE = 3, error, "read_file clears the block's first four bytes"
-        lda     #0                      ; nothing done yet
-        ldy     #RQ_DONE
-@clear:
-        sta     (r0),y
-        dey
-        bpl     @clear
 queue_file:
         jsr     file_waits
-        ; fall through
+        jmp     file_work
 
 ; ------------------------------------------------------------------------
-; The files' work, from the event loop when idle (ext_idle), by what the
-; file in flight waits for (file_step): its last requests done, the
-; program is told what came of it, and the time after, the next file
-; that waits goes (between the two no file is in flight, which is when
-; dos_status reads a status of its own); its part back with more of the
-; file to come, the program is told and the file stays open, no longer
-; in flight; bytes passed over, the next ones are, or the part is begun.
-; Changes r0 to r3.
+; Puts the block in r0 at the end of the files that wait.
+; Changes r1 and r2.
 ; ------------------------------------------------------------------------
-file_work:
-        lda     status_rq + RQ_DONE
-        beq     file_idle               ; a file's last requests are under way
-        ldx     file_flying + 1
-        bne     @flying
-        jmp     f_none
-@flying:
-        stx     r0+1
-        lda     file_flying
-        sta     r0
-        lda     file_step
-        bmi     f_judge
-        cmp     #F_BACK
-        beq     f_back
-        cmp     #F_PASS
-        bne     file_idle               ; its part is under way
-        lda     pass_rq + RQ_DONE
-        beq     file_idle
-
-        ; Bytes were passed over: on. A file that ends before the part
-        ; (IO_END) has nothing of it; that, or what failed, is the
-        ; part's own error.
-        lda     pass_rq + RQ_ACTUAL
-        ldy     #0
-        jsr     advance
-        lda     pass_rq + RQ_ERROR
-        bne     f_ended
-        jmp     file_on
-f_ended:
-        ldy     #RQ_ERROR
-        sta     (r0),y
-        bne     f_end                   ; always
-
-        ; Its part is back. With nothing wrong, the file not at its end
-        ; and more of it wanted, the program is told (f_data) and the
-        ; file stays open, no longer in flight: its program's move. Else
-        ; it is closed first.
-f_back:
-        ldy     #RQ_ERROR
-        lda     (r0),y
-        bne     f_end
-        ldy     #FL_MORE
-        lda     (r0),y
-        beq     f_end
-        ldx     file_slot
-        cpx     #COMMAND_PLACE          ; (a command has no FL_MORE)
-        beq     f_end
-        ldy     #RQ_ACTUAL
-        lda     (r0),y
-        pha
-        iny
-        lda     (r0),y
-        tay
-        pla
-        jsr     advance                 ; (X: its place in files)
-        ldy     #RQ_POSITION            ; the part after it, unless its
-@on:                                    ; program names another
-        lda     files + FP_AT,x
-        sta     (r0),y
-        inx
-        iny
-        cpy     #RQ_POSITION + 4
-        bcc     @on
-        lda     #0
-        sta     file_flying + 1
-        beq     f_data                  ; always
-
-file_idle:
-        rts
-
-        ; The file is closed and the drive's status read: its last
-        ; requests. Its place is free from here.
-f_end:
-        ldx     file_slot
-        lda     #0
-        sta     files + FP_DRIVE,x
-        lda     #F_LAST
-        sta     file_step
-        cpx     #COMMAND_PLACE          ; a command: nothing to close
-        beq     f_status
-        lda     #<close_rq
-        ldx     #>close_rq
-        jsr     begin_io
-f_status:
-        lda     #<status_rq
-        ldx     #>status_rq
-        jsr     begin_io
-        jmp     file_work               ; done already, by a RAM disk: told
-
-        ; What came of it. A file not opened, or a drive that gave no
-        ; status: that error. A status of 20 or more: IO_NO_FILE for 62,
-        ; else IO_DRIVE. Else what its own request says, with IO_OK for
-        ; all of it read or written, and IO_TOO_LONG for a file that goes
-        ; on after RQ_LENGTH bytes read.
-f_judge:
-        ldx     file_slot
-        cpx     #COMMAND_PLACE
-        bne     f_result
-        jmp     f_command
-f_result:
-        lda     #0
-        sta     file_flying + 1         ; its reply goes out now
-        lda     open_rq + RQ_ERROR
-        cmp     #IO_END + 1
-        bcs     file_set
-        lda     status_rq + RQ_ERROR
-        cmp     #IO_END + 1
-        bcs     file_set
-        lda     status_text
-        cmp     #'2'
-        bcc     f_data
-        ldx     #IO_DRIVE
-        eor     #'6'
-        bne     f_said
-        lda     status_text + 1
-        cmp     #'2'
-        bne     f_said
-        ldx     #IO_NO_FILE
-f_said:
-        txa
-        bne     file_set                ; always
-f_data:
-        ldy     #RQ_ERROR
-        lda     (r0),y
-        cmp     #IO_END + 1
-        bcs     file_set                ; it failed on the way
-        .assert IO_READ + IO_END = IO_WRITE + IO_OK, error, "file_work tells all read from all written by one sum"
-        ldy     #RQ_COMMAND
-        adc     (r0),y                  ; (C clear)
-        eor     #IO_READ + IO_END
-        beq     file_set
-        lda     #IO_TOO_LONG
-file_set:
-        ldy     #RQ_ERROR
-        sta     (r0),y
-        jmp     reply_now
+file_waits:
+        lda     #<file_queue
+        jmp     queue_at
 
         ; An open file with no program: its drive and channel, then as
         ; any that ends, with no one to tell.
@@ -390,139 +229,112 @@ f_gone:
         jsr     f_units
         jmp     f_end
 
-        ; No file in flight. An open file whose program is gone is
-        ; closed. Else the first that waits goes: on with its file when
-        ; that is open; begun, in a place that is free; with none free,
-        ; to the end of those that wait.
+; ------------------------------------------------------------------------
+; No file in flight. An open file whose program is gone is closed. Else
+; the first that waits goes: on with its file when that is open; begun,
+; in a place that is free; with none free, to the end of those that wait.
+; ------------------------------------------------------------------------
 f_none:
-        lda     #0
-        sta     file_step               ; (not open, unless found so)
-        ldy     #$FF                    ; (no place free so far)
-        ldx     #FP_SIZE * (FILES_MAX - 1)
+        ldy     #0                      ; no place free so far; and not open,
+        sty     file_step               ; unless found so
+        ldx     #FILES_MAX
 @place:
-        lda     files + FP_DRIVE,x
+        lda     place_drive,x
         beq     @free
-        lda     files + FP_BLOCK + 1,x
+        lda     place_hi,x
         beq     f_gone
         cmp     file_queue + 1          ; the first that waits: its file?
         bne     @next
-        lda     files + FP_BLOCK,x
+        lda     place_lo,x
         cmp     file_queue
         bne     @next
-        lda     #F_OPEN
-        sta     file_step
-        txa
-        tay
-        bpl     @take                   ; always: 0 or FP_SIZE
+        inc     file_step
+        bne     @take                   ; always
 @free:
         txa
         tay
 @next:
-        txa
-        sec
-        sbc     #FP_SIZE
-        tax
-        bcs     @place
-@take:
+        dex
+        bne     @place
         tya
-        pha
+        tax
+@take:
+        stx     file_slot
         ldx     #<FILE_QUEUE_AT
         jsr     io_take                 ; (r0: the block)
-        pla
-        tax                             ; its place, or none (below 0)
-        bcc     f_rts                   ; none waits
+        bcc     none_waits
+        ldx     #ASKED_MAX
+        stx     asks
         ldy     #RQ_UNIT                ; a command goes, whatever is open
         lda     (r0),y
         eor     #UNIT_DOS
-        bne     @file
-        ldx     #ASKED_MAX
-        stx     asks
-        ldx     #COMMAND_PLACE
-@file:
-        txa
-        bpl     f_place
-        ; fall through
+        beq     @command
+        lda     file_slot
+        beq     file_waits              ; no place
+@command:
+        sta     file_slot
+        tax
 
-; ------------------------------------------------------------------------
-; Puts the block in r0 at the end of the files that wait.
-; Changes r1 and r2.
-; ------------------------------------------------------------------------
-file_waits:
-        lda     #<file_queue
-        ldx     #>file_queue
-        jsr     set_r1
-        jmp     queue_r0
-f_rts:
-        rts
-
-        ; The first that waited goes, in its place in files (X): a new
-        ; one takes the place, with its drive, at its start. Then it is
-        ; the one in flight, the kernel's requests its drive's and
-        ; channel's, and its own request that channel's too.
-f_place:
-        stx     file_slot
-        lda     file_step
-        bne     f_work                  ; its file is open: on with it
+        ; It is the one in flight, in place X; the kernel's requests are its
+        ; drive's and channel's, and its own request that channel's too.
         ldy     #RQ_DEVICE
         lda     (r0),y
-        sta     files + FP_DRIVE,x
+        sta     place_drive,x
         lda     r0
-        sta     files + FP_BLOCK,x
-        lda     r0+1
-        sta     files + FP_BLOCK + 1,x
-        lda     #0
-        sta     files + FP_AT,x
-        sta     files + FP_AT + 1,x
-        sta     files + FP_AT + 2,x
-        sta     files + FP_AT + 3,x
-f_work:
-        lda     r0
+        sta     place_lo,x
         sta     file_flying
         lda     r0+1
+        sta     place_hi,x
         sta     file_flying + 1
-        lda     #IO_OK                  ; an open file was opened well; a new
-        sta     open_rq + RQ_ERROR      ; one's open says how it was
         jsr     f_units
-        cpx     #COMMAND_PLACE          ; a command is sent as it is
-        bne     @unit
-        jmp     f_part
-@unit:
         ldy     #RQ_UNIT
         sta     (r0),y
+        lda     file_step
+        bne     file_on                 ; its file is open: on with it
+        txa
+        beq     f_part                  ; a command is sent as it is
+        lda     #0
+        sta     place_at,x
+        sta     place_at + 2,x
+        sta     place_at + 4,x
+        sta     place_at + 6,x
         ; fall through
 
 ; ------------------------------------------------------------------------
-; On with the file in flight (r0: its block), open or not yet: how far
-; its part lies from where the file stands says what is next.
+; On with the file in flight, open or not yet: how far its part lies from
+; where the file stands says what is next.
+;
+; @param r0  its block
+; @param X   its place
 ; ------------------------------------------------------------------------
 file_on:
-        ldx     file_slot
         sec
         ldy     #RQ_POSITION
 @far:
         lda     (r0),y
-        sbc     files + FP_AT,x
+        sbc     place_at,x
         sta     a:$FFFF & (r1 - RQ_POSITION),y ; (r1 and r2: how far; the
                                 ; address wraps into page 0)
+        inx
         inx
         iny
         tya
         eor     #RQ_POSITION + 4
         bne     @far
         .assert r2 = r1 + 2, error, "file_on's four bytes"
-        tax                             ; 0: there, nothing to pass over
         lda     r1+1
         ora     r2
         ora     r2+1
         bne     @most
         lda     r1
-        beq     @pass
+        beq     @there
         cmp     #STATUS_MAX
         bcc     @some
 @most:
         lda     #STATUS_MAX             ; so many passed over at a time
 @some:
-        tax
+        sta     own_rq + RQ_LENGTH
+        ldx     file_slot
         ldy     #RQ_COMMAND
         lda     (r0),y
         eor     #IO_WRITE
@@ -536,28 +348,63 @@ file_on:
 
         ; A part read that lies before where the file stands: the open
         ; file is no longer the block's, which waits as a new one; the
-        ; file is closed first (file_work).
+        ; file is closed first (f_none).
 @read:
         lda     r2+1                    ; (below 0: before)
         bpl     @pass
-        ldx     file_slot
         lda     #0
-        sta     files + FP_BLOCK + 1,x
+        sta     place_hi,x
         sta     file_flying + 1
         jmp     queue_file
 
 @pass:
-        stx     pass_rq + RQ_LENGTH
         lda     file_step
-        bne     @opened
+        beq     f_open
+        lda     #IO_READ                ; passed over, into the status's text,
+        jmp     own_begin               ; one read each idle time
 
-        ; Opened: its name made, "@0:" before it when it is written,
-        ; then ",", its type, ",", and R or W. Its block goes with the
-        ; open: the extension looks whether a file written has room.
+@there:
+        lda     file_step
+        beq     f_open
+
+        ; The part itself, or a command.
+f_part:
+        lda     #F_PART
+        sta     file_step
         lda     r0
-        sta     open_rq + RQ_FILE
+        ldx     r0+1
+        jmp     f_begin
+
+; ------------------------------------------------------------------------
+; Moves where a file stands on.
+;
+; @param A  by how much, low byte (Y high byte)
+; @param X  its place, kept
+; ------------------------------------------------------------------------
+advance:
+        clc
+        adc     place_at,x
+        sta     place_at,x
+        tya
+        adc     place_at + 2,x
+        sta     place_at + 2,x
+        bcc     f_rts
+        inc     place_at + 4,x
+        bne     f_rts
+        inc     place_at + 6,x
+f_rts:
+        rts
+
+; ------------------------------------------------------------------------
+; Opens the file in flight: its name made, "@0:" before it when it is written,
+; then ",", its type, ",", and R or W. Its block goes with the open: the
+; extension looks whether a file written has room.
+; ------------------------------------------------------------------------
+f_open:
+        lda     r0
+        sta     own_rq + RQ_FILE
         lda     r0+1
-        sta     open_rq + RQ_FILE + 1
+        sta     own_rq + RQ_FILE + 1
         ldy     #RQ_COMMAND
         lda     (r0),y
         ldx     #0
@@ -573,12 +420,8 @@ file_on:
         lda     #'W'
 @mode:
         pha
-        ldy     #FL_NAME + 1
-        lda     (r0),y
-        sta     r1+1
-        dey
-        lda     (r0),y
-        sta     r1
+        ldy     #FL_NAME
+        jsr     r1_at_r0
         ldy     #0
 @char:
         lda     (r1),y
@@ -600,124 +443,221 @@ file_on:
         txa
         clc
         adc     #4
-        sta     open_rq + RQ_LENGTH
-        lda     #<open_rq
-        ldx     #>open_rq
-        jsr     begin_io
+        sta     own_rq + RQ_LENGTH
+        lda     #IO_OPEN
+        jsr     own_begin
+        ; fall through: opened already, by a RAM disk
+
+; ------------------------------------------------------------------------
+; The files' work, from the event loop when idle (ext_idle), by what the
+; file in flight waits for (file_step): its last requests done, the
+; program is told what came of it, and the time after, the next file
+; that waits goes (between the two no file is in flight, which is when
+; dos_status reads a status of its own); its part back with more of the
+; file to come, the program is told and the file stays open, no longer
+; in flight; opened, or bytes passed over, it goes on (file_on).
+; Changes r0 to r3.
+; ------------------------------------------------------------------------
+file_work:
+        lda     status_rq + RQ_DONE     ; a request of the kernel's under way
+        and     own_rq + RQ_DONE        ; (of a file that was cancelled too)
+        beq     f_rts
         lda     file_flying
         sta     r0
         lda     file_flying + 1
+        bne     @flying
+        jmp     f_none
+@flying:
         sta     r0+1
+        ldx     file_slot
+        lda     file_step
+        bmi     f_judge
+        .assert F_PART = 1 && F_BACK = 2 && F_OWN = 4, error, "file_work's shifts"
+        lsr     a
+        beq     f_rts                   ; its part is under way
+        lsr     a
+        beq     f_back
 
-@opened:
-        lda     pass_rq + RQ_LENGTH
-        beq     f_part
-        lda     #F_PASS                 ; passed over, into the status's text
-        sta     file_step
-        lda     #<pass_rq
-        ldx     #>pass_rq
-        jmp     begin_io
+        ; The kernel's own is done. A file that ends before the part
+        ; (IO_END) has nothing of it; that, or what failed, is the part's
+        ; own error.
+        lda     own_rq + RQ_ERROR
+        bne     f_ended
+        lda     own_rq + RQ_COMMAND
+        .assert IO_OPEN = 1 && IO_READ > 1, error, "file_work tells an open by a shift"
+        lsr     a
+        beq     @on                     ; it was the open
+        ldy     #0
+        lda     own_rq + RQ_ACTUAL
+        jsr     advance
+@on:
+        jmp     file_on
+f_ended:
+        ldy     #RQ_ERROR
+        sta     (r0),y
+        bne     f_end                   ; always
 
-        ; The part itself, or a command.
-f_part:
-        lda     #F_PART
+        ; Its part is back. With nothing wrong, the file not at its end
+        ; and more of it wanted, the program is told (f_data) and the
+        ; file stays open, no longer in flight: its program's move. Else
+        ; it is closed first.
+f_back:
+        txa
+        beq     f_end                   ; a command: it has no FL_MORE
+        ldy     #RQ_ERROR
+        lda     (r0),y
+        bne     f_end
+        ldy     #FL_MORE
+        lda     (r0),y
+        beq     f_end
+        ldy     #RQ_ACTUAL
+        lda     (r0),y
+        pha
+        iny
+        lda     (r0),y
+        tay
+        pla
+        jsr     advance
+        ldy     #RQ_POSITION            ; the part after it, unless its
+@on:                                    ; program names another
+        lda     place_at,x
+        sta     (r0),y
+        inx
+        inx
+        iny
+        cpy     #RQ_POSITION + 4
+        bcc     @on
+        lda     #0
+        sta     file_flying + 1
+        beq     f_data                  ; always
+
+        ; The file is closed and the drive's status read: its last
+        ; requests. Its place (X) is free from here.
+f_end:
+        lda     #0
+        sta     place_drive,x
+        txa
+        beq     f_status                ; a command: nothing to close
+        lda     #IO_CLOSE
+        jsr     own_begin
+f_status:
+        lda     #F_LAST
         sta     file_step
-        lda     r0
-        ldx     r0+1
+        lda     #<status_rq
+        ldx     #>status_rq
+f_begin:
         jsr     begin_io
-        jmp     file_work               ; back already (a RAM disk): on
+        jmp     file_work               ; done already, by a RAM disk: on
 
-; ------------------------------------------------------------------------
-; A command's status that did not come in time: the drive is still at it,
-; and is asked again. One that came goes to the program, where its command
-; was; then what came of it, as a file's.
-;
-; @param r0  the command's request
-; ------------------------------------------------------------------------
-f_command:
+        ; A command's status that did not come in time: the drive is still
+        ; at it, and is asked again. One that came goes to the program,
+        ; where its command was; then what came of it, as a file's.
+f_judge:
+        txa
+        bne     f_result
         lda     status_rq + RQ_ERROR
         cmp     #IO_TIMEOUT
         bne     @came
         dec     asks
-        beq     @out
-        jmp     f_status
+        bne     f_status
 @came:
         cmp     #IO_END + 1             ; no drive there: nothing to give
-        bcs     @out
+        bcs     f_result
         jsr     status_ends
-        ldy     #RQ_DATA + 1
-        lda     (r0),y
-        tax
-        dey
-        lda     (r0),y
-        jsr     set_r1
+        ldy     #RQ_DATA
+        jsr     r1_at_r0
         ldy     #$FF
 @char:
         iny
         lda     status_text,y
         sta     (r1),y
         bne     @char
-@out:
-        jmp     f_result
+
+        ; What came of it. A drive that gave no status: that error. A
+        ; status of 20 or more: IO_NO_FILE for 62, else IO_DRIVE. Else what
+        ; its own request says, or its open when that failed, with IO_OK
+        ; for all of it read or written, and IO_TOO_LONG for a file that
+        ; goes on after RQ_LENGTH bytes read.
+f_result:
+        lda     #0
+        sta     file_flying + 1         ; its reply goes out now
+        lda     status_rq + RQ_ERROR
+        cmp     #IO_END + 1
+        bcs     file_set
+        lda     status_text
+        cmp     #'2'
+        bcc     f_data
+        ldx     #IO_DRIVE
+        eor     #'6'
+        bne     @said
+        lda     status_text + 1
+        cmp     #'2'
+        bne     @said
+        ldx     #IO_NO_FILE
+@said:
+        txa
+        bne     file_set                ; always
+f_data:
+        ldy     #RQ_ERROR
+        lda     (r0),y
+        cmp     #IO_END + 1
+        bcs     file_set                ; it failed on the way
+        .assert IO_READ + IO_END = IO_WRITE + IO_OK, error, "file_work tells all read from all written by one sum"
+        ldy     #RQ_COMMAND
+        adc     (r0),y                  ; (C clear)
+        eor     #IO_READ + IO_END
+        beq     file_set
+        lda     #IO_TOO_LONG
+file_set:
+        ldy     #RQ_ERROR
+        sta     (r0),y
+        jmp     reply_now
 
 ; ------------------------------------------------------------------------
-; Moves where the file in flight stands on.
+; Begins the kernel's own request for the file in flight, which waits for
+; it.
 ;
-; @param A  by how much, low byte (Y high byte)
-; @return X  its place in files
+; @param A  its command
 ; ------------------------------------------------------------------------
-advance:
-        ldx     file_slot
-        clc
-        adc     files + FP_AT,x
-        sta     files + FP_AT,x
-        tya
-        adc     files + FP_AT + 1,x
-        sta     files + FP_AT + 1,x
-        bcc     @done
-        inc     files + FP_AT + 2,x
-        bne     @done
-        inc     files + FP_AT + 3,x
-@done:
-        rts
+own_begin:
+        ldy     #F_OWN
+        sty     file_step
+        sta     own_rq + RQ_COMMAND
+        lda     #<own_rq
+        ldx     #>own_rq
+        jmp     begin_io
 
 ; ------------------------------------------------------------------------
 ; Makes the kernel's requests an open file's: its drive, its channel.
 ;
-; @param X  its place in files
+; @param X  its place, kept
 ; @return A  its channel
 ; ------------------------------------------------------------------------
 f_units:
-        lda     files + FP_DRIVE,x
-        sta     open_rq + RQ_DEVICE
-        sta     close_rq + RQ_DEVICE
+        lda     place_drive,x
+        sta     own_rq + RQ_DEVICE
         sta     status_rq + RQ_DEVICE
-        sta     pass_rq + RQ_DEVICE
         txa
-        and     #3
-        eor     #FILE_UNIT              ; 14, 13
-        sta     open_rq + RQ_UNIT
-        sta     close_rq + RQ_UNIT
-        sta     pass_rq + RQ_UNIT
+        eor     #UNIT_DOS               ; 14, 13; 15 for a command
+        sta     own_rq + RQ_UNIT
         rts
 
 ; ------------------------------------------------------------------------
 ; io_end's: the files that are cancelled (goes) leave the queue, and no
 ; block of theirs is told of again: a file left open by one is closed
 ; (file_work). The one in flight is left where it is: its own request is
-; dropped by its extension as any other.
+; dropped by its extension as any other, and one of the kernel's for it
+; is waited for.
 ; Changes r0 to r3.
 ; ------------------------------------------------------------------------
 file_drop:
         lda     #<file_queue
-        ldx     #>file_queue
-        jsr     set_r1
-        jsr     io_drop
-        ldx     #COMMAND_PLACE
+        jsr     drop_at
+        ldx     #FILES_MAX
 @place:
-        lda     files + FP_BLOCK,x
+        lda     place_lo,x
         sta     r2
-        lda     files + FP_BLOCK + 1,x
+        lda     place_hi,x
         beq     @next
         sta     r2+1
         txa
@@ -727,15 +667,12 @@ file_drop:
         tax
         bcs     @next
         lda     #0
-        sta     files + FP_BLOCK + 1,x
+        sta     place_hi,x
 @next:
-        txa
-        sec
-        sbc     #FP_SIZE
-        tax
-        bcs     @place
+        dex
+        bpl     @place
         ldx     file_slot               ; the one in flight, when it went
-        lda     files + FP_BLOCK + 1,x
+        lda     place_hi,x
         bne     @done
         sta     file_flying + 1
 @done:

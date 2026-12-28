@@ -6874,6 +6874,40 @@ of 15,531. No zero page was taken, and no call changed.
   from a 1541 to one, a file replaced, Rename, Delete, Cancel. The files
   were right and Validate found nothing to free.
 
+**A ninth kernel size pass**
+(2026-12-28.) 164 bytes of the high area: 103 of code, 57 of data, 4 of
+variables. 414 are free in it now, 250 before. The file on the disk is 66
+bytes smaller packed. The files read and written in parts (`dos.s`) had
+not been swept before, and gave nearly all of it.
+
+- *One request for a file's open, the bytes passed over and its close*
+  (`own_rq`), in place of three. The kernel waits for the open before it
+  asks for the part, where it put both in the drive's queue at once. A part
+  so begins one idle time later. While that request is under way nothing
+  goes on with any file, also not when its own was cancelled.
+- *What a file ends with:* the status now comes before an open that failed,
+  as it says more. An open refused (`IO_FULL`) or not answered is still told,
+  as the status has no error then.
+- *`dos_command` is in `file.s`* and uses the request that loads programs,
+  the command copied into its buffer: at most 126 characters.
+- *The open files* are kept an array for each field, no longer a record for
+  each file. Place 0 is a command's, 1 and 2 are the files', so that a place
+  gives its channel (15, 14, 13) by one `eor`.
+- *Shared:* `start_request` (a request's first four bytes cleared),
+  `queue_at` and `drop_at` (the kernel's two queues, in one page).
+- *`IEC`* no longer refuses the part behind an open it refuses: 26 bytes.
+- *Looked at and not done:* the status request in `own_rq` too (as large as
+  what it saves); the unpacker's table (140 bytes) in pages 2 and 3, which
+  are the heap's.
+- *Tests.* `test_file` follows: a file's part is asked for after its open.
+  It found that bytes passed over on a RAM disk all went by in one call.
+- *Seen in VICE*, the build before and this one:
+  windows, Rename, Delete, copies on a 1541 and to another, a document in
+  `NOTEPAD`, with no difference but SYSTEM's own size. In this build only: a
+  file with no room (refused by name, the disk as it was) and one that fits,
+  copies between 1581s, one cancelled, a copy to the RAM disk, and
+  `dos_command` called from the monitor. Not on a real C64.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.
