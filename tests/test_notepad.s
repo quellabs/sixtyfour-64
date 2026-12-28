@@ -251,6 +251,12 @@ _main:
         lda     #>(t_heap + HEAP)
         sta     r1 + 1
         jsr     mem_init
+        ldy     #OVER_INIT - init - 1   ; init's code, for t_start: its
+@keep:                                  ; variables take its place
+        lda     init,y
+        sta     t_init,y
+        dey
+        bpl     @keep
         ldx     #0
         lda     #$60                    ; rts everywhere
 @room:
@@ -418,7 +424,7 @@ _main:
         jsr     let_go
         lda     #0
         sta     cursor_on
-        jsr     draw_text
+        jsr     draw_memo
         EXPECT  t_first, 'A'
         lda     #1
         sta     cursor_on
@@ -428,7 +434,7 @@ _main:
         lda     #$FF
         sta     t_cell
         sta     t_cell + 1
-        jsr     draw_text
+        jsr     draw_memo
         EXPECT  t_first, 'A' | REVERSED
         ALSO_WORD t_cell, 0             ; the draw tells where the cursor is
         ldy     #0
@@ -549,11 +555,11 @@ t_lines:
         ALSO_WORD t_cell, 15 << 8
         lda     #0
         sta     memo + M_TOP
-        jsr     draw_text
+        jsr     draw_memo
         ALSO_WORD t_cell, OUT_OF_SIGHT << 8
         lda     #15
         sta     memo + M_TOP
-        jsr     draw_text
+        jsr     draw_memo
         ALSO_WORD t_cell, 15 << 8
         KEY     KEY_CLEAR, 0
         EXPECT_WORD memo + M_TOP, 0
@@ -687,14 +693,14 @@ t_lines:
         DOCUMENT t_sixteen
         lda     #T_OWNER
         ldx     #0
-        jsr     init
+        jsr     t_start
         EXPECT  named, 0
         EXPECT_WORD memo + M_LENGTH, 0
 
         ; Started with one: read, its name the text's, its drive too.
         lda     #T_OWNER
         ldx     #9
-        jsr     init
+        jsr     t_start
         jsr     t_reply
         EXPECT  owner, T_OWNER
         EXPECT  named, D_NAME + 16
@@ -1759,7 +1765,7 @@ t_draw_view:
         bne     t_done
         ldx     block + 1
         beq     t_done                  ; no text: nothing to lock
-        jsr     draw_text
+        jsr     draw_memo
         lda     held
         bne     t_locked
 t_done:
@@ -2033,3 +2039,24 @@ t_byte:
         clc
         adc     t_at + 1
         rts
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Starts Notepad (init) as when it was just loaded: init's code, which its
+; variables take, is put back first.
+; ------------------------------------------------------------------------
+t_start:
+        pha
+        ldy     #OVER_INIT - init - 1
+@back:
+        lda     t_init,y
+        sta     init,y
+        dey
+        bpl     @back
+        pla
+        jmp     init
+
+        .segment "BSS"
+
+t_init:     .res OVER_INIT - init

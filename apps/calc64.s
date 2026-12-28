@@ -72,15 +72,15 @@ TOP_ROWS        = 1             ; the sheet's column letters
 EDIT_MAX        = 30            ; the characters a cell's text may have
 TEXT_MAX        = 40            ; text's room: a line of the file, with 0
 MAX_DEPTH       = 5             ; how deep a formula's ( may nest
-GROW            = 128           ; a band's room grows by this
+GROW            = 128           ; a band's room is a multiple of this
 BAND_SHIFT      = 2             ; a band holds 1 << BAND_SHIFT rows: small
 BAND_ROWS       = 1 << BAND_SHIFT ; enough that a few fit where the C64's
                                 ; code leaves room (a wide band of 26
                                 ; numbers a row is some 1.2 KiB)
 BANDS           = (ROWS + BAND_ROWS - 1) / BAND_ROWS
 BAND_DEPTH      = 4             ; bands entered at once, at most
-NO_BAND         = $FF           ; cur_band when none is entered
-QUEUE           = 32            ; cells changed waiting to be followed
+QUEUE           = 33            ; cells changed waiting to be followed, one
+                                ; more than recalc_cell does
 TAB             = 9             ; parts the cells of a row in the clipboard
 OWN_HEAD        = 5             ; the clipboard's own part's head: the
                                 ; block's first row and column, its last,
@@ -117,12 +117,13 @@ ERR_REF         = 5             ; #REF: a reference that was moved off the
 STALE           = $80           ; out of date
 
 ; The functions, in the order of their names (names).
-F_SUM           = 0
-F_MAX           = 1
-F_MIN           = 2
-F_COUNT         = 3
-F_AVG           = 4
+F_COUNT         = 0             ; (its number and AVG's are the DECIMAL
+F_SUM           = 1             ; entries range_value ends them with)
+F_MAX           = 2
+F_AVG           = 3
+F_MIN           = 4
 F_REF           = 5             ; a plain reference: as SUM, text an error
+        .assert F_COUNT = DEC_ADD && F_AVG = DEC_DIVIDE, error, "range_value's entries"
 
         .segment "TAG"
 
@@ -138,19 +139,28 @@ input:      VIEW   input_class, 1, 1, 38, 1, SF_VISIBLE, 0, EV_MOUSE_DOWN, GF_GR
 sheet:      VIEW   sheet_class, 1, 2, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND, GF_GROW_SIZE
 decimal_name    = need_1        ; the tag's name
 
-; DECIMAL's entries, set at init; dec_jump at each call (dec_entry).
-dec_to_text:    jmp     $0000
-dec_jump:       jmp     $0000
-
-; What scan gives each cell of its range to: take_cell, but another
-; routine while the cells selected are copied or emptied (each_selected).
-cell_do:        jmp     take_cell
+; A byte of the record at at: the one at Y, or the one after it, or its
+; status, kind or row. Keeps X, and Y as its place. (Each BIT skips what
+; follows it.)
+record_status:  ldy     #F_STATUS
+                .byte   $2C
+record_kind:    ldy     #REC_KIND
+                .byte   $2C
+record_row:     ldy     #REC_ROW
+                .byte   $24
+record_next:    iny
+record:         lda     $FFFF,y
+                rts
+at              = record + 1    ; 2: a cell's record, or where it would go
 ; emit's: where the next byte goes; while only counting, how many there
 ; were. take's: where the next byte comes from.
 emit_to:        sta     $FFFF
                 rts
 take_from:      lda     $FFFF
                 rts
+
+; draw_sheet_row's: a row to draw again; its first column stays 0.
+part_r:         .res    RECT_SIZE
 
         .segment "RODATA"
 
@@ -200,9 +210,7 @@ no_fit:         .byte "It does not fit on the sheet here.", 0
 too_long:       .byte "A cell takes 30 characters at most.", 0
         .assert EDIT_MAX = 30, error, "too_long's text"
 app_name:       .byte APP_NAME, 0
-names:          .byte "SUM(MAX(MIN(COUNT(AVG(", 0
-result_at:      .byte 0, 7, 14, 21, 21, 0 ; by function: its accumulator
-two56:          .byte $43, $25, $60, 0, 0, 0, 0 ; 256
+names:          .byte "COUNT(SUM(MAX(AVG(MIN(", 0
 errors:         .byte "#DIV/0", 0, "#OVER", 0, "#VALUE", 0, "#CYCLE", 0
 ref_text:       .byte "#REF", 0
 error_at:       .byte 0, 7, 13, 20, ref_text - errors
@@ -212,67 +220,79 @@ MAGIC_LEN       = .strlen(MAGIC)
 
         .segment "BSS"
 
+; Cells, as pairs: the row, then the column. copy_pair copies one to
+; another, by their places from vars; those together are cleared or kept as
+; one (empty_sheet, keep_drawn).
+vars:
+cur_row:    .res 2              ; the cell cursor, from 0
+cur_col     = cur_row + 1
+anc_row:    .res 2              ; the anchor: the cells from it to the
+anc_col     = anc_row + 1       ; cursor are selected
+top_row:    .res 2              ; the first row and column shown
+left_col    = top_row + 1
+sel_lo:     .res 4              ; what is selected (select_box): its first
+sel_hi      = sel_lo + 2        ; row and column, and its last
+editing:    .res 1              ; 1 while the input line is typed into
+changed:    .res 1              ; 1 when there are changes not saved
+EMPTIED     = * - vars
+drawn_top:  .res 2              ; top_row and left_col as last drawn,
+drawn_lo:   .res 4              ; and what was selected then (as sel_lo)
+drawn_hi    = drawn_lo + 2
+DRAWN       = * - drawn_top
+; want_row to data_len are a new record's first REC_DATA bytes.
+want_row:   .res REC_DATA       ; the cell asked for
+want_col    = want_row + REC_COL
+kind        = want_row + REC_KIND ; set_cell's: the new contents
+data_len    = want_row + REC_LEN
+home:       .res 2              ; evaluate's: want_row and want_col, kept
+lo_row:     .res 4              ; a range's first row and column
+lo_col      = lo_row + 1
+hi_row      = lo_row + 2        ; and its last
+hi_col      = hi_row + 1
+out_row:    .res 2              ; copy's: the cell its text is at
+out_col     = out_row + 1
+
 owner:      .res 1              ; init's: the owner the system gave
 commands:   .res 32             ; the window's command set
-changed:    .res 1              ; 1 when there are changes not saved
 
-; The sheet. The pairs of rows and columns are indexed by X (0 the row).
-handle:     .res 2              ; the entered band's handle, or 0
-cells:      .res 2              ; where its records are (get_base)
+; The sheet's bands.
+cells:      .res 2              ; where the entered band's records are
 cells_end:  .res 2              ; past the last record
-capacity:   .res 2              ; the room the handle has
 band_lo:    .res BANDS          ; each band's handle (high byte 0: none),
 band_hi:    .res BANDS
-len_lo:     .res BANDS          ; its records' length,
-len_hi:     .res BANDS
-cap_lo:     .res BANDS          ; its room,
-cap_hi:     .res BANDS
-locks:      .res BANDS          ; and how many times it is entered
-cur_band:   .res 1              ; the band entered last, or NO_BAND
+len_lo:     .res BANDS          ; its records' length: the handle has room
+len_hi:     .res BANDS          ; for that, rounded up to GROW; bit 7: the
+                                ; band may hold formulas out of date
+cur_band:   .res 1              ; the band entered last
 nest:       .res 1              ; how many are entered
-outer:      .res BAND_DEPTH     ; the band entered before each
+entered:    .res BAND_DEPTH + 1 ; and which, from entered + 1 on
 saved_nest: .res 1              ; evaluate's nest, for fail
-which:      .res 1              ; the band a walk over all is at
+which:      .res 1              ; the band a walk over all is at (fill's: the
+                                ; one the next part written starts in)
+place:      .res 2              ; at's place, from cells on (keep_at)
 scan_row:   .res 1              ; scan's: the first row of its band
 box_lor:    .res BANDS          ; each band's box: the cells its formulas'
 box_loc:    .res BANDS          ; ranges reach, all in one (empty: the
 box_hir:    .res BANDS          ; first row past the last); grown as
 box_hic:    .res BANDS          ; formulas come, made anew by recalc
-stale:      .res BANDS          ; not 0: the band may hold formulas out of
-                                ; date
 collect:    .res 1              ; not 0: evaluate reads no cells, it only
                                 ; takes the ranges (refs_of_text)
 box_lo:     .res 2              ; refs_of_text's: its ranges, all in one
 box_hi:     .res 2
-probe_row:  .res 2              ; a cell (row $FF: none): hit set when a
-probe_col   = probe_row + 1     ; range holds it
+probe_row:  .res 2              ; recalc_cell's: hit is set when a range
+probe_col   = probe_row + 1     ; holds this cell
 hit:        .res 1
-queue_row:  .res QUEUE          ; recalc_cell's: cells changed, to follow
-queue_col:  .res QUEUE
-queue_len:  .res 1
+queue_len:  .res 1              ; recalc_cell's (queue_row)
 queue_at:   .res 1
 still:      .res 1              ; pass's: formulas still out of date in
                                 ; the band
-new_size:   .res 2              ; resize's: the size asked for
-cur_row:    .res 2              ; the cell cursor, from 0: row, column
-cur_col     = cur_row + 1
-anc_row:    .res 2              ; the anchor: the cells from it to the
-anc_col     = anc_row + 1       ; cursor are selected
-sel_lo:     .res 4              ; what is selected (select_box): its first
-sel_hi      = sel_lo + 2        ; row and column, and its last
-top_row:    .res 2              ; the first row and column shown
-left_col    = top_row + 1
 vis_rows:   .res 2              ; how many are shown
 vis_cols    = vis_rows + 1
 width:      .res 1              ; the view's
 
 ; Typing into a cell.
-editing:    .res 1              ; 1 while the input line is typed into
 edited:     .res 1              ; 1 once its text was changed since
 whole:      .res 1              ; 1 when the cells shown may have changed
-drawn_top:  .res 2              ; top_row and left_col as last drawn,
-drawn_lo:   .res 4              ; and what was selected then (as sel_lo)
-drawn_hi    = drawn_lo + 2
 sides:      .res 1              ; refresh's: not 0 when the columns
                                 ; selected changed
 show_row:   .res 1              ; and the row it is at,
@@ -281,24 +301,14 @@ extend:     .res 1              ; key's: not 0 when C= is held
 outside:    .res 1              ; mouse_cell's: not 0 when the mouse is not
                                 ; over a cell shown
 clip_r:     .res RECT_SIZE      ; sheet_draw's: the part drawn
-part_r:     .res RECT_SIZE      ; refresh's: a row to draw again
 edit_len:   .res 1
 edit_pos:   .res 1              ; the text cursor, 0 to edit_len
 edit_first: .res 1              ; the first character shown
-edit:       .res EDIT_MAX + 2   ; its text, ending in 0; a ' put first
-                                ; (needs_quote) may make it 1 longer
 
-; Finding and changing cells. want_row to data_len are a new record's
-; first REC_DATA bytes.
-want_row:   .res REC_DATA       ; the cell asked for
-want_col    = want_row + REC_COL
-kind        = want_row + REC_KIND ; set_cell's: the new contents
-data_len    = want_row + REC_LEN
-at:         .res 2              ; its record, or where it would go
+; Finding and changing cells.
 data_at:    .res 2              ; set_cell's: its bytes, less REC_DATA
 number:     .res DEC_SIZE       ; a number read
 size:       .res 1              ; a record's bytes
-count:      .res 2              ; the records' length
 
 ; Drawing.
 row:        .res 1              ; the row of the view being drawn
@@ -313,25 +323,16 @@ text_at:    .res 1
 
 ; Working a formula out (evaluate).
 dec_base:   .res 2              ; DECIMAL's entries
-home:       .res 2              ; want_row and want_col, kept
 saved_sp:   .res 1              ; the 6510's stack, for fail
 pos:        .res 1              ; where in text
 depth:      .res 1              ; the ( open
 status:     .res 1              ; 0, or the first error
 blocked:    .res 1              ; not 0 when a cell needed is out of date
 func:       .res 1              ; the function (F_), or F_REF
-lo_row:     .res 4              ; a range's first row and column
-lo_col      = lo_row + 1
-hi_row      = lo_row + 2        ; and its last
-hi_col      = hi_row + 1
-acc_sum:    .res DEC_SIZE       ; a range's sum, largest, smallest and
-acc_max:    .res DEC_SIZE       ; count (result_at)
-acc_min:    .res DEC_SIZE
-acc_count:  .res DEC_SIZE
-counted:    .res 2              ; the numbers in it, as a 16-bit count
+counted:    .res 2              ; the numbers in a range: 255 times the high
+                                ; byte and the low one
 vsp:        .res 1              ; the values' stack: its bytes
-vstack:     .res (2 * MAX_DEPTH + 3) * DEC_SIZE
-cur_at:     .res 2              ; recalc's: the formula being worked out
+vstack:     .res (2 * MAX_DEPTH + 6) * DEC_SIZE ; (3 for a count)
 mode:       .res 1              ; pass's
 progress:   .res 1              ; not 0 when a pass worked one out
 
@@ -345,13 +346,9 @@ to_come:    .res 2              ; take's: the bytes still to come
 ours:       .res 1              ; not 0 when CALC64's own part is pasted
 putting:    .res 1              ; 0 while what is pasted is checked, 1
                                 ; while it is put in
-why:        .res 2              ; why it is refused: a text (high byte 0:
-                                ; it is not)
+why:        .res 2              ; why it is refused, or a file not read: a
+                                ; text (high byte 0: it is not)
 head:       .res OWN_HEAD       ; the own part's head
-delta:      .res 2              ; how far the block moved: rows, columns,
-delta_hi:   .res 2              ; as 16 bits each
-out_row:    .res 2              ; copy's: the cell its text is at
-out_col     = out_row + 1
 shifting:   .res 1              ; not 0 while a formula's references are
                                 ; moved (move_refs)
 fixed:      .res 2              ; reference's: not 0 when the row, the
@@ -364,17 +361,26 @@ upto:       .res 1              ; copy_to's
 
 ; The file.
 io_buf:     .res IO_SIZE        ; a part of it
+queue_row   = io_buf            ; while no file is read or written:
+queue_col   = io_buf + QUEUE    ; recalc_cell's cells changed, to follow
+        .assert 2 * QUEUE <= IO_SIZE, error, "recalc_cell's queue"
 io_at:      .res 1              ; the bytes in io_buf, or the next one
-io_failed:  .res 1              ; why it is not read (FAILED_), or 0
 first_line: .res 1              ; 1 until its first line says it is a
                                 ; sheet: the sheet there stays till then
-line_len:   .res 1              ; the characters of a line read so far,
-line:       .res TEXT_MAX - 1   ; and they: a line may go on in the next
-                                ; part, and the sheet be drawn before it
-                                ; comes (which takes text)
-next_band:  .res 1              ; fill's: the band the next part written
-resume:     .res 2              ; starts in, and how far into its records
+line_len:   .res 1              ; the characters in line
 
+; Over the code of init, which is done once; none is read before it is
+; written.
+line        = init              ; the characters of a line of the file read
+                                ; so far: a line may go on in the next part,
+                                ; and the sheet be drawn before it comes
+                                ; (which takes text)
+edit        = line + TEXT_MAX - 1 ; EDIT_MAX + 2: the text typed, ending in 0;
+                                ; a ' put first (needs_quote) may make it 1
+                                ; longer
+delta       = edit + EDIT_MAX + 2 ; 2, 2: how far the block pasted moved: rows,
+delta_hi    = delta + 2         ; columns, as 16 bits each
+OVER_INIT   = delta + 4
 
         .segment "CODE"
 
@@ -392,16 +398,12 @@ init:
         lda     #<decimal_name
         ldx     #>decimal_name
         jsr     lib_find
-        sta     r2
-        stx     r2 + 1
         sta     dec_base
         stx     dec_base + 1
-        LIB_ENTRY dec_to_text, DEC_TO_TEXT
         lda     #<io_buf
         sta     file + RQ_DATA
         lda     #>io_buf
         sta     file + RQ_DATA + 1
-        jsr     forget_bands            ; none yet
         jsr     empty_sheet
         lda     #<window
         sta     self
@@ -422,39 +424,48 @@ init:
         jsr     select_next
         ldy     owner
         jmp     doc_open
+        .assert * >= OVER_INIT, error, "init is too short for the variables over it"
 
 ; ------------------------------------------------------------------------
 ; Empties the sheet: no cells, cursor on A1, nothing typed or changed.
 ; ------------------------------------------------------------------------
 empty_sheet:
-        lda     #1
-        sta     whole
-        ldx     #BANDS - 1              ; every band's handle given back
+        lda     #BANDS - 1              ; every band's handle given back
+        sta     cur_band
 @band:
-        stx     which
-        lda     band_hi,x
+        jsr     band_handle
         beq     @none
-        tay
-        lda     band_lo,x
-        pha
-        tya
-        tax
-        pla
         jsr     mem_dispose_handle
-        ldx     which
 @none:
+        ldx     cur_band
+        lda     #0
+        sta     band_hi,x
+        sta     len_lo,x
+        sta     len_hi,x
+        dec     cur_band
+        bpl     @band
+        ldx     #EMPTIED - 1
+@clear:
+        sta     vars,x
+        dex
+        bpl     @clear
+        stx     whole                   ; (not 0)
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Makes every band's box empty.
+; ------------------------------------------------------------------------
+empty_boxes:
+        ldx     #BANDS - 1
+@band:
+        lda     #$FF
+        sta     box_lor,x
+        sta     box_loc,x
+        lda     #0
+        sta     box_hir,x
+        sta     box_hic,x
         dex
         bpl     @band
-        jsr     forget_bands
-        lda     #0
-        sta     cur_row
-        sta     cur_col
-        sta     anc_row
-        sta     anc_col
-        sta     top_row
-        sta     left_col
-        sta     editing
-        sta     changed
         rts
 
 ; ------------------------------------------------------------------------
@@ -462,12 +473,16 @@ empty_sheet:
 ; and memory.
 ; ------------------------------------------------------------------------
 quit:
-        lda     #<input                 ; its cursor no longer blinks, if it
-        sta     target                  ; still did
-        lda     #>input
-        sta     target + 1
+stop_cursor:                            ; if it still blinks
         lda     #<cursor_stop
         ldx     #>cursor_stop
+on_input:                               ; A/X on the input line's view
+        pha
+        lda     #<input
+        sta     target
+        lda     #>input
+        sta     target + 1
+        pla
         jmp     target_call
 
 ; ------------------------------------------------------------------------
@@ -477,10 +492,6 @@ quit:
 draw_window:
         lda     #0
         sta     whole
-        lda     top_row
-        sta     drawn_top
-        lda     left_col
-        sta     drawn_top + 1
         jsr     select_box
         jsr     keep_drawn
         lda     #<window
@@ -637,8 +648,7 @@ draw_input:
 ; Puts the cursor's cell's address into text, then ": ".
 ; ------------------------------------------------------------------------
 put_head:
-        lda     #0
-        sta     text_at
+        jsr     no_text
         lda     cur_col
         ldx     cur_row
         jsr     put_address
@@ -675,7 +685,7 @@ draw_letters:
         bne     @letter
 @write:
         ldx     #0
-        jmp     write_line
+        beq     write_line              ; always
 
 ; ------------------------------------------------------------------------
 ; Gives where a column of cells starts in the view.
@@ -701,7 +711,6 @@ draw_row:
         lda     #' '
         ldx     #COLOR_WHITE
         jsr     fill_line
-
         lda     row
         clc
         adc     top_row
@@ -713,9 +722,7 @@ draw_row:
 
         lda     left_col
         sta     want_col
-        lda     want_row
-        jsr     enter_band
-        jsr     find
+        jsr     enter_wanted
         lda     #0
         sta     col
 @cell:
@@ -772,12 +779,9 @@ draw_row_number:
         ldx     #COLOR_LIGHTBLUE
         ldy     #HEAD_W - 1
         jsr     buf_fill
-        lda     #0
-        sta     text_at
+        jsr     no_text
         ldx     want_row
-        inx
-        txa
-        jsr     put_decimal
+        jsr     put_row
         jsr     end_text
         lda     #HEAD_W - 1
         sec
@@ -820,8 +824,7 @@ draw_cell:
 @look:
         jsr     compare_at
         bne     @done                   ; not this cell's record
-        lda     #0
-        sta     text_at
+        jsr     no_text
         lda     #COL_W - 1
         jsr     cell_text
         jsr     end_text
@@ -875,20 +878,16 @@ cell_colour:
 ; ------------------------------------------------------------------------
 cell_text:
         sta     limit
-        jsr     at_to_r3
-        ldy     #REC_KIND
-        lda     (r3),y
+        jsr     record_kind
         sta     kind
-        cmp     #KIND_TEXT
-        beq     @text
         cmp     #KIND_NUMBER
+        bcc     @text
         beq     @number
-        ldy     #F_STATUS
-        lda     (r3),y
+        jsr     record_status
         bne     @error
 @number:
         lda     limit
-        jmp     number_text
+        bne     number_text             ; always
 
 @error:                                 ; out of date shows as #CYCLE
         cmp     #ERR_REF + 1
@@ -907,8 +906,7 @@ cell_text:
         rts
 
 @text:
-        iny                             ; REC_LEN
-        lda     (r3),y
+        jsr     record_next             ; REC_LEN
         cmp     limit
         bcc     @length
         lda     limit
@@ -918,9 +916,8 @@ cell_text:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Puts characters of a record's text into text.
+; Puts characters of at's text into text.
 ;
-; @param r3  the record
 ; @param X   how many
 ; @param Y   the first
 ; ------------------------------------------------------------------------
@@ -928,7 +925,7 @@ put_chars:
 @char:
         dex
         bmi     @done
-        lda     (r3),y
+        jsr     record
         jsr     put_char
         iny
         bne     @char
@@ -951,7 +948,8 @@ number_text:
         adc     #0
         sta     r1 + 1
         pla
-        jsr     dec_to_text
+        ldy     #DEC_TO_TEXT
+        jsr     dec_entry
         bcs     @wide
         tya
         clc
@@ -987,24 +985,21 @@ at_value:
 ; @param at  its record
 ; ------------------------------------------------------------------------
 put_contents:
-        jsr     at_to_r3
-        ldy     #REC_KIND
-        lda     (r3),y
+        jsr     record_kind
         cmp     #KIND_NUMBER
         bne     @text
         lda     #EDIT_MAX
-        jmp     number_text
+        bne     number_text             ; always
 
 @text:
         tax
-        iny                             ; REC_LEN
-        lda     (r3),y
+        jsr     record_next             ; REC_LEN
         cpx     #KIND_FORMULA
         bne     @plain
         sbc     #F_TEXT - REC_DATA      ; C set by cpx
         tax
         ldy     #F_TEXT
-        jmp     put_chars
+        bne     put_chars               ; always
 @plain:
         sta     size
         jsr     needs_quote
@@ -1012,10 +1007,9 @@ put_contents:
         lda     #$27                    ; '
         jsr     put_char
 @chars:
-        jsr     at_to_r3
         ldx     size
         ldy     #REC_DATA
-        jmp     put_chars
+        bne     put_chars               ; always
 
 ; ------------------------------------------------------------------------
 ; Tells whether at's text needs a ' before it to stay text when typed
@@ -1025,11 +1019,10 @@ put_contents:
 ; @return C    set when it does
 ; ------------------------------------------------------------------------
 needs_quote:
-        lda     size
+        ldx     size
         beq     @yes
-        jsr     at_to_r3
         ldy     #REC_DATA
-        lda     (r3),y
+        jsr     record
         cmp     #$27
         beq     @yes
         cmp     #'='
@@ -1038,7 +1031,7 @@ needs_quote:
         ; Copied into edit, as the number reader wants it ending in 0.
         ldx     #0
 @copy:
-        lda     (r3),y
+        jsr     record
         sta     edit,x
         iny
         inx
@@ -1053,6 +1046,16 @@ needs_quote:
         rts
 
 ; ------------------------------------------------------------------------
+; Empties text.
+;
+; @return A  0
+; ------------------------------------------------------------------------
+no_text:
+        lda     #0
+        sta     text_at
+        rts
+
+; ------------------------------------------------------------------------
 ; Puts a cell's address into text, such as B12.
 ;
 ; @param A  the column, from 0
@@ -1062,6 +1065,7 @@ put_address:
         clc
         adc     #'A'
         jsr     put_char
+put_row:                                ; a row, X from 0
         inx
         txa
         ; fall through
@@ -1106,7 +1110,7 @@ put_decimal:
 @no_tens:
         pla
         ora     #'0'
-        jmp     put_char
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Adds a character to text, as long as there is room. Keeps X and Y.
@@ -1197,7 +1201,7 @@ sheet_handle_event:
 click:
         jsr     mouse_cell
         lda     outside
-        bne     @taken
+        bne     event_taken
 
         ; The cell clicked, kept: commit asks for the cursor's own. The
         ; cursor stays when what is typed did not go in.
@@ -1210,7 +1214,7 @@ click:
         tax
         pla
         ldy     editing
-        bne     @draw
+        bne     show_taken
         stx     cur_row
         sta     cur_col
         jsr     anchor_here
@@ -1219,7 +1223,7 @@ click:
         jsr     get_event
         lda     event + EVENT_TYPE
         cmp     #EV_MOUSE_UP
-        beq     @taken
+        beq     event_taken
         and     #EV_MOUSE_MOVE | EV_MOUSE_AUTO
         beq     @drag
         jsr     queue_peek
@@ -1235,16 +1239,15 @@ click:
         cmp     cur_col
         beq     @drag
 @moved:
-        lda     want_row
-        sta     cur_row
-        lda     want_col
-        sta     cur_col
+        ldy     #want_row - vars
+        ldx     #cur_row - vars
+        jsr     copy_pair
         jsr     into_sight
         jsr     refresh
         jmp     @drag
-@draw:
+show_taken:                             ; key's too
         jsr     refresh
-@taken:
+event_taken:
         jmp     clear_event
 
 ; ------------------------------------------------------------------------
@@ -1319,7 +1322,7 @@ key:
         ldx     editing
         beq     @keys
         jsr     edit_key
-        bcs     @taken
+        bcs     show_taken
 @keys:
         ldx     #KEYS - 1
 @find:
@@ -1336,7 +1339,7 @@ key:
         cmp     #$7F
         bcs     @done
         jsr     type_char
-        jmp     @taken
+        jmp     show_taken
 
 @routine:
         ldy     extend
@@ -1345,9 +1348,7 @@ key:
         bcs     @done
 @may:
         jsr     @call
-@taken:
-        jsr     refresh
-        jmp     clear_event
+        jmp     show_taken
 
         ; The routine's address is pushed, for rts to go to; a move only
         ; once what is typed went in, and before it anchor_here's, to go
@@ -1380,14 +1381,26 @@ key:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the anchor at the cursor: its cell alone is selected. Keeps A and
-; Y.
+; Puts the anchor at the cursor: its cell alone is selected.
 ; ------------------------------------------------------------------------
 anchor_here:
-        ldx     cur_row
-        stx     anc_row
-        ldx     cur_col
-        stx     anc_col
+        ldy     #cur_row - vars
+        ldx     #anc_row - vars
+        bne     copy_pair               ; always
+
+; ------------------------------------------------------------------------
+; Asks for the cursor's cell, or (to_want) the one at vars + Y; or copies
+; the pair at vars + Y to vars + X (copy_pair). Keeps C and Y.
+; ------------------------------------------------------------------------
+want_cursor:
+        ldy     #cur_row - vars
+to_want:
+        ldx     #want_row - vars
+copy_pair:
+        lda     vars,y
+        sta     vars,x
+        lda     vars + 1,y
+        sta     vars + 1,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -1487,8 +1500,7 @@ clear_selected:
         lda     #<clear_at
         ldx     #>clear_at
         jsr     each_selected
-        lda     #1
-        sta     changed
+        jsr     sheet_changed
         jmp     recalc
 
 ; ------------------------------------------------------------------------
@@ -1507,8 +1519,7 @@ clear_at:
 key_edit:
         lda     editing
         bne     @done
-        lda     #0
-        sta     text_at
+        jsr     no_text
         jsr     cursor_contents
         ldx     #0
 @copy:
@@ -1533,15 +1544,17 @@ key_edit:
 ; @param A  the character
 ; ------------------------------------------------------------------------
 type_char:
+        pha
         ldx     #0
         stx     edit_len
         stx     edit_pos
         jsr     start_edit
-        jmp     insert_char
+        pla
+        bne     insert_char             ; always
 
 ; ------------------------------------------------------------------------
 ; Starts typing, the text from its first character shown; the cursor's
-; cell alone is selected. Keeps A.
+; cell alone is selected.
 ; ------------------------------------------------------------------------
 start_edit:
         jsr     anchor_here
@@ -1662,6 +1675,7 @@ commit:
         lda     edited
         bne     @changed
         sta     editing                 ; nothing changed: nothing put in
+@done:
         rts
 @changed:
         jsr     want_cursor
@@ -1678,39 +1692,26 @@ commit:
         jmp     error_box
 @enter:
         jsr     enter_text
-        bcc     @put
-        lda     #<no_room               ; the cell as it was
+        bcc     put_in
+memory_box:                             ; the cell as it was
+        lda     #<no_room
         ldx     #>no_room
         jmp     error_box
-@put:
+put_in:
         lda     #0
         sta     editing
         jmp     recalc_cell
-@done:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Puts what the cursor's cell holds into text, as it would be typed.
 ; ------------------------------------------------------------------------
 cursor_contents:
         jsr     want_cursor
-        lda     want_row
-        jsr     enter_band
-        jsr     find
+        jsr     enter_wanted
         bne     @left
         jsr     put_contents
 @left:
         jmp     leave_band
-
-; ------------------------------------------------------------------------
-; Asks for the cursor's cell.
-; ------------------------------------------------------------------------
-want_cursor:
-        lda     cur_row
-        sta     want_row
-        lda     cur_col
-        sta     want_col
-        rts
 
 ; ------------------------------------------------------------------------
 ; Starts the input line's blinking cursor while typing with the focus
@@ -1718,10 +1719,6 @@ want_cursor:
 ; the window again.
 ; ------------------------------------------------------------------------
 refresh:
-        lda     #<input
-        sta     target
-        lda     #>input
-        sta     target + 1
         lda     sheet + V_STATE
         and     #SF_FOCUSED
         beq     @stop
@@ -1729,12 +1726,11 @@ refresh:
         beq     @stop
         lda     #<cursor_start
         ldx     #>cursor_start
-        bne     @call                   ; always: the jump table is not in page 0
+        jsr     on_input
+        jmp     @blinks
 @stop:
-        lda     #<cursor_stop
-        ldx     #>cursor_stop
-@call:
-        jsr     target_call
+        jsr     stop_cursor
+@blinks:
 
         ; All of it when cells may have changed or it scrolled; else the
         ; input line, and the rows shown where what is selected changed:
@@ -1742,12 +1738,14 @@ refresh:
         ; both times when its columns are others.
         lda     whole
         bne     @all
-        lda     top_row
-        cmp     drawn_top
+        ldx     #1
+@same:
+        lda     top_row,x
+        cmp     drawn_top,x
         bne     @all
-        lda     left_col
-        cmp     drawn_top + 1
-        beq     @rows
+        dex
+        bpl     @same
+        bmi     @rows                   ; always
 @all:
         jmp     draw_window
 @rows:
@@ -1808,13 +1806,14 @@ refresh:
         jmp     draw_view_of
 
 ; ------------------------------------------------------------------------
-; Keeps what is selected as it is drawn now, for refresh.
+; Keeps what is shown and selected as it is drawn now, for refresh.
 ; ------------------------------------------------------------------------
 keep_drawn:
-        ldx     #3
+        .assert sel_lo = top_row + 2 && drawn_lo = drawn_top + 2, error, "keep_drawn's copy"
+        ldx     #DRAWN - 1
 @copy:
-        lda     sel_lo,x
-        sta     drawn_lo,x
+        lda     top_row,x
+        sta     drawn_top,x
         dex
         bpl     @copy
         rts
@@ -1854,8 +1853,6 @@ draw_sheet_row:
         sta     part_r + RECT_AY
         adc     #1                      ; C clear: the row after
         sta     part_r + RECT_BY
-        lda     #0
-        sta     part_r + RECT_AX
         lda     width                   ; the view's (signed: not past 127
         sta     part_r + RECT_BX        ; on the screen)
         lda     #<part_r
@@ -1900,8 +1897,7 @@ input_event:
         lda     edit_len
 @at:
         sta     edit_pos
-        jsr     refresh
-        jmp     clear_event
+        jmp     show_taken
 @done:
         rts
 
@@ -1918,6 +1914,7 @@ key_routines:                           ; less 1, for rts
         .word   move_home - 1, move_down - 1
         .word   key_stop - 1, key_delete - 1, key_edit - 1
 last:   .byte   ROWS - 1, COLUMNS - 1   ; the cursor's last row and column
+past:   .byte   ROWS, COLUMNS           ; and the ones after
 
         .segment "CODE"
 
@@ -1930,70 +1927,59 @@ last:   .byte   ROWS - 1, COLUMNS - 1   ; the cursor's last row and column
 ; the rest text, = a formula (text when it does not read as one), a full
 ; number is a number, anything else is text.
 ;
-; @param edit, edit_len       the text, ending in 0
+; @param edit, edit_len       the text
 ; @param want_row, want_col   the cell
 ; ------------------------------------------------------------------------
 enter_text:
-        lda     edit_len
+        ldx     edit_len
         beq     clear_cell
-        ldx     edit
-        cpx     #$27
+        stx     data_len
+        lda     #0
+        sta     edit,x
+        lda     edit
+        cmp     #$27
         beq     @quoted
-        cpx     #'='
+        cmp     #'='
         bne     @number
         jsr     read_formula
         bcs     @text
         lda     #STALE                  ; worked out by recalc
         sta     formula + DEC_SIZE
         lda     text_at
-        clc
-        adc     #F_TEXT - REC_DATA
+        adc     #F_TEXT - REC_DATA      ; C clear
         sta     data_len
         lda     #<(formula - REC_DATA)
-        sta     r2
-        lda     #>(formula - REC_DATA)
-        sta     r2 + 1
-        ldx     #KIND_FORMULA
-        bne     set_kind
+        ldx     #>(formula - REC_DATA)
+        ldy     #KIND_FORMULA
+        bne     set_cell                ; always
 
 @number:
-        sta     data_len
         jsr     reads_as_number
         bcc     @text
-
-        lda     #<(number - REC_DATA)
-        sta     r2
-        lda     #>(number - REC_DATA)
-        sta     r2 + 1
         lda     #DEC_SIZE
         sta     data_len
-        ldx     #KIND_NUMBER
-        bne     set_kind
+        lda     #<(number - REC_DATA)
+        ldx     #>(number - REC_DATA)
+        ldy     #KIND_NUMBER
+        bne     set_cell                ; always
 
 @quoted:                                ; the text after the '
-        ldy     edit_len
-        dey
+        dec     data_len
         lda     #<(edit + 1 - REC_DATA)
         ldx     #>(edit + 1 - REC_DATA)
-        jmp     @data
+        bne     @as_text                ; always: not in page 0
 @text:
-        ldy     edit_len
         lda     #<(edit - REC_DATA)
         ldx     #>(edit - REC_DATA)
-@data:
-        sta     r2
-        stx     r2 + 1
-        sty     data_len
-        ldx     #KIND_TEXT
-        bne     set_kind
+@as_text:
+        ldy     #KIND_TEXT
+        .byte   $2C                     ; bit abs: skips the ldy
 
 ; ------------------------------------------------------------------------
 ; Clears a cell (as set_cell with kind 0).
 ; ------------------------------------------------------------------------
 clear_cell:
-        ldx     #0
-set_kind:
-        stx     kind
+        ldy     #0
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -2001,27 +1987,23 @@ set_kind:
 ; changed. Without memory for it the cell stays as it was.
 ;
 ; @param want_row, want_col  the cell
-; @param kind                the new kind, or 0 to clear it
-; @param r2, data_len        what it holds: the bytes (less REC_DATA),
+; @param Y                   the new kind, or 0 to clear it
+; @param A/X, data_len       what it holds: the bytes (less REC_DATA),
 ;                            their number
 ; @return C                  set when there was no memory for it
 ; ------------------------------------------------------------------------
 set_cell:
-        lda     r2                      ; kept: entering changes r2
         sta     data_at
-        lda     r2 + 1
-        sta     data_at + 1
-        lda     want_row
-        jsr     enter_band
-        jsr     find
+        stx     data_at + 1
+        sty     kind
+        jsr     enter_wanted
         bne     @new
         lda     kind
         beq     @remove
-        jsr     record_size             ; room for what the new record is
-        sta     size                    ; longer first
+        ldy     #REC_LEN                ; room for what the new record is
+        jsr     record                  ; longer first
+        sta     size
         lda     data_len
-        clc
-        adc     #REC_DATA
         sec
         sbc     size
         bcc     @remove
@@ -2041,17 +2023,18 @@ set_cell:
         bne     @left                   ; by read_formula)
         ldx     cur_band
         jsr     grow_box
-        jmp     @left
+        bne     @left                   ; always
 @full:
         jsr     leave_band
         sec
         rts
 @left:
         jsr     leave_band
+        clc
+sheet_changed:                          ; keeps C
         lda     #1
         sta     changed
         sta     whole
-        clc
         rts
 
 ; ------------------------------------------------------------------------
@@ -2072,24 +2055,28 @@ reads_as_number:
         jsr     dec_from_text
         bcs     @no
         cpy     data_len
-        bne     @no
-        rts                             ; C set: all of it
+        beq     @all                    ; C set
 @no:
         clc
+@all:
         rts
 
 ; ------------------------------------------------------------------------
 ; Removes the record at at: the records after it move down over it.
 ; ------------------------------------------------------------------------
 remove_record:
-        jsr     record_size             ; r3 at
+        jsr     record_size
         sta     size
-        lda     cells_end
+        ldx     cur_band
+        lda     len_lo,x
         sec
         sbc     size
-        sta     cells_end
-        bcs     @byte
-        dec     cells_end + 1
+        sta     len_lo,x
+        bcs     @length
+        dec     len_hi,x
+@length:
+        jsr     find_end
+        jsr     at_to_r3
 @byte:
         lda     r3
         cmp     cells_end
@@ -2125,16 +2112,20 @@ insert_record:
         jsr     make_room
         bcs     @done
 
-        ; From cells_end back to at, up by size; cells_end moves with them.
+        ; From cells_end back to at, up by size.
         lda     cells_end
         sta     r0
-        clc
-        adc     size
-        sta     cells_end
         lda     cells_end + 1
         sta     r0 + 1
-        adc     #0
-        sta     cells_end + 1
+        ldx     cur_band
+        lda     len_lo,x
+        clc
+        adc     size
+        sta     len_lo,x
+        bcc     @length
+        inc     len_hi,x
+@length:
+        jsr     find_end
 @gap:
         lda     r0
         cmp     at
@@ -2179,148 +2170,85 @@ insert_record:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes room for size more bytes, growing the handle if needed; at moves
-; with the records.
-;
-; @return C  set when there is no memory for it
-; ------------------------------------------------------------------------
-make_room:
-        jsr     records_length
-        lda     count
-        clc
-        adc     size
-        sta     count
-        bcc     @compare
-        inc     count + 1
-@compare:
-        lda     capacity
-        cmp     count
-        lda     capacity + 1
-        sbc     count + 1
-        bcs     @fits
-
-        ; Grow to GROW past what is needed; at is kept as an offset.
-        lda     at
-        sec
-        sbc     cells
-        pha
-        lda     at + 1
-        sbc     cells + 1
-        pha
-        lda     count
-        clc
-        adc     #<GROW
-        sta     new_size
-        lda     count + 1
-        adc     #>GROW
-        sta     new_size + 1
-        jsr     resize
-        pla
-        tax
-        pla
-        bcs     @full
-        adc     cells
-        sta     at
-        txa
-        adc     cells + 1
-        sta     at + 1
-@fits:
-        clc
-@full:
-        rts
-
-; ------------------------------------------------------------------------
-; Gives the entered band's handle a size, taking one if there is none
+; Makes room for size more bytes (fewer than GROW), growing the band's
+; handle by GROW when they do not fit in it, or taking one if there is none
 ; (marked swappable, and locked, as the band is entered). It is unlocked
-; while it changes size, so that it may move; the records follow.
+; while it changes size, so that it may move; at moves with the records.
 ;
-; @param new_size  the size
 ; @return C  set when there is no memory for it (the records stay)
 ; ------------------------------------------------------------------------
-resize:
-        lda     handle + 1
+make_room:
+        .assert GROW = 128, error, "make_room's rounding"
+        ldx     cur_band
+        ldy     len_lo,x                ; what the last GROW bytes hold, less
+        dey                             ; one, and size: they fit?
+        tya
+        and     #GROW - 1
+        clc
+        adc     size
+        bpl     @done                   ; C clear
+        jsr     keep_at
+        ldx     cur_band                ; the length rounded up, and GROW
+        lda     len_lo,x
+        clc
+        adc     #$FF
+        and     #GROW
+        sta     new_size
+        lda     len_hi,x
+        and     #$7F
+        adc     #0
+        sta     new_size + 1
+        jsr     band_handle
         beq     @new
-        lda     handle
-        ldx     handle + 1
         jsr     mem_unlock
-        lda     handle
+        jsr     band_handle
         sta     r1
-        lda     handle + 1
-        sta     r1 + 1
+        stx     r1 + 1
         lda     new_size
         ldx     new_size + 1
         jsr     mem_set_size
-        php
-        lda     handle
-        ldx     handle + 1
-        jsr     mem_lock
-        plp
-        bcc     @taken
-        jsr     get_base                ; it may have moved all the same
-        sec
-        rts
-
+        jmp     @sized
 @new:
         lda     new_size
         ldx     new_size + 1
         ldy     owner
         jsr     mem_new_handle
         bcs     @done
-        sta     handle
-        stx     handle + 1
+        ldy     cur_band
+        sta     band_lo,y
+        pha
+        txa
+        sta     band_hi,y
+        pla
         jsr     mem_swappable
-        lda     handle
-        ldx     handle + 1
-        jsr     mem_lock
-@taken:
-        lda     new_size
-        sta     capacity
-        lda     new_size + 1
-        sta     capacity + 1
-        jmp     get_base                ; C clear
+        clc
+@sized:
+        php
+        jsr     load_band               ; it may have moved
+        jsr     find_kept
+        plp
 @done:
         rts
 
+        .segment "BSS"
+new_size:   .res 2
+        .segment "CODE"
+
 ; ------------------------------------------------------------------------
-; Reads where the records are now (the system may have moved them), and
-; moves cells_end with them.
+; Gives the handle of the band entered last (cur_band).
 ;
-; @return C  clear
+; @return A/X  the handle; Z set when it has none
+; @return Y    cur_band
 ; ------------------------------------------------------------------------
-get_base:
-        jsr     records_length          ; their length, before cells changes
-        lda     handle + 1
-        beq     @none
-        sta     r3 + 1
-        lda     handle
-        sta     r3
-        ldy     #MP_ADDRESS
-        lda     (r3),y
-        sta     cells
-        iny
-        lda     (r3),y
-        sta     cells + 1
-        jmp     @end
-@none:
-        lda     #0
-        sta     cells
-        sta     cells + 1
-        sta     capacity
-        sta     capacity + 1
-@end:
-        lda     cells
-        clc
-        adc     count
-        sta     cells_end
-        lda     cells + 1
-        adc     count + 1
-        sta     cells_end + 1
+band_handle:
+        ldy     cur_band
+        lda     band_lo,y
+        ldx     band_hi,y
         rts
 
 ; ------------------------------------------------------------------------
-; Enters the band of a row: locks its handle, the first time it is
-; entered, and makes it the band the records' routines work on (cells,
-; cells_end, capacity, handle), the one before kept. Changes r0 to r3.
+; Enters the band of a row: locks its handle, and makes it the band the
+; records' routines work on (cur_band, cells, cells_end). Changes r0 to r3.
 ;
 ; @param A  the row
 ; ------------------------------------------------------------------------
@@ -2328,156 +2256,107 @@ enter_band:
         .repeat BAND_SHIFT
         lsr
         .endrepeat
-        pha
-        jsr     keep_band
-        ldx     nest
-        lda     cur_band
-        sta     outer,x
         inc     nest
-        pla
-        sta     cur_band
-        tax
-        inc     locks,x
-        lda     locks,x
-        cmp     #1
-        bne     load_band
-        lda     band_hi,x
-        beq     load_band               ; no handle yet: no records
-        tay
-        lda     band_lo,x
-        pha
-        tya
-        tax
-        pla
-        jsr     mem_lock
+        ldx     nest
+        sta     entered,x
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Points the records' routines at cur_band, if any.
+; Points the records' routines at the band entered last, if any.
 ; ------------------------------------------------------------------------
 load_band:
-        ldx     cur_band
-        cpx     #NO_BAND
-        beq     @done
-        lda     band_lo,x
-        sta     handle
-        lda     band_hi,x
-        sta     handle + 1
-        lda     cap_lo,x
-        sta     capacity
-        lda     cap_hi,x
-        sta     capacity + 1
-        lda     #0                      ; cells_end less cells: its length
+        ldx     nest
+        beq     no_band
+        lda     entered,x
+        sta     cur_band
+        jsr     band_handle
+        beq     find_end                ; no handle yet: no records
+        jsr     mem_lock                ; (once more does no harm)
         sta     cells
-        sta     cells + 1
-        lda     len_lo,x
+        stx     cells + 1
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Works out cells_end from the band's length.
+; ------------------------------------------------------------------------
+find_end:
+        ldx     cur_band
+        lda     cells
+        clc
+        adc     len_lo,x
         sta     cells_end
         lda     len_hi,x
+        and     #$7F
+        adc     cells + 1
         sta     cells_end + 1
-        jmp     get_base
-@done:
+no_band:
         rts
 
 ; ------------------------------------------------------------------------
-; Leaves the band entered last: its length kept, its handle unlocked when
-; this was its last entering; the band entered before it is the one the
-; records' routines work on again. Changes r0 to r3.
+; Leaves the band entered last: its handle unlocked when it is not entered
+; more than once; the band entered before it is the one the records'
+; routines work on again. Changes r0 to r3.
 ; ------------------------------------------------------------------------
 leave_band:
-        jsr     keep_band
-        ldx     cur_band
-        dec     locks,x
-        bne     @back
-        lda     band_hi,x
-        beq     @back
-        tay
-        lda     band_lo,x
-        pha
-        tya
-        tax
-        pla
-        jsr     mem_unlock
-@back:
-        dec     nest
+        lda     cur_band
         ldx     nest
-        lda     outer,x
-        sta     cur_band
+        dec     nest
+@other:
+        dex
+        beq     @last
+        cmp     entered,x
+        bne     @other
+        beq     load_band               ; always
+@last:
+        jsr     band_handle
+        beq     load_band
+        jsr     mem_unlock
         jmp     load_band
 
 ; ------------------------------------------------------------------------
-; Keeps the entered band's length, handle and room, after changes.
+; Keeps at as its place in the band, for when the records may move
+; (find_kept; at_kept, the band which entered again first).
 ; ------------------------------------------------------------------------
-keep_band:
-        ldx     cur_band
-        cpx     #NO_BAND
-        beq     @done
-        jsr     records_length
-        lda     count
-        sta     len_lo,x
-        lda     count + 1
-        sta     len_hi,x
-        lda     handle
-        sta     band_lo,x
-        lda     handle + 1
-        sta     band_hi,x
-        lda     capacity
-        sta     cap_lo,x
-        lda     capacity + 1
-        sta     cap_hi,x
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Forgets every band: none has a handle or records, none is entered.
-; ------------------------------------------------------------------------
-forget_bands:
-        lda     #0
-        ldx     #BANDS - 1
-@band:
-        sta     band_lo,x
-        sta     band_hi,x
-        sta     len_lo,x
-        sta     len_hi,x
-        sta     cap_lo,x
-        sta     cap_hi,x
-        sta     locks,x
-        sta     stale,x
-        dex
-        bpl     @band
-        jsr     empty_boxes
-        lda     #0
-        sta     nest
-        sta     handle
-        sta     handle + 1
-        sta     cells
-        sta     cells + 1
-        sta     cells_end
-        sta     cells_end + 1
-        sta     capacity
-        sta     capacity + 1
-        lda     #NO_BAND
-        sta     cur_band
-        rts
-
-; ------------------------------------------------------------------------
-; Works out the records' length: cells_end less cells, into count.
-; ------------------------------------------------------------------------
-records_length:
-        lda     cells_end
+keep_at:
+        lda     at
         sec
         sbc     cells
-        sta     count
-        lda     cells_end + 1
+        sta     place
+        lda     at + 1
         sbc     cells + 1
-        sta     count + 1
+        sta     place + 1
         rts
 
+at_kept:
+        jsr     enter_which
+find_kept:
+        lda     cells
+        clc
+        adc     place
+        sta     at
+        lda     cells + 1
+        adc     place + 1
+        sta     at + 1
+        rts
+
+enter_which:
+        lda     which
+        .repeat BAND_SHIFT
+        asl
+        .endrepeat
+        jmp     enter_band
+
 ; ------------------------------------------------------------------------
-; Finds a cell's record, searching from the first.
+; Finds a cell's record, searching from the first; enter_wanted enters its
+; band first (enter_find: that of row A).
 ;
 ; @param want_row, want_col  the cell
 ; @return at  its record, with Z set; or, Z clear, where it would go
 ; ------------------------------------------------------------------------
+enter_wanted:
+        lda     want_row
+enter_find:
+        jsr     enter_band
 find:
         jsr     at_first
         ; fall through
@@ -2508,13 +2387,10 @@ compare_at:
         lda     #1                      ; Z clear; C set by at_end
         rts
 @record:
-        jsr     at_to_r3
-        ldy     #REC_ROW
-        lda     (r3),y
+        jsr     record_row
         cmp     want_row
         bne     @done
-        iny
-        lda     (r3),y
+        jsr     record_next             ; REC_COL
         cmp     want_col
 @done:
         rts
@@ -2548,12 +2424,11 @@ next_at:
 ; ------------------------------------------------------------------------
 ; Gives the bytes of at's record.
 ;
-; @return A  their number; C clear; r3 at
+; @return A  their number; C clear
 ; ------------------------------------------------------------------------
 record_size:
-        jsr     at_to_r3
         ldy     #REC_LEN
-        lda     (r3),y
+        jsr     record
         clc
         adc     #REC_DATA
         rts
@@ -2588,24 +2463,22 @@ at_to_r3:
 ; need one: they get #CYCLE.
 ; ------------------------------------------------------------------------
 recalc:
-        lda     #1                      ; values may change anywhere
-        sta     whole
         lda     #POINTER_BUSY
         jsr     pointer_set
         jsr     empty_boxes             ; made anew as all are marked
         lda     #0
         jsr     pass
 work_all:
-@again:
         lda     #0
         sta     progress
         lda     #1
         jsr     pass
         lda     progress
-        bne     @again
+        bne     work_all
         lda     #2
         jsr     pass
-        jmp     arrow
+        lda     #POINTER_ARROW
+        jmp     pointer_set
 
 ; ------------------------------------------------------------------------
 ; Works the formulas out again after one cell changed (want_row,
@@ -2616,8 +2489,6 @@ work_all:
 ; (recalc).
 ; ------------------------------------------------------------------------
 recalc_cell:
-        lda     #1
-        sta     whole
         lda     #POINTER_BUSY
         jsr     pointer_set
         lda     #0
@@ -2627,7 +2498,7 @@ recalc_cell:
 @cell:
         ldx     queue_at
         cpx     queue_len
-        bcs     @work
+        bcs     work_all
         lda     queue_row,x
         sta     probe_row
         lda     queue_col,x
@@ -2637,24 +2508,46 @@ recalc_cell:
         sta     which
 @band:
         ldx     which                   ; its box holds the cell?
-        lda     probe_row
+        ldy     #0
+@holds:
+        lda     probe_row,y
         cmp     box_lor,x
         bcc     @next
         lda     box_hir,x
-        cmp     probe_row
+        cmp     probe_row,y
         bcc     @next
-        lda     probe_col
-        cmp     box_loc,x
-        bcc     @next
-        lda     box_hic,x
-        cmp     probe_col
-        bcc     @next
-        jsr     mark_band
+        txa                             ; the row, then the column
+        ora     #BANDS
+        tax
+        iny
+        cpy     #2
+        bne     @holds
+
+        ; The formulas whose ranges hold it (and not out of date already)
+        ; marked, and their cells queued.
+        jsr     first_formula
+        bcs     @marked
+@formula:
+        tay
+        bmi     @on
+        jsr     at_refs
+        lda     hit
+        beq     @on
+        ldx     which
+        jsr     band_stale
+        jsr     set_stale
+        jsr     record_row
+        sta     want_row
+        jsr     record_next             ; REC_COL
+        sta     want_col
+        jsr     queue_cell
+@on:
+        jsr     next_formula
+        bcc     @formula
+@marked:
         lda     queue_len               ; overflowed: all of them
-        cmp     #QUEUE + 1
+        cmp     #QUEUE
         bcc     @next
-        lda     #$FF
-        sta     probe_row
         jmp     recalc
 @next:
         inc     which
@@ -2662,117 +2555,99 @@ recalc_cell:
         cmp     #BANDS
         bcc     @band
         bcs     @cell                   ; always
-@work:
-        lda     #$FF                    ; no cell tested any more
-        sta     probe_row
-        jmp     work_all
 
 ; ------------------------------------------------------------------------
-; Marks out of date the formulas of band which whose ranges hold the
-; cell probe_row, probe_col (and not out of date already), and queues
-; their cells.
-; ------------------------------------------------------------------------
-mark_band:
-        lda     which
-        .repeat BAND_SHIFT
-        asl
-        .endrepeat
-        jsr     enter_band
-        jsr     at_first
-@record:
-        jsr     at_end
-        beq     @left
-        jsr     at_to_r3
-        ldy     #REC_KIND
-        lda     (r3),y
-        cmp     #KIND_FORMULA
-        bne     @next
-        ldy     #F_STATUS
-        lda     (r3),y
-        bmi     @next                   ; out of date already
-        jsr     at_text
-        jsr     refs_of_text
-        lda     hit
-        beq     @next
-        jsr     at_to_r3
-        ldy     #F_STATUS
-        lda     #STALE
-        sta     (r3),y
-        ldx     which
-        sta     stale,x
-        ldy     #REC_ROW
-        lda     (r3),y
-        sta     want_row
-        iny
-        lda     (r3),y
-        sta     want_col
-        jsr     queue_cell
-@next:
-        jsr     next_at
-        jmp     @record
-@left:
-        jmp     leave_band
-
-; ------------------------------------------------------------------------
-; Queues the cell want_row, want_col; past QUEUE, queue_len only counts
-; (it overflowed).
+; Queues the cell want_row, want_col, if there is room.
 ; ------------------------------------------------------------------------
 queue_cell:
         ldx     queue_len
         cpx     #QUEUE
-        bcs     @over
+        bcs     @done
         lda     want_row
         sta     queue_row,x
         lda     want_col
         sta     queue_col,x
-@over:
-        cpx     #QUEUE + 1
-        bcs     @done
         inc     queue_len
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Makes every band's box empty.
+; Goes through the formulas of the band which: the first, with the band
+; entered, then the next. After the last the band is left.
+;
+; @return C  clear with a formula: at, and A its status; set after the last
 ; ------------------------------------------------------------------------
-empty_boxes:
-        ldx     #BANDS - 1
-@band:
-        lda     #$FF
-        sta     box_lor,x
-        sta     box_loc,x
-        lda     #0
-        sta     box_hir,x
-        sta     box_hic,x
-        dex
-        bpl     @band
+first_formula:
+        jsr     enter_which
+        jsr     at_first
+        jmp     this_formula
+next_formula:
+        jsr     next_at
+this_formula:
+        jsr     at_end
+        beq     @left
+        jsr     record_kind
+        cmp     #KIND_FORMULA
+        bne     next_formula
+        jsr     record_status
+        clc
+        rts
+@left:
+        jsr     leave_band
+        sec
         rts
 
 ; ------------------------------------------------------------------------
+; Gives at's formula a status, or marks it out of date (set_stale).
+;
+; @param A  the status
+; @return Z  clear
+; ------------------------------------------------------------------------
+set_stale:
+        lda     #STALE
+set_status:
+        pha
+        jsr     at_to_r3
+        pla
+        ldy     #F_STATUS
+        sta     (r3),y
+        rts
+
+; ------------------------------------------------------------------------
+; Reads the ranges of at's formula (refs_of_text).
+; ------------------------------------------------------------------------
+at_refs:
+        jsr     at_text
+        beq     refs_of_text            ; always
+
+; ------------------------------------------------------------------------
 ; Grows band X's box to hold box_lo..box_hi (refs_of_text's), and marks
-; the band as holding a formula out of date. Keeps X.
+; the band as holding a formula out of date (band_stale only that). Keeps X.
 ; ------------------------------------------------------------------------
 grow_box:
-        lda     box_lo
+        .assert BANDS = 64 && box_loc = box_lor + BANDS && box_hic = box_hir + BANDS, error, "grow_box's places"
+        txa                             ; the column, then the row
+        ora     #BANDS
+        tax
+        ldy     #1
+@axis:
+        lda     box_lo,y
         cmp     box_lor,x
         bcs     :+
         sta     box_lor,x
-:       lda     box_lo + 1
-        cmp     box_loc,x
-        bcs     :+
-        sta     box_loc,x
-:       lda     box_hir,x
-        cmp     box_hi
-        bcs     :+
-        lda     box_hi
+:       lda     box_hi,y
+        cmp     box_hir,x
+        bcc     :+
         sta     box_hir,x
-:       lda     box_hic,x
-        cmp     box_hi + 1
-        bcs     :+
-        lda     box_hi + 1
-        sta     box_hic,x
-:       lda     #1
-        sta     stale,x
+:       txa
+        and     #BANDS - 1
+        tax
+        dey
+        bpl     @axis
+band_stale:
+        lda     len_hi,x
+        ora     #$80
+        sta     len_hi,x
         rts
 
 ; ------------------------------------------------------------------------
@@ -2811,69 +2686,49 @@ pass:
         ldx     which
         lda     mode
         beq     @enter
-        lda     stale,x
-        bne     @enter
-        jmp     @passed
+        lda     len_hi,x
+        bpl     @passed
 @enter:
         lda     #0
         sta     still
-        lda     which
-        .repeat BAND_SHIFT
-        asl
-        .endrepeat
-        jsr     enter_band
-        jsr     at_first
-@record:
-        jsr     at_end
-        beq     @left
-        jsr     at_to_r3
-        ldy     #REC_KIND
-        lda     (r3),y
-        cmp     #KIND_FORMULA
-        bne     @next
-        ldy     #F_STATUS
+        jsr     first_formula
+        bcs     @left
+@formula:
         ldx     mode
         beq     @mark
-        lda     (r3),y
+        tay
         bpl     @next                   ; up to date
         dex
         bne     @cycle
         jsr     work_out
-        jsr     at_to_r3                ; still out of date: waits
-        ldy     #F_STATUS
-        lda     (r3),y
-        bpl     @next
-        inc     still
+        beq     @next
+        inc     still                   ; still out of date: waits
         bne     @next                   ; always
 @cycle:
         lda     #ERR_CYCLE
-        sta     (r3),y
+        jsr     set_status
         bne     @next                   ; always
 @mark:
-        lda     #STALE
-        sta     (r3),y
-        jsr     at_text                 ; its ranges to its band's box
-        jsr     refs_of_text
+        jsr     set_stale
+        jsr     at_refs                 ; its ranges to its band's box
         ldx     which
         jsr     grow_box
 @next:
-        jsr     next_at
-        jmp     @record
+        jsr     next_formula
+        bcc     @formula
 @left:
-        jsr     leave_band
-        ldx     which
         lda     mode                    ; none left out of date (mode 2:
         beq     @passed                 ; none at all): none to look for
         lda     still
         bne     @passed
-        sta     stale,x
+        ldx     which
+        asl     len_hi,x
+        lsr     len_hi,x
 @passed:
         inc     which
         lda     which
         cmp     #BANDS
-        bcs     @done
-        jmp     @band
-@done:
+        bcc     @band
         rts
 
 ; ------------------------------------------------------------------------
@@ -2881,64 +2736,41 @@ pass:
 ; value and status go into its record. Its band (which, entered once by
 ; pass) is left meanwhile, so that only the band a range reads need be
 ; in: there may be room for one band only. Its records do not change
-; meanwhile, but it may come back elsewhere: at is kept as its offset.
+; meanwhile, but it may come back elsewhere.
 ;
-; @param r3  at
+; @return Z  clear when it waits
 ; ------------------------------------------------------------------------
 work_out:
-        lda     at
-        sec
-        sbc     cells
-        sta     cur_at
-        lda     at + 1
-        sbc     cells + 1
-        sta     cur_at + 1
+        jsr     keep_at
         jsr     at_text
         jsr     leave_band
         jsr     evaluate                ; it reads: it was read before
-        lda     which
-        .repeat BAND_SHIFT
-        asl
-        .endrepeat
-        jsr     enter_band
-        lda     cur_at
-        clc
-        adc     cells
-        sta     at
-        lda     cur_at + 1
-        adc     cells + 1
-        sta     at + 1
+        jsr     at_kept
         lda     blocked
         bne     @done
         sec
         ror     progress                ; not 0, however many are worked out
-        jsr     at_to_r3
-        ldy     #F_STATUS
         lda     status
+        jsr     set_status
 @store:
-        sta     (r3),y
         dey
         lda     vstack - REC_DATA,y
-        cpy     #REC_DATA - 1
+        sta     (r3),y
+        cpy     #REC_DATA
         bne     @store
 @done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Copies at's formula's text into text.
-;
-; @param r3  at
 ; ------------------------------------------------------------------------
 at_text:
-        ldy     #REC_LEN
-        lda     (r3),y
-        clc
-        adc     #REC_DATA
+        jsr     record_size
         sta     size
         ldy     #F_TEXT
         ldx     #0
 @copy:
-        lda     (r3),y
+        jsr     record
         sta     text,x
         inx
         iny
@@ -2990,12 +2822,9 @@ evaluate:
         stx     saved_sp
         lda     nest
         sta     saved_nest
-        ldx     #1
-@keep:
-        lda     want_row,x
-        sta     home,x
-        dex
-        bpl     @keep
+        ldy     #want_row - vars
+        ldx     #home - vars
+        jsr     copy_pair
         lda     #0
         sta     vsp
         sta     status
@@ -3004,16 +2833,33 @@ evaluate:
         lda     #1
         sta     pos
         jsr     expression
-        ldy     pos
-        lda     text,y
+        jsr     here
         cmp     #1                      ; C set when it does not end there
 finish:
-        ldx     #1
-@back:
-        lda     home,x
-        sta     want_row,x
-        dex
-        bpl     @back
+        ldy     #home - vars
+        jmp     to_want
+
+; ------------------------------------------------------------------------
+; @return A  the character at pos (Z set at the end); Y pos. Keeps X.
+; ------------------------------------------------------------------------
+here:
+        ldy     pos
+        lda     text,y
+        rts
+
+; ------------------------------------------------------------------------
+; Passes a character, if it is at pos.
+;
+; @param A   the character
+; @return Z  set when it was there: pos is past it. Keeps X.
+; ------------------------------------------------------------------------
+accept:
+        ldy     pos
+        cmp     text,y
+        bne     @no
+        inc     pos
+        lda     #0
+@no:
         rts
 
 ; ------------------------------------------------------------------------
@@ -3051,15 +2897,14 @@ term:
 ; ------------------------------------------------------------------------
 which_op:
         tax
-        ldy     pos
-        lda     text,y
-        cmp     ops,x
+        lda     ops,x
+        jsr     accept
         beq     @found
         inx
-        cmp     ops,x
+        lda     ops,x
+        jsr     accept
         bne     @none
 @found:
-        inc     pos
         txa
         clc
         rts
@@ -3085,15 +2930,15 @@ combine:
         sec
         sbc     #DEC_SIZE
         sta     vsp
-        jsr     stack_r2                ; the second
-        lda     r2
+        sbc     #DEC_SIZE               ; C still set
+        jsr     to_stack                ; the first, and the result
+        lda     r0                      ; the second
+        clc
+        adc     #DEC_SIZE
         sta     r1
-        lda     r2 + 1
+        lda     r0 + 1
+        adc     #0
         sta     r1 + 1
-        lda     vsp
-        sec
-        sbc     #DEC_SIZE
-        jsr     stack_r2                ; the first, and the result
         pla
         jmp     dec_call
 
@@ -3101,15 +2946,11 @@ combine:
 ; Reads a factor: a - before a value makes it negative (0 stays 0).
 ; ------------------------------------------------------------------------
 factor:
-        ldy     pos
-        lda     text,y
-        eor     #'-'
-        pha                             ; 0 for a minus
-        bne     @value
-        inc     pos
-@value:
+        lda     #'-'
+        jsr     accept
+        php
         jsr     value
-        pla
+        plp
         bne     @done
         ldx     vsp
         lda     vstack - DEC_SIZE + 1,x ; the first digits: 0 only for 0
@@ -3127,24 +2968,19 @@ read_corner:
         lda     #0
         sta     bad
         jsr     reference
-        ldx     #1
-@copy:
-        lda     want_row,x
-        sta     lo_row,x
-        sta     hi_row,x
-        dex
-        bpl     @copy
-        rts
+        ldy     #want_row - vars
+        ldx     #lo_row - vars
+        jsr     copy_pair
+        ldx     #hi_row - vars
+        jmp     copy_pair
 
 ; ------------------------------------------------------------------------
 ; Reads a ) at pos, else it is not a formula.
 ; ------------------------------------------------------------------------
 close:
-        ldy     pos
-        lda     text,y
-        cmp     #')'
+        lda     #')'
+        jsr     accept
         bne     fail
-        inc     pos
         rts
 
 ; ------------------------------------------------------------------------
@@ -3220,11 +3056,9 @@ fail:
 ; reference; it goes on the stack.
 ; ------------------------------------------------------------------------
 value:
-        ldy     pos
-        lda     text,y
-        cmp     #'('
+        lda     #'('
+        jsr     accept
         bne     @number
-        inc     pos
         inc     depth
         lda     depth
         cmp     #MAX_DEPTH + 1
@@ -3234,14 +3068,14 @@ value:
         jmp     close
 
 @number:
+        jsr     here
         cmp     #'.'
         beq     @digits
         eor     #'0'                    ; only '0' to '9' give 0 to 9
         cmp     #10
         bcs     @name
 @digits:
-        lda     vsp
-        jsr     stack_r2
+        jsr     to_top
         lda     pos
         clc
         adc     #<text
@@ -3267,11 +3101,9 @@ value:
         jsr     read_corner
         plp
         bcs     range_value             ; a reference
-        ldy     pos
-        lda     text,y
-        cmp     #':'
+        lda     #':'
+        jsr     accept
         bne     @close
-        inc     pos
         jsr     reference               ; the other corner
         ldx     #1
 @corner:
@@ -3296,50 +3128,56 @@ value:
 ; @param func  the function, or F_REF
 ; ------------------------------------------------------------------------
 range_value:
-        ldx     #4 * DEC_SIZE - 1
+        ldx     vsp                     ; 0 to start with
+        ldy     #DEC_SIZE
         lda     #0
-@clear:
-        sta     acc_sum,x
-        dex
-        bpl     @clear
         sta     counted
         sta     counted + 1
+@clear:
+        sta     vstack,x
+        inx
+        dey
+        bne     @clear
         lda     bad                     ; #REF: no cell is read
         bne     @read
-        jsr     scan
+        lda     #<take_cell
+        ldx     #>take_cell
+        jsr     scan_with
 @read:
         lda     func
-        cmp     #F_COUNT
         beq     @count
         cmp     #F_AVG
-        bne     @push
+        bne     pushed
+
+        ; COUNT: the count added to 0; AVG: the sum by the count.
 @count:
-        jsr     count_value
+        jsr     pushed
+        lda     counted
+        jsr     push_byte
+        lda     counted + 1
+        beq     @counted
+        jsr     push_byte
+        lda     #255
+        jsr     push_byte
+        lda     #DEC_MULTIPLY
+        jsr     combine
+        lda     #DEC_ADD
+        jsr     combine
+@counted:
         lda     func
-        cmp     #F_AVG
-        bne     @push
-        lda     #<acc_sum               ; the sum by the count
-        sta     r0
-        lda     #>acc_sum
-        sta     r0 + 1
-        lda     #<acc_count
-        ldx     #>acc_count
-        ldy     #DEC_DIVIDE
-        jsr     acc_op
-@push:
-        lda     vsp
-        jsr     stack_r2
-        ldx     func
-        lda     result_at,x
-        tax
-        ldy     #0
-@copy:
-        lda     acc_sum,x
-        sta     (r2),y
-        inx
-        iny
-        cpy     #DEC_SIZE
-        bne     @copy
+        jmp     combine
+
+; ------------------------------------------------------------------------
+; Puts a whole number on the stack.
+;
+; @param A  the number, 0 to 255
+; ------------------------------------------------------------------------
+push_byte:
+        pha
+        jsr     to_top
+        pla
+        ldy     #DEC_FROM_BYTE
+        jsr     dec_entry
 pushed:
         lda     vsp
         clc
@@ -3348,75 +3186,21 @@ pushed:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the count into acc_count as a number: its high byte times 256,
-; and its low byte (acc_min, unused by COUNT and AVG, in between).
+; Points r0, r1 and r2 at a place on the stack: the first free one, or
+; (to_stack) the one A bytes on.
 ; ------------------------------------------------------------------------
-count_value:
-        lda     #<acc_count
-        sta     r2
-        lda     #>acc_count
-        sta     r2 + 1
-        lda     counted + 1
-        beq     @low
-        jsr     from_byte
-        lda     #<two56
-        sta     r0
-        lda     #>two56
-        sta     r0 + 1
-        lda     #<acc_count
-        ldx     #>acc_count
-        ldy     #DEC_MULTIPLY
-        jsr     acc_op
-        lda     #<acc_min
-        sta     r2
-        lda     #>acc_min
-        sta     r2 + 1
-        lda     counted
-        jsr     from_byte
-        lda     #<acc_min
-        sta     r0
-        lda     #>acc_min
-        sta     r0 + 1
-        lda     #<acc_count
-        ldx     #>acc_count
-        ldy     #DEC_ADD
-        jmp     acc_op
-@low:
-        lda     counted
-        ; fall through
-
-; ------------------------------------------------------------------------
-; DECIMAL's DEC_FROM_BYTE: a whole number into r2 (dec_entry takes the
-; entry in A, this entry its number).
-;
-; @param A   the number, 0 to 255
-; @param r2  where to
-; ------------------------------------------------------------------------
-from_byte:
-        pha
-        lda     #3 * DEC_FROM_BYTE
-        clc
-        adc     dec_base
-        sta     dec_jump + 1
-        lda     dec_base + 1
-        adc     #0
-        sta     dec_jump + 2
-        pla
-        jmp     dec_jump
-
-; ------------------------------------------------------------------------
-; Points r0 and r2 at a place on the stack.
-;
-; @param A  the place, in bytes
-; ------------------------------------------------------------------------
-stack_r2:
+to_top:
+        lda     vsp
+to_stack:
         clc
         adc     #<vstack
         sta     r0
+        sta     r1
         sta     r2
         lda     #>vstack
         adc     #0
         sta     r0 + 1
+        sta     r1 + 1
         sta     r2 + 1
         rts
 
@@ -3567,46 +3351,43 @@ take_range:
 
 ; ------------------------------------------------------------------------
 ; Goes through the cells of the range lo_row..hi_row that are not empty,
-; a band at a time, each entered meanwhile: each is given to cell_do
-; (take_cell, unless each_selected set another), at and r3 its record.
+; a band at a time, each entered meanwhile: each is given to a routine, at
+; its record.
+;
+; @param A  the routine, low byte (X high byte)
 ; ------------------------------------------------------------------------
-scan:
+scan_with:
+        sta     cell_do + 1
+        stx     cell_do + 2
         lda     collect                 ; only the ranges: no cell read
-        beq     @cells
-        jmp     take_range
-@cells:
-        ldx     #1
-@from:
-        lda     lo_row,x
-        sta     want_row,x
-        dex
-        bpl     @from
+        bne     take_range
+        ldy     #lo_row - vars
+        jsr     to_want
         lda     lo_row
         sta     scan_row
 scan_band:
         lda     scan_row
-        jsr     enter_band
-        jsr     find                    ; from lo_row: a later band's first
+        jsr     enter_find                ; from lo_row: a later band's first
 scan_cell:
         jsr     at_end
-        beq     @left
-        jsr     at_to_r3
-        ldy     #REC_ROW
-        lda     hi_row
-        cmp     (r3),y
-        bcc     @left                   ; past the last row
-        iny                             ; REC_COL
-        lda     (r3),y
+        beq     scan_left
+        jsr     record_row
+        cmp     hi_row
+        beq     @row
+        bcs     scan_left                   ; past the last row
+@row:
+        jsr     record_next             ; REC_COL
         cmp     lo_col
-        bcc     @next
-        lda     hi_col
-        cmp     (r3),y
-        bcc     @next
-        jsr     cell_do
-@next:
+        bcc     scan_next
+        cmp     hi_col
+        beq     cell_do
+        bcs     scan_next
+cell_do:
+        jsr     $0000                   ; written by scan_with
+scan_next:
         jsr     next_at
         jmp     scan_cell
-@left:
+scan_left:
         jsr     leave_band
         lda     scan_row                ; the next band's first row
         and     #<-BAND_ROWS
@@ -3625,11 +3406,10 @@ scan_cell:
 ; smallest. Text matters only to a plain reference (#VALUE); a formula's
 ; error becomes this one's; a formula out of date blocks it.
 ;
-; @param at, r3  the cell's record
+; @param at  the cell's record
 ; ------------------------------------------------------------------------
 take_cell:
-        ldy     #REC_KIND
-        lda     (r3),y
+        jsr     record_kind
         cmp     #KIND_NUMBER
         beq     @number
         bcs     @formula
@@ -3637,112 +3417,62 @@ take_cell:
         cmp     #F_REF
         bne     @done
         lda     #ERR_VALUE
-        jmp     set_error
+        bne     set_error               ; always
 @formula:
-        ldy     #F_STATUS
-        lda     (r3),y
+        jsr     record_status
         beq     @number
-        bmi     @stale
-        jmp     set_error
-@stale:
+        bpl     set_error
         sta     blocked
 @done:
         rts
 
         ; A number: counted, then only what the function needs (each
-        ; DECIMAL call costs some thousands of cycles).
+        ; DECIMAL call costs some thousands of cycles). What it is so far
+        ; is on top of the stack.
 @number:
         lda     status
         ora     blocked
         bne     @done
         inc     counted
         bne     @what
+        inc     counted                 ; 256 is 255 and 1
         inc     counted + 1
 @what:
-        lda     func
-        cmp     #F_MAX
-        beq     @max
-        cmp     #F_MIN
-        beq     @min
-        cmp     #F_COUNT
-        beq     @done
-        lda     #<acc_sum               ; SUM, AVG, a reference: added
-        ldx     #>acc_sum
-        ldy     #DEC_ADD
-        jmp     cell_op
-@max:
-        lda     #<acc_max
-        ldx     #>acc_max
-        ldy     #DEC_COMPARE
-        jsr     cell_op
-        jsr     first                   ; the first: the largest so far
-        beq     @largest
-        cmp     #1                      ; greater
-        bne     @done
-@largest:
-        ldx     #acc_max - acc_sum
-        jmp     keep
-@min:
-        lda     #<acc_min
-        ldx     #>acc_min
-        ldy     #DEC_COMPARE
-        jsr     cell_op
-        jsr     first
-        beq     @smallest
-        cmp     #$FF                    ; less
-        bne     @done
-@smallest:
-        ldx     #acc_min - acc_sum
-        jmp     keep
-
-; ------------------------------------------------------------------------
-; Tells whether the number counted last was the range's first. Keeps A.
-;
-; @return Z  set when it was
-; ------------------------------------------------------------------------
-first:
-        ldx     counted + 1
-        bne     @done                   ; Z clear
-        ldx     counted
+        ldx     func
+        beq     @done                   ; COUNT
+        jsr     @places
+        lda     #DEC_ADD                ; SUM, AVG, a reference: added
+        cpx     #F_MAX
+        beq     @compare
+        cpx     #F_MIN
+        bne     dec_call
+@compare:
+        lda     #DEC_COMPARE
+        jsr     dec_call
+        ldx     func
+        cpx     #F_MIN
+        bne     @more
+        eor     #1 ^ $FF                ; less is what counts
+@more:
+        cmp     #1
+        beq     @keep
+        ldx     counted                 ; or the range's first
         dex
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Copies at's value into an accumulator.
-;
-; @param X  the accumulator, from acc_sum
-; ------------------------------------------------------------------------
-keep:
-        jsr     at_value
-        ldy     #0
+        txa
+        ora     counted + 1
+        bne     @done
+@keep:
+        jsr     @places
+        ldy     #DEC_SIZE - 1
 @byte:
         lda     (r0),y
-        sta     acc_sum,x
-        inx
-        iny
-        cpy     #DEC_SIZE
-        bne     @byte
+        sta     (r2),y
+        dey
+        bpl     @byte
         rts
-
-; ------------------------------------------------------------------------
-; Calls a DECIMAL entry on at's value (cell_op) or r0 (acc_op), and an
-; accumulator, into the accumulator (dec_call).
-;
-; @param A, X  the accumulator
-; @param Y     the entry
-; ------------------------------------------------------------------------
-cell_op:
-        pha
-        jsr     at_value
-        pla
-acc_op:
-        sta     r1
-        sta     r2
-        stx     r1 + 1
-        stx     r2 + 1
-        tya
-        ; fall through
+@places:
+        jsr     to_top
+        jmp     at_value
 
 ; ------------------------------------------------------------------------
 ; Calls a DECIMAL entry on r0, r1 and r2, unless an error or a formula
@@ -3756,6 +3486,7 @@ dec_call:
         bne     no_call
         ldx     blocked
         bne     no_call
+        tay
         jsr     dec_entry
         bcc     no_call
         ; fall through
@@ -3776,24 +3507,29 @@ no_call:
 ; DEC_FROM_TEXT (decimal.inc).
 ; ------------------------------------------------------------------------
 dec_from_text:
-        lda     #DEC_FROM_TEXT
+        ldy     #DEC_FROM_TEXT
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Calls a DECIMAL entry (decimal.inc): dec_jump is pointed at it first.
+; Calls a DECIMAL entry (decimal.inc).
 ;
-; @param A  the entry's number
+; @param Y  the entry's number
+; @param A  what the entry takes
 ; ------------------------------------------------------------------------
 dec_entry:
-        sta     dec_jump + 1
+        pha
+        sty     @jump + 1
+        tya
         asl
-        adc     dec_jump + 1            ; times 3; C clear, as A < 86
+        adc     @jump + 1               ; times 3; C clear
         adc     dec_base
-        sta     dec_jump + 1
-        lda     dec_base + 1
-        adc     #0
-        sta     dec_jump + 2
-        jmp     dec_jump
+        sta     @jump + 1
+        lda     #0
+        adc     dec_base + 1
+        sta     @jump + 2
+        pla
+@jump:
+        jmp     $0000                   ; written above
 
 ; ========================================================================
 ; The Edit menu: what is selected to the clipboard, and back.
@@ -3910,9 +3646,7 @@ copy:
         clc
         rts
 @full:
-        lda     #<no_room
-        ldx     #>no_room
-        jmp     error_box               ; C set
+        jmp     memory_box              ; C set
 
 ; ------------------------------------------------------------------------
 ; Gives what is copied to emit. While typing: the input line, as text.
@@ -3934,10 +3668,9 @@ produce:
         inx
         bne     @typed
 @cells:
-        lda     sel_lo
-        sta     out_row
-        lda     sel_lo + 1
-        sta     out_col
+        ldy     #sel_lo - vars
+        ldx     #out_row - vars
+        jsr     copy_pair
         lda     #<text_cell
         ldx     #>text_cell
         jsr     each_selected
@@ -3960,27 +3693,22 @@ produce:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Gives each filled cell selected to a routine, in order, as scan does:
-; at and r3 its record, its band entered. The routine keeps want_row and
+; Gives each filled cell selected to a routine, in order, as scan_with
+; does: at its record, its band entered. The routine keeps want_row and
 ; want_col.
 ;
 ; @param A  the routine, low byte (X high byte)
 ; ------------------------------------------------------------------------
 each_selected:
-        sta     cell_do + 1
-        stx     cell_do + 2
-        ldx     #3
+        pha
+        ldy     #3
 @box:
-        lda     sel_lo,x
-        sta     lo_row,x
-        dex
+        lda     sel_lo,y
+        sta     lo_row,y
+        dey
         bpl     @box
-        jsr     scan
-        lda     #<take_cell
-        sta     cell_do + 1
-        lda     #>take_cell
-        sta     cell_do + 2
-        rts
+        pla
+        jmp     scan_with
 
 ; ------------------------------------------------------------------------
 ; Notes where the text ends.
@@ -4013,15 +3741,14 @@ emit:
 ; A cell selected, as text: the rows before it ended, a TAB for each
 ; column up to its own, then what it shows, in full.
 ;
-; @param at, r3  its record
+; @param at  its record
 ; ------------------------------------------------------------------------
 text_cell:
-        ldy     #REC_ROW
-        lda     (r3),y
+        jsr     record_row
         jsr     rows_to
 @tab:
         ldy     #REC_COL
-        lda     (r3),y
+        jsr     record
         cmp     out_col
         beq     @there
         lda     #TAB
@@ -4029,8 +3756,7 @@ text_cell:
         inc     out_col
         bne     @tab                    ; always
 @there:
-        lda     #0
-        sta     text_at
+        jsr     no_text
         lda     #EDIT_MAX
         jsr     cell_text
         ; fall through
@@ -4097,9 +3823,7 @@ paste:
 @text:
         jsr     clip_open
         bcc     @open
-        lda     #<no_room
-        ldx     #>no_room
-        jmp     error_box
+        jmp     memory_box
 @open:
         sta     r0
         stx     r0 + 1
@@ -4164,7 +3888,7 @@ paste:
         jsr     clip_close
         lda     putting
         beq     @said
-        sta     changed
+        jsr     sheet_changed
         jsr     recalc
 @said:
         ldx     why + 1
@@ -4230,14 +3954,10 @@ take:
 ; ------------------------------------------------------------------------
 walk:
         jsr     rewind
-        ldx     #1
-@first:
-        lda     sel_lo,x
-        sta     want_row,x
-        dex
-        bpl     @first
-        inx
-        stx     edit_len
+        ldy     #sel_lo - vars
+        jsr     to_want
+        lda     #0
+        sta     edit_len
         lda     ours
         bne     @own
 
@@ -4267,10 +3987,8 @@ walk:
         dex
 @on:
         lda     want_row,x              ; past the edge it stays there
-        cmp     last,x
-        beq     @step
+        cmp     past,x
         bcs     @char
-@step:
         inc     want_row,x
         bne     @char                   ; always
 @end:
@@ -4319,11 +4037,9 @@ walk:
         sbc     head,x
         clc
         adc     sel_lo,x
-        bcs     @off
-        cmp     last,x
-        beq     @fits
-        bcs     @off
-@fits:
+        bcs     off_sheet
+        cmp     past,x
+        bcs     off_sheet
         sta     sel_hi,x
         dex
         bpl     @axis
@@ -4368,10 +4084,9 @@ walk:
 @all:
         clc
         rts
-@off:
+off_sheet:                              ; piece's too: C set
         lda     #<no_fit
         ldx     #>no_fit
-        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -4386,21 +4101,13 @@ piece:
         bne     @put
         ldx     #1
 @on:
-        lda     last,x
-        cmp     want_row,x
-        bcc     @off
+        lda     want_row,x
+        cmp     past,x
+        bcs     off_sheet
         dex
         bpl     @on
         bmi     @done                   ; always
-@off:
-        lda     #<no_fit
-        ldx     #>no_fit
-        sec
-        rts
 @put:
-        ldx     edit_len
-        lda     #0
-        sta     edit,x
         jsr     enter_text
         bcc     @done
         lda     #<no_room
@@ -4468,10 +4175,8 @@ moved_ref:
         adc     #0
         bne     @off
         tya
-        cmp     last,x
-        beq     @on
+        cmp     past,x
         bcs     @off
-@on:
         sta     want_row,x
 @next:
         dex
@@ -4487,9 +4192,7 @@ moved_ref:
         lda     fixed
         jsr     @dollar
         ldx     want_row
-        inx
-        txa
-        jsr     put_decimal
+        jsr     put_row
         ldx     #SCRATCH
 @new:
         cpx     text_at
@@ -4571,7 +4274,7 @@ out_char:
 ; ------------------------------------------------------------------------
 read_sheet:
         lda     #0
-        sta     io_failed
+        sta     why + 1
         sta     line_len
         sta     file + RQ_LENGTH
         lda     #1
@@ -4624,7 +4327,7 @@ got:
         ldx     io_at
         lda     io_buf,x
         jsr     read_char
-        lda     io_failed
+        lda     why + 1
         bne     @stop
         inc     io_at
         lda     io_at
@@ -4637,8 +4340,7 @@ got:
         jsr     read_char
         lda     first_line              ; not even a first line: no sheet
         beq     read_done
-        lda     #FAILED_SHEET
-        sta     io_failed
+        jsr     no_sheet
         bne     read_done               ; always
 @more:
         sec
@@ -4667,12 +4369,8 @@ read_done:
         sta     changed
         jsr     draw_window
 @said:
-        ldx     #0
-        ldy     io_failed
-        beq     @why
-        lda     unread_lo - 1,y
-        ldx     unread_hi - 1,y
-@why:
+        lda     why
+        ldx     why + 1
         clc
         rts
 
@@ -4712,21 +4410,25 @@ read_char:
 ; Checks the first line: "64:CALC64 1". With it the file is a sheet: the
 ; one there goes, for the cells that follow.
 ;
-; @return io_failed  FAILED_SHEET when it is not that
+; @return why  not_sheet when it is not that (no_sheet)
 ; ------------------------------------------------------------------------
 check_magic:
         ldx     #MAGIC_LEN
 @char:
         lda     text,x
         cmp     magic,x
-        bne     @foreign
+        bne     no_sheet
         dex
         bpl     @char
         dec     first_line
         jmp     empty_sheet
-@foreign:
-        lda     #FAILED_SHEET
-        sta     io_failed
+no_sheet:
+        lda     #<not_sheet
+        ldx     #>not_sheet
+leave_rest:                               ; the rest of the file is left
+        sta     why
+        stx     why + 1                 ; Z clear
+no_cell:
         rts
 
 ; ------------------------------------------------------------------------
@@ -4735,13 +4437,12 @@ check_magic:
 ; ------------------------------------------------------------------------
 read_line:
         jsr     line_parts
-        bcs     @done
+        bcs     no_cell
         jsr     enter_text
-        bcc     @done
-        lda     #FAILED_MEMORY          ; the rest not read
-        sta     io_failed
-@done:
-        rts
+        bcc     no_cell
+        lda     #<not_all
+        ldx     #>not_all
+        bne     leave_rest                ; always
 
 ; ------------------------------------------------------------------------
 ; Takes a cell's line in text apart: the address, a space, then the
@@ -4801,7 +4502,7 @@ write_sheet:
         lda     #0
         sta     io_at
         jsr     fill
-        jmp     @count
+        beq     @count                  ; always
 @counted:
         ; fall through
 
@@ -4811,9 +4512,9 @@ write_sheet:
 ; ------------------------------------------------------------------------
 first_part:
         ldx     #0
-        stx     next_band
-        stx     resume
-        stx     resume + 1
+        stx     which
+        stx     place
+        stx     place + 1
 @magic:
         lda     magic,x
         beq     @end
@@ -4829,28 +4530,18 @@ first_part:
 
 ; ------------------------------------------------------------------------
 ; Puts the sheet's next lines into io_buf, after the io_at bytes there:
-; a line a record, from the record the part before ended at (next_band,
-; resume) on, as many whole lines as fit. The part's length is set, and
+; a line a record, from the record the part before ended at (which,
+; place) on, as many whole lines as fit. The part's length is set, and
 ; FL_MORE: 0 when the sheet's last record is in. No band stays entered,
 ; as the memory may move before the next part: where it goes on is kept
 ; as the bytes from the band's start.
 ; ------------------------------------------------------------------------
 fill:
 @band:
-        lda     next_band
+        lda     which
         cmp     #BANDS
         bcs     @all
-        .repeat BAND_SHIFT
-        asl
-        .endrepeat
-        jsr     enter_band
-        clc
-        lda     cells
-        adc     resume
-        sta     at
-        lda     cells + 1
-        adc     resume + 1
-        sta     at + 1
+        jsr     at_kept
 @record:
         jsr     at_end
         beq     @left
@@ -4877,22 +4568,16 @@ fill:
         jsr     next_at
         jmp     @record
 @full:
-        sec
-        lda     at
-        sbc     cells
-        sta     resume
-        lda     at + 1
-        sbc     cells + 1
-        sta     resume + 1
+        jsr     keep_at
         jsr     leave_band
         lda     #1                      ; more to come
         bne     @set                    ; always
 @left:
         jsr     leave_band
-        inc     next_band
+        inc     which
         lda     #0
-        sta     resume
-        sta     resume + 1
+        sta     place
+        sta     place + 1
         beq     @band                   ; always
 @all:
         lda     #0
@@ -4911,31 +4596,11 @@ fill:
 ; @return text_at  its characters
 ; ------------------------------------------------------------------------
 record_line:
-        lda     #0
-        sta     text_at
-        jsr     at_to_r3
-        ldy     #REC_ROW
-        lda     (r3),y
+        jsr     no_text
+        jsr     record_row
         tax
-        iny                             ; REC_COL
-        lda     (r3),y
+        jsr     record_next             ; REC_COL
         jsr     put_address
         lda     #' '
         jsr     put_char
         jmp     put_contents
-
-; ------------------------------------------------------------------------
-; The pointer as the arrow again, once the formulas are worked out.
-; ------------------------------------------------------------------------
-arrow:
-        lda     #POINTER_ARROW
-        jmp     pointer_set
-
-        .segment "RODATA"
-
-; What a box says of a file that was read, but is no sheet or not all of
-; it, by io_failed.
-FAILED_SHEET    = 1             ; it is not a sheet
-FAILED_MEMORY   = 2             ; no memory for all of it
-unread_lo:      .byte <not_sheet, <not_all
-unread_hi:      .byte >not_sheet, >not_all

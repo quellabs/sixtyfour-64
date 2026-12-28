@@ -55,23 +55,19 @@ GROW            = 256           ; the text's handle grows by this
 file        = window + D_FILE
 busy        = window + D_BUSY   ; not 0 while a file is read or written
 memo:       VIEW   text_class, 1, 1, 33, 16, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST, GF_GROW_SIZE
-            .word  0, 0, 0, 0, 0, 0 ; no text yet
-            .byte  0, 0
-            .word  scroll
+            MEMO_FIELDS         ; no text yet
+            .assert text = memo + M_TEXT && changed = memo + M_CHANGED, error, "MEMO_FIELDS as the record"
 scroll:     SCROLL_BAR 34, 1, 1, 16, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
 bar_name    = need_2           ; the tag's name
 
 bar_set:    jmp     $0000       ; SCROLLBAR's SB_SET, found at init
-
-block:      .word 0             ; the text's handle; high byte 0: none yet
-held:       .byte 0             ; how many times hold has locked it
 
         .segment "RODATA"
 
 for_file:                       ; the document window's (DE_)
         .word   read_text, write_text, text_done, no_text
 text_class:
-        .word   draw_text, text_event, memo_set_state
+        .word   draw_memo, text_event, memo_set_state
         .word   view_change_bounds, view_valid, view_shutdown
 
 file_list:  .byte 2
@@ -110,9 +106,20 @@ no_fit:         .byte "The text is too long to paste.", 0
         .segment "BSS"
 
 owner:      .res 1
-commands:   .res 32             ; the window's command set
-pages:      .res 1              ; grow_to's
-needed:     .res 2              ; paste's: the text's length after it
+block:      .res 2              ; the text's handle; high byte 0: none yet
+held:       .res 1              ; how many times hold has locked it
+
+; Over the code of init, which is done once; none is read before it is
+; written.
+commands    = init              ; 32: the window's command set, which the
+                                ; desktop fills as it opens the window
+clip_data   = commands + 32     ; 2: the clipboard's text, to copy to or from
+pages       = clip_data + 2     ; grow_to's
+column      = pages + 1         ; a column, or a count of characters
+row         = column + 1        ; draw_memo's
+marked      = row + 1           ; draw_memo's: bit 7 clear when text is
+                                ; selected
+OVER_INIT   = marked + 1
 
         .segment "CODE"
 
@@ -151,6 +158,7 @@ init:
 
         ldy     owner
         jmp     doc_open
+        .assert * >= OVER_INIT, error, "init is too short for the variables over it"
 
 ; ------------------------------------------------------------------------
 ; Puts a view into self.
@@ -163,20 +171,8 @@ put_in_self:
         jmp     insert
 
 ; ------------------------------------------------------------------------
-; The memo's draw, the text locked meanwhile.
-; ------------------------------------------------------------------------
-draw_text:
-        jsr     hold
-        jsr     draw_memo
-        jmp     let_go
-
-; ------------------------------------------------------------------------
-; The memo's events, the text locked meanwhile, and the Edit menu's
-; commands. After a press, the text is locked only while each step of the
-; dragging is worked on. A character typed when
-; the handle is full makes it grow first; without memory for that the
-; character is refused, and a box says so. At TEXT_SIZE the memo refuses
-; it by itself, and one that replaces what is selected needs no room.
+; The memo's events, and the Edit menu's commands. After a press, the text
+; is locked only while each step of the dragging is worked on.
 ;
 ; While a file is read or written the text stays as it is: only what the
 ; memo is told (the scroll bar, the focus) gets by.
@@ -191,37 +187,8 @@ text_event:
 @free:
         cmp     #EV_COMMAND
         beq     edit_command
-        cmp     #EV_KEY_DOWN
-        bne     @pass
-        lda     event + EVENT_MODS
-        and     #MOD_CBM
-        bne     @pass
-        lda     event + EVENT_CODE
-        cmp     #KEY_RETURN
-        beq     @typed
-        cmp     #' '
-        bcc     @pass
-        cmp     #127
-        bcs     @pass
-@typed:
-        jsr     is_full
-        bne     @pass
-        jsr     load_fields
-        jsr     selection
-        bcc     @pass
-        jsr     grow
-        bcc     @pass
-        lda     memo + M_SIZE + 1
-        cmp     #>TEXT_SIZE
-        beq     @pass
-        lda     #<no_memory
-        ldx     #>no_memory
-        jsr     error_box
-        jmp     clear_event
 @pass:
-        jsr     hold
         jsr     memo_handle_event
-        jsr     let_go
         lda     pressed
         beq     no_drag
         dec     pressed                 ; 1 to 0
@@ -244,9 +211,7 @@ drag:
         and     #EV_MOUSE_MOVE | EV_MOUSE_AUTO
         bne     drag
 @last:
-        jsr     hold
         jsr     memo_drag
-        jsr     let_go
         jmp     drag
 @up:
         jmp     clear_event
@@ -266,9 +231,7 @@ edit_command:
         bne     no_drag
         jsr     copy
         bcs     no_drag
-        jsr     hold
-        jsr     memo_delete
-        jmp     let_go
+        jmp     memo_delete
 
 ; ------------------------------------------------------------------------
 ; Edit, Copy: what is selected, to the clipboard.
@@ -276,28 +239,18 @@ edit_command:
 ; @return C  set when nothing is, or there was no room (a box said so)
 ; ------------------------------------------------------------------------
 copy:
-        jsr     load_fields
         jsr     selection
         bcs     no_drag
         lda     #0                      ; nothing of its own
         sta     r0
         sta     r0 + 1
-        ldx     #to - text
-        ldy     #from - text
-        jsr     difference
         lda     span
         ldx     span + 1
         ldy     #CLIP_TEXT
         jsr     clip_new
         bcs     no_room
-        adc     #CL_DATA                ; C clear
-        sta     clip_data
-        txa
-        adc     #0
-        sta     clip_data + 1
-        jsr     hold
+        jsr     keep_data
         jsr     memo_copy
-        jsr     let_go
         jsr     clip_done
         jsr     update_commands         ; Paste
         jsr     clear_event
@@ -305,18 +258,14 @@ copy:
         rts
 
 ; ------------------------------------------------------------------------
-; Says why the clipboard cannot be used (refuse: A/X the text), and takes
-; the event.
-;
-; @return C  set
+; Keeps where the text of the clipboard's block at A/X is. C is clear.
 ; ------------------------------------------------------------------------
-no_room:
-        lda     #<no_memory
-        ldx     #>no_memory
-refuse:
-        jsr     error_box
-        jsr     clear_event
-        sec
+keep_data:
+        adc     #CL_DATA
+        sta     clip_data
+        txa
+        adc     #0
+        sta     clip_data + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -331,11 +280,7 @@ paste:
         bcs     no_room
         sta     r0
         stx     r0 + 1
-        adc     #CL_DATA                ; C clear
-        sta     clip_data
-        txa
-        adc     #0
-        sta     clip_data + 1
+        jsr     keep_data
         ldy     #CL_LENGTH
         lda     (r0),y
         sta     gap
@@ -344,60 +289,52 @@ paste:
         sta     gap + 1
 
         ; How long the text gets: gap more, what is selected less.
-        jsr     load_fields
         jsr     selection
-        ldx     #to - text
-        ldy     #from - text
+        ldx     #length - text
+        ldy     #span - text
         jsr     difference
-        lda     length
-        sec
-        sbc     span
-        tax
-        lda     length + 1
-        sbc     span + 1
-        tay
-        txa
-        clc
-        adc     gap
-        sta     needed
-        tya
-        adc     gap + 1
-        sta     needed + 1
-        lda     #<TEXT_SIZE
-        cmp     needed
-        lda     #>TEXT_SIZE
-        sbc     needed + 1
-        lda     #<no_fit
-        ldx     #>no_fit
-        bcc     @refuse
-
-        lda     needed                  ; in pages, rounded up
+        ldx     #span - text
+        ldy     #gap - text
+        jsr     add_pair
+        .assert <TEXT_SIZE = 0, error, "paste counts in pages"
+        lda     span                    ; in pages, rounded up
         cmp     #1                      ; C set when not 0
-        lda     needed + 1
+        lda     span + 1
         adc     #0
-        cmp     memo + M_SIZE + 1
+        cmp     #>TEXT_SIZE + 1
+        bcs     too_much
+        cmp     size + 1
         bcc     @room
         beq     @room
         tax
         jsr     grow_to
-        lda     #<no_memory
-        ldx     #>no_memory
-        bcs     @refuse
+        bcs     no_growth
 @room:
-        jsr     hold
         jsr     memo_paste
-        jsr     let_go
         jmp     clip_close
 
-@refuse:
-        pha
-        txa
-        pha
-        jsr     clip_close              ; no box while it is open
-        pla
-        tax
-        pla
-        jmp     refuse
+; ------------------------------------------------------------------------
+; Says why the text cannot be put in: there is no memory (no_growth, and
+; no_room with the clipboard closed), or it is too long (too_much). There is
+; no box while the clipboard is open. Takes the event.
+;
+; @return C  set
+; ------------------------------------------------------------------------
+too_much:
+        jsr     clip_close
+        lda     #<no_fit
+        ldx     #>no_fit
+        bne     refuse                  ; always
+no_growth:
+        jsr     clip_close
+no_room:
+        lda     #<no_memory
+        ldx     #>no_memory
+refuse:
+        jsr     error_box
+        jsr     clear_event
+        sec
+        rts
 
 ; ------------------------------------------------------------------------
 ; Locks the text and gives the memo its address; let_go unlocks it once
@@ -410,8 +347,8 @@ hold:
         beq     @none
         lda     block
         jsr     mem_lock
-        sta     memo + M_TEXT
-        stx     memo + M_TEXT + 1
+        sta     text
+        stx     text + 1
 @none:
         rts
 
@@ -426,30 +363,12 @@ let_go:
         rts
 
 ; ------------------------------------------------------------------------
-; @return Z  set when the text fills its handle
-; ------------------------------------------------------------------------
-is_full:
-        lda     memo + M_LENGTH
-        cmp     memo + M_SIZE
-        bne     @done
-        lda     memo + M_LENGTH + 1
-        cmp     memo + M_SIZE + 1
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Makes the text's handle GROW larger, or (grow_to) X pages large, or takes
-; one. The text must not be held: it may move.
+; Makes the text's handle X pages large (a GROW each), or takes one. The
+; text must not be held: it may move.
 ;
-; @return C  set when there is no memory, or it is TEXT_SIZE already; the
-;            text is as it was
+; @return C  set when there is no memory; the text is as it was
 ; ------------------------------------------------------------------------
-grow:
-        .assert GROW = 256 && <TEXT_SIZE = 0, error, "grow counts in pages"
-        ldx     memo + M_SIZE + 1
-        cpx     #>TEXT_SIZE
-        bcs     grow_done
-        inx                             ; the size: X pages
+        .assert GROW = 256, error, "grow_to counts in pages"
 grow_to:
         stx     pages
         lda     block + 1
@@ -469,7 +388,7 @@ grow_to:
         stx     block + 1
 @grown:
         lda     pages
-        sta     memo + M_SIZE + 1
+        sta     size + 1
         clc
 grow_done:
         rts
@@ -487,7 +406,7 @@ drop_text:
         sta     block + 1
         ldx     #M_LEFT - M_SIZE        ; its size, length, cursor and what
 @field:                                 ; it shows
-        sta     memo + M_SIZE,x
+        sta     size,x
         dex
         bpl     @field
         rts
@@ -521,22 +440,22 @@ read_text:
         rts                             ; (C set)
 @room:
         lda     #0                      ; as much as the handle holds
-        ldx     memo + M_SIZE + 1
+        ldx     size + 1
         bcc     hold_text               ; always
 
 ; ------------------------------------------------------------------------
 ; The text is to be written: held until it is.
 ; ------------------------------------------------------------------------
 write_text:
-        lda     memo + M_LENGTH
-        ldx     memo + M_LENGTH + 1
+        lda     length
+        ldx     length + 1
 hold_text:
         sta     file + RQ_LENGTH
         stx     file + RQ_LENGTH + 1
         jsr     hold
-        lda     memo + M_TEXT
+        lda     text
         sta     file + RQ_DATA
-        lda     memo + M_TEXT + 1
+        lda     text + 1
         sta     file + RQ_DATA + 1
         clc
         rts
@@ -556,10 +475,10 @@ text_done:
         clc
         bne     @done
         lda     file + RQ_ACTUAL
-        sta     memo + M_LENGTH
+        sta     length
         cmp     #1                      ; C set when not 0
         lda     file + RQ_ACTUAL + 1
-        sta     memo + M_LENGTH + 1
+        sta     length + 1
         adc     #0                      ; its pages, rounded up
         bne     @pages
         lda     #1                      ; a page at least
@@ -574,7 +493,7 @@ text_done:
         bne     @done
         lda     #<not_all               ; the handle is full, and the file
         ldx     #>not_all               ; goes on
-        ldy     memo + M_SIZE + 1
+        ldy     size + 1
         cpy     #>TEXT_SIZE
         bcc     @done
         lda     #<too_long
@@ -600,15 +519,13 @@ no_text:
 ; nothing changed.
 ; ------------------------------------------------------------------------
 reset_memo:
-        jsr     hold
         lda     #<memo
         sta     target
         lda     #>memo
         sta     target + 1
         lda     #<memo_reset
         ldx     #>memo_reset
-        jsr     target_call
-        jmp     let_go
+        jmp     target_call
 
 ; ------------------------------------------------------------------------
 ; Ends Notepad: nothing to do.

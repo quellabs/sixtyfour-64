@@ -15,6 +15,7 @@
 ; links: ../libraries/decimal ../tests/memtable memory kext zp
 
         .include "../apps/calc64.s"
+        .include "calc64_bands.inc"
 
         .export _main
         .import _exit
@@ -263,10 +264,6 @@ _main:
         sta     dec_base
         lda     #>entries
         sta     dec_base + 1
-        lda     #<(entries + 3 * DEC_TO_TEXT)
-        sta     dec_to_text + 1
-        lda     #>(entries + 3 * DEC_TO_TEXT)
-        sta     dec_to_text + 2
 
         jsr     mem_table               ; the allocator, its heap t_room
         lda     #<t_room
@@ -280,7 +277,7 @@ _main:
         jsr     mem_init
         lda     #T_OWNER                ; an empty sheet, as init has it
         sta     owner
-        jsr     forget_bands
+        jsr     empty_sheet
         lda     #0
         sta     t_check
         sta     t_len
@@ -300,31 +297,8 @@ _main:
         bcs     @failed
         lda     nest                    ; every band left again, unlocked
         bne     @failed
-        ldx     #BANDS - 1
-@unlocked:
-        lda     locks,x
+        jsr     t_locked
         bne     @failed
-        lda     band_hi,x               ; and its handle so
-        beq     @no_handle
-        sta     r3 + 1
-        lda     band_lo,x
-        sta     r3
-        ldy     #MP_ADDRESS             ; its block's header
-        lda     (r3),y
-        sec
-        sbc     #HEADER
-        sta     r2
-        iny
-        lda     (r3),y
-        sbc     #0
-        sta     r2 + 1
-        ldy     #H_FLAGS
-        lda     (r2),y
-        and     #BF_LOCKED
-        bne     @failed
-@no_handle:
-        dex
-        bpl     @unlocked
         jmp     @case
 @passed:
         lda     #0

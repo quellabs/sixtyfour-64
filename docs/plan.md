@@ -6931,6 +6931,41 @@ and is 69 bytes smaller in memory.
   same time from a 1541, and from a 1581 in some 1% more (4.17 seconds in
   place of 4.12). Not on a real C64.
 
+**`CALC64` and `NOTEPAD`: the same sweep**
+(2026-12-28.) In memory `CALC64` takes 1,216 bytes less (7,820 in place of
+9,036) and `NOTEPAD` 466 less (2,653 in place of 3,119). On the disk
+`calc64.app` is 721 bytes smaller and `notepad.app` 428.
+
+- *CALC64's records* are read by one routine with the address in its
+  instruction (`record`), with entries for the kind, the status and the row.
+  A band's room is no longer kept: it is the length rounded up to 128. The
+  bands entered are a stack, in place of a count for each band.
+- *Working formulas out:* a range's result is worked out on top of the
+  values' stack, in place of accumulators of its own. The queue of cells
+  that changed lies over the file's buffer.
+- *NOTEPAD's text fields* are used where they are, in the memo's record, in
+  place of copied out and back for each event. `begin` holds the text until
+  the routine that called it returns. A character typed is put in as a
+  paste of one byte.
+- *Pairs of bytes* are copied, added and compared by their place in a table,
+  in both.
+- *Over the start's code*, which is done once: in `CALC64` the text typed
+  and the line of a file read so far, in `NOTEPAD` the window's command set
+  and scratch variables.
+- *Tests.* `tests/calc64_bands.inc` looks at the bands' own lock flags. The
+  tests that start an application twice put its start's code back first.
+- *Seen in VICE*, the build before and this one with the same keys: 75
+  screens of formulas, errors, copies, cuts and files; sheets of 14 rows, 16
+  (memory full) and, with an REU, 60; 49 screens of `NOTEPAD`, with a text
+  too long for it. The same screens, and the files saved the same. Without an
+  REU recalculation takes the same time, within 1%.
+- *With an REU, a sheet larger than memory* is worked out again in 5 to 10%
+  more time (40.2 seconds in place of 37.9 for 60 rows). As many bands go
+  out and come back, but the kernel moves more in between: with 1.2 KB more
+  free they lie otherwise, and fit less well in each other's place. With
+  `CALC64` made as large as before, three sheets of four took the old time.
+  Not on a real C64.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.

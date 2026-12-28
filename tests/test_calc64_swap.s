@@ -26,6 +26,7 @@
 ; links: ../libraries/decimal ../tests/memtable ../tests/reu_named memory kext zp
 
         .include "../apps/calc64.s"
+        .include "calc64_bands.inc"
         .include "xmem.inc"
 
         .export _main
@@ -83,8 +84,10 @@ sum_changed:    .byte "23448", 0        ; A19 119: and Z19 100 more
 row_changed:    .byte "575", 0          ; Z19: 24 times 19, and 119
 count_wanted:   .byte "780", 0          ; 26 times 30
 sum_text:       .byte "23210", 0        ; A19 a text: and Z19 119 less
-long_text:      .byte "A LONGER TEXT"
+long_text:      .byte "A LONGER TEXT, AS LONG AS CAN"
 LONG            = * - long_text
+padded_text:    .byte "=19+0+0+0+0+0+0+0+0+0+0+0+0+0", 0
+PADDED          = * - padded_text
 
         .segment "BSS"
 
@@ -104,10 +107,6 @@ _main:
         sta     dec_base
         lda     #>entries
         sta     dec_base + 1
-        lda     #<(entries + 3 * DEC_TO_TEXT)
-        sta     dec_to_text + 1
-        lda     #>(entries + 3 * DEC_TO_TEXT)
-        sta     dec_to_text + 2
 
         jsr     mem_table               ; the allocator, its heap t_heap
         lda     #<t_heap
@@ -136,7 +135,7 @@ _main:
 
         lda     #T_OWNER                ; an empty sheet, as init has it
         sta     owner
-        jsr     forget_bands
+        jsr     empty_sheet
         lda     #0
         sta     t_check
         sta     t_refuse
@@ -164,7 +163,7 @@ _main:
         jsr     read_file
         jsr     got
         bcs     @part
-        lda     io_failed
+        lda     why + 1
         beq     :+
         jmp     t_fail
 :
@@ -222,14 +221,10 @@ _main:
         beq     :+
         jmp     t_fail
 :
-        ldx     #BANDS - 1
-@unlocked:
-        lda     locks,x
+        jsr     t_locked
         beq     :+
         jmp     t_fail
 :
-        dex
-        bpl     @unlocked
 
         ; 6-7: A1 (its band out) edited as a click on the input line
         ; starts it, then put back as a click on a cell does: it holds what
@@ -313,15 +308,21 @@ _main:
 :
         ; 12-13: a longer text in A19, its band full and no block growing:
         ; an error shown, the text still being typed, the sum the same.
+        ; The band is filled first: B19 and C19 formulas as long as can be.
         inc     t_check
-        lda     cap_lo + 18 / BAND_ROWS
-        pha
-        lda     cap_hi + 18 / BAND_ROWS
-        pha
-        lda     len_lo + 18 / BAND_ROWS
-        sta     cap_lo + 18 / BAND_ROWS
-        lda     len_hi + 18 / BAND_ROWS
-        sta     cap_hi + 18 / BAND_ROWS
+        lda     #1
+        jsr     t_padded
+        lda     #2
+        jsr     t_padded
+        ldx     #18 / BAND_ROWS
+        ldy     len_lo,x
+        dey
+        tya
+        and     #GROW - 1
+        cmp     #GROW - (LONG - 3)      ; "119" is there now: no room for
+        bcs     :+                      ; the rest
+        jmp     t_fail
+:
         lda     mem_set_size + 1
         pha
         lda     mem_set_size + 2
@@ -349,10 +350,6 @@ _main:
         sta     mem_set_size + 2
         pla
         sta     mem_set_size + 1
-        pla
-        sta     cap_hi + 18 / BAND_ROWS
-        pla
-        sta     cap_lo + 18 / BAND_ROWS
         lda     t_refuse                ; shown, once
         ora     changed
         bne     @lost
@@ -390,6 +387,21 @@ _main:
 t_no_memory:
         sec
         rts
+
+; Puts a formula of 30 characters that is 19 into row 19, column A.
+t_padded:
+        sta     want_col
+        lda     #18
+        sta     want_row
+        ldx     #PADDED - 1
+        stx     edit_len
+@char:
+        lda     padded_text,x
+        sta     edit,x
+        dex
+        bpl     @char
+        jsr     enter_text
+        jmp     recalc
 
 t_pass:
         lda     #0

@@ -237,10 +237,6 @@ _main:
         sta     dec_base
         lda     #>entries
         sta     dec_base + 1
-        lda     #<(entries + 3 * DEC_TO_TEXT)
-        sta     dec_to_text + 1
-        lda     #>(entries + 3 * DEC_TO_TEXT)
-        sta     dec_to_text + 2
 
         jsr     mem_table               ; the allocator, its heap t_heap
         lda     #<t_heap
@@ -280,7 +276,6 @@ _main:
 
         lda     #T_OWNER                ; an empty sheet, as init has it
         sta     owner
-        jsr     forget_bands
         jsr     empty_sheet
         lda     sheet + V_STATE
         ora     #SF_FOCUSED

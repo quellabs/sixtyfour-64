@@ -26,6 +26,7 @@
 ; links: ../libraries/decimal ../tests/memtable memory kext zp document
 
         .include "../apps/calc64.s"
+        .include "calc64_bands.inc"
         .include "docwindow_env.inc"
 
         .export _main
@@ -139,6 +140,7 @@ t_first_drive: .res 1           ; the drive,
 t_first:    .res 1              ; and the name's first two characters
 t_second:   .res 1
 t_question: .res 3              ; message_box's text, and its buttons
+t_lock:     .res 1              ; t_locked's
 t_events:   .res 1              ; events the window's own class got
 t_out:      .res T_OUT
 t_heap:     .res HEAP
@@ -290,7 +292,7 @@ _main:
         jsr     t_run
         EXPECT  busy, 0
         EXPECT  t_parts, (T_FILE + T_PART - 1) / T_PART
-        EXPECT  io_failed, 0
+        EXPECT  why + 1, 0
         EXPECT  first_line, 0
         EXPECT  changed, 0
         EXPECT  t_errors, 0
@@ -320,8 +322,9 @@ _main:
         EXPECT  window + W_TITLE + 1, >saving_title
         EXPECT  commands + FILE_BYTE, $FF ^ FILE_BITS
         EXPECT  nest, 0                 ; no band stays entered between parts
-        EXPECT  locks, 0
-        EXPECT  locks + 1, 0
+        jsr     t_locked                ; or locked
+        sta     t_lock
+        EXPECT  t_lock, 0
 
         ; The rest: three parts, each where the one before ended, the
         ; last without more to come; what was written is the file read.
@@ -335,7 +338,9 @@ _main:
         EXPECT  window + W_TITLE, <title
         EXPECT  commands + FILE_BYTE, $FF
         EXPECT  nest, 0
-        EXPECT  locks + 1, 0
+        jsr     t_locked
+        sta     t_lock
+        EXPECT  t_lock, 0
         EXPECT  t_dialogs, 0            ; it has a name: none asked for
         SOURCE  t_file, T_FILE
         WRITTEN
@@ -562,7 +567,8 @@ _main:
         EXPECT  t_parts, 1
         EXPECT  t_cancels, 1
         EXPECT  t_errors, 1
-        EXPECT  io_failed, FAILED_SHEET
+        EXPECT  why, <not_sheet
+        EXPECT  why + 1, >not_sheet
         EXPECT  named, 0
         EXPECT  busy, 0
         jsr     t_named
@@ -580,7 +586,7 @@ _main:
         jsr     read_named
         jsr     t_run
         EXPECT  t_errors, 0
-        EXPECT  io_failed, 0
+        EXPECT  why + 1, 0
         EXPECT  name, 'S'
         jsr     t_reset
         jsr     save_file
@@ -598,7 +604,8 @@ _main:
         jsr     t_run
         EXPECT  t_parts, 1
         EXPECT  t_errors, 1
-        EXPECT  io_failed, FAILED_SHEET
+        EXPECT  why, <not_sheet
+        EXPECT  why + 1, >not_sheet
         EXPECT  first_line, 1
         EXPECT  named, 0
         DIFFER  band_hi, 0
@@ -611,7 +618,7 @@ _main:
         jsr     read_named
         jsr     t_run
         EXPECT  t_errors, 0
-        EXPECT  io_failed, 0
+        EXPECT  why + 1, 0
         EXPECT  dec_base, <entries
         EXPECT  dec_base + 1, >entries
         jsr     t_reset

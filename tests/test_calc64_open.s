@@ -144,7 +144,7 @@ _main:
         DOCUMENT t_long
         lda     #T_OWNER
         ldx     #0
-        jsr     init
+        jsr     t_start
         EXPECT  named, 0
         EXPECT  len_lo, 0
 
@@ -152,7 +152,7 @@ _main:
         ; window has the focus from here on: its boxes show.
         lda     #T_OWNER
         ldx     #9
-        jsr     init
+        jsr     t_start
         lda     #SF_FOCUSED
         sta     window + V_STATE
         EXPECT  busy, IO_READ
@@ -469,3 +469,35 @@ t_write_file:
         inc     t_saves
         lda     #IO_OK
         beq     t_replied               ; always
+
+        .segment "CODE"
+
+; ------------------------------------------------------------------------
+; Starts CALC64 (init) as when it was just loaded: the first time init's
+; code is kept, as its variables take its place; after that it is put back.
+; ------------------------------------------------------------------------
+t_start:
+        pha
+        ldy     #OVER_INIT - init - 1
+        lda     t_kept
+        bne     @back
+        inc     t_kept
+@keep:
+        lda     init,y
+        sta     t_init,y
+        dey
+        bpl     @keep
+        bmi     @start                  ; always
+@back:
+        lda     t_init,y
+        sta     init,y
+        dey
+        bpl     @back
+@start:
+        pla
+        jmp     init
+
+        .segment "BSS"
+
+t_kept:     .res 1
+t_init:     .res OVER_INIT - init
