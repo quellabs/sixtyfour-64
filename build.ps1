@@ -196,6 +196,22 @@ function Invoke-Tool([string]$exe, [string[]]$arguments) {
     }
 }
 
+# Links a program as an o65 file (cfg\program.cfg), after a link at a fixed
+# address (cfg\check.cfg) in which its assertions are checked: a wrong one
+# stops the build there. ld65's warnings that it cannot evaluate them for
+# the o65 file are left out.
+function Invoke-ProgramLink([string]$out, [string]$obj) {
+    Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\check.cfg'), '-o', $out, $obj)
+    $ErrorActionPreference = 'Continue'     # here only: ld65's warnings are no errors
+    & $ld65 '-C' (Join-Path $root 'cfg\program.cfg') '-o' $out $obj 2>&1 |
+        ForEach-Object { "$_" } |
+        Where-Object { $_ -notmatch 'Cannot evaluate this source code assertion|Note: The assert message is' } |
+        Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "ld65 failed ($LASTEXITCODE)"
+    }
+}
+
 $cc65Bin = Find-Tool 'ca65' @(
     $(if ($env:CC65_HOME) { Join-Path $env:CC65_HOME 'bin' }),
     (Join-Path $root 'tools\cc65\bin'))
@@ -488,7 +504,7 @@ function Find-TableEnd([byte[]]$table, [int]$at) {
 # loader skips them).
 function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$PackRest, [switch]$KeepOptions, [string]$Include = (Split-Path $src)) {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', $Include, '-o', $obj, $src)
-    Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\program.cfg'), '-o', $out, $obj)
+    Invoke-ProgramLink $out $obj
     if (-not $KeepOptions) {
         Remove-LinkerOptions $out
     }
