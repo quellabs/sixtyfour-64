@@ -5409,8 +5409,8 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
 
 ### For the adventure game (built 2026-12-28)
 
-The first game's engine ([its design](adventure.md)) asked what the kernel
-lacks. Two things, both small:
+The first game's engine (it and its design have a repository of their own,
+`sixtyfour-adventure`) asked what the kernel lacks. Two things, both small:
 
 - **Placed files** (`KIND_PLACED`, `src/io/o65.s`): a file's data goes
   where it was linked for, unpacked straight there. A room's picture (9 KB
@@ -5457,6 +5457,11 @@ hold:** the bus keeps interrupts off, and it came after line 98 in 2 to 5
 frames of a read on a 1541, 75 to 208 on a 1581. A game hides its picture
 then. **The 1581 is slower:** 10.3 to 10.7 s for the 15 blocks, for 7.0 to
 7.2 and then 5.1 to 5.5 on a 1541. Not tested: real machines.
+
+**The build** takes a main program from another repository: `-Programs`
+and `-BuildIn` ([A program elsewhere](programs.md)). Its disk leaves the
+desktop, the applications, the libraries and the widgets out: 541 blocks
+free on a 1541's disk with a small program and one picture, for 314.
 
 **Weighed and left:** reading fast with every sprite shown, and reading
 ahead in the background (a large piece of work, for a later game); a

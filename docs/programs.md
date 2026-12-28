@@ -34,6 +34,25 @@ shows the program's own splash while it starts, `boot/<name>/` when
 there is one, else the plain one (its name and a wait icon); `-Splash`
 chooses another.
 
+### A program elsewhere
+
+A game or another large program is better kept in a repository of its
+own. The build takes its folder:
+
+```
+..\sixtyfour-64\build.ps1 -Main GAME -Programs game -BuildIn build\disk
+```
+
+- `-Programs` is the folder with the main program's source, `GAME.s`
+  here; every `.s` in it is a main program. Its includes are found from
+  there.
+- Its subfolder `placed` has the program's [placed files](#placed-files),
+  each a `.s` with a line `; place: $5C00`, the address.
+- `-BuildIn` is the folder everything is written in, `sixtyfour64.d64`
+  and `.d81` too: this repository's `build` when not given.
+- The disk has the system, the extensions and these files alone: no
+  `DESKTOP`, application, library or widget.
+
 ## The zero page and registers
 
 The zero page is shared, at fixed addresses (`sdk/sixtyfour.inc`): the

@@ -18,6 +18,14 @@
 # moves every block that may move at every allocation, and checks the
 # heap round every call that changes it.
 #
+# -Programs names a folder outside this one, for a program with a
+# repository of its own (docs/programs.md, "A program elsewhere"): its
+# main programs (*.s), of which -Main is one, and in placed\ its placed
+# files, each with a line "; place: <address>". The disk then has the
+# system, the extensions and these alone: no DESKTOP, application,
+# library or widget. -BuildIn names the folder to build in, build when
+# not given.
+#
 # Tools: cc65 from $env:CC65_HOME, tools\cc65 or the PATH; VICE's c1541
 # from $env:VICE_HOME, C:\GTK3VICE-3.8-win64\bin or the PATH; exomizer
 # (built from its source, with its exodecrs\exodecrunch.s) from
@@ -27,12 +35,23 @@ param(
     [switch]$Test,
     [switch]$Debug,
     [string]$Main = 'DESKTOP',
-    [string]$Splash = ''
+    [string]$Splash = '',
+    [string]$Programs = '',
+    [string]$BuildIn = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root  = $PSScriptRoot
-$build = Join-Path $root 'build'
+# PowerShell's own idea of the current folder, which .NET does not share.
+function Get-FullPath([string]$path) {
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+}
+$build = $(if ($BuildIn) { Get-FullPath $BuildIn } else { Join-Path $root 'build' })
+$elsewhere = [bool]$Programs    # the main programs are not this folder's
+$Programs = $(if ($elsewhere) { Get-FullPath $Programs } else { Join-Path $root 'programs' })
+if ($elsewhere -and $Test) {
+    throw "the unit tests need the whole system: -Test goes without -Programs"
+}
 $sdk   = Join-Path $root 'sdk'
 $include = Join-Path $root 'src\include'   # the system's own include files
 
@@ -275,8 +294,8 @@ New-Item -ItemType Directory -Force $build | Out-Null
 
 # The main program the kernel starts, for src\kernel\mainprog.s.
 $Main = $Main.ToUpper()
-if ($Main -ne 'DESKTOP' -and -not (Test-Path (Join-Path $root "programs\$Main.s"))) {
-    throw "no main program $($Main): it is DESKTOP or one in programs"
+if (($elsewhere -or $Main -ne 'DESKTOP') -and -not (Test-Path (Join-Path $Programs "$Main.s"))) {
+    throw "no main program $($Main) in $Programs"
 }
 # The files the start reads besides SYSTEM and the extensions (which the
 # boot loader takes from the file SETTINGS on the disk), for its
@@ -603,27 +622,41 @@ foreach ($src in Get-ChildItem (Join-Path $root 'ext') -Filter '*.s') {
 # the splash screen. Packed, its relocation tables plain: unpacking them
 # would take a block of their size (some 4.5 KiB) while it loads, when
 # the heap is shortest, as the boot loader is in memory.
-$desktop = Join-Path $build 'desktop.o65'
-Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
-    '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
-Remove-LinkerOptions $desktop
-Add-IconOption $desktop (Join-Path $root 'src\desk\main.icn')
-Add-TagOption $desktop
-Pack-O65 $desktop
-$extensions += '-write', $desktop, 'desktop,u'
+if (-not $elsewhere) {
+    $desktop = Join-Path $build 'desktop.o65'
+    Invoke-Tool $ld65 (@('-C', (Join-Path $root 'cfg\desktop.cfg'),
+        '-m', (Join-Path $build 'desktop.map'), '-o', $desktop) + $deskObjects)
+    Remove-LinkerOptions $desktop
+    Add-IconOption $desktop (Join-Path $root 'src\desk\main.icn')
+    Add-TagOption $desktop
+    Pack-O65 $desktop
+    $extensions += '-write', $desktop, 'desktop,u'
+}
 
 # The other main programs (programs), each linked like DESKTOP but on
 # its own, packed (its relocation tables plain, as DESKTOP's), on the
 # disk as a USR file of its name.
-foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -ErrorAction SilentlyContinue) {
+foreach ($src in Get-ChildItem $Programs -Filter '*.s') {
     $obj = Join-Path $build ('main_' + $src.BaseName + '.o')
     $out = Join-Path $build ($src.BaseName.ToLower() + '.o65')
-    Invoke-Tool $ca65 @('-I', $sdk, '-o', $obj, $src.FullName)
+    Invoke-Tool $ca65 @('-I', $sdk, '-I', $Programs, '-o', $obj, $src.FullName)
     Invoke-Tool $ld65 @('-C', (Join-Path $root 'cfg\desktop.cfg'), '-o', $out, $obj)
     Remove-LinkerOptions $out
     Add-TagOption $out
     Pack-O65 $out
     $extensions += '-write', $out, ($src.BaseName.ToLower() + ',u')
+}
+
+# The placed files of a program elsewhere, packed whole, as USR files.
+foreach ($src in Get-ChildItem (Join-Path $Programs 'placed') -Filter '*.s' -ErrorAction SilentlyContinue) {
+    $line = Select-String -Path $src.FullName -Pattern '^;\s*place:\s*\$([0-9A-Fa-f]{4})\s*$' | Select-Object -First 1
+    if (-not $line) {
+        throw "$($src.FullName) has no line `"; place: `$<address>`""
+    }
+    $placed = Join-Path $build ($src.BaseName.ToLower() + '.plc')
+    Build-Program $src.FullName (Join-Path $build ('placed_' + $src.BaseName + '.o')) $placed -Pack -PackRest `
+        -Place ('0x' + $line.Matches[0].Groups[1].Value)
+    $extensions += '-write', $placed, ($src.BaseName.ToLower() + ',u')
 }
 
 # The applications, the libraries and the widgets, each on the disk as a
@@ -635,9 +668,13 @@ foreach ($src in Get-ChildItem (Join-Path $root 'programs') -Filter '*.s' -Error
 # which is the room that runs out first. The extensions are not packed
 # (yet): the extension manager reads their kind from the header, where
 # packing sets bit 7.
-$apps = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s')
-$libraries = @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
-    @(Get-ChildItem (Join-Path $root 'widgets') -Filter '*.s')
+$apps = @()
+$libraries = @()
+if (-not $elsewhere) {
+    $apps = @(Get-ChildItem (Join-Path $root 'apps') -Filter '*.s')
+    $libraries = @(Get-ChildItem (Join-Path $root 'libraries') -Filter '*.s' -ErrorAction SilentlyContinue) +
+        @(Get-ChildItem (Join-Path $root 'widgets') -Filter '*.s')
+}
 $shared = @()                   # the libraries and widgets, for the disk
 foreach ($src in $apps + $libraries) {
     $obj = Join-Path $build ('app_' + $src.BaseName + '.o')
