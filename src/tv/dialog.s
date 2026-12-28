@@ -9,8 +9,9 @@
         .include "commands.inc"
         .include "window.inc"
         .include "controls.inc"
+        .include "overlay.inc"
 
-        .export dialog_run, message_box, dialog_handle_event
+        .export dialog_run, message_box, dialog_handle_event, make_box
 
         .import dialog_class
         .importzp r1, self, target, event
@@ -19,6 +20,7 @@
         .import message, msg_info, end_modal, exec_view, insert
         .import clear_event, with_desktop, select_target, full_owner
         .import with_view
+        .import overlay                 ; overlay.s
         .import static_text_class, button_class, frame_class
 
         .segment "RODATA"
@@ -54,11 +56,6 @@ warning:        .byte " Warning ", 0
 error:          .byte " Error ", 0
 confirmation:   .byte " Confirm ", 0
 
-; The message box's views, in the order message_box inserts them.
-.define VIEWS box_text, box_button1, box_button2, box_button3
-views_low:      .lobytes VIEWS
-views_high:     .hibytes VIEWS
-
         .segment "DATA"
 
 ; The message box; sizes and places are set for each message. The
@@ -76,12 +73,14 @@ BUTTON_SIZE = box_button2 - box_button1
 
         .segment "BSS"
 
-flags:      .res 1              ; message_box's
-lines:      .res 1              ; the text's lines, and its longest one
-longest:    .res 1
-shown:      .res 1              ; where the buttons shown end
-command_at: .res 1              ; the next button's command, in commands
-column:     .res 1
+        OVERLAY OV_DIALOG
+        OV      flags, 1                ; message_box's
+        OV      lines, 1                ; the text's lines, and its longest one
+        OV      longest, 1
+        OV      shown, 1                ; where the buttons shown end
+        OV      command_at, 1           ; the next button's command, in commands
+        OV      column, 1
+        OVERLAY_END OV_CONTROLS
 
         .segment "CODE"
 
@@ -127,13 +126,6 @@ message_box:
         stx     longest
         bcs     @char                   ; always
 @measured:
-
-        ; The first time, when its frame is in no group yet, the box's
-        ; views are inserted.
-        lda     box + W_FRAME + V_OWNER + 1
-        bne     @made
-        jsr     make_box
-@made:
 
         ; Where the buttons shown end, where their commands start, and
         ; how wide they are.
@@ -281,9 +273,16 @@ dialog_run:
         lda     #CM_CANCEL
         rts
 
+        .segment "ONCE"
+
+; The message box's views, in the order message_box inserts them.
+.define VIEWS box_text, box_button1, box_button2, box_button3
+views_low:      .lobytes VIEWS
+views_high:     .hibytes VIEWS
+
 ; ------------------------------------------------------------------------
 ; Puts the message box together: its frame, then its text and buttons.
-; Keeps self.
+; Keeps self. Called as the desktop starts (desk.s).
 ; ------------------------------------------------------------------------
 make_box:
         lda     #<box
@@ -305,6 +304,8 @@ make_box:
         cpx     #1 + BUTTONS
         bne     @insert
         rts
+
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; A dialog's events (TDialog::handleEvent): in a modal one, the close box

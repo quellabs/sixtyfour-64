@@ -15,6 +15,7 @@
         .include "hw.inc"
         .include "event.inc"
         .include "view.inc"
+        .include "overlay.inc"
 
         .export screen_take, full_end, full_owner, font_take, font_build
 
@@ -23,6 +24,7 @@
         .import open_window, app_quit, error_box, pointer_set, look_set
         .import enable_all_commands
         .import arrow_again             ; app.s
+        .import overlay                 ; overlay.s
 
         .segment "DATA"
 
@@ -37,8 +39,10 @@ no_font:    .byte "The screen cannot be used:", KEY_RETURN
 
         .segment "BSS"
 
-window:     .res 2              ; screen_take's
-owner:      .res 1
+        OVERLAY OV_FULL
+        OV      window, 2               ; screen_take's
+        OV      owner, 1
+        OVERLAY_END OV_END
 
         .segment "CODE"
 

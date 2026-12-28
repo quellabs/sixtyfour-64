@@ -28,12 +28,14 @@
         .include "o65.inc"
         .include "hw.inc"
         .include "app.inc"
+        .include "overlay.inc"
 
 STATUS_I        = %00000100     ; interrupts off, in a status on the stack
 
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
+        .export add_text, cannot
         .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
         .export end_asked
         .export active_owner, slot_name_to_r1, arrow_again
@@ -43,7 +45,7 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .import nmi_later, heard        ; the kernel's; sound.s
         .import load_file, system_crash
         .import mem_dispose_owner, message_box, remove
-        .import set_state_of, draw_view, clear_event, put_command
+        .import clear_it_of, draw_view, clear_event, put_command
         .import call_method, the_desktop, root_view, system_menu, quit_text
         .import redraw_menu_bar, desk_run, default_menus
         .import use_list, skip_name, send_message
@@ -54,6 +56,7 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .import desk_open, select_target, desk_shell, with_desktop
         .import pop_self, each_view, target_method  ; view.s, group.s
         .import desk_first, r0_next     ; menu.s
+        .import overlay                 ; overlay.s
 
 NAME_MAX        = 16
 BOUNCE          = 15            ; frames in which RESTORE again is the same press
@@ -69,14 +72,14 @@ desk_handler: jmp   $0000       ; its routine for the desk's commands, or 0
 
 app_tag_lo: .res APPS_MAX       ; each slot's application: its tag, or a
 app_tag_hi: .res APPS_MAX       ; high byte of 0 when the slot is free
-owner:      .res 1              ; the application being started or ended
 argument:   .res 1              ; init gets it in X: app_open's, or 0
-app_drive:  .res 1              ; the drive the application is read from
-
-cannot:     .res 2 * NAME_MAX + 48 ; the message when one cannot start
-
 end_asked:  .res 1              ; app_nmi's: the application to end, or 0
-asked_at:   .res 1              ; ticks when it was asked
+
+        OVERLAY OV_APP
+        OV      owner, 1                ; the application being started or ended
+        OV      app_drive, 1            ; the drive the application is read from
+        OV      cannot, 2 * NAME_MAX + 48 ; the message when one cannot start
+        OVERLAY_END OV_SHAPE
 
         .segment "RODATA"
 
@@ -95,8 +98,8 @@ too_many:   .byte "Too many applications are", KEY_RETURN
 last_items: .byte 0, 0, 0, 0    ; the system menu's last: a line, and Quit
             .byte CM_QUIT, 'q', <quit_text, >quit_text
 
-        ; owns_target and active_owner take a group by its options' sign,
-        ; and the state before them.
+        ; owns_target takes a group by its options' sign, and active_owner
+        ; the state before them.
         .assert OF_GROUP = $80 && V_OPTIONS = V_STATE + 1, error
 
         .segment "HICODE"
@@ -330,11 +333,9 @@ read_app:
 ; @param r1  the name, ending in 0
 ; ------------------------------------------------------------------------
 make_stopped:
-        ldy     #0
-        jsr     add_name
         lda     #<stopped_text
         ldx     #>stopped_text
-        jsr     add_text
+        jsr     name_and
         jsr     add_crash_at
         lda     #<ended_text
         ldx     #>ended_text
@@ -346,11 +347,23 @@ make_stopped:
 ; @param r1  the name, ending in 0
 ; ------------------------------------------------------------------------
 make_message:
-        ldy     #0
-        jsr     add_name
         lda     #<cannot_text
         ldx     #>cannot_text
         ; fall through
+
+; ------------------------------------------------------------------------
+; Starts the message in cannot: a name, and a text after it (add_text).
+;
+; @param r1  the name, ending in 0
+; @param A   the text, low byte (X high byte)
+; @return Y  where the next goes
+; ------------------------------------------------------------------------
+name_and:
+        sta     r2
+        stx     r2 + 1
+        ldy     #0
+        jsr     add_name                ; X where the text goes
+        jmp     copy_text
 
 ; ------------------------------------------------------------------------
 ; Adds a text to the message in cannot, up to its 0 or "$" inclusive.
@@ -421,7 +434,7 @@ add_needs:
 ;
 ; @param r1  the name, ending in 0
 ; @param Y   where in cannot it goes
-; @return Y  where the 0 is
+; @return Y  where the 0 is (X too)
 ; ------------------------------------------------------------------------
 add_name:
         tya
@@ -483,7 +496,7 @@ open_window:
         sta     (target),y
 
         ; Its number is tried in its own record, which is not on the
-        ; desktop yet. A group there is a window (owns_target).
+        ; desktop yet.
         lda     #0
 @number:
         clc
@@ -498,14 +511,10 @@ open_window:
         jsr     desk_first
         beq     @numbered
 @view:
-        ldy     #V_OPTIONS
-        lda     (r0),y
-        bpl     @next                   ; no group
         ldy     #W_NUMBER
         lda     (r0),y
         cmp     (target),y
         beq     @number                 ; taken: the next one, from A
-@next:
         jsr     r0_next
         bne     @view
 @numbered:
@@ -699,10 +708,7 @@ end_app:
 ; frees its memory and slot, and takes it off the system menu. Keeps self.
 ; ------------------------------------------------------------------------
 remove_app:
-        lda     owner
-        jsr     full_end                ; before anything is drawn
-        ldy     owner                   ; nor may its hooks draw any more
-        jsr     hooks_end
+        jsr     screen_back             ; before anything is drawn
         lda     owner
         cmp     desk_owner
         bne     @window
@@ -745,6 +751,16 @@ remove_app:
         jmp     build_menu
 
 ; ------------------------------------------------------------------------
+; Takes the screen back from the application owner, and ends its frame
+; hooks: they may draw, or be where it stopped.
+; ------------------------------------------------------------------------
+screen_back:
+        lda     owner
+        jsr     full_end
+        ldy     owner
+        jmp     hooks_end
+
+; ------------------------------------------------------------------------
 ; Takes target off the desktop. Keeps self and target.
 ; ------------------------------------------------------------------------
 desk_remove:
@@ -762,8 +778,7 @@ remove_modal:
         lda     (target),y
         and     #SF_MODAL               ; A is SF_MODAL if it is
         beq     not_removed
-        ldx     #0
-        jsr     set_state_of
+        jsr     clear_it_of
         jmp     remove_it
 
 ; ------------------------------------------------------------------------
@@ -807,10 +822,7 @@ active_owner:
         jsr     desk_first
         beq     @done
 @view:
-        ldy     #V_OPTIONS
-        lda     (r0),y
-        bpl     @next                   ; no group
-        dey                             ; V_STATE
+        dey                             ; V_STATE, from V_OPTIONS
         lda     (r0),y
         and     #SF_SELECTED
         beq     @next
@@ -951,7 +963,8 @@ app_nmi:
 @once_more:
         lda     ticks
         sec
-        sbc     asked_at
+@asked_at:
+        sbc     #0
         cmp     #BOUNCE
         bcc     @look
         ldy     end_asked
@@ -959,7 +972,7 @@ app_nmi:
         tya
         ora     #OWNER_FIRST_APP        ; a slot, or its owner
         tay
-        jmp     app_break
+        bne     app_break               ; always
 @go_on:
         pla
         tay
@@ -967,6 +980,8 @@ app_nmi:
         tax
         pla
         rti
+
+asked_at = @asked_at + 1                ; ticks when it was asked
 
 ; ------------------------------------------------------------------------
 ; Tells whether the interrupt came in the code of an application: in the
@@ -1149,10 +1164,7 @@ app_stop:
         pla
         bne     @say
         jsr     make_stopped
-        lda     owner                   ; its characters may not be letters
-        jsr     full_end
-        ldy     owner                   ; it may have stopped in a frame hook
-        jsr     hooks_end
+        jsr     screen_back             ; its characters may not be letters
 
         ; The error page, interrupts on (the keys come through them).
         cli
@@ -1163,11 +1175,9 @@ app_stop:
 
 @say:
         pha
-        ldy     #0
-        jsr     add_name
         lda     #<out_text
         ldx     #>out_text
-        jsr     add_text
+        jsr     name_and
         pla
         lsr                             ; C set: STOP_NO_ROOM
         .assert STOP_NO_ROOM = 1 && STOP_NO_FILE = 2, error, "app_stop's lsr"

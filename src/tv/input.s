@@ -9,6 +9,7 @@
         .include "event.inc"
         .include "view.inc"
         .include "controls.inc"
+        .include "overlay.inc"
 
         .export draw_input_line, input_handle_event, input_set_state
 
@@ -19,12 +20,16 @@
         .import fill_row, write_first_row, mark_end     ; view.s
         .import mouse_rel, rel_x, focus_set_state
         .import cursor_start, cursor_stop, cursor_on, cursor_at
+        .import is_focused              ; group.s
+        .import overlay                 ; overlay.s
 
         .segment "BSS"
 
-len:    .res 1                  ; working copies of IL_LEN and IL_POS
-pos:    .res 1
-pos_offset: .res 1              ; the cursor's offset in self
+        OVERLAY OV_INPUT
+        OV      len, 1                  ; working copies of IL_LEN and IL_POS
+        OV      pos, 1
+        OV      pos_offset, 1           ; the cursor's offset in self
+        OVERLAY_END OV_SEG
 
         .segment "CODE"
 
@@ -34,9 +39,7 @@ pos_offset: .res 1              ; the cursor's offset in self
 ; ------------------------------------------------------------------------
 draw_input_line:
         ldx     #COLOR_LIGHTBLUE
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_FOCUSED
+        jsr     is_focused              ; keeps X
         beq     @ink
         ldx     #COLOR_WHITE
 @ink:

@@ -16,6 +16,7 @@
         .include "event.inc"
         .include "commands.inc"
         .include "app.inc"
+        .include "overlay.inc"
 
         .export timer_set, timer_deliver, timer_forget, timers_free
         .export every                   ; for the tests
@@ -25,6 +26,7 @@
         .import desk_first, active_owner, full_owner
         .import with_view, message, msg_info
         .import bits                    ; program.s: a byte with bit n set
+        .import overlay                 ; overlay.s
 
         .assert APPS_MAX <= 8, error, "busy has a bit for each slot"
 
@@ -37,9 +39,11 @@ from_low:   .res APPS_MAX       ; ticks at the last one
 from_high:  .res APPS_MAX
 busy:       .res 1              ; a bit for each slot handling one
 slot:       .res 1              ; the slot looked at last
-now:        .res 2              ; ticks
-view:       .res 2              ; timer_set's
-frames:     .res 1
+
+        OVERLAY OV_TIMER
+        OV      now, 2                  ; ticks
+        OV      view, 2                 ; timer_set's
+        OVERLAY_END OV_FULL
 
         .segment "CODE"
 
@@ -67,13 +71,16 @@ timer_set:
         sta     view_low,x
         lda     view + 1
         sta     view_high,x
-        lda     frames
+@frames:
+        lda     #0
         sta     every,x
         jsr     read_ticks
         jsr     note_time
         clc
 @not:
         rts
+
+frames = @frames + 1                    ; how many
 
 ; ------------------------------------------------------------------------
 ; Stops the timer of an application that ends.
@@ -171,7 +178,7 @@ in_dialog:
         tya
         pha
         jsr     desk_first
-        beq     @no                     ; no view at all
+        beq     @no                     ; no window at all
         ldy     #V_STATE
         lda     (r0),y
         and     #SF_MODAL

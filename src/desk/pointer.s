@@ -48,31 +48,22 @@ mouse_event: .res EVENT_SIZE    ; the mouse event last sent: its cell is
                                 ; the one the main program was told
 auto_wait:   .res 1             ; frames until the next EV_MOUSE_AUTO
 double:      .res 1             ; BUTTON_DOUBLE for the press being sent, or 0
-last_down:   .res 1             ; ticks at the last press
-last_column: .res 1             ; and its cell
-last_row:    .res 1
 
         .segment "RODATA"
 
-; The pointer: an arrow, 24 by 21 pixels, 3 bytes a row.
-pointer_shape:
-        .byte   $80,0,0, $C0,0,0, $E0,0,0, $F0,0,0, $F8,0,0, $FC,0,0
-        .byte   $FE,0,0, $FF,0,0, $F8,0,0, $D8,0,0, $8C,0,0, $0C,0,0
-        .byte   $06,0,0, $06,0,0
-        .res    7 * 3, 0
+; The built-in shapes, by their POINTER_ numbers: the left 16 pixels of
+; each one's first SHAPE_ROWS rows; there is nothing in the others.
+SHAPE_ROWS  = 15
+shapes:
+        ; An arrow.
+        .assert POINTER_ARROW = 0 && POINTER_BUSY = 1 && POINTER_SHAPES = 2, error, "shapes' order"
+        .byte   $80,0, $C0,0, $E0,0, $F0,0, $F8,0, $FC,0, $FE,0, $FF,0
+        .byte   $F8,0, $D8,0, $8C,0, $0C,0, $06,0, $06,0, 0,0
+        ; An hourglass, 11 pixels wide, its corner at the arrow's tip.
+        .byte   $FF,$E0, $80,$20, $40,$40, $5F,$40, $2E,$80, $15,$00, $0A,$00, $04,$00
+        .byte   $0A,$00, $11,$00, $24,$80, $4A,$40, $5F,$40, $BF,$A0, $FF,$E0
 
-; The hourglass: 11 by 15 pixels from the top left, the arrow's tip.
-busy_shape:
-        .byte   $FF,$E0,0, $80,$20,0, $40,$40,0, $5F,$40,0, $2E,$80,0
-        .byte   $15,$00,0, $0A,$00,0, $04,$00,0, $0A,$00,0, $11,$00,0
-        .byte   $24,$80,0, $4A,$40,0, $5F,$40,0, $BF,$A0,0, $FF,$E0,0
-        .res    6 * 3, 0
-
-; The built-in shapes, by their POINTER_ numbers.
-shape_lo:   .byte   <pointer_shape, <busy_shape
-shape_hi:   .byte   >pointer_shape, >busy_shape
-
-        .segment "CODE"
+        .segment "ONCE"
 
 ; ------------------------------------------------------------------------
 ; Takes sprite 0 (in front of the others) for the pointer, centres it,
@@ -109,6 +100,8 @@ pointer_init:
         ldy     #HOOK_BOTH
         jmp     frame_hook
 
+        .segment "CODE"
+
 ; ------------------------------------------------------------------------
 ; Gives the pointer a shape (jump table), built in or the program's own.
 ; It shows at once and stays until changed; the arrow comes back when an
@@ -124,24 +117,45 @@ pointer_set:
         cmp     #POINTER_SHAPES
         bcs     @done
         tax
-        lda     shape_lo,x
-        sta     @from + 1
-        lda     shape_hi,x
-        bne     @high                   ; never page 0
+        beq     @built_in
+        ldx     #2 * SHAPE_ROWS         ; the second one's place
+@built_in:
+        tya
+        pha
+        ldy     #0
+@row:
+        lda     shapes,x                ; two bytes of a row, and a 0
+        sta     POINTER_SPRITE,y
+        inx
+        iny
+        lda     shapes,x
+        sta     POINTER_SPRITE,y
+        inx
+        iny
+        lda     #0
+@blank:
+        sta     POINTER_SPRITE,y
+        iny
+        cpy     #3 * SHAPE_ROWS
+        bcc     @row
+        cpy     #63                     ; the rows after them
+        bcc     @blank
+        pla
+        tay
+@done:
+        rts
+
 @own:
         lda     r1
         sta     @from + 1
         lda     r1 + 1
-@high:
         sta     @from + 2
-
         ldx     #63 - 1
 @from:
         lda     $FFFF,x
         sta     POINTER_SPRITE,x
         dex
         bpl     @from
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -282,17 +296,20 @@ send:
 double_click:
         lda     ticks
         sec
-        sbc     last_down
+last_down = * + 1                       ; ticks at the last press
+        sbc     #0
         asl     a
-        bcs     @first
+        bcs     first_press
         cmp     FRAME_RATE
-        bcs     @first
+        bcs     first_press
         lda     column
-        cmp     last_column
-        bne     @first
+last_column = * + 1                     ; and its cell
+        cmp     #0
+        bne     first_press
         lda     cell_row
-        cmp     last_row
-        bne     @first
+last_row = * + 1                        ; and row
+        cmp     #0
+        bne     first_press
         lda     #BUTTON_DOUBLE
         sta     double
         lda     FRAME_RATE              ; half a second back: the next is no
@@ -301,7 +318,7 @@ double_click:
         sec
         adc     ticks
         .byte   $2C                     ; BIT abs (RAM): skips the LDA below
-@first:
+first_press:
         lda     ticks
         sta     last_down               ; and its cell (on a double, the same)
         lda     column

@@ -17,6 +17,7 @@
         .include "charset.inc"
         .include "view.inc"
         .include "rect.inc"
+        .include "overlay.inc"
 
         .export buf_fill, buf_text
         .import buf_code, buf_color, buf_at     ; shared.s
@@ -25,10 +26,11 @@
         .export flip_cell
         .export owner_x                 ; owner_y after it (window.s)
         .export full_screen
-        .export outline, invert_outline, row_low, row_high
+        .export outline, invert_outline, row_at
 
         .importzp r0, r1, r2, r3, self, vector
         .import rect_intersect, rect_empty, call_method
+        .import overlay                 ; overlay.s
 
 SCREEN_COLUMNS  = 40
 SCREEN_ROWS     = 25
@@ -47,42 +49,44 @@ FRONT_MAX       = 24            ; views in front of one, at most
 
         .segment "BSS"
 
-
 paint_area: .res RECT_SIZE      ; the part being drawn
-vrect:      .res RECT_SIZE      ; a view's rectangle on the screen
 
-origin_x:   .res 1              ; view_origin's result
-origin_y:   .res 1
-owner_x:    .res 1              ; the origin of the current level's owner
-owner_y:    .res 1
+        ; Scratch (overlay.inc).
+        OVERLAY OV_DRAW
+        OV      vrect, RECT_SIZE        ; a view's rectangle on the screen
+
+        OV      origin_x, 1             ; view_origin's result
+        OV      origin_y, 1
+        OV      owner_x, 1              ; the origin of the current level's owner
+        OV      owner_y, 1
 
         ; cut_span reaches these from clip by X: keep them in this order.
-clip:       .res RECT_SIZE      ; where write_row may write
-lo:         .res 1              ; the columns written: lo to hi - 1
-row:        .res 1              ; the screen row being written
-hi:         .res 1
-row_end:    .res 1              ; cut_span's other result for row
-mark_a:     .res 1              ; mark_columns' columns, cut
-mark_bits:  .res 1              ; and its bits
-mark_b:     .res 1
+        OV      clip, RECT_SIZE         ; where write_row may write
+        OV      lo, 1                   ; the columns written: lo to hi - 1
+        OV      row, 1                  ; the screen row being written
+        OV      hi, 1
+        OV      row_end, 1              ; cut_span's other result for row
+        OV      mark_a, 1               ; mark_columns' columns, cut
+        OV      mark_bits, 1            ; and its bits
+        OV      mark_b, 1
 
-base:       .res 1              ; the screen column of buffer cell 0
-mask:       .res SCREEN_COLUMNS ; SHADED and HIDDEN, by column
+        OV      base, 1                 ; the screen column of buffer cell 0
+        OV      mask, SCREEN_COLUMNS    ; SHADED and HIDDEN, by column
 
-front_ax:   .res FRONT_MAX      ; the front list: screen rectangles of the
-front_ay:   .res FRONT_MAX      ; views in front that reach into clip
-front_bx:   .res FRONT_MAX
-front_by:   .res FRONT_MAX
-front_sh:   .res FRONT_MAX      ; not 0 when it casts a shadow
-front_count: .res 1
-entry:      .res 1              ; build_mask's place in the list
+        OV      front_ax, FRONT_MAX     ; the front list: screen rectangles of the
+        OV      front_ay, FRONT_MAX     ; views in front that reach into clip
+        OV      front_bx, FRONT_MAX
+        OV      front_by, FRONT_MAX
+        OV      front_sh, FRONT_MAX     ; not 0 when it casts a shadow
+        OV      front_count, 1
+        OV      entry, 1                ; build_mask's place in the list
 
-outline:    .res RECT_SIZE      ; invert_outline's rectangle
-cell_y:     .res 1              ; invert_outline's row
+        OV      outline, RECT_SIZE      ; invert_outline's rectangle
+        OV      cell_y, 1               ; invert_outline's row
 
-fill_code:  .res 1              ; buf_fill's and buf_text's arguments
-fill_color: .res 1
-count:      .res 1
+        OV      fill_color, 1
+        OV      count, 1
+        OVERLAY_END OV_DIRTY
 
         .if lo - clip <> 4 || row - lo <> 1 || hi - lo <> 2
         .error "cut_span needs lo, row and hi 4, 5 and 6 bytes after clip"
@@ -95,15 +99,6 @@ count:      .res 1
 
 full_screen:
         .byte   0, 0, SCREEN_COLUMNS, SCREEN_ROWS
-
-row_low:
-        .repeat SCREEN_ROWS, r
-        .byte   <(SCREEN + r * SCREEN_COLUMNS)
-        .endrepeat
-row_high:
-        .repeat SCREEN_ROWS, r
-        .byte   >(SCREEN + r * SCREEN_COLUMNS)
-        .endrepeat
 
         .segment "CODE"
 
@@ -190,7 +185,8 @@ buf_text:
         lda     (r0),y
         beq     @done
         and     #$FF ^ REVERSED
-        ora     fill_code
+@fill_code:
+        ora     #0
         sta     buf_code,x
         lda     fill_color
         sta     buf_color,x
@@ -199,6 +195,9 @@ buf_text:
         bne     @char
 @done:
         stx     buf_at
+
+fill_code = @fill_code + 1              ; buf_fill's and buf_text's arguments
+
 no_cells:                               ; write_row's way out
         rts
 
@@ -266,7 +265,9 @@ build_mask:
 ; HIDDEN cells are left, SHADED ones written reversed in the shadow colour.
 ; ------------------------------------------------------------------------
 put_cells:
-        jsr     row_pointers
+        ldx     row
+        lda     #0
+        jsr     row_at
 
         ; Screen column Y reads buffer cell X, Y less base.
         ldy     lo
@@ -298,18 +299,44 @@ put_cells:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r0 and r1 at row in screen and colour RAM.
+; Points r0 and r1 at a cell in screen and colour RAM. Its row times 40 is
+; worked out: 5 times, then 8 times, SCREEN's high byte with it in r0's.
+; aim does so for column 0, unless the row is not on the screen. Keeps X
+; and Y.
+;
+; @param A  the column (row_at)
+; @param X  the row
+; @return C  set when the row is not on the screen (aim)
 ; ------------------------------------------------------------------------
-row_pointers:
-        ldx     row
-        lda     row_low,x
+aim:
+        cpx     #SCREEN_ROWS            ; unsigned: below 0 is above 127
+        bcs     aimed
+        lda     #0
+row_at:
+        .assert <SCREEN = 0 && (>SCREEN) & 7 = 0, error, "row_at's r0"
+        sta     r1
+        lda     #>SCREEN / 8
+        sta     r0+1
+        stx     r0
+        txa
+        asl     a
+        asl     a
+        adc     r0                      ; no carry so far
+        asl     a
+        rol     r0+1
+        asl     a
+        rol     r0+1
+        asl     a
+        rol     r0+1                    ; leaves C clear
+        adc     r1
         sta     r0
         sta     r1
-        lda     row_high,x
+        lda     r0+1
+        adc     #0
         sta     r0+1
-        clc
         adc     #>(COLOR_RAM - SCREEN)
         sta     r1+1
+aimed:
         rts
 
 ; ------------------------------------------------------------------------
@@ -704,7 +731,8 @@ flip_test:
 flip:
         ldx     clip + RECT_AY
         stx     row
-        jsr     row_pointers
+        lda     #0
+        jsr     row_at
         ldy     clip + RECT_AX
         sty     lo
         sty     base
@@ -753,6 +781,8 @@ flip_cell:
 ; Reverses the on-screen cells along the edge of outline, as the Mac's XOR
 ; drag outline; doing it again puts them back. The rectangle must be at
 ; least 2 by 2, or a cell would be reversed twice.
+;
+; @return Z  set
 ; ------------------------------------------------------------------------
 invert_outline:
         ldx     outline + RECT_AY
@@ -764,9 +794,11 @@ invert_outline:
         ; The sides, between the bottom and top lines, going up.
 @side:
         dec     cell_y
-        lda     cell_y
-        cmp     outline + RECT_AY
+        ldx     cell_y
+        cpx     outline + RECT_AY
         beq     @done
+        jsr     aim
+        bcs     @side
         ldy     outline + RECT_AX
         jsr     invert_at
         ldy     outline + RECT_BX
@@ -783,29 +815,26 @@ invert_outline:
 ; ------------------------------------------------------------------------
 invert_line:
         stx     cell_y
+        jsr     aim
+        bcs     @done
         ldy     outline + RECT_AX
 @cell:
         jsr     invert_at
         iny
         cpy     outline + RECT_BX
         bne     @cell
+@done:
         rts
 
 ; ------------------------------------------------------------------------
-; Reverses one cell in row cell_y, if it is on the screen. Keeps Y.
+; Reverses one cell of the row r0 points at, if its column is on the
+; screen. Keeps Y.
 ;
 ; @param Y  its column, signed
 ; ------------------------------------------------------------------------
 invert_at:
         cpy     #SCREEN_COLUMNS         ; unsigned: below 0 is above 127
         bcs     @done
-        ldx     cell_y
-        cpx     #SCREEN_ROWS
-        bcs     @done
-        lda     row_low,x
-        sta     r0
-        lda     row_high,x
-        sta     r0+1
         lda     (r0),y
         eor     #REVERSED
         sta     (r0),y

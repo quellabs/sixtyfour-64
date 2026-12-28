@@ -6,6 +6,7 @@
 
         .include "rect.inc"
         .include "view.inc"
+        .include "overlay.inc"
 
         .export mark_dirty, mark_new, new_part
         .export dirty, dirty_count
@@ -13,22 +14,24 @@
         .importzp r0, r1
         .import rect_intersect, rect_union, rect_empty, rect_area
         .import full_screen
+        .import overlay                 ; overlay.s
 
 PARTS = 4
 
         .segment "BSS"
 
-dirty:       .res PARTS * RECT_SIZE
-dirty_count: .res 1
+dirty_count: .res 1             ; 0 whenever a menu opens
 
-new_part:    .res RECT_SIZE
-joined:      .res RECT_SIZE     ; a waiting part and the new one together
-part:        .res 1             ; a waiting part's offset in dirty
-end_offset:  .res 1             ; the offset after the last
-new_area:    .res 2
-waste:       .res 2
-best:        .res 1             ; the part that wastes least
-best_waste:  .res 2
+        OVERLAY OV_DIRTY
+        OV      dirty, PARTS * RECT_SIZE
+        OV      new_part, RECT_SIZE
+        OV      joined, RECT_SIZE       ; a waiting part and the new one together
+        OV      part, 1                 ; a waiting part's offset in dirty
+        OV      end_offset, 1           ; the offset after the last
+        OV      new_area, 2
+        OV      waste, 2
+        OV      best_waste, 2
+        OVERLAY_END OV_GROUP
 
         .segment "CODE"
 
@@ -157,7 +160,8 @@ mark_new:
         ldx     dirty_count
         cpx     #PARTS
         bcc     @append
-        lda     best
+@best:
+        lda     #0
         sta     part
 
 @merge:
@@ -193,3 +197,5 @@ mark_new:
         bne     @store
         inc     dirty_count
         rts
+
+best = @best + 1                        ; the part that wastes least

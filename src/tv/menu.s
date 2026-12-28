@@ -17,6 +17,7 @@
         .include "commands.inc"
         .include "window.inc"
         .include "menu.inc"
+        .include "overlay.inc"
 
         .export menu_bar_class, the_menu_bar, the_desktop, default_menus
         .export text_length
@@ -28,9 +29,10 @@
         .import with_view, fill_row, write_first_row    ; view.s
         .import view_set_state, view_change_bounds, view_valid, view_shutdown
         .import clear_event, draw_view, put_event, take_event, redraw
-        .import command_enabled
+        .import command_enabled, command_event  ; program.s
         .import buf_at, buf_fill, buf_code, buf_color, write_row
-        .import row_low, row_high, full_owner
+        .import row_at, full_owner
+        .import overlay                 ; overlay.s
 
 NONE            = $FF           ; no menu open, no item chosen
 BOX_W_MAX       = 24            ; the widest a box may be
@@ -40,7 +42,7 @@ BOX_Y           = 1             ; the box's top row, under the bar
 
         .segment "RODATA"
 
-        ; active_list takes a group by its options' sign.
+        ; r0_next takes a group by its options' sign.
         .assert OF_GROUP = $80, error
 
 menu_bar_class:
@@ -91,7 +93,6 @@ box_x:         .res 1           ; the box on the screen, frame included
 box_w:         .res 1
 box_h:         .res 1
 fresh:         .res 1           ; the button went down on the title just opened
-keyboard:      .res 1           ; the menu was opened with the keys
 column:        .res 1           ; scratch
 count:         .res 1
 width:         .res 1
@@ -99,9 +100,9 @@ ink:           .res 1           ; an item's colour
 item_x:        .res 1           ; item_enabled's
 direction:     .res 1           ; step_selection's
 item_row:      .res 1           ; draw_item's
-restoring:     .res 1           ; copy_box's: not 0 to put the cells back
-saved_code:    .res SAVE_SIZE   ; the cells under the box and its shadow
-saved_color:   .res SAVE_SIZE
+saved_code     = overlay + OV_CELLS ; the cells under the box and its shadow
+saved_color    = saved_code + SAVE_SIZE
+        .assert OV_CELLS_SIZE = 2 * SAVE_SIZE, error, "overlay.inc's size"
 
         .segment "DATA"
 
@@ -205,11 +206,8 @@ active_list:
         jsr     desk_first
         beq     @done
 
-        ; Front to back: a group with a list?
+        ; Front to back: one with a list?
 @view:
-        ldy     #V_OPTIONS
-        lda     (r0),y
-        bpl     @next                   ; OF_GROUP
         ldy     #W_MENU + 1
         lda     (r0),y
         beq     @next
@@ -225,11 +223,12 @@ active_list:
         rts
 
 ; ------------------------------------------------------------------------
-; Points r0 at the desktop's frontmost view (desk_first), or at the view
-; behind the one it is at (r0_next): for going through the desktop's
-; views with nothing but r0. Changes X and Y.
+; Points r0 at the desktop's frontmost window (desk_first), or at the one
+; behind the one it is at (r0_next): for going through the windows with
+; nothing but r0. A group there is a window or a dialog. Changes X.
 ;
 ; @return Z  set when there is none (A, r0's high byte, is then 0)
+; @return Y  V_OPTIONS when there is one
 ; ------------------------------------------------------------------------
 desk_first:
         lda     the_desktop
@@ -246,6 +245,11 @@ r0_next:
         lda     (r0),y                  ; 0 only for none: no view is in
         sta     r0+1                    ; page 0
         stx     r0
+        beq     @done
+        ldy     #V_OPTIONS
+        lda     (r0),y
+        bpl     r0_next                 ; OF_GROUP
+@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -469,7 +473,8 @@ shortcut:
         pla
         ldx     item_x
         ldy     width
-        bcs     command_event
+        bcc     @next_item
+        jmp     command_event
 @next_item:
         iny
         iny
@@ -481,20 +486,6 @@ shortcut:
         inx
         bne     @menu                   ; always
 @done:
-        rts
-
-; ------------------------------------------------------------------------
-; Makes event EV_COMMAND, with no info.
-;
-; @param A  the command
-; ------------------------------------------------------------------------
-command_event:
-        sta     event + EVENT_COMMAND
-        lda     #EV_COMMAND
-        sta     event + EVENT_TYPE
-        lda     #0
-        sta     event + EVENT_INFO
-        sta     event + EVENT_INFO + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -781,9 +772,12 @@ open_menu:
         lda     #NONE
         sta     selected
         jsr     draw_box
-        lda     keyboard
+@keyboard:
+        lda     #0
         beq     step_done
         ; 1: falls through to step_selection, down to the first.
+
+keyboard = @keyboard + 1                ; the menu was opened with the keys
 
 ; ------------------------------------------------------------------------
 ; Moves the highlight to the next enabled item up or down, wrapping.
@@ -1025,28 +1019,9 @@ point_at_box_row:
 point_at_box_screen:
         clc
         adc     #BOX_Y
-        ; Falls through to point_at_row.
-
-; ------------------------------------------------------------------------
-; Points r0 and r1 at row A, column box_x, in screen and colour RAM.
-; Leaves X the row.
-;
-; @param A  the row
-; ------------------------------------------------------------------------
-point_at_row:
         tax
-        lda     row_low,x
-        clc
-        adc     box_x
-        sta     r0
-        sta     r1
-        lda     row_high,x
-        adc     #0
-        sta     r0+1
-        clc
-        adc     #>(COLOR_RAM - SCREEN)
-        sta     r1+1
-        rts
+        lda     box_x
+        jmp     row_at                  ; keeps X
 
 ; ------------------------------------------------------------------------
 ; Puts back the cells saved under the box.
@@ -1074,7 +1049,8 @@ copy_box:
 @row:
         jsr     point_at_box_row        ; X the next row
         ldy     box_w
-        lda     restoring
+@restoring:
+        lda     #0
         bne     @back
 @save:
         lda     (r0),y
@@ -1097,6 +1073,8 @@ copy_box:
         bcc     @row
         beq     @row                    ; the shadow's row too
         rts
+
+restoring = @restoring + 1              ; copy_box's: not 0 to put the cells back
 
 ; ------------------------------------------------------------------------
 ; Draws the box: its frame, every item, and its shadow.

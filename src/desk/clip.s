@@ -49,7 +49,7 @@ length:     .res 4              ; clip_new's arguments, the sizes in the
 own         = length + 2        ; header's order
 type:       .res 1
 
-        .segment "CODE"
+        .segment "ONCE"
 
 ; ------------------------------------------------------------------------
 ; Finds the memory KEXT, if there is one. The clipboard is empty. Called
@@ -60,9 +60,9 @@ clip_start:
         sta     clip_type
         lda     #KIND_MEMORY
         jsr     kext_find
-        bcs     none
+        bcs     @found
         cpy     #XM_VERSION
-        bcc     none
+        bcc     @found
         stx     r0 + 1
         ldx     #0
         adc     #3 * XM_ALLOC - 1       ; C set
@@ -77,14 +77,19 @@ clip_start:
         inx
         inx
         cpx     #XM_END
-        beq     found
+        beq     @found
         tya
         clc
         adc     #3
         jmp     @entry
-none:
+@found:
+        rts
+
+        .segment "CODE"
+
+none:                                   ; the KEXT's entries without one
         sec
-found:
+no_room:                                ; clip_new's way out, C set
         rts
 
 ; ------------------------------------------------------------------------
@@ -115,9 +120,9 @@ clip_new:
         tay
         lda     length + 1
         adc     own + 1
-        bcs     none
+        bcs     no_room
         cmp     #>HEAP_END
-        bcs     none
+        bcs     no_room
         tax
         tya
         adc     #CL_DATA                ; C clear
@@ -127,7 +132,7 @@ clip_new:
         sta     fresh_size
         stx     fresh_size + 1
         jsr     new_block
-        bcs     none
+        bcs     no_room
         sta     fresh
         stx     fresh + 1
         jsr     mem_lock

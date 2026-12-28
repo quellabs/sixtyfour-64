@@ -6,7 +6,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: seg zp
+; links: seg zp ../tests/overlay
 
         .include "event.inc"
         .include "commands.inc"
@@ -19,9 +19,10 @@
         .export lib_find, lib_use, lib_release, mem_owner_of
         .export message_box, pointer_set, full_owner
         .export app_tag_lo, app_tag_hi, app_brk, app_stop, app_break, crash_at
+        .export add_text, cannot
         .exportzp target, vector
         .import _exit, seg_call, seg_hold, seg_let_go, seg_forget
-        .importzp r0, r1, r3, event
+        .importzp r0, r1, r2, r3, event
 
 SLOT            = 2
 
@@ -42,6 +43,7 @@ got:        .res 5              ; A, X, Y, the flags, r3 + 1
 app_tag_lo: .res APPS_MAX
 app_tag_hi: .res APPS_MAX
 crash_at:   .res 2
+cannot:     .res 80             ; the message (app.s)
 stack:      .res 1
 users:      .res 4              ; by the segment's number
 finds:      .res 1
@@ -379,6 +381,25 @@ wrong_text:
 
 pointer_set:
         inc     shapes
+        rts
+
+; app.s's: a text, up to its 0, to where Y says in cannot.
+add_text:
+        sta     r2
+        stx     r2 + 1
+        tya
+        tax
+        ldy     #0
+@char:
+        lda     (r2),y
+        sta     cannot,x
+        beq     @done
+        inx
+        iny
+        bne     @char                   ; always
+@done:
+        txa
+        tay
         rts
 
 app_stop:

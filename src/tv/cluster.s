@@ -9,6 +9,7 @@
         .include "event.inc"
         .include "view.inc"
         .include "controls.inc"
+        .include "overlay.inc"
 
         .export draw_cluster, cluster_handle_event
 
@@ -21,10 +22,14 @@
         .import mark_ink, mark_hot, mark_bits, mark_end, focus_set_state
 
         .import bits                    ; program.s: a byte with bit n set
+        .import is_focused              ; group.s
+        .import overlay                 ; overlay.s
 
         .segment "BSS"
 
-item:   .res 1                  ; the item being drawn or looked at
+        OVERLAY OV_CLUSTER
+        OV      item, 1                 ; the item being drawn or looked at
+        OVERLAY_END OV_INPUT
 
         .segment "CODE"
 
@@ -43,9 +48,7 @@ draw_cluster:
 @draw:
         ; White when it has the cursor and the cluster the focus.
         ldx     #COLOR_LIGHTBLUE
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_FOCUSED
+        jsr     is_focused              ; keeps X
         beq     @ink
         ldy     #CL_SEL
         lda     (self),y

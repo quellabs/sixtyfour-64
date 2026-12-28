@@ -34,6 +34,7 @@
         .import redraw_menu_bar, redraw, enable_all_commands
         .import with_view, target_call  ; view.s, group.s
         .import settings_boot, look_set
+        .import make_box                ; dialog.s
 
         .segment "DATA"
 
@@ -55,14 +56,12 @@ about_lines:    .byte "SIXTYFOUR/64", KEY_RETURN
                 .byte "Quellabs 2026-2027", 0
 shell_name:     .byte "SHELL", 0
 
+        .segment "ONCE"
+
 ; What menu.s's the_menu_bar and the_desktop, which follows it, point at.
 bar_and_desktop: .word menu_bar, desktop
 
-        .segment "DATA"
-
 no_shell:   .byte 0             ; bit 7 set when desk_boot could not read the shell
-
-        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Takes the settings the boot loader read, then reads the FONT library,
@@ -103,6 +102,12 @@ desk_start:
         jsr     clip_start
         jsr     desk_chime
         bit     no_shell
+        jmp     desk_first_run
+
+        .segment "CODE"
+
+; The start's end, in memory that stays: the shell may open a menu.
+desk_first_run:
         bmi     desk_shell
         jsr     app_run
         bcc     desk_run                ; always: app_run clears C
@@ -129,6 +134,8 @@ desk_run:
         jsr     execute
         jmp     desk_run
 
+        .segment "ONCE"
+
 ; ------------------------------------------------------------------------
 ; Puts the desk's views together: the desktop with its pattern; the About
 ; window, not yet on the desktop.
@@ -154,6 +161,7 @@ desk_setup:
         lda     #<about_text
         ldx     #>about_text
         jsr     put_in_self
+        jsr     make_box
 
         jsr     with_desktop            ; the rest with self the desktop
         lda     #<background
@@ -185,6 +193,8 @@ put_in_self:
         sta     target
         stx     target + 1
         jmp     insert
+
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; The program's events (program_handle_event's first); then About shows

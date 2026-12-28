@@ -9,7 +9,7 @@
         .export desk_chime, sound_gained, sound_follow, heard
         .import kext_find, active_owner
 
-        .segment "RODATA"
+        .segment "ONCE"
 
 ; A chord of C over three voices, struck at once and dying away in three
 ; seconds; their pulses change width each at its own pace, so it shimmers.
@@ -38,9 +38,8 @@ heard:      .byte $FF           ; the owner the KEXT was told last; none yet
 
         .segment "BSS"
 
-next:   .res 1                  ; the voice's place in chord
 
-        .segment "CODE"
+        .segment "ONCE"
 
 ; ------------------------------------------------------------------------
 ; Finds the KEXT and plays the chord. Without one it does nothing.
@@ -48,7 +47,7 @@ next:   .res 1                  ; the voice's place in chord
 desk_chime:
         lda     #KIND_SOUND
         jsr     kext_find
-        bcs     no_sound
+        bcs     @done
         pha
         adc     #<(3 * SND_PLAY)        ; C clear
         sta     play + 1
@@ -72,13 +71,18 @@ desk_chime:
         inx
 @play:
         jsr     play
-        lda     next
+@next:
+        lda     #0
         clc
         adc     #CHORD_VOICE
         cmp     #CHORD_END
         bcc     @voice
-no_sound:
+@done:
         rts
+
+        .segment "CODE"
+
+next = @next + 1                        ; the voice's place in chord
 
 ; ------------------------------------------------------------------------
 ; A window was selected (window.s): its application has the sound from now
@@ -89,6 +93,7 @@ no_sound:
 sound_gained:
         jsr     active_owner
         bne     tell
+no_sound:
         rts
 
 ; ------------------------------------------------------------------------

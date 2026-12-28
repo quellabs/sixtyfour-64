@@ -12,6 +12,7 @@
         .include "view.inc"
         .include "commands.inc"
         .include "controls.inc"
+        .include "overlay.inc"
 
         .export draw_static_text, draw_label, label_handle_event
         .export draw_button, button_handle_event
@@ -24,21 +25,26 @@
         .import view_handle_event, view_set_state, view_change_bounds
         .import view_valid, view_shutdown, view_draw
         .import clear_event, draw_view, select, contains_mouse
-        .import post_command, take_event, command_enabled
+        .import post_command, command_enabled
+        .import event_held              ; window.s
+        .import is_focused              ; group.s
         .import call_method, redraw
         .import buf_at, buf_code, buf_color
         .import view_origin, origin_x   ; origin_y after it
         .import blank_row, fill_row, write_first_row, write_row_x, mark_end
         .import with_field, with_owner, rel_inside      ; view.s
         .import rel_x                   ; shared.s; rel_y after it
+        .import overlay                 ; overlay.s
 
         .segment "BSS"
 
-mark_ink:   .res 1              ; put_marked's colours and code bits; its
-mark_hot:   .res 1              ; end, mark_end, is view.s's
-mark_bits:  .res 1
-colour:     .res 1              ; put_marked's current colour
-row:        .res 1              ; draw_static_text's
+        OVERLAY OV_CONTROLS
+        OV      mark_ink, 1             ; put_marked's colours and code bits; its
+        OV      mark_hot, 1             ; end, mark_end, is view.s's
+        OV      mark_bits, 1
+        OV      colour, 1               ; put_marked's current colour
+        OV      row, 1                  ; draw_static_text's
+        OVERLAY_END OV_CLUSTER
 
         .segment "CODE"
 
@@ -386,9 +392,7 @@ draw_button:
         lda     #COLOR_GREY
         tax
         bcc     @inks
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_FOCUSED
+        jsr     is_focused
         beq     @plain                  ; 0 for light blue
         lda     #COLOR_WHITE ^ COLOR_LIGHTBLUE
 @plain:
@@ -533,10 +537,7 @@ track_click:
 @show:
         jsr     show_down
 @event:
-        jsr     take_event
-        bcs     @event
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_UP
+        jsr     event_held
         beq     @up
         cmp     #EV_MOUSE_MOVE
         bne     @event

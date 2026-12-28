@@ -16,11 +16,9 @@
 PATTERN_SHAPE   = CHARSET + 8 * CH_DESKTOP
         .assert SD_PATTERN = 0 && SD_COLOR = 8, error, "the pattern comes first in its record"
 
-        .segment "RODATA"
+        .segment "ONCE"
 
 default_look:   .byte DEFAULT_PATTERN, DEFAULT_COLOR, DEFAULT_BORDER
-
-        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Takes the settings the system starts with: settings_read, over the
@@ -35,7 +33,9 @@ settings_boot:
         pla
         dey
         bpl     @byte
-        bmi     settings_read           ; always
+        jmp     settings_read
+
+        .segment "CODE"
 
 ; ------------------------------------------------------------------------
 ; Uses settings from now on (jump table): the desktop's record;

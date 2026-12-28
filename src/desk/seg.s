@@ -20,40 +20,43 @@
         .include "tag.inc"
         .include "segment.inc"
         .include "app.inc"
+        .include "overlay.inc"
 
         .export seg_call, seg_hold, seg_let_go, seg_forget
 
         .importzp r0, r1, target, event, vector
         .import lib_find, lib_use, lib_release, mem_owner_of
         .import message_box, pointer_set, full_owner
+        .import overlay                 ; overlay.s
+        .import add_text, cannot        ; app.s
         .import app_tag_lo, app_tag_hi, app_brk, app_stop, app_break, crash_at
-
-NAME_MAX        = 16
 
         .segment "RODATA"
 
-; ask's text, the file's name between them and the drive's number after.
-first:      .byte "Insert the disk with", KEY_RETURN
-FIRST_SIZE  = * - first
-second:     .byte KEY_RETURN, "in drive "
-SECOND_SIZE = * - second
+; ask's text, the file's name between the two.
+first:      .byte "Insert the disk with", KEY_RETURN, 0
+second:     .byte KEY_RETURN, "in drive ", 0
 
         .segment "BSS"
 
 current:    .res APPS_MAX       ; each slot's segment in use, or 0
 count:      .res APPS_MAX       ; its calls under way, and seg_holds
+
 ; The call being worked on; kept round ask's message box, as another
 ; application may call one meanwhile.
-number:     .res 1              ; the segment
-slot:       .res 1              ; the application's
-return:     .res 2              ; where it was called: the JSR's last byte
+        OVERLAY OV_SEG
+        OV      number, 1               ; the segment
+        OV      slot, 1                 ; the application's
+        OV      return, 2               ; where it was called: the JSR's last byte
 CALL        = 4                 ; these three's bytes
-entries:    .res 2              ; the segment's entry table, once taken
-name:       .res 3              ; the segment's name (SEGMENT_NAME)
-kept_a:     .res 1              ; after's
-kept_p:     .res 1
-kept_shape: .res 63             ; the pointer's shape while one is read
-text:       .res FIRST_SIZE + NAME_MAX + SECOND_SIZE + 4 ; ask's
+        OV      entries, 2              ; the segment's entry table, once taken
+        OV      name, 3                 ; the segment's name (SEGMENT_NAME)
+        OVERLAY_END OV_TIMER
+
+
+        OVERLAY OV_SHAPE
+        OV      kept_shape, 63          ; the pointer's shape while one is read
+        OVERLAY_END OV_ROOM_END
 
         .segment "CODE"
 
@@ -162,9 +165,11 @@ after:
         sta     kept_p
         pla
         sta     slot
-        lda     kept_p
+kept_p = * + 1                          ; and its flags
+        lda     #0
         pha
-        lda     kept_a
+kept_a = * + 1                          ; after's
+        lda     #0
         pha
         txa
         pha
@@ -183,8 +188,8 @@ after:
 ; ------------------------------------------------------------------------
 seg_hold:
         sta     number
-        jsr     caller_of_us
-        jmp     take
+        jsr     caller_of_us            ; leaves C clear
+        bcc     take                    ; always
 
 ; ------------------------------------------------------------------------
 ; Lets go of the segment the application it is called from holds (jump
@@ -387,30 +392,22 @@ ask:
         lda     (r1),y
         sta     r0 + 1
 
-        ldx     #0
-@first:
-        lda     first,x
-        sta     text,x
+        ldy     #0
+        lda     #<first
+        ldx     #>first
+        jsr     add_text                ; keeps r0
+        lda     r0
+        ldx     r0 + 1
+        clc
+        adc     #SG_NAME
+        bcc     @name
         inx
-        cpx     #FIRST_SIZE
-        bne     @first
-        ldy     #SG_NAME
 @name:
-        lda     (r0),y
-        beq     @named
-        sta     text,x
-        iny
-        inx
-        bne     @name                   ; always
-@named:
-        tay                             ; 0
-@second:
-        lda     second,y
-        sta     text,x
-        iny
-        inx
-        cpy     #SECOND_SIZE
-        bne     @second
+        jsr     add_text
+        lda     #<second
+        ldx     #>second
+        jsr     add_text
+        tax
         ldy     #SG_DEVICE              ; 8 to 19
         lda     (r0),y
         cmp     #10
@@ -418,16 +415,16 @@ ask:
         sbc     #10
         pha
         lda     #'1'
-        sta     text,x
+        sta     cannot,x
         inx
         pla
 @digit:
         ora     #'0'
-        sta     text,x
+        sta     cannot,x
         lda     #'.'
-        sta     text + 1,x
+        sta     cannot + 1,x
         lda     #0
-        sta     text + 2,x
+        sta     cannot + 2,x
 
         ; Kept on the stack: event, target and vector (which follows
         ; it: deskzp.s), and the call, 4 bytes each.
@@ -443,9 +440,9 @@ ask:
         dex
         bpl     @keep
 
-        lda     #<text
+        lda     #<cannot
         sta     r1
-        lda     #>text
+        lda     #>cannot
         sta     r1 + 1
         lda     #MB_OK_CANCEL | MB_WARNING
         jsr     message_box

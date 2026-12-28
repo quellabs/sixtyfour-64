@@ -16,6 +16,7 @@
         .import fill_view, view_handle_event, view_set_state, view_valid
         .import view_change_bounds, view_shutdown
         .import group_handle_event
+        .import broadcast_event         ; program.s
         .import desk_color      ; shared.s
 
         .segment "RODATA"
@@ -46,13 +47,11 @@ program_handle_event:
         cmp     #9
         bcs     @pass
         adc     #1                      ; C clear: the number
-        sta     event + EVENT_INFO
-        lda     #0
-        sta     event + EVENT_INFO + 1
-        lda     #EV_BROADCAST
-        sta     event + EVENT_TYPE
+        pha
         lda     #CM_SELECT_WINDOW_NUM
-        sta     event + EVENT_COMMAND
+        jsr     broadcast_event
+        pla
+        sta     event + EVENT_INFO
 @pass:
         jsr     group_handle_event
         jmp     app_handle_event        ; Quit, and the applications'

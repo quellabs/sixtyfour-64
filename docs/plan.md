@@ -6817,6 +6817,37 @@ write, a part is done, empty. `docs/applications.md` has how.
   changed, closed with Yes, the file right on the disk; opened again from
   `FILER`. Not tried on a 1581, a RAM disk or a real drive.
 
+**The desktop's size: memory used twice, and less code**
+(2026-12-28.) `DESKTOP` takes 1,467 bytes less in memory: 14,064 in place
+of 15,531. No zero page was taken, and no call changed.
+
+- *Memory used twice.* The variables take 173 bytes, in place of 1,418. The image of its room (388 bytes) is
+  of no use once the kernel has copied it, nor is the code that runs only at
+  the start (425 bytes, segment `ONCE`). Buffers and scratch variables are
+  there now (`src/include/overlay.inc`, `src/desk/overlay.s`); the 750 bytes
+  of cells under a menu's box take nearly all of it. That can be, as nothing
+  is drawn, loaded or given to a view while a box is open. The rule that
+  comes with it: nothing there may last from one event to the next.
+- *Less code and data.* A row's address on the screen is worked
+  out, some 40 cycles more for each row drawn, in place of two tables; the drag
+  outline does it once a row, no longer for each cell. The pointer's shapes
+  are kept without their empty third. A frame's title, number and boxes are
+  one routine. Going through the desktop's windows, making an event, waiting
+  while a button is held and beginning a message are each in one place.
+  Variables read in one place are in the instruction that reads them.
+- *Tests.* `tests/overlay.s` stands in for that memory and is not 0 at
+  first, as it is not in the desktop. The linker refuses buffers that do not
+  fit.
+- *Seen in VICE.* The same clicks and keys on the build before and this one,
+  some 50 screens compared, codes and colours: menus over windows, dragging
+  over the screen's edge, zoom, dialogs, no room for an application, a game
+  with the screen its own, and RUN/STOP+RESTORE and a BRK while a menu is
+  open (asked for by writing to memory, not by keys). No difference but the
+  address on the BRK's page. With `FILER`, `CALC64` and `NOTEPAD` open the
+  largest free piece is 2,359 bytes, in place of 1,079.
+- *Looked at:* code that is in the desktop more than once. What is left
+  gives some 8 bytes at a time.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.

@@ -12,9 +12,10 @@
         .include "rect.inc"
         .include "commands.inc"
         .include "window.inc"
+        .include "overlay.inc"
 
         .export window_init, draw_frame, frame_handle_event, frame_set_state
-        .export window_handle_event, window_set_state, for_self
+        .export window_handle_event, window_set_state, for_self, event_held
 
         .importzp r0, r1, self, target, event
         .import call_method, view_draw, view_set_state, view_valid
@@ -30,7 +31,8 @@
         .import mouse_rel, rel_x, rel_y
         .import with_owner, target_with_owner
         .import fill_row, write_first_row, write_row_x, mark_end
-        .import field_to_r1
+        .import field_to_r1, is_active
+        .import overlay                 ; overlay.s
         .import sound_gained            ; sound.s
 
         .segment "RODATA"
@@ -59,18 +61,16 @@ min_size:       .byte WINDOW_MIN_W, WINDOW_MIN_H
 
         .segment "BSS"
 
-was_active:  .res 1             ; the window was active before the click
-press_x:     .res 1             ; where a box was pressed, on the screen
-press_y:     .res 1
-box_command: .res 1
-growing:     .res 1             ; not 0 when the outline sizes the window
-grab:        .res 1             ; the column of the title the pointer holds
-min_y:       .res 1             ; the highest row the title may go to
-new_rect:    .res RECT_SIZE     ; a rectangle to give the window
-rows:        .res 1             ; the row the frame is drawing
-line_chars:  .res 3             ; buf_line's left end, middle and right end
-ink:         .res 1             ; the title's colour and reversal
-reverse:     .res 1
+        OVERLAY OV_WINDOW
+        OV      press_x, 1              ; where a box was pressed, on the screen
+        OV      press_y, 1
+        OV      grab, 1                 ; the column of the title the pointer holds
+        OV      min_y, 1                ; the highest row the title may go to
+        OV      new_rect, RECT_SIZE     ; a rectangle to give the window
+        OV      rows, 1                 ; the row the frame is drawing
+        OV      line_chars, 3           ; buf_line's left end, middle and right end
+        OV      ink, 1                  ; the title's colour and reversal
+        OVERLAY_END OV_DIALOG
 
         .segment "CODE"
 
@@ -321,15 +321,12 @@ drag:
         jsr     invert_outline
 
 @event:
-        jsr     take_event
-        bcs     @event
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_UP
+        jsr     event_held
         beq     @drop
         cmp     #EV_MOUSE_MOVE
         bne     @event
         jsr     follow
-        jmp     @event
+        beq     @event                  ; always: invert_outline's end
 
 @drop:
         jsr     invert_outline
@@ -362,8 +359,8 @@ bounds_to_new:
         sta     r0
         lda     #>new_rect
         sta     r0+1
-        METHOD  CLASS_CHANGE_BOUNDS
-        rts
+        ldy     #CLASS_CHANGE_BOUNDS
+        jmp     call_method
 
 ; ------------------------------------------------------------------------
 ; Tells whether self fills its owner: for the rows, then the columns, its
@@ -431,7 +428,8 @@ frame_click:
         bne     @corner
 
         ; The top row: a box (only when active), else the title.
-        lda     was_active
+@was_active:
+        lda     #0
         beq     @title
         lda     rel_x
         cmp     #1
@@ -478,6 +476,8 @@ frame_click:
         lda     #CM_ZOOM
         ; Falls through to track_box.
 
+was_active = @was_active + 1            ; the window was active before the click
+
 ; ------------------------------------------------------------------------
 ; Waits for the button to be let go; if over the pressed box (press_x,
 ; press_y), posts the command.
@@ -487,10 +487,7 @@ frame_click:
 track_box:
         sta     box_command
 @event:
-        jsr     take_event
-        bcs     @event
-        lda     event + EVENT_TYPE
-        cmp     #EV_MOUSE_UP
+        jsr     event_held
         bne     @event
         lda     event + EVENT_COLUMN
         cmp     press_x
@@ -499,13 +496,36 @@ track_box:
         cmp     press_y
         bne     @done
 
-        lda     box_command
+@box_command:
+        lda     #0
         jmp     post_command
 @done:
         rts
 
+box_command = @box_command + 1          ; its command
+
 ; ------------------------------------------------------------------------
-; Tells whether self has a WF_ flag.
+; Waits for an event while a mouse button is held.
+;
+; @return A  its type; Z set when the button is let go (EV_MOUSE_UP)
+; ------------------------------------------------------------------------
+event_held:
+        jsr     take_event
+        bcs     event_held
+        lda     event + EVENT_TYPE
+        cmp     #EV_MOUSE_UP
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether the window of the frame self can be sized: has_flag for it.
+; ------------------------------------------------------------------------
+owner_grows:
+        jsr     with_owner              ; the rest with self the window
+        lda     #WF_GROW
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Tells whether self has a WF_ flag. Keeps X.
 ;
 ; @param A  the flag
 ; @return Z  clear when it has
@@ -531,7 +551,8 @@ zoom_column:
 ; ------------------------------------------------------------------------
 follow:
         jsr     invert_outline
-        lda     growing
+@growing:
+        lda     #0
         beq     @move
 
         ; The corner just past the pointer, for the rows (X 1) and the
@@ -569,6 +590,8 @@ follow:
         sta     outline + RECT_AX
         ; Falls through to outline_far_edges.
 
+growing = @growing + 1                  ; not 0 when the outline sizes the window
+
 ; ------------------------------------------------------------------------
 ; Sets the outline's bottom right from its top left and self's size, and
 ; inverts it on the screen.
@@ -586,30 +609,6 @@ outline_far_edges:
         bpl     @axis
 invert:
         jmp     invert_outline
-
-; ------------------------------------------------------------------------
-; Points r0 at the frame's window, its owner.
-; ------------------------------------------------------------------------
-window_to_r0:
-        ldy     #V_OWNER
-        lda     (self),y
-        sta     r0
-        iny
-        lda     (self),y
-        sta     r0+1
-        rts
-
-; ------------------------------------------------------------------------
-; Tells whether self is active.
-;
-; @return Z  clear when it is
-; @return A  0 when it is not
-; ------------------------------------------------------------------------
-is_active:
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_ACTIVE
-        rts
 
 ; ------------------------------------------------------------------------
 ; Draws a frame's top row: line, title, number and, when active, boxes.
@@ -630,89 +629,74 @@ frame_top:
         sta     reverse
         stx     ink
 
-        jsr     window_to_r0
-        jsr     put_title
-        jsr     put_number
-        jsr     is_active
-        beq     @write
-        jsr     put_boxes
-@write:
+        jsr     put_parts
         jmp     write_first_row
 
 ; ------------------------------------------------------------------------
-; Puts the title of the window r0 in the draw buffer from column 3, cut
-; to the width (mark_end) less 8 so it ends before the number.
+; Puts what the frame self's window says in the draw buffer: its title,
+; its number and, when it is active, its boxes.
 ; ------------------------------------------------------------------------
-put_title:
+put_parts:
+        jsr     with_owner              ; the rest with self the window
+
+        ; The title from column 3, cut to the width (mark_end, the
+        ; window's as well) less 8, so that it ends before the number.
         ldy     #W_TITLE
-        lda     (r0),y
-        sta     r1
-        iny
-        lda     (r0),y
-        sta     r1+1
+        jsr     field_to_r1
         ldy     #0
 @char:
         tya                             ; room for one more?
         clc
         adc     #8
         cmp     mark_end
-        bcs     @done
+        bcs     @number
         lda     (r1),y
-        beq     @done
+        beq     @number
         and     #$FF ^ REVERSED         ; shifted letters: buf_text
-        ora     reverse
+@reverse:
+        ora     #0
         sta     buf_code + 3,y
         lda     ink
         sta     buf_color + 3,y
         iny
         bne     @char
-@done:
-        rts
 
-; ------------------------------------------------------------------------
-; Puts the number of the window r0, if it has one, 4 before the end.
-; ------------------------------------------------------------------------
-put_number:
-        ldy     #W_NUMBER
-        lda     (r0),y
-        beq     @done
-        ora     #'0'                    ; 1 to 9
+        ; Its number, if it has one, 4 before the end.
+@number:
         ldx     mark_end
+        ldy     #W_NUMBER
+        lda     (self),y
+        beq     @boxes
+        ora     #'0'                    ; 1 to 9
         sta     buf_code - 4,x
         lda     ink
         sta     buf_color - 4,x
-@done:
-        rts
 
-; ------------------------------------------------------------------------
-; Puts the close and zoom boxes of the window r0 in the draw buffer, as
-; its flags allow; the zoom box shows whether it fills its owner.
-; ------------------------------------------------------------------------
-put_boxes:
-        ldy     #W_FLAGS
-        lda     (r0),y
-        and     #WF_CLOSE
+        ; The close and zoom boxes, as its flags allow; the zoom box shows
+        ; whether it fills its owner.
+@boxes:
+        jsr     is_active
+        beq     @done
+        lda     #WF_CLOSE
+        jsr     has_flag
         beq     @zoom
         lda     #CH_CLOSE
         sta     buf_code + 1
-
 @zoom:
-        lda     (r0),y                  ; W_FLAGS still in Y
-        and     #WF_ZOOM
+        lda     #WF_ZOOM
+        jsr     has_flag
         beq     @done
-        jsr     @fills                  ; Z set when it fills its owner
+        jsr     is_zoomed               ; Z set when it fills it; keeps X
         beq     @unzoom
         lda     #CH_ZOOM
         .byte   $2C                     ; BIT abs: skips the LDA
 @unzoom:
         lda     #CH_UNZOOM
-        ldx     mark_end                ; the frame is as wide as the window:
         sta     buf_code - 2,x          ; zoom_column
 @done:
         rts
-@fills:
-        jsr     with_owner              ; the rest with self the window
-        jmp     is_zoomed
+
+reverse = @reverse + 1                  ; REVERSED, or 0
 
 ; ------------------------------------------------------------------------
 ; Draws a frame's sides on every row but the top and bottom, white on
@@ -766,10 +750,7 @@ frame_bottom:
         jsr     buf_line
         beq     @write
         jsr     recolor_white
-        jsr     window_to_r0
-        ldy     #W_FLAGS
-        lda     (r0),y
-        and     #WF_GROW
+        jsr     owner_grows
         beq     @write
         ldy     mark_end
         lda     #CH_BOTTOMRIGHT

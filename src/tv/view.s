@@ -6,6 +6,7 @@
         .include "event.inc"
         .include "rect.inc"
         .include "commands.inc"
+        .include "overlay.inc"
 
         .export call_method
         .export view_draw, fill_view, view_handle_event, view_set_state
@@ -23,6 +24,7 @@
         .import dirty, dirty_count
         .import paint, paint_area, full_paint_area
         .import rel_x                   ; shared.s; rel_y after it
+        .import overlay                 ; overlay.s
         .import link_front, unlink, reset_current, set_current, message_owner
 
         .segment "RODATA"
@@ -35,8 +37,13 @@
 
         .segment "BSS"
 
-bounds:     .res RECT_SIZE      ; view_change_bounds' copy of it
-mark_end:   .res 1              ; fill_row's: self's width (controls.s)
+        OVERLAY OV_VIEW
+        OV      bounds, RECT_SIZE       ; view_change_bounds' copy of it
+        OV      mark_end, 1             ; fill_row's: self's width (controls.s)
+        OVERLAY_END OV_APP
+
+        .segment "BSS"
+
 root_view:  .res 2              ; the view redraw paints: the root of all
 
         .segment "CODE"
@@ -179,7 +186,7 @@ view_change_bounds:
         dey
         dex
         bpl     @edge
-        jmp     draw_view
+        bmi     draw_view               ; always
 
 ; ------------------------------------------------------------------------
 ; Agrees to every command (TView::valid).

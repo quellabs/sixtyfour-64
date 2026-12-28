@@ -8,6 +8,7 @@
         .include "tag.inc"
 
         .import desk_boot, desk_start
+        .export room                    ; overlay.s
 
 CLASS_TABLE     = MAIN_ROOM + $0100
 SHARED          = MAIN_ROOM + $01C0     ; shared.s's draw buffer

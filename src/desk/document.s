@@ -271,8 +271,8 @@ io_done:
         jsr     say_text
         bne     doc_end                 ; always
 @say:
-        jsr     to_say
-        jmp     doc_end
+        jsr     to_say                  ; (Z set: X is 0)
+        beq     doc_end                 ; always
 
 ; ------------------------------------------------------------------------
 ; No file was read: A/X says why, once the window has the focus.

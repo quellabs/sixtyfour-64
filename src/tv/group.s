@@ -6,6 +6,7 @@
         .include "view.inc"
         .include "event.inc"
         .include "rect.inc"
+        .include "overlay.inc"
 
         .export group_handle_event, group_set_state, group_valid
         .export group_change_bounds
@@ -15,10 +16,12 @@
         .export target_call, draw_view_of
         .export each_view, target_method, next_to_target, field_to_target
         .export self_to_target, link_to_target
+        .export is_focused, is_active, set_it_of, clear_it_of
 
         .importzp r0, r1, self, target, event, vector_tmp
         .import call_method, view_draw, view_handle_event, view_set_state
         .import view_change_bounds, view_shutdown, draw_view, contains_mouse
+        .import overlay                 ; overlay.s
         .import select, with_target, pop_self
 
         .segment "RODATA"
@@ -43,12 +46,14 @@
 
         .segment "BSS"
 
-child_rect: .res RECT_SIZE      ; a view's new rectangle, as it grows
-grow_bits:  .res 1
-delta_x:    .res 1              ; delta_y must follow delta_x (grow_view)
-delta_y:    .res 1
-backwards:  .res 1              ; select_next's
-steps:      .res 1
+        OVERLAY OV_GROUP
+        OV      child_rect, RECT_SIZE   ; a view's new rectangle, as it grows
+        OV      grow_bits, 1
+        OV      delta_x, 1              ; delta_y must follow delta_x (grow_view)
+        OV      delta_y, 1
+        OV      backwards, 1            ; select_next's
+        OV      steps, 1
+        OVERLAY_END OV_VIEW
 
         .segment "CODE"
 
@@ -142,8 +147,13 @@ self_to_target:
 ; Sets or clears a state bit of target, through its class. Keeps target.
 ;
 ; @param A  the SF_ bit
-; @param X  0 to clear it, else set it
+; @param X  0 to clear it (clear_it_of does), else set it (set_it_of)
 ; ------------------------------------------------------------------------
+set_it_of:
+        ldx     #1
+        .byte   $2C                     ; BIT abs: skips the LDX
+clear_it_of:
+        ldx     #0
 set_state_of:
         ldy     #CLASS_SET_STATE
         ; Falls through to target_method.
@@ -339,8 +349,7 @@ remove:
         pha
         and     #SF_VISIBLE             ; A is SF_VISIBLE if it is
         beq     @hidden
-        ldx     #0
-        jsr     set_state_of
+        jsr     clear_it_of
 @hidden:
         ldy     #G_CURRENT
         lda     (self),y
@@ -358,10 +367,9 @@ remove:
         pha
         lsr     a                       ; SF_VISIBLE
         bcc     @unlink
-        jsr     group_focused           ; A SF_FOCUSED if self has it
+        jsr     is_focused           ; A SF_FOCUSED if self has it
         beq     @unlink
-        ldx     #0
-        jsr     set_state_of
+        jsr     clear_it_of
 @unlink:
         jsr     unlink                  ; clears its owner too
         pla                             ; its state back
@@ -377,12 +385,9 @@ inserted:                               ; also insert's way out
 insert:
         jsr     link_front
 
-        ldy     #V_STATE
-        lda     (self),y
-        and     #SF_ACTIVE              ; A is SF_ACTIVE if it is
+        jsr     is_active               ; A is SF_ACTIVE if it is
         beq     @shown
-        ldx     #1
-        jsr     set_state_of
+        jsr     set_it_of
 
 @shown:
         ldy     #V_STATE
@@ -434,18 +439,16 @@ set_current:
         ; is SELECT_ENTER.
         lda     target+1                ; 0 only for none
         beq     @new
-        jsr     group_focused           ; A SF_FOCUSED if it has
+        jsr     is_focused           ; A SF_FOCUSED if it has
         beq     @deselect
-        ldx     #0
-        jsr     set_state_of
+        jsr     clear_it_of
 @deselect:
         tsx
         lda     $0103,x
         lsr     a                       ; SELECT_ENTER
         bcs     @new
         lda     #SF_SELECTED
-        ldx     #0
-        jsr     set_state_of
+        jsr     clear_it_of
 
 @new:
         ; The new view becomes current, is selected unless the mode is
@@ -464,13 +467,11 @@ set_current:
         cmp     #SELECT_LEAVE
         beq     @focus
         lda     #SF_SELECTED
-        ldx     #1
-        jsr     set_state_of
+        jsr     set_it_of
 @focus:
-        jsr     group_focused           ; A SF_FOCUSED if it has
+        jsr     is_focused           ; A SF_FOCUSED if it has
         beq     @done
-        ldx     #1
-        jsr     set_state_of
+        jsr     set_it_of
         .byte   $2C                     ; BIT abs: skips the two PLAs
 @same:
         pla
@@ -480,15 +481,18 @@ set_current:
         rts
 
 ; ------------------------------------------------------------------------
-; Tells whether self has the focus.
+; Tells whether self has the focus, or (is_active) is active. Keeps X.
 ;
-; @return Z  clear when it has
-; @return A  SF_FOCUSED when it has, else 0
+; @return Z  clear when it has, or is
+; @return A  SF_FOCUSED, or SF_ACTIVE; else 0
 ; ------------------------------------------------------------------------
-group_focused:
+is_focused:
+        lda     #SF_FOCUSED
+        .byte   $2C                     ; BIT abs: skips the LDA
+is_active:
+        lda     #SF_ACTIVE
         ldy     #V_STATE
-        lda     (self),y
-        and     #SF_FOCUSED
+        and     (self),y
         rts
 
 ; ------------------------------------------------------------------------

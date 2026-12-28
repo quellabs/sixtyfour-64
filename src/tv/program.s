@@ -13,7 +13,7 @@
         .export enable_all_commands, command_set, load_commands, save_commands
         .export execute, end_modal, exec_view
         .export cursor_start, cursor_stop, cursor_forget, send_message
-        .export cursor_at
+        .export cursor_at, command_event, broadcast_event
         .import pointer_set
         .import end_asked, app_break    ; app.s
         .import cursor_on               ; shared.s
@@ -25,7 +25,7 @@
         .import io_take_reply, ext_idle
         .import timer_deliver           ; timer.s
         .import sound_follow            ; sound.s
-        .import insert, remove, set_current, set_state_of
+        .import insert, remove, set_current, set_it_of, clear_it_of
         .import with_view, with_owner, clear_event      ; view.s
         .import with_target
         .import self_to_target, link_to_target  ; group.s
@@ -46,12 +46,8 @@ BLINK = 20                      ; frames between changes of the cursor
         .segment "BSS"
 
 cursor_view:    .res 2          ; the view whose cursor blinks, or 0
-blink_from:     .res 1          ; ticks at the last change, its low byte
-cursor_cell:    .res 2          ; its cell in that view: the column, the row
-                                ; (cursor_at); a row from 128 on: not told
 
 command_set:      .res COMMAND_SET_SIZE
-commands_changed: .res 1        ; not 0 once the set changed
 pending:          .res 1        ; not 0 when put_event left one
 pending_event:    .res EVENT_SIZE
 msg_info:         .res 2        ; message's info, both ways
@@ -113,19 +109,9 @@ get_event:
 @queue:
         jsr     take_event
         bcc     @done
-        lda     commands_changed
-        beq     @idle
+@commands_changed:
         lda     #0
-        sta     commands_changed
-        sta     event + EVENT_INFO
-        sta     event + EVENT_INFO + 1
-        lda     #EV_BROADCAST
-        sta     event + EVENT_TYPE
-        lda     #CM_COMMAND_SET_CHANGED
-        sta     event + EVENT_COMMAND
-        rts
-
-@idle:
+        bne     @changed
         ; Each reply as its own event.
         jsr     io_deliver
         bcs     get_event
@@ -143,6 +129,32 @@ get_event:
 @done:
         rts
 
+@changed:
+        lda     #0
+        sta     commands_changed
+        lda     #CM_COMMAND_SET_CHANGED
+        ; fall through
+
+commands_changed = @commands_changed + 1 ; not 0 once the set changed
+
+; ------------------------------------------------------------------------
+; Makes event a broadcast, or (command_event) EV_COMMAND, with no info.
+; Keeps Y.
+;
+; @param A  the command
+; ------------------------------------------------------------------------
+broadcast_event:
+        ldx     #EV_BROADCAST
+        .byte   $2C                     ; BIT abs: skips the LDX
+command_event:
+        ldx     #EV_COMMAND
+        stx     event + EVENT_TYPE
+        sta     event + EVENT_COMMAND
+        lda     #0
+        sta     event + EVENT_INFO
+        sta     event + EVENT_INFO + 1
+        rts
+
 ; ------------------------------------------------------------------------
 ; Shows the blinking cursor of self, which has the focus, on at first.
 ; Where it is, self's draw tells (cursor_at). Keeps self and X.
@@ -153,7 +165,7 @@ cursor_start:
         lda     self+1
         sta     cursor_view + 1
         lda     #$FF                    ; not told yet
-        sta     cursor_cell + 1
+        sta     cursor_row
         lda     #1
         sta     cursor_on
         ; fall through
@@ -200,8 +212,8 @@ cursor_kept:
 cursor_at:
         jsr     has_cursor
         bne     cursor_kept
-        stx     cursor_cell
-        sta     cursor_cell + 1
+        stx     cursor_column
+        sta     cursor_row
         rts
 
 ; Z set: self is the view whose cursor blinks. Keeps A and X.
@@ -226,12 +238,13 @@ has_cursor:
 ; ------------------------------------------------------------------------
 blink:
         lda     cursor_view + 1
-        beq     @done
+        beq     no_blink
         lda     ticks
         sec
-        sbc     blink_from
+blink_from = * + 1                      ; ticks at the last change, its low byte
+        sbc     #0
         cmp     #BLINK
-        bcc     @done                   ; not yet
+        bcc     no_blink                ; not yet
 
         lda     cursor_on
         eor     #1
@@ -240,13 +253,15 @@ blink:
         lda     cursor_view
         ldx     cursor_view + 1
         jsr     with_view               ; the rest with self the view
-        ldy     cursor_cell + 1
-        bmi     @all
-        ldx     cursor_cell
+cursor_row = * + 1                      ; the cursor's cell in its view
+        ldy     #0                      ; (cursor_at); from 128 on: not told
+        bmi     blink_all
+cursor_column = * + 1
+        ldx     #0
         jmp     flip_cell
-@all:
+blink_all:
         jmp     draw_view
-@done:
+no_blink:
         rts
 
 ; ------------------------------------------------------------------------
@@ -385,7 +400,7 @@ message_owner:
 @command:
         ldx     #0                      ; the command
         lda     #EV_BROADCAST
-        jmp     message
+        bne     message                 ; always
 
 ; ------------------------------------------------------------------------
 ; Splits a command into its byte in command_set and its bit there.
@@ -614,8 +629,7 @@ exec_view:
         and     #$FF ^ OF_SELECTABLE
         sta     (target),y
         lda     #SF_MODAL
-        ldx     #1
-        jsr     set_state_of
+        jsr     set_it_of
         lda     #SELECT_ENTER
         jsr     set_current
         tsx
@@ -637,8 +651,7 @@ exec_view:
         jsr     remove
 @back:
         lda     #SF_MODAL
-        ldx     #0
-        jsr     set_state_of
+        jsr     clear_it_of
         tsx
         lda     F_OPTIONS,x
         ldy     #V_OPTIONS
