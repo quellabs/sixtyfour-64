@@ -306,6 +306,8 @@ start_checks:
 ; stick's lines; and the fire button as the left button.
 ; ------------------------------------------------------------------------
 move_checks:
+        lda     #1                      ; the first reading is where the mouse
+        jsr     hooks_run               ; starts from
         jsr     input_read              ; nothing from before
 
         ; 20: the mouse's X reading up by 4 steps of 2: 2 pixels right

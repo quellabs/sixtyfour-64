@@ -32,6 +32,8 @@ A4_NTSC         = 28872 / 4
         .segment "BSS"
 
 check:   .res 1
+START_SIZE = 48                 ; as much as start's code, or more
+t_start: .res START_SIZE
 t_owner: .res 1                 ; whose code calls, 0 no block's
 frames:  .res 1
 made:    .res 80                ; an effect made in memory
@@ -141,6 +143,12 @@ _main:
         bpl     @fill
         lda     #50
         sta     FRAME_RATE
+        ldx     #START_SIZE - 1         ; variables lie over it once it is done
+@keep:
+        lda     start,x
+        sta     t_start,x
+        dex
+        bpl     @keep
         jsr     start
         EXPECT_CC
         EXPECT  SID_VOLUME, 15
@@ -294,7 +302,7 @@ _main:
         ; NTSC: its own notes, every sixth frame passed over.
         lda     #60
         sta     FRAME_RATE
-        jsr     start
+        jsr     t_start
         PLAY    low, OWNER_MAIN
         PLAY    tune, OWNER_MAIN
         PLAY    high, OWNER_MAIN

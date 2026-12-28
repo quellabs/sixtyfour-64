@@ -162,6 +162,8 @@ _main:
         lda     #0
         sta     check
         sta     replies
+        lda     #$20                    ; JSR
+        sta     dma
         lda     #<fake_dma
         sta     dma + 1
         lda     #>fake_dma

@@ -114,6 +114,8 @@ stops:  .res 1                  ; with DEBUG: how often mem_lock was stopped
 .endmacro
 
 _main:
+        lda     #$20                    ; JSR
+        sta     dma
         lda     #<fake_dma
         sta     dma + 1
         lda     #>fake_dma

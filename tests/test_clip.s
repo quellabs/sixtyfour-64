@@ -190,6 +190,8 @@ long_name:  .byte "ABCDEFGHIJKLMNOPQRS", 0
 _main:
         lda     #0
         sta     check
+        lda     #$20                    ; JSR
+        sta     dma
         lda     #<fake_dma
         sta     dma + 1
         lda     #>fake_dma

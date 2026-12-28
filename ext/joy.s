@@ -17,12 +17,9 @@ JOY_FAST        = 24            ; calls it is held before it speeds up
 
         .segment "BSS"
 
-held:   .res 1                  ; calls it has been pushed
-step:   .res 1                  ; pixels it moves the pointer a call
-lines:  .res 1                  ; port 2's lines, 0 = active
-round:  .res 1
-across: .res 1
-down:   .res 1
+held:   .res 1                  ; calls it has been pushed, up to JOY_FAST
+step:   .res 1                  ; pixels it moves the pointer a call, less 1
+lines:  .res 1                  ; port 2's lines, 0 = active, shifted out
 
         .segment "CODE"
 
@@ -34,7 +31,7 @@ down:   .res 1
 ; @param A  the round: 0 for the frame's, 1 for the half-way one
 ; ------------------------------------------------------------------------
 interrupt:
-        sta     round
+        pha
 
         ; Port 2 shares port A with the keyboard's rows, and row 7 is
         ; picked (with port 1's paddle lines): a key held in row 7 and
@@ -43,93 +40,57 @@ interrupt:
         ; lines; while one is held, port 2 is not read.
         jsr     input_port1
         ora     CIA1_PRB
+        ldx     #$FF                    ; none taken as active
         cmp     #$FF
-        beq     @read
-        lda     #$FF                    ; none taken as active
         bne     @lines
-@read:
-        lda     CIA1_PRA
+        ldx     CIA1_PRA
 @lines:
-        sta     lines
-        jsr     move
-        lda     round
+        stx     lines
+
+        ; Pushed (bits 0 to 3, 0 when so): 1 pixel, and 3 later.
+        ldy     #2
+        txa
+        and     #%00001111
+        eor     #%00001111
+        beq     @slow                   ; not pushed: held is 0 again
+        lda     held
+        cmp     #JOY_FAST
+        bcs     @step
+        adc     #1
+@slow:
+        ldy     #0
+        sta     held
+@step:
+        sty     step
+        jsr     axis                    ; up and down,
+        tay
+        jsr     axis                    ; left and right
+        jsr     input_move
+        pla
         bne     @done
 
         ; Fire (bit 4, 0 when pressed) is the left button.
-        lda     lines
-        and     #%00010000
-        beq     @fire
-        lda     #0
-        jmp     input_buttons
-@fire:
+        lsr     lines
+        bcs     @done
         lda     #BUTTON_LEFT
         jmp     input_buttons
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Moves the pointer the way the stick is pushed.
-; ------------------------------------------------------------------------
-move:
-        lda     lines
-        and     #%00001111
-        cmp     #%00001111
-        bne     @pushed
-        lda     #0
-        sta     held
-        rts
-
-@pushed:
-        ldx     #1
-        lda     held
-        cmp     #JOY_FAST
-        bcc     @slow
-        ldx     #3
-        bne     @step
-@slow:
-        inc     held
-@step:
-        stx     step
-
-        ; Bits 0 to 3, 0 when pushed: up, down, left, right.
-        lda     #0
-        sta     across
-        sta     down
-        lda     lines
-        lsr
-        bcs     @not_up
-        jsr     minus_step
-        stx     down
-@not_up:
-        lsr
-        bcs     @not_down
-        ldx     step
-        stx     down
-@not_down:
-        lsr
-        bcs     @not_left
-        jsr     minus_step
-        stx     across
-@not_left:
-        lsr
-        bcs     @move
-        ldx     step
-        stx     across
-@move:
-        lda     across
-        ldy     down
-        jmp     input_move
-
-; ------------------------------------------------------------------------
-; The step, negative.
+; Takes two lines out of lines: up and down, or left and right.
 ;
-; @return X  -step; A kept (the lines being shifted)
+; @return A  the movement, signed; keeps Y
 ; ------------------------------------------------------------------------
-minus_step:
-        pha
+axis:
         lda     #0
-        sec
-        sbc     step
-        tax
-        pla
+        lsr     lines
+        bcs     @second
+        sbc     step                    ; C clear: 1 more
+@second:
+        lsr     lines
+        bcs     @done
+        lda     step
+        adc     #1                      ; C clear
+@done:
         rts

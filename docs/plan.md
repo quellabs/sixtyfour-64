@@ -6966,6 +6966,57 @@ and is 69 bytes smaller in memory.
   `CALC64` made as large as before, three sheets of four took the old time.
   Not on a real C64.
 
+**`RAMDISK`, `REU`, `SOUND`, `1351` and `JOY`: the same sweep**
+(2026-12-28.) In memory:
+
+| Extension | Before | Now | Less |
+|---|---|---|---|
+| `RAMDISK` | 4,488 | 3,169 | 1,319 |
+| `REU` | 2,250 | 1,392 | 858 |
+| `SOUND` | 1,016 | 916 | 100 |
+| `1351` | 253 | 180 | 73 |
+| `JOY` | 180 | 118 | 62 |
+
+- *`RAMDISK`:* the channel worked on is in fixed variables, exchanged with
+  its record before and after. Pages, units and places in the REU are pairs
+  and threes of bytes in one block, copied, added and followed by their
+  place in it. `C:` copies through a buffer of 128 bytes in place of 256;
+  the map is read 32 bytes at a time. That buffer and a listing's line lie
+  over the start's code. A status is its text's place in one table.
+- *An empty name* opened there no longer takes what was typed before it (the
+  listing, after a "$").
+- *`REU`:* the addresses are kept in the REU's own registers, which move on
+  by themselves. The pool's units have a mark of their own in the table of
+  owners, so its map (the item on the pool above) need not hold $FFFF for the
+  others, and only their words are read. A
+  block is freed where it starts, without a walk through the table. The
+  table is read 128 bytes at a time, over the code of the probe and the
+  start. The start no longer puts back the bytes it finds the size with: all
+  of the REU is the system's from then on (the probe still does).
+- *A 1764* (256 KiB) was taken for one of 512, and what went into the upper
+  half was lost: it has no banks 4 to 7, and they do not wrap round. A bank
+  has to give back its own number now. In VICE 128, 256 and 512 KiB, 2 and 16
+  MiB are found right, and none is.
+- *`SOUND`:* 27 of the voices' variables lie over the start's code; a voice's
+  buffer is as long as an effect can be.
+- *`1351`:* the first reading of the interrupt is where the mouse starts
+  from, as when one is plugged in later.
+- *Tests.* The stand-in for the REU is called in place of the store to the
+  command register. Old and new were given the same random calls under
+  sim65, with the same answers: 121 runs of 400 requests to the RAM disk, 120
+  of 300 calls to the REU, 10 each of the three others. That found one
+  mistake no unit test sees, in `1351` (the pointer moved with no mouse
+  there).
+- *Seen in VICE*, the build before and this one: files
+  copied to the RAM disk and on it, renamed, scratched and copied back to a
+  1541, right byte for byte, with the same screens; and the desktop with
+  `CALC64` below.
+- *With an REU, a sheet larger than memory* is worked out again in 3 to 4%
+  more time (27.2 seconds in place of 26.4 for 40 rows). About 1% is the
+  search for a place among many units of the pool; the rest is where the
+  bands lie, as in the sweep of `CALC64`: with the extensions made as large
+  as before it took 26.6 seconds. Not on a real C64.
+
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.

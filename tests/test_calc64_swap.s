@@ -119,6 +119,8 @@ _main:
         sta     r1 + 1
         jsr     mem_init
 
+        lda     #$20                    ; JSR
+        sta     reu_dma_jmp
         lda     #<fake_dma              ; the KEXT, on the stand-in
         sta     reu_dma_jmp + 1
         lda     #>fake_dma

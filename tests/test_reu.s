@@ -107,6 +107,8 @@ back:   .res COPY_LEN
 _main:
         lda     #0
         sta     check
+        lda     #$20                    ; JSR
+        sta     dma
         lda     #<fake_dma
         sta     dma + 1
         lda     #>fake_dma
@@ -408,7 +410,7 @@ next_byte:
 ; ------------------------------------------------------------------------
 ; A 16 MiB REU's start (4096 units), only its table and the pool's map
 ; touched, which fit the stand-in: they fill 3 units (3 bytes a unit),
-; the system's; the map after the table, a word a unit, none the pool's.
+; the system's; the map after the table.
 ; ------------------------------------------------------------------------
 large_checks:
         ; 42-46
@@ -419,15 +421,15 @@ large_checks:
         jsr     init_table
         jsr     x_size
         EXPECT_AX 4096 - 3
-        lda     FAKE + 2
-        ldx     #0
-        EXPECT_AX OWNER_SYSTEM
+        lda     FAKE                    ; one block
+        ldx     FAKE + 2
+        EXPECT_AX OWNER_SYSTEM | $FF00
         lda     FAKE + 3
         ldx     #0
         EXPECT_AX OWNER_NONE
-        lda     FAKE + 4096
-        ldx     FAKE + 4096 + 2 * 4096 - 1
-        EXPECT_AX $FFFF
+        lda     FAKE + 4096             ; after the table: no block goes on
+        ldx     #0
+        EXPECT_AX OWNER_NONE
         lda     FAKE + 4096 - 1         ; the last unit's: free
         ldx     #0
         EXPECT_AX OWNER_NONE

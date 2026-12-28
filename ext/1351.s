@@ -33,120 +33,88 @@ NO_MOUSE        = $FF           ; the paddle lines with nothing on them
 
 old_x:       .res 1             ; the last reading that moved the pointer
 old_y:       .res 1
-new_reading: .res 1             ; decode's
 absent:      .res 1             ; non-zero while the lines read NO_MOUSE
-round:       .res 1
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Takes the mouse: its readings now are where it starts from.
+; Takes the mouse: picks port 1's paddle lines, and waits for the SID to
+; read them (512 cycles). It is absent yet: the interrupt's first reading
+; is where it starts from.
 ;
 ; @return C  clear
 ; ------------------------------------------------------------------------
 start:
-        jsr     read_pots
-        lda     #0
-        sta     absent
-        lda     old_x
-        and     old_y
-        cmp     #NO_MOUSE
-        bne     @there
-        sta     absent                  ; none yet
-@there:
+        ldx     #%01111111
+        stx     CIA1_PRA
+        stx     absent
+@wait:
+        dex                             ; 127 * 5 cycles
+        bne     @wait
         clc
         rts
 
 ; ------------------------------------------------------------------------
-; Picks port 1's paddle lines, waits for the SID to read them (512
-; cycles), and keeps the readings in old_x and old_y.
-; ------------------------------------------------------------------------
-read_pots:
-        lda     #%01111111
-        sta     CIA1_PRA
-        ldx     #0
-@wait:
-        dex
-        bne     @wait                   ; 256 * 5 cycles
-        lda     SID_POT_X
-        sta     old_x
-        lda     SID_POT_Y
-        sta     old_y
-        rts
-
-; ------------------------------------------------------------------------
-; From the interrupt: moves the pointer by the readings' change,
-; and in the frame's round gives the buttons.
+; From the interrupt: moves the pointer by the readings' change, and in the
+; frame's round gives the buttons.
 ;
 ; @param A  the round: 0 for the frame's, 1 for the half-way one
 ; ------------------------------------------------------------------------
 interrupt:
-        sta     round
-        lda     SID_POT_X
+        pha
+        ldx     SID_POT_X
+        ldy     SID_POT_Y
+        txa
         and     SID_POT_Y
         cmp     #NO_MOUSE
-        bne     @there
-        sta     absent                  ; none: the pointer left alone
-        beq     @no_y                   ; always (Z from the cmp)
-@there:
+        beq     @absent                 ; the pointer left alone
         lda     absent
         beq     @move
-        lda     #0                      ; one plugged in: it starts here
+        stx     old_x                   ; one plugged in: it starts here
+        sty     old_y
+        lda     #0
+@absent:
         sta     absent
-        lda     SID_POT_X
-        sta     old_x
-        lda     SID_POT_Y
-        sta     old_y
-        jmp     @no_y
+        tax
+        bne     @buttons
 @move:
         lda     SID_POT_X
         ldy     old_x
         jsr     decode
         beq     @no_x
-        sty     old_x
+        stx     old_x
         ldy     #0
         jsr     input_move
 @no_x:
         lda     SID_POT_Y
         ldy     old_y
         jsr     decode
-        beq     @no_y
-        sty     old_y
+        beq     @buttons
+        stx     old_y
 
         ; The 1351 counts up as it moves away: up the screen.
         eor     #$FF
-        clc
-        adc     #1
+        adc     #0                      ; (C set: 1)
         tay
         lda     #0
         jsr     input_move
-@no_y:
-        lda     round
+@buttons:
+        pla
         bne     @done
-        jmp     buttons
+
+        ; Fire is the left button, up the right one.
+        jsr     input_port1
+        lsr                             ; C: up
+        and     #%00010000 >> 1
+        beq     @right
+        lda     #BUTTON_LEFT
+@right:
+        bcc     @give
+        ora     #BUTTON_RIGHT
+@give:
+        jmp     input_buttons
 @done:
         rts
-
-; ------------------------------------------------------------------------
-; Gives the buttons: fire is the left one, up the right one.
-; ------------------------------------------------------------------------
-buttons:
-        jsr     input_port1
-        tay
-        ldx     #0
-        and     #%00010000
-        beq     @right
-        ldx     #BUTTON_LEFT
-@right:
-        tya
-        and     #%00000001
-        beq     @give
-        txa
-        ora     #BUTTON_RIGHT
-        tax
-@give:
-        txa
-        jmp     input_buttons
 
 ; ------------------------------------------------------------------------
 ; Turns one paddle reading into a movement, as quellabs/c64 did: the
@@ -155,11 +123,11 @@ buttons:
 ;
 ; @param A  the new reading
 ; @param Y  the old reading
-; @return A  the movement, signed; X its high byte ($00 or $FF);
-;            Y the new reading; Z set when there is none
+; @return A  the movement, signed; X the new reading; C set; Z set when
+;            there is none
 ; ------------------------------------------------------------------------
 decode:
-        sta     new_reading
+        tax
         sty     @old + 1
         sec
 @old:
@@ -167,17 +135,11 @@ decode:
         and     #%01111111
         cmp     #%01000000
         bcs     @negative
-
         lsr     a
-        beq     @none
         cmp     #ACCELERATE
-        bcc     @positive
+        bcc     @done
         asl     a
-@positive:
-        ldx     #$00
-        ldy     new_reading
-        cmp     #0
-        rts
+        bcc     @done                   ; always
 
 @negative:
         ora     #%10000000
@@ -185,16 +147,12 @@ decode:
         beq     @none
         sec
         ror     a
-        cmp     #256 - ACCELERATE + 1    ; -9 and up stay as they are
-        bcs     @negative_done
+        cmp     #256 - ACCELERATE + 1   ; -9 and up stay as they are
+        bcs     @done
         asl     a
-@negative_done:
-        ldx     #$FF
-        ldy     new_reading
-        cmp     #0
-        rts
-
+        .byte   $2C                     ; BIT: skips the next
 @none:
         lda     #0
+@done:
+        cmp     #0
         rts
-

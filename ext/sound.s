@@ -20,11 +20,10 @@
         .export entries, start, interrupt, playing, owner ; for the tests
 
 VOICES          = 3
-BUFFER          = 64            ; a voice's: a whole effect
 GATE            = %00000001     ; in SID_CONTROL: the note is held
 NTSC_RATE       = 60
 LAST_BYTE       = EF_STEPS + ES_MAX * ES_SIZE
-        .assert LAST_BYTE < BUFFER, error, "an effect does not fit a buffer"
+BUFFER          = LAST_BYTE + 1 ; a voice's: a whole effect, and an end
         .assert VOICES * BUFFER <= 256, error, "the buffers must fit an index"
 
         .segment "TAG"
@@ -52,23 +51,27 @@ TOP_OCTAVE      = 6
 buffers:    .res VOICES * BUFFER
 playing:    .res VOICES         ; not 0: the interrupt plays it
 owner:      .res VOICES         ; whose effect it has, or had; 0 for none
-priority:   .res VOICES
-left:       .res VOICES         ; frames to go in this step
-at:         .res VOICES         ; the next step, in buffers
 wave:       .res VOICES         ; SID_CONTROL without the gate
-freq_lo:    .res VOICES
-freq_hi:    .res VOICES
-slide_lo:   .res VOICES
-slide_hi:   .res VOICES
-pulse_lo:   .res VOICES
-pulse_hi:   .res VOICES
 focus:      .res 1              ; the owner heard beside the main program
 last_voice: .res 1              ; the voice taken last
 caller:     .res 1              ; whose call it is
 rate:       .res 1              ; 0 for PAL's notes, 12 for NTSC's
 sixth:      .res 1              ; NTSC: frames until the one passed over
 temp:       .res 1              ; x_play's
-halvings:   .res 1              ; set_pitch's: octaves below the top one
+halvings:   .res 1              ; step's: octaves below the top one
+
+; Over the code of start, which is done once: nothing is read of a voice
+; before it is written.
+priority        = start
+left            = priority + VOICES     ; frames to go in this step
+at              = left + VOICES         ; the next step, in buffers
+freq_lo         = at + VOICES
+freq_hi         = freq_lo + VOICES
+slide_lo        = freq_hi + VOICES
+slide_hi        = slide_lo + VOICES
+pulse_lo        = slide_hi + VOICES
+pulse_hi        = pulse_lo + VOICES
+OVER_END        = pulse_hi + VOICES
 
         .segment "CODE"
 
@@ -102,27 +105,19 @@ start:
         sta     SID,x
         dex
         bpl     @register
-        ldx     #VOICES - 1
-@voice:
-        sta     playing,x
-        sta     owner,x
-        dex
-        bpl     @voice
-        sta     focus
-        sta     last_voice
-        sta     rate
         ldx     FRAME_RATE
         cpx     #NTSC_RATE
-        bne     @pal
+        bne     @pal                    ; rate and sixth 0 (the BSS is)
         lda     #12
         sta     rate
         lda     #6
+        sta     sixth
 @pal:
-        sta     sixth                   ; 0 on PAL: never counted
         lda     #15
-        jsr     x_volume
+        sta     SID_VOLUME
         clc
         rts
+        .assert * >= OVER_END, error, "start is too short for the variables over it"
 
 ; ------------------------------------------------------------------------
 ; Plays an effect of the caller's.
@@ -150,15 +145,18 @@ x_play:
         ; A free voice, from the one after the last taken on, so a note
         ; that dies away is left to do so.
         ldx     last_voice
-        jsr     next_voice
+        lda     #VOICES
+        sta     temp
+@look:
+        inx
+        cpx     #VOICES
+        bcc     @voice
+        ldx     #0                      ; round
+@voice:
         lda     playing,x
         beq     @take
-        jsr     next_voice
-        lda     playing,x
-        beq     @take
-        jsr     next_voice
-        lda     playing,x
-        beq     @take
+        dec     temp
+        bne     @look
 
         ; None: the one of the lowest priority, unless that is higher.
         ldx     #0
@@ -198,7 +196,8 @@ x_play:
         tay
         lda     #0
         sta     buffers,y
-        stx     temp
+        txa
+        pha
         ldx     #LAST_BYTE - 1
 @copy:
         dey
@@ -207,34 +206,26 @@ x_play:
         sta     buffers,y
         dex
         bpl     @copy
-        ldx     temp
+        pla
+        tax
 
         ; Its pulse width: 8 bits to 12.
-        lda     #0
-        sta     pulse_hi,x
         lda     buffers + EF_PULSE,y
-        asl     a
-        rol     pulse_hi,x
-        asl     a
-        rol     pulse_hi,x
-        asl     a
-        rol     pulse_hi,x
-        asl     a
-        rol     pulse_hi,x
+        asl
+        asl
+        asl
+        asl
         sta     pulse_lo,x
+        lda     buffers + EF_PULSE,y
+        lsr
+        lsr
+        lsr
+        lsr
+        sta     pulse_hi,x
         lda     #0
         sta     left,x
         inc     playing,x               ; the interrupt's from here
         clc
-        rts
-
-; The voice after X, round.
-next_voice:
-        inx
-        cpx     #VOICES
-        bcc     @done
-        ldx     #0
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -418,13 +409,14 @@ write_voice:
 next_step:
         ldy     at,x
         lda     buffers + ES_FRAMES,y
-        bne     @step
+        bne     step
         sta     playing,x
-        ldy     registers,x
+let_go:
         lda     wave,x
+        ldy     registers,x
         sta     SID_CONTROL,y
         rts
-@step:
+step:
         sec
         sbc     #1
         sta     left,x                  ; this frame is its first
@@ -436,63 +428,28 @@ next_step:
         lda     #0
         sta     slide_hi,x
         lda     buffers + ES_SLIDE,y
-        sta     slide_lo,x
         bpl     @times
         dec     slide_hi,x
 @times:
-        asl     slide_lo,x
+        asl
         rol     slide_hi,x
-        asl     slide_lo,x
+        asl
         rol     slide_hi,x
-        asl     slide_lo,x
+        asl
         rol     slide_hi,x
+        sta     slide_lo,x
 
-        lda     buffers + ES_NOTE,y
-        pha
         tya
         clc
         adc     #ES_SIZE
         sta     at,x
-        pla
+        lda     buffers + ES_NOTE,y
         cmp     #NOTE_HOLD
         beq     @hold                   ; C set
-        bcs     @rest
+        bcs     let_go                  ; a rest
         pha
-        jsr     set_pitch
-        pla                             ; N: tied
-        bmi     @hold
 
-        ; A note struck: let go first.
-        lda     wave,x
-        ldy     registers,x
-        sta     SID_CONTROL,y
-@hold:
-        jsr     write_voice             ; Y the voice's registers
-        stx     @voice + 1
-        lda     buffer_at,x
-        tax
-        lda     buffers + EF_AD,x
-        sta     SID_AD,y
-        lda     buffers + EF_SR,x
-        sta     SID_SR,y
-@voice:
-        ldx     #0                      ; (written above)
-        lda     wave,x
-        ora     #GATE
-        sta     SID_CONTROL,y
-        rts
-@rest:
-        lda     wave,x
-        ldy     registers,x
-        sta     SID_CONTROL,y
-        rts
-
-; ------------------------------------------------------------------------
-; Sets a voice's pitch to a note: octave 6's, halved for each one below.
-;
-; @param A  the note, with or without NOTE_TIED
-; ------------------------------------------------------------------------
-set_pitch:
+        ; Its pitch: octave 6's, halved for each one below.
         and     #<~NOTE_TIED
         cmp     #NOTES
         bcc     @known
@@ -516,9 +473,28 @@ set_pitch:
         beq     @set
 @halve:
         lsr     freq_hi,x
-        ror     a
+        ror
         dey
         bne     @halve
 @set:
         sta     freq_lo,x
+        pla                             ; N: tied
+        bmi     @hold
+
+        ; A note struck: let go first.
+        jsr     let_go
+@hold:
+        jsr     write_voice             ; Y the voice's registers
+        stx     @voice + 1
+        lda     buffer_at,x
+        tax
+        lda     buffers + EF_AD,x
+        sta     SID_AD,y
+        lda     buffers + EF_SR,x
+        sta     SID_SR,y
+@voice:
+        ldx     #0                      ; (written above)
+        lda     wave,x
+        ora     #GATE
+        sta     SID_CONTROL,y
         rts

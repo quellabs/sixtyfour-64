@@ -56,6 +56,11 @@ x_stash         = xm + 9
 x_fetch         = xm + 12
 XM_USED         = 5
 
+CHANNEL_SIZE    = 13            ; a channel's bytes, as in c
+PIECE           = 128           ; bytes of a page copied at a time
+CLEAR           = 64            ; and cleared at a time
+TAKE            = 32            ; bytes of the map read at a time
+
 ramdisk_start   = start
 ramdisk_request = take_request
 
@@ -65,17 +70,19 @@ ramdisk_request = take_request
 
         .segment "RODATA"
 
-used:           .byte 3 * XM_SIZE, 3 * XM_ALLOC, 3 * XM_FREE
-                .byte 3 * XM_STASH, 3 * XM_FETCH
-
-st_ok:          .byte "00, OK,00,00", 13, 0
-st_syntax:      .byte "30,SYNTAX ERROR,00,00", 13, 0
-st_not_found:   .byte "62,FILE NOT FOUND,00,00", 13, 0
-st_exists:      .byte "63,FILE EXISTS,00,00", 13, 0
-st_no_channel:  .byte "70,NO CHANNEL,00,00", 13, 0
-st_full:        .byte "72,DISK FULL,00,00", 13, 0
-SCRATCHED_LEN   = 20
-scratched:      .byte "01, FILES SCRATCHED,"  ; SCRATCHED_LEN
+; The status texts, all but the last after one another in the tail.
+texts:
+st_ok:          .byte "00, OK", 0
+st_syntax:      .byte "30,SYNTAX ERROR", 0
+st_not_found:   .byte "62,FILE NOT FOUND", 0
+st_exists:      .byte "63,FILE EXISTS", 0
+st_no_channel:  .byte "70,NO CHANNEL", 0
+st_full:        .byte "72,DISK FULL", 0
+st_scratched:   .byte "01, FILES SCRATCHED", 0
+tail:           .byte ","
+digits:         .byte "00,00", 13, 0    ; the first two written: files scratched
+TAIL_END        = * - 1 - texts
+        .assert st_ok = texts && * - texts <= 256, error, "status is a place in texts"
 
 header:         .byte $01, $04, $01, $01, 0, 0, $12, '"', "REU             "
                 .byte '"', " 64 2A", 0
@@ -85,316 +92,256 @@ FREE_LEN        = * - free_text
 type_text:      .byte "PRGSEQUSR"
 types:          .byte "PSU"
 
+        .segment "DATA"
+
+; A JMP to each entry of the memory KEXT used: at first to its place in
+; its table, which start adds the table's address to.
+xm:
+        .byte   $4C
+        .word   3 * XM_SIZE
+        .byte   $4C
+        .word   3 * XM_ALLOC
+        .byte   $4C
+        .word   3 * XM_FREE
+        .byte   $4C
+        .word   3 * XM_STASH
+        .byte   $4C
+        .word   3 * XM_FETCH
+        .assert * - xm = 3 * XM_USED, error
+
+; The channels: the fields of c, in its order, CHANNELS bytes each. The
+; first is the unit, $FF for a free one.
+channels:
+        .repeat CHANNELS
+        .byte   $FF
+        .endrepeat
+        .res    CHANNELS * (CHANNEL_SIZE - 1)
+
         .segment "BSS"
 
-xm:         .res 3 * XM_USED    ; a JMP to each entry used
-total:      .res 2              ; the REU's units
-ours_at:    .res 3              ; where in the map the units' states start
-map:        .res 2              ; the map's handle
+; Variables with a place in v (their address less v), for the routines
+; that take one in X or Y: two bytes, low first; or where something is in
+; expansion memory, three bytes: the byte in the page, then the page.
+v:
+page:       .res 2              ; a page
+other:      .res 2              ; and one more
+u:          .res 2              ; a unit
+nx:         .res 2              ; a page's next, to put in the map
+last:       .res 2              ; the directory's last page
+map_at:     .res 3              ; a place in the map
+state:      .res 1              ; a unit's state
+
+; The directory, and the pages in use.
 dir_first:  .res 2              ; the directory's first page, or 0
-spare:      .res 2              ; free pages in the RAM disk's units
 hint:       .res 2              ; the unit a page was last taken from
 
-; Map access.
-moff:       .res 3              ; an offset in the map
-p:          .res 2              ; a page
-u:          .res 2              ; a unit
-nx:         .res 2              ; a page's next
-ob:         .res 1              ; a unit's state
-pg:         .res 2              ; page_args': the page
-po:         .res 1              ; and the offset in it
-t:          .res 2
-last:       .res 2
-size:       .res 3              ; start's
-
-; The request.
-unit:       .res 1
-placed:     .res 1              ; its UNIT_PLACE and UNIT_AT
-data:       .res 2              ; where its data go or come from, on
-want:       .res 2              ; how many bytes are still to go
-done:       .res 2              ; how many went
-n:          .res 2              ; bytes this time
-error:      .res 1
-status:     .res 2              ; the status text
-
-; The directory entry worked on.
+; The entry worked on: where it is, and its bytes.
+ei:         .res 1              ; its byte in the page
 ep:         .res 2              ; its page
-ei:         .res 1              ; its offset in the page
 entry:      .res ENTRY
 
-; The name or command given, and what it says.
+; The name or command given, and what it says. Once the names are taken from
+; it, line holds what is read of the map.
 line:       .res LINE_MAX
 line_len:   .res 1
 fname:      .res NAME_MAX
 flen:       .res 1
 newname:    .res NAME_MAX
 newlen:     .res 1
-replace:    .res 1
+
+; The request: its bytes from RQ_UNIT to RQ_DATA, in its order.
+request:
+unit:       .res 1
+command:    .res 1
+position:   .res 4
+want:       .res 2              ; how many bytes are still to go
+data:       .res 2              ; where they go or come from, on
+        .assert request + RQ_COMMAND - RQ_UNIT = command && request + RQ_POSITION - RQ_UNIT = position && request + RQ_LENGTH - RQ_UNIT = want && request + RQ_DATA - RQ_UNIT = data, error, "the request's order"
+placed:     .res 1              ; its UNIT_PLACE and UNIT_AT
+done:       .res 2              ; how many went: RQ_ACTUAL,
+error:      .res 1              ; and RQ_ERROR
+        .assert RQ_ACTUAL = 0 && RQ_ERROR = 2, error, "reply's order"
+n:          .res 2              ; bytes this time
+
+; The channel worked on; its fields are in channels otherwise.
+c:
+c_unit:     .res 1
+c_mode:     .res 1
+c_first:    .res 2              ; its first page, 0 for none
+c_left:     .res 3              ; reading: the bytes left; writing: those
+                                ; written
+        .assert c_left - c_first = E_LENGTH - E_FIRST, error, "as in an entry"
+c_at:       .res 1              ; where it is: the byte,
+c_page:     .res 2              ; and the page (writing: 0 for none)
+c_ei:       .res 1              ; writing: where its directory entry is
+c_ep:       .res 2
+        .assert * - c = CHANNEL_SIZE, error, "CHANNEL_SIZE"
+        .assert c + CHANNEL_SIZE - v <= 256, error, "the places in v are bytes"
+
+; Copying: the old file's entry, as far as its length. Its byte E_OPEN and
+; its first page are where the page to copy is.
+old:        .res E_LENGTH + 3
+OLD_FIRST       = E_LENGTH + 3
+
+old_at      = old + E_OPEN
+old_page    = old + E_FIRST
+        .assert E_FIRST = E_OPEN + 1, error, "a place in expansion memory"
+        .assert old + OLD_FIRST - v <= 256, error, "the places in v are bytes"
+
+ours_at:    .res 3              ; where in the map the units' states start
+map:        .res 2              ; the map's handle
+total:      .res 2              ; the REU's units
+spare:      .res 2              ; free pages in the RAM disk's units
+ch:         .res 1              ; the place in channels of the one worked on
+status:     .res 1              ; the status: its text's place in texts
+number:     .res 2              ; a line's number: pages
 need:       .res 2              ; the pages a file to be written takes
+replace:    .res 1
 mode:       .res 1
 type:       .res 1
 count:      .res 1
 
-; The channels.
-ch:         .res 1              ; the one worked on
-ch_unit:    .res CHANNELS       ; its unit, $FF when free
-ch_mode:    .res CHANNELS
-ch_page_lo: .res CHANNELS       ; the page it is at (writing: 0 for none)
-ch_page_hi: .res CHANNELS
-ch_off:     .res CHANNELS       ; where in it
-ch_left0:   .res CHANNELS       ; reading: the bytes left; writing: those
-ch_left1:   .res CHANNELS       ; written
-ch_left2:   .res CHANNELS
-ch_first_lo: .res CHANNELS      ; its first page, 0 for none
-ch_first_hi: .res CHANNELS
-ch_ep_lo:   .res CHANNELS       ; writing: its directory entry
-ch_ep_hi:   .res CHANNELS
-ch_ei:      .res CHANNELS
-
-; Copying.
-src:        .res 2
-old_type:   .res 1
-old_first:  .res 2
-old_length: .res 3
-new_first:  .res 2
-prev:       .res 2
-
-out:        .res 48             ; a line of the listing
-status_buf: .res 28             ; the status of a scratch
-buf:        .res 256            ; a page
+; Over the code of start, which is done once.
+buf         = start             ; PIECE: part of a page being copied
+out         = start             ; 48: a line of the listing
+        .assert PIECE >= 48, error, "out is the shorter"
 
         .segment "CODE"
 
 ; ------------------------------------------------------------------------
-; Finds the memory KEXT, of a version that lends pages, and makes a
-; JMP to each of its entries used.
-;
-; @return C  set when there is none
-; ------------------------------------------------------------------------
-find_kext:
-        lda     #KIND_MEMORY
-        jsr     kext_find
-        bcs     @no
-        cpy     #XM_VERSION
-        bcc     @no
-        sta     t
-        stx     t + 1
-        ldx     #0
-        ldy     #0
-@entry:
-        lda     #$4C                    ; JMP
-        sta     xm,y
-        lda     used,x
-        clc
-        adc     t
-        sta     xm + 1,y
-        lda     t + 1
-        adc     #0
-        sta     xm + 2,y
-        iny
-        iny
-        iny
-        inx
-        cpx     #XM_USED
-        bne     @entry
-        clc
-        rts
-@no:
-        sec
-        rts
-
-; ------------------------------------------------------------------------
-; Starts it: finds the memory KEXT, takes device 16, makes the map, all
-; 0, its size the REU's units times 33 (2 bytes a page, 1 a unit). An
-; empty disk.
+; Starts it: finds the memory KEXT, of a version that lends pages, takes
+; device 16, makes the map, all 0, its size the REU's units times 33 (2
+; bytes a page, 1 a unit). An empty disk.
 ;
 ; @return C  set when there is no memory KEXT, device 16 is taken, or
 ;            there is no room for the map
 ; ------------------------------------------------------------------------
 start:
-        jsr     find_kext
+        lda     #KIND_MEMORY
+        jsr     kext_find
         bcs     @declined
+        cpy     #XM_VERSION
+        bcs     @found
+@declined:
+        sec
+        rts
+@found:
+        sta     page
+        stx     page + 1
+        ldx     #3 * (XM_USED - 1)
+@entry:
+        lda     xm + 1,x
+        clc
+        adc     page
+        sta     xm + 1,x
+        lda     xm + 2,x
+        adc     page + 1
+        sta     xm + 2,x
+        dex
+        dex
+        dex
+        bpl     @entry
         lda     #16                     ; its device (given back with it
         jsr     device_take             ; when the start fails)
-        bcc     @kext
-@declined:
-        rts
-@kext:
-        ldx     #CHANNELS - 1
-        lda     #$FF
-@channel:
-        sta     ch_unit,x
-        dex
-        bpl     @channel
-        lda     #0
-        sta     dir_first
-        sta     dir_first + 1
-        sta     spare
-        sta     spare + 1
-        sta     hint
-        sta     hint + 1
-        jsr     status_ok
+        bcs     @done
 
         jsr     x_size
-        lda     r0
-        sta     total
-        sta     ours_at
-        lda     r0 + 1
+        lda     r0+1
         sta     total + 1
         sta     ours_at + 1
-        lda     #0
-        sta     ours_at + 2
+        lda     r0
+        sta     total
         ldx     #5                      ; 32 bytes a unit's pages
 @times:
-        asl     ours_at
+        asl     a
         rol     ours_at + 1
         rol     ours_at + 2
         dex
         bne     @times
+        sta     ours_at
 
-        ; Its units: (ours_at + total + 4095) / 4096.
-        lda     ours_at
-        clc
-        adc     total
-        sta     size
-        lda     ours_at + 1
-        adc     total + 1
-        sta     size + 1
-        lda     ours_at + 2
-        adc     #0
-        sta     size + 2
-        lda     size
-        clc
-        adc     #$FF
-        lda     size + 1
-        adc     #$0F
-        sta     size + 1
-        lda     size + 2
-        adc     #0
-        sta     size + 2
-        ldx     #4
-@units:
-        lsr     size + 2
-        ror     size + 1
-        dex
-        bne     @units
-        lda     size + 1
-        ldx     size + 2
+        ; Its units, rounded up: total / 128, one more for the rest and the
+        ; states (an REU has a power of two of them).
+        lda     total
+        asl
+        lda     total + 1
+        rol
+        adc     #1                      ; C clear
+        sta     count
+        ldx     #0
         ldy     #OWNER_SYSTEM
         jsr     x_alloc
         bcs     @done
         sta     map
         stx     map + 1
 
-        ; Cleared a page at a time: its units times 16.
-        jsr     zero_buf
-        lda     #0
-        sta     moff
-        sta     moff + 1
-        sta     moff + 2
-        ldx     #4
-@pages:
-        asl     size + 1
-        rol     size + 2
-        dex
-        bne     @pages
+        ; Cleared from variables that are 0 yet.
 @clear:
-        jsr     buf_to_r0
-        lda     #0
-        ldx     #1
+        lda     #CLEAR
+        ldx     #line - v
         jsr     map_stash
-        inc     moff + 1
-        bne     @counted
-        inc     moff + 2
-@counted:
-        lda     size + 1
-        bne     @less
-        dec     size + 2
-@less:
-        dec     size + 1
-        lda     size + 1
-        ora     size + 2
-        bne     @clear
+        lda     map_at
         clc
+        adc     #CLEAR
+        sta     map_at
+        bne     @clear
+        inc     map_at + 1
+        bne     @unit
+        inc     map_at + 2
+@unit:
+        lda     map_at + 1
+        and     #(>XM_UNIT) - 1
+        bne     @clear
+        dec     count
+        bne     @clear
+        sta     map_at + 1              ; (A 0)
+        clc
+        rts
 @done:
         rts
+        .assert * - start >= PIECE, error, "start is too short for the buffer over it"
+        .assert CLEAR <= request - line, error, "start needs that many bytes of 0"
 
 ; ------------------------------------------------------------------------
-; A request: done at once, and replied to.
+; A request: done at once, and replied to: RQ_ACTUAL done, RQ_ERROR error.
 ;
 ; @param A  the request, low byte (X high byte; 0: none, requests are
 ;           cancelled)
 ; ------------------------------------------------------------------------
 take_request:
         cpx     #0
-        bne     @request
-        rts                             ; cancelled: none waits here
-@request:
+        beq     nothing                 ; cancelled: none waits here
         sta     get + 1
         stx     get + 2
         sta     put + 1
         stx     put + 2
+        ldy     #RQ_DATA + 1
+@byte:
+        jsr     get
+        sta     request - RQ_UNIT,y
+        dey
+        cpy     #RQ_UNIT
+        bcs     @byte
         lda     #0
         sta     done
         sta     done + 1
         sta     error
-        ldy     #RQ_UNIT
-        jsr     get
+        iny                             ; RQ_UNIT
+        lda     unit
         and     #<~UNIT_FAST
         jsr     put
-        tax
-        and     #%00001111
-        sta     unit
-        txa
         and     #UNIT_PLACE | UNIT_AT
         sta     placed
-        ldy     #RQ_DATA
-        jsr     get
-        sta     data
-        iny
-        jsr     get
-        sta     data + 1
-        ldy     #RQ_LENGTH
-        jsr     get
-        sta     want
-        iny
-        jsr     get
-        sta     want + 1
-        ldy     #RQ_COMMAND
-        jsr     get
-        cmp     #IO_OPEN
-        bne     :+
-        lda     placed
-        bne     @refused
-        jmp     open
-:       cmp     #IO_READ
-        bne     :+
-        jmp     read
-:       cmp     #IO_WRITE
-        bne     :+
-        jmp     write
-:       cmp     #IO_CLOSE
-        bne     :+
-        jmp     close
-:
-@refused:
-        lda     #IO_BAD_COMMAND
-        sta     error
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Replies to the request: RQ_ACTUAL done, RQ_ERROR error.
-; ------------------------------------------------------------------------
-reply:
-        lda     done
-        ldy     #RQ_ACTUAL
-        jsr     put
-        lda     done + 1
-        iny
-        jsr     put
-        lda     error
+        lda     unit
+        and     #%00001111
+        sta     unit
+        jsr     do_command
         ldy     #RQ_ERROR
+@reply:
+        lda     done,y
         jsr     put
+        dey
+        bpl     @reply
         lda     get + 1
         ldx     get + 2
         jmp     io_reply
@@ -404,96 +351,188 @@ reply:
 get:    lda     $FFFF,y
         rts
 put:    sta     $FFFF,y
+nothing:
         rts
+
+; ------------------------------------------------------------------------
+; Does what the request asks.
+; ------------------------------------------------------------------------
+do_command:
+        ldx     command
+        dex
+        .assert IO_OPEN = 1 && IO_READ = 2 && IO_WRITE = 3 && IO_CLOSE = 4, error, "do_command's order"
+        beq     open
+        dex
+        beq     read
+        dex
+        bne     @not_write
+        jmp     write
+@not_write:
+        dex
+        bne     refused
+        jmp     close
+refused:
+        lda     #IO_BAD_COMMAND
+        .byte   $2C                     ; BIT: skips the next
+at_end:
+        lda     #IO_END
+        sta     error
+        rts
+
+; ------------------------------------------------------------------------
+; IO_READ: from a file, or the status from unit 15.
+; ------------------------------------------------------------------------
+read:
+        lda     unit
+        cmp     #UNIT_COMMANDS
+        beq     read_status
+        jsr     channel_in
+        bcs     at_end
+        lda     c_mode
+        cmp     #MODE_WRITE
+        beq     @not_read
+        jsr     read_data
+        jmp     exchange
+@not_read:
+        jsr     exchange
+        jmp     at_end
+
+; The status, up to want bytes; then it is 00, OK again.
+read_status:
+        jsr     data_to_r0
+        lda     want + 1
+        beq     @most
+        lda     #$FF
+        sta     want
+@most:
+        ldx     status
+        ldy     #0
+@char:
+        cpy     want
+        beq     @end
+@next:
+        lda     texts,x
+        bne     @put
+        cpx     #TAIL_END
+        beq     @end
+        ldx     #tail - texts
+        bne     @next                   ; always
+@put:
+        sta     (r0),y
+        inx
+        iny
+        bne     @char
+@end:
+        sty     done
+        jsr     ok
+        jmp     at_end
 
 ; ------------------------------------------------------------------------
 ; IO_OPEN: a file, the listing, or on unit 15 a command.
 ; ------------------------------------------------------------------------
 open:
+        lda     placed
+        bne     refused
         jsr     take_line
         lda     unit
         cmp     #UNIT_COMMANDS
         bne     @file
-        jmp     command
+        jmp     do_line
 @file:
-        jsr     find_channel
-        bcs     @free
         jsr     close_channel           ; opened again: the old one closed
-@free:
         lda     #$FF
         jsr     channel_of
-        bcc     @channel
-        lda     #<st_no_channel
-        ldx     #>st_no_channel
-        jmp     status_reply
-@channel:
-        stx     ch
+        bcs     no_channel
+        jsr     new_channel
         lda     line
         cmp     #'$'
         bne     @named
         jmp     open_list
 @named:
         jsr     parse_open
-        bcc     @parsed
-        jmp     syntax
-@parsed:
+        bcs     syntax
         lda     mode
         cmp     #'W'
         beq     open_write
 
         ; Reading: from its first page.
         jsr     find_name
-        bcc     @found
-        jmp     not_found
-@found:
-        ldx     ch
+        bcs     not_found
+        ldx     #OLD_FIRST - E_FIRST - 1
+@field:
+        lda     entry + E_FIRST,x
+        sta     c_first,x
+        dex
+        bpl     @field
         lda     #MODE_READ
-        jsr     channel_open
-        lda     entry + E_FIRST
-        sta     ch_page_lo,x
-        lda     entry + E_FIRST + 1
-        sta     ch_page_hi,x
-        lda     entry + E_LENGTH
-        sta     ch_left0,x
-        lda     entry + E_LENGTH + 1
-        sta     ch_left1,x
-        lda     entry + E_LENGTH + 2
-        sta     ch_left2,x
-        jmp     ok_reply
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Channel c is to be read, in mode A, from its first page on; it is opened.
+; ------------------------------------------------------------------------
+from_start:
+        sta     c_mode
+        ldx     #c_page - v
+        ldy     #c_first - v
+        jsr     copy_pair
+opened:
+        jsr     exchange
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Sets the status. (Each BIT skips the next LDA.)
+; ------------------------------------------------------------------------
+ok:
+        lda     #st_ok - texts
+        .byte   $2C
+syntax:
+        lda     #st_syntax - texts
+        .byte   $2C
+not_found:
+        lda     #st_not_found - texts
+        .byte   $2C
+exists:
+        lda     #st_exists - texts
+        .byte   $2C
+no_channel:
+        lda     #st_no_channel - texts
+        .byte   $2C
+full:
+        lda     #st_full - texts
+        sta     status
+        lda     #'0'
+        ldx     #'0'
+set_digits:
+        stx     digits
+        sta     digits + 1
+        rts
 
 ; Writing: its entry made now, marked open, its pages as written. A file
-; of the kernel's (on its channels; RQ_FILE: its file block) is looked at first: what it
-; takes, its length when it is written whole, FL_ROOM pages when in
-; parts and its program says, against the pages free and those of a
-; file it takes the place of. Without the room it is refused, IO_FULL,
-; and that file stays.
+; of the kernel's (on its channels; RQ_FILE: its file block) is looked at
+; first: what it takes, its length when it is written whole, FL_ROOM pages
+; when in parts and its program says (0: no pages, always there), against
+; the pages free and those of a file it takes the place of. Without the
+; room it is refused, IO_FULL, and that file stays.
 open_write:
         jsr     find_name
         php                             ; (C clear: one of that name)
-        lda     unit                    ; the kernel's channels only
-        cmp     #UNIT_FILES - 1
+        lda     unit                    ; the kernel's channels only (15 has
+        cmp     #UNIT_FILES - 1         ; no files)
         bcc     @room
-        cmp     #UNIT_FILES + 1
-        bcs     @room
-        ldy     #RQ_FILE + 1
-        jsr     get
+        lda     position + RQ_FILE - RQ_POSITION + 1
         beq     @room                   ; no file block
         sta     r1+1
-        dey
-        jsr     get
+        lda     position + RQ_FILE - RQ_POSITION
         sta     r1
         ldy     #FL_MORE
         lda     (r1),y
         beq     @whole
         ldy     #FL_ROOM + 1
         lda     (r1),y
-        sta     need + 1
+        tax
         dey
         lda     (r1),y
-        sta     need
-        ora     need + 1
-        bne     @said
-        beq     @room                   ; always: in parts, and not known
+        jmp     @said
 @whole:
         ldy     #RQ_LENGTH              ; its pages, the last one begun too
         lda     (r1),y
@@ -501,34 +540,35 @@ open_write:
         iny
         lda     (r1),y
         adc     #0
-        sta     need
-        lda     #0
-        rol     a
-        sta     need + 1
+        ldx     #0
+        bcc     @said
+        inx
 @said:
-        jsr     blocks_free             ; (t: the pages free)
+        sta     need
+        stx     need + 1
+        jsr     blocks_free
         plp
         php
         bcs     @free
         lda     entry + E_LENGTH        ; and that file's
         cmp     #1
         lda     entry + E_LENGTH + 1
-        adc     t
-        sta     t
+        adc     number
+        sta     number
         lda     entry + E_LENGTH + 2
-        adc     t + 1
-        sta     t + 1
+        adc     number + 1
+        sta     number + 1
         bcs     @room                   ; more than can be counted
 @free:
-        lda     t
+        lda     number
         cmp     need
-        lda     t + 1
+        lda     number + 1
         sbc     need + 1
         bcs     @room
         plp
         lda     #IO_FULL
         sta     error
-        jmp     reply
+        rts
 @room:
         plp
         bcs     @new
@@ -543,47 +583,37 @@ open_write:
         jmp     full
 @entry:
         jsr     name_entry
-        lda     #1
+        lda     #MODE_WRITE
+        sta     c_mode
         sta     entry + E_OPEN
         jsr     entry_stash
-        ldx     ch
-        lda     #MODE_WRITE
-        jsr     channel_open
-        lda     ep
-        sta     ch_ep_lo,x
-        lda     ep + 1
-        sta     ch_ep_hi,x
-        lda     ei
-        sta     ch_ei,x
-        jmp     ok_reply
+        ldx     #2
+@place:
+        lda     ei,x
+        sta     c_ei,x
+        dex
+        bpl     @place
+        jmp     opened
 
 ; ------------------------------------------------------------------------
-; Makes channel ch (in X) unit's, in mode A, at no page with no bytes.
-; Keeps X.
+; Makes c a channel of unit's, at no page with no bytes.
 ; ------------------------------------------------------------------------
-channel_open:
-        sta     ch_mode,x
-        lda     unit
-        sta     ch_unit,x
+new_channel:
+        ldx     #CHANNEL_SIZE - 1
         lda     #0
-        sta     ch_page_lo,x
-        sta     ch_page_hi,x
-        sta     ch_off,x
-        sta     ch_left0,x
-        sta     ch_left1,x
-        sta     ch_left2,x
-        sta     ch_first_lo,x
-        sta     ch_first_hi,x
+@field:
+        sta     c,x
+        dex
+        bpl     @field
+        lda     unit
+        sta     c_unit
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the listing ("$") on channel ch: written as a file first, as LOAD
+; Opens the listing ("$") on channel c: written as a file first, as LOAD
 ; gives a drive's (a BASIC line a file, its pages its number), then read.
 ; ------------------------------------------------------------------------
 open_list:
-        ldx     ch
-        lda     #MODE_WRITE
-        jsr     channel_open
         ldx     #HEADER_LEN - 1
 @header:
         lda     header,x
@@ -615,116 +645,96 @@ open_list:
         jsr     write_out
 
         ; Read from its start.
-        ldx     ch
-        lda     #MODE_LIST
-        sta     ch_mode,x
-        lda     ch_first_lo,x
-        sta     ch_page_lo,x
-        lda     ch_first_hi,x
-        sta     ch_page_hi,x
         lda     #0
-        sta     ch_off,x
+        sta     c_at
         sta     done
         sta     done + 1
-        jmp     ok_reply
+        lda     #MODE_LIST
+        jmp     from_start
 
 ; ------------------------------------------------------------------------
-; Puts the line start (link, the number t) into out.
-; ------------------------------------------------------------------------
-line_start:
-        lda     #1
-        sta     out
-        sta     out + 1
-        lda     t
-        sta     out + 2
-        lda     t + 1
-        sta     out + 3
-        rts
-
-; ------------------------------------------------------------------------
-; The listing's last line's start: the free pages (up to 65535).
+; Counts the free pages (up to 65535) in number, and begins the listing's
+; last line with them.
 ; ------------------------------------------------------------------------
 blocks_free:
         jsr     x_size                  ; free units, times 16
-        sta     t
-        stx     t + 1
-        cpx     #$10
-        bcs     @most
+        sta     number
+        txa
         ldx     #4
 @times:
-        asl     t
-        rol     t + 1
+        asl     number
+        rol     a
+        bcs     @most
         dex
         bne     @times
-        lda     t
+        tax
+        lda     number
         clc
         adc     spare
-        sta     t
-        lda     t + 1
+        sta     number
+        txa
         adc     spare + 1
-        sta     t + 1
         bcc     line_start
 @most:
         lda     #$FF
-        sta     t
-        sta     t + 1
-        bne     line_start              ; always
+        sta     number
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Puts a line's start (link, number, its high byte in A) into out.
+; ------------------------------------------------------------------------
+line_start:
+        sta     number + 1
+        sta     out + 3
+        lda     number
+        sta     out + 2
+        lda     #1
+        sta     out
+        sta     out + 1
+        rts
 
 ; ------------------------------------------------------------------------
 ; Writes the listing's line for the entry: its pages, its name in quotes,
 ; its type (after a * while it is being written).
 ; ------------------------------------------------------------------------
 list_entry:
-        ; Its pages: its length / 256, rounded up.
+        lda     entry + E_LENGTH        ; its pages: its length / 256,
+        cmp     #1                      ; rounded up
         lda     entry + E_LENGTH + 1
-        sta     t
+        adc     #0
+        sta     number
         lda     entry + E_LENGTH + 2
-        sta     t + 1
-        lda     entry + E_LENGTH
-        beq     @pages
-        inc     t
-        bne     @pages
-        inc     t + 1
-@pages:
+        adc     #0
         jsr     line_start
         ldx     #4
-        lda     #' '                    ; narrower numbers, more spaces
-        ldy     t + 1
+        ldy     #' '                    ; narrower numbers, more spaces
+        lda     number + 1
         bne     @name
-        ldy     t
-        cpy     #100
+        lda     number
+        cmp     #100
         bcs     @one
-        cpy     #10
+        cmp     #10
         bcs     @two
-        sta     out,x
-        inx
+        jsr     out_y
 @two:
-        sta     out,x
-        inx
+        jsr     out_y
 @one:
-        sta     out,x
-        inx
+        jsr     out_y
 @name:
-        lda     #'"'
-        sta     out,x
-        inx
+        jsr     out_quote
         ldy     #0
 @char:
         lda     entry + E_NAME,y
         beq     @closed
-        sta     out,x
-        inx
+        jsr     out_a
         iny
         cpy     #NAME_MAX
         bne     @char
 @closed:
-        lda     #'"'
-        sta     out,x
-        inx
+        jsr     out_quote
 @pad:
         lda     #' '
-        sta     out,x
-        inx
+        jsr     out_a
         iny
         cpy     #NAME_MAX + 1
         bcc     @pad
@@ -733,36 +743,31 @@ list_entry:
         lda     #'*'
         sta     out - 1,x
 @type:
-        ldy     #0
+        ldy     #2
 @which:
         lda     types,y
         cmp     entry + E_TYPE
         beq     @this
-        iny
-        cpy     #2
-        bcc     @which
+        dey
+        bne     @which
 @this:
         tya
-        sta     t
+        sta     number
         asl
-        adc     t                       ; times 3
+        adc     number                  ; times 3
         tay
         lda     type_text,y
-        sta     out,x
+        jsr     out_a
         lda     type_text + 1,y
-        sta     out + 1,x
+        jsr     out_a
         lda     type_text + 2,y
-        sta     out + 2,x
+        jsr     out_a
         lda     #0
-        sta     out + 3,x
-        inx
-        inx
-        inx
-        inx
+        jsr     out_a
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Writes X bytes of out to channel ch.
+; Writes X bytes of out to channel c.
 ; ------------------------------------------------------------------------
 write_out:
         stx     want
@@ -775,288 +780,169 @@ write_out:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Writes want bytes from data to channel ch, taking pages as needed; the
+; Writes want bytes from data to channel c, taking pages as needed; the
 ; disk full, the status says so and the rest is not written.
 ; ------------------------------------------------------------------------
 write_data:
         lda     want
         ora     want + 1
-        bne     @more
-        rts
-@more:
-        ldx     ch
-        lda     ch_page_lo,x
-        ora     ch_page_hi,x
-        bne     @have
-        jsr     take_page               ; its first
-        bcc     @far5
-        jmp     @full
-@far5:
-        ldx     ch
-        lda     p
-        sta     ch_page_lo,x
-        sta     ch_first_lo,x
-        lda     p + 1
-        sta     ch_page_hi,x
-        sta     ch_first_hi,x
-        jmp     @room
-@have:
-        lda     ch_off,x
+        beq     @done
+        lda     c_at                    ; 0: no page yet, or it is full
         bne     @room
-        jsr     take_page               ; the page full: the next, linked
+        jsr     add_page
         bcs     @full
-        lda     p
-        sta     t
-        lda     p + 1
-        sta     t + 1
-        ldx     ch
-        lda     ch_page_lo,x
-        sta     p
-        lda     ch_page_hi,x
-        sta     p + 1
-        lda     t
-        ldx     t + 1
-        jsr     set_next
-        ldx     ch
-        lda     t
-        sta     ch_page_lo,x
-        lda     t + 1
-        sta     ch_page_hi,x
 @room:
         jsr     n_room
         jsr     channel_args
-        ldx     n + 1
         jsr     x_stash
         jsr     advance
-        ldx     ch
-        lda     ch_left0,x
-        clc
-        adc     n
-        sta     ch_left0,x
-        lda     ch_left1,x
-        adc     n + 1
-        sta     ch_left1,x
-        lda     ch_left2,x
-        adc     #0
-        sta     ch_left2,x
-        lda     ch_off,x                ; 0 again when the page is full
-        clc
-        adc     n
-        sta     ch_off,x
+        ldx     #c_left - v
+        jsr     add_n
+        bcc     write_data
+        inc     c_left + 2
         jmp     write_data
 @full:
-        lda     #<st_full
-        ldx     #>st_full
-        jmp     set_status
+        jmp     full
+@done:
+        rts
+
+; Puts a quote, Y or A at X in out, and moves X on. Keep Y.
+out_quote:
+        lda     #'"'
+        bne     out_a                   ; always
+out_y:
+        tya
+out_a:
+        sta     out,x
+        inx
+        rts
 
 ; ------------------------------------------------------------------------
-; Reads up to want bytes from channel ch into data; at the file's end
+; Reads up to want bytes from channel c into data; at the file's end
 ; error is IO_END.
 ; ------------------------------------------------------------------------
 read_data:
+        lda     c_left
+        ora     c_left + 1
+        ora     c_left + 2
+        bne     @more
+        jmp     at_end
+@more:
         lda     want
         ora     want + 1
-        bne     @far4
-        jmp     @done
-@far4:
-        ldx     ch
-        lda     ch_left0,x
-        ora     ch_left1,x
-        ora     ch_left2,x
-        bne     @far3
-        jmp     @end
-@far3:
+        beq     @done
         jsr     n_room
-        lda     ch_left2,x              ; no more than are left
-        ora     ch_left1,x
+        lda     c_left + 2              ; no more than are left
         bne     @copy
-        lda     n + 1
-        bne     @left                   ; 256, more than are left
-        lda     ch_left0,x
-        cmp     n
-        bcs     @copy
-@left:
-        lda     ch_left0,x
-        sta     n
-        lda     #0
-        sta     n + 1
+        ldx     #c_left - v
+        jsr     at_most
 @copy:
         jsr     channel_args
-        ldx     n + 1
         jsr     x_fetch
         jsr     advance
-        ldx     ch
-        lda     ch_left0,x
-        sec
-        sbc     n
-        sta     ch_left0,x
-        lda     ch_left1,x
-        sbc     n + 1
-        sta     ch_left1,x
-        lda     ch_left2,x
-        sbc     #0
-        sta     ch_left2,x
-        lda     ch_off,x
-        clc
-        adc     n
-        sta     ch_off,x
-        bcs     @next                   ; past the page's end
-        lda     n + 1
-        beq     read_data               ; not a whole page
-@next:
-        lda     ch_page_lo,x
-        sta     p
-        lda     ch_page_hi,x
-        sta     p + 1
-        jsr     get_next
-        ldx     ch
-        sta     ch_page_lo,x
-        lda     nx + 1
-        sta     ch_page_hi,x
+        php
+        ldx     #c_left - v
+        jsr     sub_n
+        bcs     @counted
+        dec     c_left + 2
+@counted:
+        plp
+        bne     read_data
+        ldx     #c_page - v             ; the page's end
+        jsr     next_page
         jmp     read_data
 @done:
-        ldx     ch
-        lda     ch_left0,x
-        ora     ch_left1,x
-        ora     ch_left2,x
-        bne     @more
-@end:
-        lda     #IO_END
-        sta     error
-@more:
         rts
 
 ; ------------------------------------------------------------------------
-; n: the bytes up to channel X's page's end, no more than want. Keeps X.
+; n: the bytes up to channel c's page's end, no more than want; or
+; (at_most) no more than the variable X.
 ; ------------------------------------------------------------------------
 n_room:
-        lda     ch_off,x
-        beq     @page
-        eor     #$FF
-        clc
-        adc     #1
+        lda     #0
+        sec
+        sbc     c_at
         sta     n
         lda     #0
+        rol                             ; 256 at a page's start
         sta     n + 1
-        beq     @least                  ; always
-@page:
-        sta     n
-        lda     #1
-        sta     n + 1
-@least:
-        lda     want + 1
-        cmp     n + 1
-        bcc     @want
-        bne     @done
-        lda     want
+        ldx     #want - v
+at_most:
+        lda     v,x
         cmp     n
-        bcs     @done
-@want:
-        lda     want
-        sta     n
-        lda     want + 1
-        sta     n + 1
-@done:
+        lda     v + 1,x
+        sbc     n + 1
+        bcs     no_change
+        txa
+        tay
+        ldx     #n - v
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Copies the variable Y to the variable X. Keeps X, Y and C.
+; ------------------------------------------------------------------------
+copy_pair:
+        lda     v,y
+        sta     v,x
+        lda     v + 1,y
+        sta     v + 1,x
+no_change:
         rts
 
 ; ------------------------------------------------------------------------
-; The memory KEXT's arguments for n bytes between data and channel X's place.
-;
-; @return A  n's low byte
+; The memory KEXT's arguments for n bytes between data and channel c's
+; place.
 ; ------------------------------------------------------------------------
 channel_args:
-        lda     ch_page_lo,x
-        sta     pg
-        lda     ch_page_hi,x
-        sta     pg + 1
-        lda     ch_off,x
-        sta     po
-        jsr     page_args
-        lda     data
-        sta     r0
-        lda     data + 1
-        sta     r0 + 1
+        ldy     #c_at - v
+        jsr     reu_at
         lda     n
+        ldx     n + 1
+data_to_r0:
+        ldy     data
+        sty     r0
+        ldy     data + 1
+        sty     r0+1
         rts
 
 ; ------------------------------------------------------------------------
-; n bytes went: data on, want down, done up.
+; n bytes went: data on, want down, done up, and channel c on in its page.
+;
+; @return Z  set at the page's end
 ; ------------------------------------------------------------------------
 advance:
-        lda     data
+        ldx     #want - v
+        jsr     sub_n
+        ldx     #data - v
+        jsr     add_n
+        ldx     #done - v
+        jsr     add_n
+        lda     c_at
         clc
         adc     n
-        sta     data
-        lda     data + 1
-        adc     n + 1
-        sta     data + 1
-        lda     done
-        clc
-        adc     n
-        sta     done
-        lda     done + 1
-        adc     n + 1
-        sta     done + 1
-        lda     want
-        sec
-        sbc     n
-        sta     want
-        lda     want + 1
-        sbc     n + 1
-        sta     want + 1
+        sta     c_at
         rts
 
-; ------------------------------------------------------------------------
-; IO_READ: from a file, or the status from unit 15.
-; ------------------------------------------------------------------------
-read:
-        lda     unit
-        cmp     #UNIT_COMMANDS
-        beq     read_status
-        jsr     find_channel
-        bcs     @end
-        stx     ch
-        lda     ch_mode,x
-        cmp     #MODE_WRITE
-        beq     @end
-        jsr     read_data
-        jmp     reply
-@end:
-        lda     #IO_END
-        sta     error
-        jmp     reply
-
-; The status, up to want bytes; then it is 00, OK again.
-read_status:
-        lda     status
-        sta     r1
-        lda     status + 1
-        sta     r1 + 1
-        lda     data
-        sta     r0
-        lda     data + 1
-        sta     r0 + 1
-        ldx     want
-        lda     want + 1
-        beq     @most
-        ldx     #$FF
-@most:
-        stx     n
-        ldy     #0
-@char:
-        cpy     n
-        beq     @end
-        lda     (r1),y
-        beq     @end
-        sta     (r0),y
-        iny
-        bne     @char
-@end:
-        sty     done
-        lda     #IO_END
-        sta     error
-        jsr     status_ok
-        jmp     reply
+; Adds n to the variable X, or takes it from it. C as the addition and the
+; subtraction leave it.
+add_n:
+        lda     v,x
+        clc
+        adc     n
+        sta     v,x
+        lda     v + 1,x
+        adc     n + 1
+        sta     v + 1,x
+        rts
+sub_n:
+        lda     v,x
+        sec
+        sbc     n
+        sta     v,x
+        lda     v + 1,x
+        sbc     n + 1
+        sta     v + 1,x
+        rts
 
 ; ------------------------------------------------------------------------
 ; IO_WRITE: to a file, or a command to unit 15.
@@ -1066,24 +952,25 @@ write:
         cmp     #UNIT_COMMANDS
         bne     @file
         jsr     take_line
-        jmp     command
+        jmp     do_line
 @file:
-        jsr     find_channel
+        jsr     channel_in
         bcs     @done
-        stx     ch
-        lda     ch_mode,x
+        lda     c_mode
         cmp     #MODE_WRITE
-        bne     @done
+        bne     @back
         jsr     write_data
+@back:
+        jmp     exchange
 @done:
-        jmp     reply
+        rts
 
 ; ------------------------------------------------------------------------
 ; IO_CLOSE.
 ; ------------------------------------------------------------------------
 close:
         lda     placed
-        beq     @unplaced
+        beq     close_channel
         lda     #0
         ldy     #RQ_PLACE + PLACE_SIZE - 1
 @place:
@@ -1091,81 +978,92 @@ close:
         dey
         cpy     #RQ_PLACE
         bcs     @place
-@unplaced:
-        lda     unit
-        cmp     #UNIT_COMMANDS
-        beq     @done
-        jsr     find_channel
-        bcs     @done
-        jsr     close_channel
-@done:
-        jmp     reply
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Closes channel X: a file written gets its first page and length, the
-; listing's pages are freed.
+; Closes unit's channel, if there is one: a file written gets its first
+; page and length, the listing's pages are freed.
 ; ------------------------------------------------------------------------
 close_channel:
-        stx     ch
-        lda     ch_mode,x
+        jsr     channel_in
+        bcs     closed
+        lda     c_mode
         cmp     #MODE_WRITE
+        bcc     @free
         beq     @written
-        cmp     #MODE_LIST
-        bne     @free
-        lda     ch_first_lo,x
-        sta     p
-        lda     ch_first_hi,x
-        sta     p + 1
-        jsr     free_chain
+        jsr     free_written
         jmp     @free
 @written:
-        lda     ch_ep_lo,x
-        sta     ep
-        lda     ch_ep_hi,x
-        sta     ep + 1
-        lda     ch_ei,x
-        sta     ei
-        jsr     entry_fetch
-        ldx     ch
-        lda     ch_first_lo,x
-        sta     entry + E_FIRST
-        lda     ch_first_hi,x
-        sta     entry + E_FIRST + 1
-        lda     ch_left0,x
-        sta     entry + E_LENGTH
-        lda     ch_left1,x
-        sta     entry + E_LENGTH + 1
-        lda     ch_left2,x
-        sta     entry + E_LENGTH + 2
-        lda     #0
-        sta     entry + E_OPEN
-        jsr     entry_stash
+        ldy     #c_ei - v
+        jsr     fetch_entry
+        ldx     #OLD_FIRST - E_FIRST - 1
+@field:
+        lda     c_first,x
+        sta     entry + E_FIRST,x
+        dex
+        bpl     @field
+        inx
+        stx     entry + E_OPEN
+        ldy     #c_ei - v
+        jsr     stash_entry
 @free:
-        ldx     ch
         lda     #$FF
-        sta     ch_unit,x
+        sta     c_unit
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Exchanges c's fields with the ones at ch in channels: the channel worked
+; on is in c between two calls.
+; ------------------------------------------------------------------------
+exchange:
+        lda     ch
+        clc
+        adc     #CHANNELS * (CHANNEL_SIZE - 1)
+        tay
+        ldx     #CHANNEL_SIZE - 1
+@field:
+        lda     channels,y
+        pha
+        lda     c,x
+        sta     channels,y
+        pla
+        sta     c,x
+        .repeat CHANNELS
+        dey
+        .endrepeat
+        dex
+        bpl     @field
+        clc
+closed:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds the channel of unit.
+; Finds unit's channel, and has it in c.
 ;
-; @return C  clear when there is one, X it
+; @return C  clear when there is one
 ; ------------------------------------------------------------------------
-find_channel:
+channel_in:
         lda     unit
-        ; fall through
+        jsr     channel_of
+        bcc     exchange
+        rts
 
+; ------------------------------------------------------------------------
 ; Finds the channel whose unit is A ($FF: a free one).
+;
+; @return C  clear when there is one, ch it
+; ------------------------------------------------------------------------
 channel_of:
         ldx     #CHANNELS - 1
 @channel:
-        cmp     ch_unit,x
+        cmp     channels,x
         beq     @found
         dex
         bpl     @channel
         sec
         rts
 @found:
+        stx     ch
         clc
         rts
 
@@ -1174,10 +1072,7 @@ channel_of:
 ; into line, a RETURN at its end taken off.
 ; ------------------------------------------------------------------------
 take_line:
-        lda     data
-        sta     r0
-        lda     data + 1
-        sta     r0 + 1
+        jsr     data_to_r0
         ldx     want
         lda     want + 1
         bne     @most
@@ -1188,6 +1083,7 @@ take_line:
 @length:
         stx     line_len
         ldy     #0
+        sty     line                    ; an empty name is not the last one
 @char:
         cpy     line_len
         beq     @copied
@@ -1225,7 +1121,7 @@ parse_open:
         inc     replace
         iny
 @drive:
-        sty     t
+        sty     count
 @colon:
         cpy     line_len
         beq     @name
@@ -1235,9 +1131,9 @@ parse_open:
         iny
         cmp     #':'
         bne     @colon
-        sty     t                       ; the name follows the ":"
+        sty     count                       ; the name follows the ":"
 @name:
-        ldy     t
+        ldy     count
         jsr     take_name
         bcs     @bad
 @option:
@@ -1279,28 +1175,24 @@ parse_open:
         bne     @rest
 
 @defaults:
+        ldx     unit
         lda     mode
         bne     @moded
-        ldx     #'R'
-        lda     unit
-        cmp     #1
+        lda     #'R'
+        cpx     #1
         bne     @set_mode
-        ldx     #'W'
+        lda     #'W'
 @set_mode:
-        stx     mode
+        sta     mode
 @moded:
-        lda     mode
-        cmp     #'W'
-        bne     @good
         lda     type
         bne     @good
-        ldx     #'S'
-        lda     unit
-        cmp     #2
-        bcs     @set_type
-        ldx     #'P'
+        lda     #'P'
+        cpx     #2
+        bcc     @set_type
+        lda     #'S'
 @set_type:
-        stx     type
+        sta     type
 @good:
         clc
         rts
@@ -1338,10 +1230,10 @@ take_name:
         rts
 
 ; ------------------------------------------------------------------------
-; A command, from line: S:NAME scratches, R:NEW=OLD renames, C:NEW=OLD
+; Does the command in line: S:NAME scratches, R:NEW=OLD renames, C:NEW=OLD
 ; copies (the drive's 0 before the ":" allowed); any other is all right.
 ; ------------------------------------------------------------------------
-command:
+do_line:
         ldy     #0
 @colon:
         cpy     line_len
@@ -1359,12 +1251,12 @@ command:
         bne     @other
         jmp     copy
 @other:
-        jmp     ok_reply
+        jmp     ok
 
 ; S:NAME: every file of the name (* and ? match any) scratched.
 scratch:
         jsr     take_name
-        bcs     syntax
+        bcs     bad_line
         lda     #0
         sta     count
 @file:
@@ -1374,12 +1266,8 @@ scratch:
         inc     count
         bne     @file
 @done:
-        ldx     #SCRATCHED_LEN - 1
-@text:
-        lda     scratched,x
-        sta     status_buf,x
-        dex
-        bpl     @text
+        lda     #st_scratched - texts
+        sta     status
         lda     count
         ldx     #'0' - 1
 @tens:
@@ -1388,83 +1276,41 @@ scratch:
         sbc     #10
         bcs     @tens
         adc     #'0' + 10
-        stx     status_buf + SCRATCHED_LEN
-        sta     status_buf + SCRATCHED_LEN + 1
-        ldx     #0
-@end:
-        lda     ok_end,x
-        sta     status_buf + SCRATCHED_LEN + 2,x
-        inx
-        cpx     #OK_END_LEN
-        bne     @end
-        lda     #<status_buf
-        ldx     #>status_buf
-        jmp     status_reply
-
-ok_end: .byte   ",00", 13, 0
-OK_END_LEN = * - ok_end
+        jmp     set_digits
 
 ; R:NEW=OLD.
 rename:
         jsr     new_and_old
-        bcs     syntax
-        jsr     find_name
-        bcs     not_found
-        jsr     swap_names
         jsr     name_entry_keep
         jsr     entry_stash
-        jmp     ok_reply
-
-syntax:
-        lda     #<st_syntax
-        ldx     #>st_syntax
-        jmp     status_reply
-not_found:
-        lda     #<st_not_found
-        ldx     #>st_not_found
-        jmp     status_reply
-exists:
-        lda     #<st_exists
-        ldx     #>st_exists
-        jmp     status_reply
-full:
-        lda     #<st_full
-        ldx     #>st_full
-        jmp     status_reply
+        jmp     ok
 
 ; ------------------------------------------------------------------------
-; Reads "NEW=OLD" from line at Y: fname OLD and newname NEW, after making
-; sure no file is called NEW.
+; Reads "NEW=OLD" from line at Y, for rename and copy; when it makes no
+; sense, there is a file NEW or none OLD, the status says so and they are
+; not gone back to.
 ;
-; @return C  set when it makes no sense (said so: the status set, the
-;            reply to be made by the caller's syntax); a file called NEW
-;            replies itself
+; @return fname  NEW; the entry OLD's
 ; ------------------------------------------------------------------------
 new_and_old:
         jsr     take_name
-        bcs     @bad
+        bcs     no_sense
         lda     line,y
         cmp     #'='
-        bne     @bad
+        bne     no_sense
         cpy     line_len
-        bcs     @bad
+        bcs     no_sense
         iny
         jsr     swap_names              ; NEW kept in newname
         jsr     take_name
-        bcs     @bad
+        bcs     no_sense
         jsr     swap_names
         jsr     find_name
-        bcs     @free
-        pla                             ; NEW is there: replied from here
-        pla
-        jmp     exists
-@free:
+        bcc     new_there
         jsr     swap_names
-        clc
-        rts
-@bad:
-        sec
-        rts
+        jsr     find_name
+        bcs     old_gone
+        ; fall through
 
 ; Exchanges fname (and flen) with newname (and newlen).
 swap_names:
@@ -1480,146 +1326,94 @@ swap_names:
         bpl     @byte
         rts                             ; flen and newlen follow the names
 
+no_sense:
+        pla
+        pla
+bad_line:
+        jmp     syntax
+new_there:
+        pla
+        pla
+        jmp     exists
+old_gone:
+        pla
+        pla
+        jmp     not_found
+
 ; ------------------------------------------------------------------------
 ; C:NEW=OLD: OLD's pages copied, through buf, to a new file NEW.
 ; ------------------------------------------------------------------------
 copy:
         jsr     new_and_old
-        bcs     syntax
-        jsr     find_name
-        bcs     not_found
-        lda     entry + E_TYPE
-        sta     old_type
-        lda     entry + E_FIRST
-        sta     old_first
-        lda     entry + E_FIRST + 1
-        sta     old_first + 1
-        ldx     #2
-@length:
-        lda     entry + E_LENGTH,x
-        sta     old_length,x
+        ldx     #OLD_FIRST - 1
+@keep:
+        lda     entry,x
+        sta     old,x
         dex
-        bpl     @length
-        jsr     swap_names
+        bpl     @keep
         jsr     find_free
-        bcs     full
-
-        lda     #0
-        sta     new_first
-        sta     new_first + 1
-        sta     prev
-        sta     prev + 1
-        lda     old_first
-        sta     src
-        lda     old_first + 1
-        sta     src + 1
-@page:
-        lda     src + 1                 ; END or 0: done
-        bne     @take
-        lda     src
-        cmp     #16
-        bcs     @far2
-        jmp     @copied
-@far2:
-@take:
-        jsr     take_page
-        bcc     @far1
-        jmp     @full
-@far1:
-        lda     prev
-        ora     prev + 1
-        bne     @link
-        lda     p
-        sta     new_first
-        lda     p + 1
-        sta     new_first + 1
-        jmp     @move
-@link:
-        lda     p
-        sta     t
-        lda     p + 1
-        sta     t + 1
-        lda     prev
-        sta     p
-        lda     prev + 1
-        sta     p + 1
-        lda     t
-        ldx     t + 1
-        jsr     set_next
-        lda     t
-        sta     p
-        lda     t + 1
-        sta     p + 1
-@move:
-        lda     p
-        sta     prev
-        lda     p + 1
-        sta     prev + 1
-        lda     src
-        sta     pg
-        lda     src + 1
-        sta     pg + 1
-        jsr     page_whole
-        jsr     x_fetch
-        lda     prev
-        sta     pg
-        lda     prev + 1
-        sta     pg + 1
-        jsr     page_whole
-        jsr     x_stash
-        lda     src
-        sta     p
-        lda     src + 1
-        sta     p + 1
-        jsr     get_next
-        sta     src
-        stx     src + 1
-        jmp     @page
-
-@copied:
+        bcs     @no_entry
+        jsr     new_channel             ; c for the pages written
         jsr     name_entry
-        lda     old_type
-        sta     entry + E_TYPE
-        lda     new_first
-        sta     entry + E_FIRST
-        lda     new_first + 1
-        sta     entry + E_FIRST + 1
-        ldx     #2
-@new_length:
-        lda     old_length,x
-        sta     entry + E_LENGTH,x
+        ldx     #OLD_FIRST - 1
+@fields:
+        lda     old,x
+        sta     entry,x
         dex
-        bpl     @new_length
+        bpl     @fields
+        inx
+        stx     entry + E_OPEN
+        stx     old_at
+@page:
+        ldx     #old_page - v
+        jsr     is_page
+        bcc     @copied
+        jsr     add_page
+        bcs     @full
+@piece:
+        ldy     #old_at - v
+        jsr     buf_args
+        jsr     x_fetch
+        ldy     #c_at - v
+        jsr     buf_args
+        jsr     x_stash
+        lda     c_at
+        eor     #PIECE
+        sta     c_at
+        sta     old_at
+        bne     @piece
+        ldx     #old_page - v
+        jsr     next_page
+        jmp     @page
+@copied:
+        ldx     #entry + E_FIRST - v
+        ldy     #c_first - v
+        jsr     copy_pair
         jsr     entry_stash
-        jmp     ok_reply
+        jmp     ok
 @full:
-        lda     new_first
-        sta     p
-        lda     new_first + 1
-        sta     p + 1
-        jsr     free_chain
+        jsr     free_written
+@no_entry:
         jmp     full
+        .assert PIECE = 128, error, "copy's two pieces a page"
 
-; The memory KEXT's arguments for page pg, all of it, and buf.
-page_whole:
-        lda     #0
-        sta     po
-        jsr     page_args
-        jsr     buf_to_r0
-        lda     #0
-        ldx     #1
+; The memory KEXT's arguments for PIECE bytes between buf and the variable
+; Y's place.
+buf_args:
+        lda     #<buf
+        sta     r0
+        lda     #>buf
+        sta     r0+1
+        jsr     reu_at
+        lda     #PIECE
+        ldx     #0
         rts
 
 ; ------------------------------------------------------------------------
 ; The entry, empty, given fname and type; name_entry_keep only the name.
 ; ------------------------------------------------------------------------
 name_entry:
-        ldx     #ENTRY - 1
-        lda     #0
-@clear:
-        sta     entry,x
-        dex
-        bpl     @clear
+        jsr     clear_entry
         lda     type
         sta     entry + E_TYPE
 name_entry_keep:
@@ -1636,85 +1430,132 @@ name_entry_keep:
         bne     @char
         rts
 
+clear_entry:
+        ldx     #ENTRY - 1
+        lda     #0
+@clear:
+        sta     entry,x
+        dex
+        bpl     @clear
+        rts
+
 ; ------------------------------------------------------------------------
 ; Scratches the entry: its pages freed, its type 0.
 ; ------------------------------------------------------------------------
 delete_entry:
-        lda     entry + E_FIRST
-        sta     p
-        lda     entry + E_FIRST + 1
-        sta     p + 1
+        ldy     #entry + E_FIRST - v
         jsr     free_chain
         lda     #0
         sta     entry + E_TYPE
         ; fall through
 
-; The entry at ep, ei, written and read.
+; ------------------------------------------------------------------------
+; Writes the entry at ei and ep (stash_entry: at the variable Y's place), or
+; (fetch_entry) reads it there.
+; ------------------------------------------------------------------------
 entry_stash:
-        jsr     entry_args
-        jmp     x_stash
-entry_fetch:
-        jsr     entry_args
-        jmp     x_fetch
-entry_args:
-        lda     ep
-        sta     pg
-        lda     ep + 1
-        sta     pg + 1
-        lda     ei
-        sta     po
-        jsr     page_args
-        lda     #<entry
-        sta     r0
-        lda     #>entry
-        sta     r0 + 1
+        ldy     #ei - v
+stash_entry:
+        ldx     #entry - v
         lda     #ENTRY
+        bne     stash                   ; always
+fetch_entry:
+        ldx     #entry - v
+        lda     #ENTRY
+        bne     fetch                   ; always
+
+; ------------------------------------------------------------------------
+; Copies between a variable and expansion memory: map_stash and map_fetch
+; with the map, at map_at.
+;
+; @param A  how many bytes
+; @param X  the variable
+; @param Y  the variable that says where in expansion memory
+; ------------------------------------------------------------------------
+map_fetch:
+        ldy     #map_at - v
+fetch:
+        clc
+        bcc     either                 ; always
+map_stash:
+        ldy     #map_at - v
+stash:
+        sec
+either:
+        php
+        pha
+        txa
+        clc
+        adc     #<v
+        sta     r0
+        lda     #>v
+        adc     #0
+        sta     r0+1
+        jsr     reu_at
+        pla
         ldx     #0
+        plp
+        bcs     @stash
+        jmp     x_fetch
+@stash:
+        jmp     x_stash
+
+; ------------------------------------------------------------------------
+; The memory KEXT's arguments for the variable Y's place: in the map
+; (map_at), or its own address.
+; ------------------------------------------------------------------------
+reu_at:
+        lda     #0
+        tax
+        cpy     #map_at - v
+        bne     @own
+        lda     map
+        ldx     map + 1
+@own:
+        sta     r1
+        stx     r1+1
+        lda     v,y
+        sta     r2
+        lda     v + 1,y
+        sta     r2+1
+        lda     v + 2,y
+        sta     r3
         rts
 
 ; ------------------------------------------------------------------------
-; The directory's first entry, and the next: at ep, ei, read into entry.
+; The directory's first entry, and the next: at ei and ep, read into entry.
 ;
-; @return C  set when there is none (walk_next: p its last page)
+; @return C  set when there is none (walk_next: page its last page; ei 0)
 ; ------------------------------------------------------------------------
 walk_first:
-        lda     dir_first
-        sta     ep
-        lda     dir_first + 1
-        sta     ep + 1
-        ora     dir_first               ; pages from 16 on: 0 is none
-        beq     @none
         lda     #0
         sta     ei
-        jsr     entry_fetch
-        clc
-        rts
-@none:
-        sec
-        rts
+        ldx     #ep - v
+        ldy     #dir_first - v
+        jsr     copy_pair
+        jmp     walk_page
 
 walk_next:
         lda     ei
         clc
         adc     #ENTRY
         sta     ei
-        bcc     @read
-        lda     ep
-        sta     p
-        lda     ep + 1
-        sta     p + 1
-        jsr     get_next
-        sta     ep
-        stx     ep + 1
-        cpx     #0
-        bne     @read
-        cmp     #16
-        bcc     @none
-@read:
-        jsr     entry_fetch
+        bcc     walk_read
+        ldx     #page - v
+        ldy     #ep - v
+        jsr     copy_pair
+        ldx     #ep - v
+        jsr     next_page
+walk_page:
+        ldx     #ep - v
+        jsr     is_page
+        bcc     walk_none
+walk_read:
+        ldy     #ei - v
+        jsr     fetch_entry
         clc
         rts
-@none:
+walk_none:
         sec
         rts
 
@@ -1775,7 +1616,7 @@ same_name:
 ; Finds an unused entry, adding a page to the directory when all are in
 ; use.
 ;
-; @return C  clear when there is one (at ep, ei); set when the disk is full
+; @return C  clear when there is one (at ei, ep); set when the disk is full
 ; ------------------------------------------------------------------------
 find_free:
         jsr     walk_first
@@ -1786,42 +1627,62 @@ find_free:
         jsr     walk_next
         bcc     @entry
 @add:
-        lda     p
-        sta     last
-        lda     p + 1
-        sta     last + 1
+        ldx     #last - v
+        ldy     #page - v
+        jsr     copy_pair
         jsr     take_page
         bcs     @done
-        lda     p
-        sta     ep
-        lda     p + 1
-        sta     ep + 1
-        lda     #0
+        ldx     #ep - v
+        ldy     #page - v
+        jsr     copy_pair
+        jsr     clear_entry             ; all its entries unused
+@unused:
+        jsr     entry_stash
+        lda     ei
+        clc
+        adc     #ENTRY
         sta     ei
-        lda     ep                      ; all its entries unused
-        sta     pg
-        lda     ep + 1
-        sta     pg + 1
-        jsr     zero_buf
-        jsr     page_whole
-        jsr     x_stash
-        lda     dir_first
-        ora     dir_first + 1
-        bne     @link
-        lda     ep
-        sta     dir_first
-        lda     ep + 1
-        sta     dir_first + 1
-        jmp     @found
-@link:
-        lda     last
-        sta     p
-        lda     last + 1
-        sta     p + 1
-        lda     ep
-        ldx     ep + 1
-        jsr     set_next
+        bne     @unused
+        ldy     #ep - v
+        ldx     #dir_first - v
+        jsr     is_page
+        bcc     @first
+        ldx     #nx - v
+        jsr     copy_pair
+        ldx     #last - v
+        jsr     put_next
 @found:
+        clc
+@done:
+        rts
+@first:
+        jmp     copy_pair               ; (C clear)
+
+; ------------------------------------------------------------------------
+; Takes a page for channel c: its first, or the one after the page it is
+; at.
+;
+; @return C  clear when there is one, c_page it; set when the disk is full
+; ------------------------------------------------------------------------
+add_page:
+        jsr     take_page
+        bcs     @done
+        ldy     #page - v
+        ldx     #c_page - v
+        jsr     is_page
+        bcs     @link
+        ldx     #c_first - v
+        jsr     copy_pair
+        jmp     @at
+@link:
+        ldx     #nx - v
+        jsr     copy_pair
+        ldx     #c_page - v
+        jsr     put_next
+@at:
+        ldx     #c_page - v
+        ldy     #page - v
+        jsr     copy_pair
         clc
 @done:
         rts
@@ -1830,16 +1691,15 @@ find_free:
 ; Takes a free page, END its next: from the unit last taken from, another
 ; of the RAM disk's, or a new unit.
 ;
-; @return C  clear when there is one: p it; set when the disk is full
+; @return C  clear when there is one: page it; set when the disk is full
 ; ------------------------------------------------------------------------
 take_page:
         lda     spare
         ora     spare + 1
         beq     @new
-        lda     hint
-        sta     u
-        lda     hint + 1
-        sta     u + 1
+        ldx     #u - v
+        ldy     #hint - v
+        jsr     copy_pair
         jsr     get_ours
         jsr     has_room
         bcc     @unit
@@ -1863,41 +1723,37 @@ take_page:
         inc     spare + 1
 
 @unit:
-        lda     u
-        sta     hint
-        lda     u + 1
-        sta     hint + 1
-        sta     p + 1                   ; its first page: u * 16
-        lda     u
-        ldx     #4
+        ldy     #u - v
+        ldx     #hint - v
+        jsr     copy_pair
+        ldx     #page - v               ; its first page: u * 16
+        jsr     copy_pair
+        ldy     #4
 @times:
-        asl
-        rol     p + 1
-        dex
+        asl     page
+        rol     page + 1
+        dey
         bne     @times
-        sta     p
         jsr     next_at                 ; its pages' nexts
-        jsr     buf_to_r0
-        lda     #32
-        ldx     #0
+        lda     #TAKE
+        ldx     #line - v
         jsr     map_fetch
-        ldx     #0
+        ldx     #$FE
 @free:
-        lda     buf,x
-        ora     buf + 1,x
-        beq     @found
         inx
         inx
-        cpx     #32
-        bne     @free
-@found:
+        lda     line,x
+        ora     line + 1,x
+        bne     @free                   ; (the unit has one)
+        sta     nx + 1
         txa
         lsr
-        ora     p
-        sta     p
+        ora     page
+        sta     page
         lda     #END
-        ldx     #0
-        jsr     set_next
+        sta     nx
+        ldx     #page - v
+        jsr     put_next
         jsr     get_ours
         clc
         adc     #1
@@ -1921,8 +1777,8 @@ has_room:
         rts
 
 ; ------------------------------------------------------------------------
-; Finds a unit of the RAM disk's with a free page, reading the states 256
-; at a time.
+; Finds a unit of the RAM disk's with a free page, reading TAKE states at a
+; time.
 ;
 ; @return C  clear when there is one: u it
 ; ------------------------------------------------------------------------
@@ -1931,54 +1787,56 @@ find_unit:
         sta     u
         sta     u + 1
 @piece:
-        jsr     ours_moff
-        jsr     buf_to_r0
-        lda     #0
-        ldx     #1
+        jsr     ours_map_at
+        lda     #TAKE
+        ldx     #line - v
         jsr     map_fetch
         ldx     #0
 @unit:
-        lda     u + 1                   ; past the last unit: none
-        cmp     total + 1
-        bne     @past
-        cpx     total
-@past:
+        lda     u                       ; past the last unit: none
+        cmp     total
+        lda     u + 1
+        sbc     total + 1
         bcs     @none
-        lda     buf,x
+        lda     line,x
         jsr     has_room
-        bcc     @found
-        inx
-        bne     @unit
+        bcc     @none                   ; this one
+        inc     u
+        bne     @on
         inc     u + 1
-        bne     @piece                  ; always
-@found:
-        stx     u
+@on:
+        inx
+        cpx     #TAKE
+        bne     @unit
+        beq     @piece                  ; always
 @none:
         rts
+        .assert TAKE = 32 && TAKE <= LINE_MAX, error, "a unit's nexts, in line"
 
 ; ------------------------------------------------------------------------
-; Frees the pages of the chain from p on; a unit with none in use goes
-; back to the memory KEXT.
+; Frees the pages of the chain from the page in the variable Y on
+; (free_written: channel c's); a unit with none in use goes back to the
+; memory KEXT.
 ; ------------------------------------------------------------------------
+free_written:
+        ldy     #c_first - v
 free_chain:
-        lda     p + 1
-        bne     @page
-        lda     p
-        cmp     #16                     ; 0 or END: done
+        ldx     #page - v
+        jsr     copy_pair
+        jsr     is_page                 ; 0 or END: done
         bcc     @done
-@page:
-        jsr     get_next
-        lda     nx
-        pha
-        lda     nx + 1
-        pha
+        ldx     #other - v
+        ldy     #page - v
+        jsr     copy_pair
+        jsr     next_page
         lda     #0
-        tax
-        jsr     set_next
-        lda     p
-        sta     u
-        lda     p + 1
-        sta     u + 1
+        sta     nx
+        sta     nx + 1
+        ldx     #page - v
+        jsr     put_next
+        ldx     #u - v
+        ldy     #page - v
+        jsr     copy_pair
         ldx     #4
 @unit:
         lsr     u + 1
@@ -1988,181 +1846,105 @@ free_chain:
         jsr     get_ours
         sec
         sbc     #1
-        jsr     set_ours
-        inc     spare
-        bne     @counted
-        inc     spare + 1
-@counted:
-        lda     ob
         cmp     #1
-        bne     @next
+        bne     @used
         lda     #0                      ; none in use: back
+@used:
         jsr     set_ours
+        lda     state
+        bne     @count
         lda     u
         ldx     u + 1
         jsr     x_free
-        lda     spare
+        lda     spare                   ; this page more, the unit's 16 less
         sec
-        sbc     #16
+        sbc     #15
         sta     spare
         bcs     @next
         dec     spare + 1
+        jmp     @next
+@count:
+        inc     spare
+        bne     @next
+        inc     spare + 1
 @next:
-        pla
-        sta     p + 1
-        pla
-        sta     p
+        ldy     #other - v
         jmp     free_chain
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; The map: page p's next, and unit u's state.
+; Tells whether the variable X is a page: not 0 or END. Keeps X and Y.
+;
+; @return C  set when it is
+; ------------------------------------------------------------------------
+is_page:
+        lda     v,x
+        cmp     #16
+        lda     v + 1,x
+        sbc     #0
+        rts
+
+; ------------------------------------------------------------------------
+; The map: a page's next, and unit u's state.
 ; ------------------------------------------------------------------------
 
-; @return A  p's next, low byte (X high byte), also in nx
-get_next:
-        jsr     next_at
-        jsr     nx_to_r0
-        jsr     map_fetch
-        lda     nx
-        ldx     nx + 1
-        rts
+; Moves the variable X, a page, on to its next.
+next_page:
+        jsr     next_of                 ; (keeps X)
+        lda     #2
+        jmp     map_fetch
 
-; @param A  p's next, low byte (X high byte)
-set_next:
-        sta     nx
-        stx     nx + 1
-        jsr     next_at
-        jsr     nx_to_r0
+; Makes nx the next of the page in the variable X.
+put_next:
+        jsr     next_of
+        ldx     #nx - v
+        lda     #2
         jmp     map_stash
 
-nx_to_r0:
-        lda     #<nx
-        sta     r0
-        lda     #>nx
-        sta     r0 + 1
-        lda     #2
-        ldx     #0
-        rts
-
-; moff: where p's next is, p * 2.
+; map_at: where the next of page (next_of: the variable X) is, its number
+; times 2.
 next_at:
-        lda     p
+        ldx     #page - v
+next_of:
+        lda     v,x
         asl
-        sta     moff
-        lda     p + 1
+        sta     map_at
+        lda     v + 1,x
         rol
-        sta     moff + 1
+        sta     map_at + 1
         lda     #0
         rol
-        sta     moff + 2
+        sta     map_at + 2
         rts
 
-; @return A  u's state, also in ob
+; @return A  u's state, also in state
 get_ours:
-        jsr     ours_moff
-        jsr     ob_to_r0
+        jsr     ours_map_at
+        lda     #1
+        ldx     #state - v
         jsr     map_fetch
-        lda     ob
+        lda     state
         rts
 
 ; @param A  u's state
 set_ours:
-        sta     ob
-        jsr     ours_moff
-        jsr     ob_to_r0
+        sta     state
+        jsr     ours_map_at
+        lda     #1
+        ldx     #state - v
         jmp     map_stash
 
-ob_to_r0:
-        lda     #<ob
-        sta     r0
-        lda     #>ob
-        sta     r0 + 1
-        lda     #1
-        ldx     #0
-        rts
-
-; moff: where u's state is, ours_at + u.
-ours_moff:
+; map_at: where u's state is, ours_at + u.
+ours_map_at:
         lda     ours_at
         clc
         adc     u
-        sta     moff
+        sta     map_at
         lda     ours_at + 1
         adc     u + 1
-        sta     moff + 1
+        sta     map_at + 1
         lda     ours_at + 2
         adc     #0
-        sta     moff + 2
-        rts
-
-; A/X bytes between r0 and the map at moff.
-map_stash:
-        jsr     map_args
-        jmp     x_stash
-map_fetch:
-        jsr     map_args
-        jmp     x_fetch
-
-; The memory KEXT's map arguments (moff in the map). Keeps A and X.
-map_args:
-        pha
-        lda     map
-        sta     r1
-        lda     map + 1
-        sta     r1 + 1
-        lda     moff
-        sta     r2
-        lda     moff + 1
-        sta     r2 + 1
-        lda     moff + 2
-        sta     r3
-        pla
-        rts
-
-; The memory KEXT's arguments for the REU's own address: page pg, offset po.
-page_args:
-        lda     #0
-        sta     r1
-        sta     r1 + 1
-        lda     po
-        sta     r2
-        lda     pg
-        sta     r2 + 1
-        lda     pg + 1
-        sta     r3
-        rts
-
-buf_to_r0:
-        lda     #<buf
-        sta     r0
-        lda     #>buf
-        sta     r0 + 1
-        rts
-
-zero_buf:
-        lda     #0
-        tax
-@byte:
-        sta     buf,x
-        inx
-        bne     @byte
-        rts
-
-; ------------------------------------------------------------------------
-; The status: set, and replied with.
-; ------------------------------------------------------------------------
-ok_reply:
-        jsr     status_ok
-        jmp     reply
-status_reply:
-        jsr     set_status
-        jmp     reply
-status_ok:
-        lda     #<st_ok
-        ldx     #>st_ok
-set_status:
-        sta     status
-        stx     status + 1
+        sta     map_at + 2
         rts

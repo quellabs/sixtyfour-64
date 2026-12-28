@@ -286,7 +286,7 @@ if ($Main -eq 'DESKTOP') {
 $bootNames = ($BootFiles | ForEach-Object { "`"$_`", 0" }) -join ', '
 # The extensions in ext, but those in $optional: they are on the disk but
 # not loaded at the start unless the user turns them on in EXTMANAGER.
-# RAMDISK takes some 4.4 KB.
+# RAMDISK takes some 3.1 KB.
 $optional = @('RAMDISK')
 $kxtNames = (Get-ChildItem (Join-Path $root 'ext') -Filter '*.s' |
     Where-Object { $_.BaseName -notin $optional } |

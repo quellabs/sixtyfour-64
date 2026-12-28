@@ -156,6 +156,8 @@ fill:   .res 1                  ; the byte a block is filled with
 _main:
         lda     #0
         sta     check
+        lda     #$20                    ; JSR
+        sta     dma
         lda     #<fake_dma
         sta     dma + 1
         lda     #>fake_dma

@@ -53,19 +53,19 @@ double_cases:
         .byte   60, 5,   $80
 double_end:
 
-; decode: new reading, old reading, movement (A), its high byte (X),
-; 1 when there is none. The readings carry the position in bits 1-6.
+; decode: new reading, old reading, movement (A), 1 when there
+; is none. The readings carry the position in bits 1-6.
 decode_cases:
-        .byte   $44, $40,  2,   $00, 0  ; +2 steps
-        .byte   $3C, $40,  $FE, $FF, 0  ; -2 steps
-        .byte   $41, $40,  0,   $00, 1  ; +1 in the noise bit only
-        .byte   $3F, $40,  0,   $00, 1  ; -1: jitter
-        .byte   $02, $7E,  2,   $00, 0  ; +2 across the wrap at 128
-        .byte   $7E, $02,  $FE, $FF, 0  ; -2 across the wrap
-        .byte   $C4, $40,  2,   $00, 0  ; bit 7 is not part of the reading
-        .byte   $52, $40,  9,   $00, 0  ; +9 stays: doubling starts at 10
-        .byte   $54, $40,  20,  $00, 0  ; +10 doubled to 20
-        .byte   $2C, $40,  $EC, $FF, 0  ; -10 doubled to -20
+        .byte   $44, $40,  2,   0  ; +2 steps
+        .byte   $3C, $40,  $FE, 0  ; -2 steps
+        .byte   $41, $40,  0,   1  ; +1 in the noise bit only
+        .byte   $3F, $40,  0,   1  ; -1: jitter
+        .byte   $02, $7E,  2,   0  ; +2 across the wrap at 128
+        .byte   $7E, $02,  $FE, 0  ; -2 across the wrap
+        .byte   $C4, $40,  2,   0  ; bit 7 is not part of the reading
+        .byte   $52, $40,  9,   0  ; +9 stays: doubling starts at 10
+        .byte   $54, $40,  20,  0  ; +10 doubled to 20
+        .byte   $2C, $40,  $EC, 0  ; -10 doubled to -20
 decode_end:
 
         .segment "CODE"
@@ -122,7 +122,7 @@ decode_checks:
         tax
 
         lda     got_none
-        cmp     decode_cases + 4,x
+        cmp     decode_cases + 3,x
         bne     @fail
         lda     got_none
         bne     @next                   ; no movement: A and X do not matter
@@ -130,15 +130,12 @@ decode_checks:
         cmp     decode_cases + 2,x
         bne     @fail
         lda     got_x
-        cmp     decode_cases + 3,x
-        bne     @fail
-        lda     got_y
-        cmp     decode_cases,x          ; Y is the new reading
+        cmp     decode_cases,x          ; X is the new reading
         bne     @fail
 @next:
         txa
         clc
-        adc     #5
+        adc     #4
         tax
         cpx     #decode_end - decode_cases
         bne     @case
