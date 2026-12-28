@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 33            ; the jump tables' version this system has
+API_VERSION     = 34            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -29,7 +29,8 @@ API_VERSION     = 33            ; the jump tables' version this system has
                                 ; FL_MORE; 31: a file's room, FL_ROOM,
                                 ; IO_FULL; 32: write_file sends a
                                 ; DOS command, UNIT_DOS; 33:
-                                ; document_class, doc_open)
+                                ; document_class, doc_open; 34:
+                                ; HOOK_FIRST, KIND_PLACED)
 API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
                                 ; fields after TAG_SEGMENTS
 
@@ -62,9 +63,11 @@ FRAME_RATE      = $04FE
 EXT_MAX         = 8             ; extensions loaded at once
 
 ; frame_hook's rounds (src/kernel/frame.s): the frame's alone (below the
-; text area), or both, the frame's and the half-way one.
+; text area), or both, the frame's and the half-way one; or both and
+; before every other routine, the extensions' too (one at a time).
 HOOK_FRAME      = 0
 HOOK_BOTH       = 1
+HOOK_FIRST      = 2
 
 ; The zero page, lowest first: the kernel's to $5F (r0 to r3, event,
 ; ticks, the unpacker's, its variables), then the main program's from
@@ -136,6 +139,7 @@ KIND_WIDGET     = 17            ; a library with view classes
 KIND_LIBRARY    = 18            ; a plain library; asked for, both are taken
 KIND_PROGRAM    = 19            ; a main program (the desktop, a game)
 KIND_SEGMENT    = 20            ; a part of a program's file, for it alone
+KIND_PLACED     = 21            ; a program's data, part of it at a fixed place
 
 ; Entry tables: KEXTs (kernel extensions) of a kind that programs call
 ; directly. One has its entry table in its tag (TAG_TABLE), which the
@@ -230,6 +234,15 @@ need_4: .byte   w4, 0
         .word   0, entries
         .byte   name, 0
         NEEDS   w1, w2, w3, w4
+.endmacro
+
+; A placed file's tag; what follows it is its program's to say. It is read
+; with load_file, which puts its TAG, CODE and RODATA in a handle's block,
+; as any file's, and its DATA and BSS at the address they are linked for:
+; memory the program has taken there (mem_reserve). The kernel does not
+; check that it has.
+.macro PLACED version
+        TAG     KIND_PLACED, version
 .endmacro
 
 ; A segment's tag (segment.inc), with its number and the libraries it

@@ -1,10 +1,12 @@
 ; Frames: waiting for the next frame, and the list of routines the raster
-; interrupt (irq.s) calls, in order: the extensions' interrupt routines
-; (ext.s), the kernel's own work (irq.s), then the frame hooks of
-; programs. Each is called in the frame's round (below the text area)
-; alone, or in that and the half-way one, and gets the round in A (0 the
-; frame's, 1 the half-way one). It runs in the interrupt: short, nothing
-; that waits, and no zero page the main loop uses.
+; interrupt (irq.s) calls, in order: a program's that must come first
+; (HOOK_FIRST), the extensions' interrupt routines (ext.s), the kernel's
+; own work (irq.s), then the other frame hooks of programs. The first is
+; always there, an rts while no program has one. Each is called in the
+; frame's round (below the text area) alone, or in that and the half-way
+; one, and gets the round in A (0 the frame's, 1 the half-way one). It
+; runs in the interrupt: short, nothing that waits, and no zero page the
+; main loop uses.
 
         .include "tag.inc"
 
@@ -14,8 +16,8 @@
         .importzp ticks
         .import owned, owner_to_end     ; memory.s's
 
-HOOKS_MAX       = EXT_MAX + 1 + 8       ; every extension's, the kernel's,
-                                        ; and 8 or more for programs
+HOOKS_MAX       = 1 + EXT_MAX + 1 + 8   ; the first, every extension's, the
+                                        ; kernel's, and 8 or more for programs
 
         .segment "BSS"
 
@@ -23,7 +25,8 @@ hook_count: .res 1              ; the routines in the list
 hook_lo:    .res HOOKS_MAX      ; each one's routine
 hook_hi:    .res HOOKS_MAX
 hook_both:  .res HOOKS_MAX      ; HOOK_BOTH: both rounds; HOOK_FRAME: the
-                                ; frame's alone
+                                ; frame's alone; HOOK_FIRST: both, a
+                                ; program's in the first place
 
         .segment "HICODE"
 
@@ -38,13 +41,16 @@ frame_wait:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts a frame hook at the list's end.
+; Puts a frame hook at the list's end, or in its first place.
 ;
 ; @param A  the routine, low byte (X high byte)
-; @param Y  HOOK_FRAME: the frame's round alone; HOOK_BOTH: both rounds
-; @return C  set when there is no room for another
+; @param Y  HOOK_FRAME: the frame's round alone; HOOK_BOTH: both rounds;
+;           HOOK_FIRST: both, before all others
+; @return C  set when there is no room for another, or there is a first
 ; ------------------------------------------------------------------------
 frame_hook:
+        cpy     #HOOK_FIRST
+        beq     @first
         pha
         txa
         ldx     hook_count
@@ -61,7 +67,12 @@ frame_hook:
         rts                             ; C clear from the cpx
 @full:
         pla
+@taken:
         rts                             ; C set
+@first:
+        cpy     hook_both
+        beq     @taken                  ; C set
+        jmp     set_first
 
 ; ------------------------------------------------------------------------
 ; Takes a frame hook out; one that is not there is no error. Changes Y.
@@ -84,11 +95,13 @@ frame_unhook:
 
 ; ------------------------------------------------------------------------
 ; Takes a routine out of the list: the ones after it move down, with
-; interrupts off.
+; interrupts off. In the first place an rts comes instead.
 ;
 ; @param X  its place
 ; ------------------------------------------------------------------------
 take_out:
+        txa
+        beq     no_first
         php
         sei
 @move:
@@ -168,10 +181,32 @@ hooks_run:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes programs' hooks out: when the main program ends (mainprog.s).
+; Takes programs' hooks out: when the main program ends (mainprog.s), and
+; at start, for the first place's rts (system.s).
 ; ------------------------------------------------------------------------
 hooks_forget:
 hooks_kept  = * + 1                     ; those before them, which stay:
-        lda     #0                      ; written at start (irq.s)
+        lda     #1                      ; written at start (irq.s)
         sta     hook_count
+no_first:
+        lda     #<unhooked
+        ldx     #>unhooked
+        ldy     #HOOK_BOTH
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Puts a routine in the list's first place, whole for the interrupt.
+;
+; @param A  the routine, low byte (X high byte)
+; @param Y  its rounds
+; @return C  clear
+; ------------------------------------------------------------------------
+set_first:
+        php
+        sei
+        sta     hook_lo
+        stx     hook_hi
+        sty     hook_both
+        plp
+        clc
         rts

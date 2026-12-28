@@ -93,6 +93,8 @@ pressed again.
 - [Writing programs for the kernel](docs/programs.md): what every
   program has from the kernel, and a main program of its own, such as
   a game.
+- [The adventure game engine](docs/adventure.md): the design of a main
+  program for games.
 - [The zero page](docs/zero-page.md): who has which bytes of it.
 
 ## Building and running

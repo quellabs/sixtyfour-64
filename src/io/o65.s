@@ -18,6 +18,11 @@
 ; is kept for file.s; a segment asked for must have the stamp and the
 ; number wanted (seg_want), so another file's is turned away as early.
 ;
+; A placed file (KIND_PLACED, tag.inc) has its data and bss go where it
+; was linked for, into memory its program has there, and no block is taken
+; for them. Only when that kind is what is asked for (o65_want): any other
+; caller has it turned away, or its data put in a block as every file's.
+;
 ; A packed file (KIND_PACKED, bit 7, in that copy) has its text and data
 ; each packed by exomizer ("level -f", less the start address) as its
 ; own stream, unpacked straight into place (decrunch.s). The references
@@ -400,7 +405,13 @@ take_room:
         cmp     #API_VERSION + 1
         bcs     too_new
 
-        ; The data and the bss: one block.
+        ; The data and the bss: a placed file's where it was linked for,
+        ; else one block.
+        lda     head + O_DBASE
+        ldx     head + O_DBASE + 1
+        ldy     o65_want
+        cpy     #KIND_PLACED
+        beq     data_at
         lda     head + O_DLEN
         clc
         adc     head + O_BLEN
@@ -414,6 +425,7 @@ take_room:
         jsr     mem_new_data            ; r1 still the code handle
 to_no_room:
         bcs     no_room                 ; (read_parts's branch goes by here)
+data_at:                                ; A/X where the data goes
         sta     o65_data
         stx     o65_data + 1
         ldy     #O_DLEN

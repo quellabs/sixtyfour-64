@@ -128,7 +128,14 @@ A (0 or 1). It runs in the interrupt: keep it short, never wait, and
 use no zero page the main loop uses. A main program's hooks are taken
 out when it ends; an application's when that ends
 ([Applications](applications.md), "Starting and ending"). A program gets
-no raster line of its own: no splits (docs/plan.md, "No raster splits").
+no raster line of its own (docs/plan.md, "No raster splits").
+
+One hook may come first (`HOOK_FIRST`): in both rounds, before the
+extensions' work, so that what they do does not delay it. In the
+half-way round it runs at raster line 97 or so, in the sixth row of text:
+there a program may change the screen's mode, with that row blank, and
+change it back in the frame's round. A second is refused (C) until the
+first is taken out. Keep it as short as can be: the mouse is read after it.
 
 ## Input and events
 
@@ -372,6 +379,27 @@ needs`. Applications and main programs can have them.
 A drive that runs a 1541's DOS goes straight to a segment; on any other
 the file is read up to it, which takes as long as loading that much.
 
+## Placed files
+
+A **placed file** has data that belongs at a fixed address: a picture, a
+character set. The loader unpacks that part straight to its place, so it
+takes no room in the heap on the way. The rest goes in the heap as any
+file's, its addresses fixed.
+
+- Its source starts with `PLACED version` in the segment `TAG`; what
+  follows is the program's to say. `TAG`, `CODE` and `RODATA` go in the
+  heap, `DATA` and then `BSS` to the place. It is linked with
+  `cfg/placed.cfg`, `__PLACE__` being the address.
+- The program takes the memory there first (`mem_reserve`). **The kernel
+  does not check that it has.**
+- `load_file` reads it, asked for `KIND_PLACED`, and gives A/X its tag. No
+  other call takes one.
+- To give back what is in the heap, take the handle from the block's
+  header (the word at the tag less `HEADER`, plus `H_MASTER`) and call
+  `mem_dispose_handle`. The data stays where it is.
+- When the file cannot be read, nothing is kept in the heap, but part of
+  the data may have been written.
+
 ## Arithmetic
 
 `mul8` multiplies two bytes (A, X) into A/X. `mul32` and `div32` work on
@@ -470,7 +498,7 @@ the blocks of handles that are not locked ("Memory"):
 | `div32` | r0/r1 by r2/r3 | r0/r1, r2/r3 the remainder; C by 0 |
 | **Frames** (from `API_VERSION` 5) | | |
 | `frame_wait` | | returns at the next frame |
-| `frame_hook` | A/X a routine, Y `HOOK_FRAME` or `HOOK_BOTH` | C no room (at least 8 fit) |
+| `frame_hook` | A/X a routine, Y `HOOK_FRAME`, `HOOK_BOTH` or `HOOK_FIRST` | C no room (at least 8 fit), or there is a first |
 | `frame_unhook` | A/X a routine | |
 | `hooks_end` | Y an owner | the hooks in its memory taken out, when that has to come before `owner_end`; changes r0 and r1 |
 | **Input** (from `API_VERSION` 6) | | |
