@@ -5481,12 +5481,14 @@ A small set that works together, rather than many programs:
 | **Word processor** | `NOTEPAD`: plain text, 3,072 characters | word wrap, longer documents (in handles that may wait in the REU), bold, underline, centring, find and replace, page numbers, a preview. A program of its own: `NOTEPAD` stays small, for text files. On the screen bold and underline are colours |
 | **Spreadsheet** | `CALC64` | column widths, more functions (`docs/spreadsheet.md`) |
 | **Card file** | nothing | addresses, a collection, a stock; later letters to every address in it |
+| **Agenda** | nothing | a month and its days' entries, birthdays (*The agenda*) |
 
 What ties them together is *The clipboard*. A possible order: the
 clipboard, the word processor, the rest of `CALC64`, the card file.
 
-Not now: a calendar (the C64 forgets the date when it is off), a drawing
-program (the desktop is text), presentations.
+Not now: a drawing program (the desktop is text), presentations. A
+calendar was here too, as the C64 forgets the date when it is off; *The
+agenda* below has a way around that.
 
 ### The word processor
 
@@ -5534,6 +5536,40 @@ own part (`CL_OWN`).
 
 **Not at first:** a spelling checker (a large dictionary, a slow drive),
 tables, columns, footnotes, pictures, macros.
+
+### The agenda
+
+**An idea, not decided** (the user's, 2026-12-28), for after the beta.
+
+**Today's date,** the best there is:
+
+1. *A clock in the hardware,* through a `KIND_CLOCK` extension (the kind is
+   there, no extension yet). CMD drives, and SD2IECs with a clock chip, can
+   be asked over the serial bus, so one extension might do for both. How an
+   Ultimate's clock is read is to be looked up; the network is another
+   source (*Idea: networking*).
+2. *The user.* Without a clock it opens on the last date used, and the user
+   steps on or types today's. Looking and planning work without it.
+
+**A first version:**
+
+- **The month:** 7 columns by 6 rows, the days with entries in a colour,
+  today reversed.
+- **The day:** its entries in a `LISTBOX` beside or below the month, each a
+  line of text with a time if wanted.
+- **Repeats:** every year (birthdays) and every week.
+- **The file:** a document of its own, opened and saved as `NOTEPAD`'s and
+  `CALC64`'s are. Not with `RECORDS`, whose files have 254 bytes at most.
+  At some 30 bytes an entry (a guess), 200 are 6 KB, kept in memory.
+
+**Not at first:** alarms. They need the time, and the agenda running.
+
+The sums with dates (the weekday, leap years, a month's days) are in the
+program, and become a library once a second one needs them.
+
+It is smaller than the word processor and does not wait for printing. The
+card file is much like it, short entries and a form to change one, and
+could take over what works. Whether it comes first is open.
 
 ### Printing: open
 
