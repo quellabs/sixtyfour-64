@@ -6446,7 +6446,8 @@ on, not for one that is open.
   is the one program that holds two, and it copies one file at a time.
 - *The limit.* A third file waits until one of the two is closed. Two
   programs that each held a file open and each wanted a second would
-  wait for ever; no program does that now.
+  wait for ever. Only a second `FILER` can do that now (*No second
+  `FILER`*, below).
 
 **The serial bus extension.** Reading fast (an application's file, with
 the drive program) takes the buffers of the drive's DOS, an open file's
@@ -7081,6 +7082,36 @@ and is 69 bytes smaller in memory.
 **Left.** The directory, the status and an application's start still
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.
+
+### No second `FILER` (planned, not built)
+
+Noted 2026-12-28, for after the beta, which stays as it is. Found by
+reading the code, not tried in VICE.
+
+A drive's icon goes through `app_open`, which has the `FILER` that runs
+open the window: one program, one list of copies. But a double click on
+the file `FILER` in a drive's window goes through `app_start`
+(`start_focused`), which does not look whether it runs, and starts a
+second one with a list of its own. When both copy:
+
+- *They can wait for ever.* Started within a second or two of each other,
+  each has its source open and finds no place for its copy (`FILES_MAX`).
+  Nothing is said: the copy window, with its Cancel, opens only after the
+  first part written, and neither `FILER` quits while it has a copy.
+  RUN/STOP+RESTORE on one should let the other go on.
+- *A copy can be lost, on one target drive.* Both write to
+  `UNFINISHED COPY`. The second's open can go before the first's rename,
+  as it waits in the queue already.
+
+**To do:** starting `FILER` while it runs starts no second one. Other
+applications may still run twice. The smallest way is in `start_focused`:
+the name `FILER` is not started, as the window clicked in is that
+`FILER`'s already. A copy of the file under another name would still get
+past that; looking at the name in the tag, once it is loaded, would not
+let it.
+
+**Test:** a double click on `FILER` in a drive's window: no second one in
+the system menu, and another application still starts twice.
 
 ## Risks
 
