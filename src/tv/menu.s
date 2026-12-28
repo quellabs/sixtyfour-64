@@ -20,7 +20,7 @@
         .include "overlay.inc"
 
         .export menu_bar_class, the_menu_bar, the_desktop, default_menus
-        .export text_length
+        .export strlen
         .export system_menu, quit_text
         .export redraw_menu_bar, menu_idle
         .export desk_first, r0_next
@@ -176,7 +176,7 @@ collect_menus:
         sta     title_x,x
         jsr     menu_to_r3
         jsr     title_to_r1
-        jsr     text_length
+        jsr     strlen
         sta     title_len,x
         clc
         adc     column
@@ -281,7 +281,7 @@ title_to_r1:
 ;
 ; @return A  its length
 ; ------------------------------------------------------------------------
-text_length:
+strlen:
         ldy     #0
 @char:
         lda     (r1),y
@@ -949,7 +949,7 @@ item_width:
         ldy     #ITEM_KEY
         lda     (r2),y
         cmp     #1                      ; C set when it has a key
-        jsr     text_length
+        jsr     strlen
         bcc     @done
         adc     #3 - 1                  ; C set
 @done:

@@ -630,7 +630,7 @@ anything, blocks may have moved too.
 | `draw_part` | r0 a part of `self`, in its coordinates | drawn again |
 | `clip_of` | r0 where to; in a view's draw only | the part of `self` being drawn |
 | `upper` | A a character | A in capitals, if a letter |
-| `text_length` | r1 a text ending in 0 | A its length; keeps X |
+| `strlen` | r1 a text ending in 0 | A its length; keeps X |
 | **Applications and the shell** | | |
 | `open_window` **R** | A/X the window, Y the owner | on the desktop in front, with its number |
 | `app_quit` | Y the owner | ends it, when its windows agree |
