@@ -6644,7 +6644,7 @@ on, not for one that is open.
   is the one program that holds two, and it copies one file at a time.
 - *The limit.* A third file waits until one of the two is closed. Two
   programs that each held a file open and each wanted a second would
-  wait for ever. Only a second `FILER` can do that now (*No second
+  wait for ever. Only a second `FILER` could do that (*No second
   `FILER`*, below).
 
 **The serial bus extension.** Reading fast (an application's file, with
@@ -7281,16 +7281,16 @@ and is 69 bytes smaller in memory.
 wait, in `FILER` and the libraries; `EXTMANAGER` too, and its DOS
 commands.
 
-### No second `FILER` (planned, not built)
+### No second `FILER` (built 2026-12-29)
 
-Noted 2026-12-28, for after the beta, which stays as it is. Found by
-reading the code, not tried in VICE.
+Noted 2026-12-28. Found by reading the code; the second `FILER` was seen
+in VICE, the two copying at once was not tried.
 
 A drive's icon goes through `app_open`, which has the `FILER` that runs
 open the window: one program, one list of copies. But a double click on
 the file `FILER` in a drive's window goes through `app_start`
-(`start_focused`), which does not look whether it runs, and starts a
-second one with a list of its own. When both copy:
+(`start_focused`), which does not look whether it runs, and started a
+second one with a list of its own. When both copied:
 
 - *They can wait for ever.* Started within a second or two of each other,
   each has its source open and finds no place for its copy (`FILES_MAX`).
@@ -7301,15 +7301,16 @@ second one with a list of its own. When both copy:
   `UNFINISHED COPY`. The second's open can go before the first's rename,
   as it waits in the queue already.
 
-**To do:** starting `FILER` while it runs starts no second one. Other
-applications may still run twice. The smallest way is in `start_focused`:
-the name `FILER` is not started, as the window clicked in is that
-`FILER`'s already. A copy of the file under another name would still get
-past that; looking at the name in the tag, once it is loaded, would not
-let it.
+**Built:** `start_focused` compares the file picked with the name in
+`FILER`'s own tag, and starts nothing when it is the same: the window
+clicked in is that `FILER`'s already. 13 bytes of memory. Other
+applications may still run twice. A copy of the file under another name
+still gets past it: the name in that one's tag is only known once it is
+loaded.
 
-**Test:** a double click on `FILER` in a drive's window: no second one in
-the system menu, and another application still starts twice.
+**Checked:** `test_filer` (it, and programs with nearly that name). In
+VICE, picked in its own window: two `FILER`s in memory before, one now;
+`MEMMAP` still starts twice.
 
 ## Risks
 

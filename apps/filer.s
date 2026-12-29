@@ -112,12 +112,14 @@ T_NAME          = 1
 T_OLD           = 2
 T_AGAIN         = 3
 T_OFF           = 4
+FILER_LEN       = 5             ; its own name's, in the tag
 MARK_LEN        = .strlen(DOC_MARK)
 HEAD            = MARK_LEN + DOC_NAME_MAX + 1 ; a document's bytes that name its
                                 ; application, its space too
 
         .segment "TAG"
 
+filer_tag:
         APPLICATION 1, init, quit, "FILER", "DIRECTORY", "LISTBOX", "SCROLLBAR"
 
         .segment "DATA"
@@ -671,7 +673,9 @@ filer_handle_event:
 ; ------------------------------------------------------------------------
 ; Starts the focused file from window index's drive, if a USR file
 ; (app_start complains if it is not an application), or opens it, if a SEQ
-; file. Keeps self.
+; file. The filer itself is not started: a second one would have a list of
+; copies of its own, and the two write under the same name (part_name).
+; Keeps self.
 ; ------------------------------------------------------------------------
 start_focused:
         jsr     focused_file
@@ -683,6 +687,15 @@ start_focused:
 @program:
         cmp     #DIR_USR
         bne     done
+        ldy     #FILER_LEN
+@char:
+        lda     (r2),y                  ; the name still (focused_file)
+        cmp     filer_tag + TAG_APPLICATION,y
+        bne     @other
+        dey
+        bpl     @char
+        rts                             ; the filer: it runs already
+@other:
         ldy     drive
         lda     file
         ldx     file + 1

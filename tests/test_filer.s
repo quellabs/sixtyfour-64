@@ -2070,6 +2070,29 @@ t_placed:
         lda     #>t_table
         sta     t_items + 1
 
+        ; A program picked is started, from the window's drive; the filer
+        ; is not, but one whose name only starts or ends as its own is.
+        POKE_JMP app_start, t_app_start
+.macro PICKED name, count
+        lda     #<name
+        sta     t_items
+        lda     #>name
+        sta     t_items + 1
+        jsr     start_focused
+        EXPECT  t_starts, count
+.endmacro
+        PICKED  t_self, 0
+        PICKED  t_longer, 1
+        EXPECT  t_started, <t_longer_name
+        EXPECT  t_started + 1, >t_longer_name
+        EXPECT  t_started + 2, FIRST_DRIVE
+        PICKED  t_shorter, 2
+        PICKED  t_other, 3
+        lda     #<t_table
+        sta     t_items
+        lda     #>t_table
+        sta     t_items + 1
+
         ; Delete: sent, the pointer busy, nothing read or said yet; no
         ; other command taken and no window closed until it is done; the
         ; drive listed then, once a window has the focus.
@@ -2415,7 +2438,27 @@ t_almost:   .byte "UNFINISHED COP", 0, DIR_SEQ
             .word 3
 t_table4:   .word t_almost
 
+; Programs: the filer, and others of nearly that name.
+t_self:     .word * + 2
+            .byte "FILER", 0, DIR_USR
+t_longer:   .word t_longer_name
+t_longer_name:
+            .byte "FILER2", 0, DIR_USR
+t_shorter:  .word * + 2
+            .byte "FILE", 0, DIR_USR
+t_other:    .word * + 2
+            .byte "TILER", 0, DIR_USR
+t_starts:   .byte 0             ; times app_start was called,
+t_started:  .res 3              ; and with what: A, X, Y
+
         .segment "CODE"
+
+t_app_start:
+        sta     t_started
+        stx     t_started + 1
+        sty     t_started + 2
+        inc     t_starts
+        rts
 
 t_error:
         sta     t_text
