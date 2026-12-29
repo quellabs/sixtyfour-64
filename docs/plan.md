@@ -778,7 +778,7 @@ So an application may take the whole screen but the menu bar.
   `tests/test_chess.s`, with the moves of four positions counted against
   the known numbers; in VICE clicks, dragging, promotion, a game to mate
   and the desktop afterwards, on PAL.
-- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 22 blocks; the shapes in
+- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 20 blocks; the shapes in
   `sokoban.inc`), user's request, 2026-12-29, on a branch of its own, for
   after the beta. Tiles of 2 by 2 characters on black paper, 20 by 11 of
   them under two rows of text. These touch the menu bar: a free row there
@@ -787,9 +787,11 @@ So an application may take the whole screen but the menu bar.
   in the XSB form; 1.7 KB in memory) are the 139 of David
   W. Skinner's Microban that fit, of 155: he allows distribution with
   credit, which the list of levels and the README give. Microban II to IV
-  have some 270 more that fit. Cursor keys or W, A, S, D; a click walks
-  the shortest way, or pushes the crate beside the player; Undo for 1024
-  moves. What is solved, and the level to go on with, is in `SOKOBAN.DAT`
+  have some 270 more that fit. Cursor keys or W, A, S, D walk and push;
+  the mouse is for the words, the list of levels and the menu bar, not for
+  the board (user's choice: a click that walked was taken out). Undo for
+  1024 moves. What is solved, and the level to go on with, is in
+  `SOKOBAN.DAT`
   on the system drive, read and written while the game goes on; Quit
   waits until it is written (`valid`), and a file that could not be read
   is never written over. Tests: `tests/test_sokoban.s`, every level too;
@@ -798,15 +800,14 @@ So an application may take the whole screen but the menu bar.
   became 4,942. The levels went from 4,693 to 1,691: their edges are not
   kept, a tile is a few ones and a 0 (one bit for floor after floor, or
   wall after wall), and they are found by reading on from every eighth.
-  The buffers went from 2,244 to 323 of bss and 512 of data: the way of a
-  walk is noted in the board's own free bits, its queue is in the
-  desktop's draw buffer, two moves to take back share a byte, and the
-  shapes and `init`, needed once, lie where those moves go. A wall shows
+  The buffers went from 2,244 to 323 of bss and 512 of data: two
+  moves to take back share a byte, and the shapes and `init`, needed once,
+  lie where those moves go. A wall shows
   only where it touches a free tile, so loose wall in five levels' drawings
   is not shown, and open corners in one are closed. Opening a level takes
   some 80 to 160 ms.
-  Steps slide (user's request, the same day), for 366 bytes: 5,308 in
-  memory. Three sprites, the player's head and body and the crate, stand
+  Steps slide (user's request, the same day), for 366 bytes; 5,079 in
+  memory now. Three sprites, the player's head and body and the crate, stand
   in for their characters while a step lasts, 4 frames of 4 pixels; the
   game waits those out with `frame_wait`, so it needs no frame hook, and
   keys wait in the queue. A key held walks on from the timer, 8 frames

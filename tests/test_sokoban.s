@@ -2,10 +2,11 @@
 ; sim65, with stand-ins for the desktop's and the kernel's routines. The
 ; characters clear of the menu bar's and the texts'; every level read
 ; right: closed, one player, as many crates as goals, all of them together
-; as the drawings have them, drawn within its rows; steps, pushes and what cannot be pushed; a level solved, and all of
-; it taken back; more moves than can be taken back; the walk to a press; the
-; list; a step's slide, each frame of it; a key held, its repeats, let go;
-; the words; the file read, written, refused; quitting while it is
+; as the drawings have them, drawn within its rows; steps, pushes and what
+; cannot be pushed; a level solved, and all of it taken back; more moves
+; than can be taken back; a step's slide, each frame of it; a key held, its
+; repeats, let go; the words; presses on the board do nothing; the list; the
+; file read, written, refused; quitting while it is
 ; written; nothing written past the program.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
@@ -90,10 +91,6 @@ t_sum:      .res 2              ; the levels'
 ; A press on a cell of the table.
 .macro PRESS xx, yy
         SEND    EV_MOUSE_DOWN, xx, (yy) + 1, BUTTON_LEFT
-.endmacro
-; A press on a tile of level 1 (6 by 7).
-.macro TILE xx, yy
-        PRESS   14 + 2 * (xx), 6 + 2 * (yy)
 .endmacro
 .macro TELL
         SEND    EV_BROADCAST, CM_IO_DONE, 0, 0
@@ -293,55 +290,6 @@ _main:
         EXPECT  pushes, 2
         EXPECT  moves, 4
 
-        ; Presses: a walk, a crate beside the player, one out of reach.
-        KEY     'r'
-        QUIET
-        TILE    1, 5                    ; from (2, 3)
-        EXPECT  t_frames, 1
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        EXPECT  moves, 2
-        EXPECT  t_frames, 1
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        EXPECT  t_frames, 0
-        EXPECT  walking, 0
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0    ; one more, on its way
-        EXPECT  player, 5 * STRIDE + 1
-        EXPECT  moves, 3
-        TILE    1, 3                    ; a crate, not beside it
-        EXPECT  moves, 3
-        TILE    2, 3
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        KEY     KEY_RIGHT               ; a key ends the walk
-        EXPECT  walking, 0
-        TICK    1
-        EXPECT  t_frames, 0
-        KEY     'r'
-        QUIET
-        TILE    3, 4                    ; a crate at an angle
-        SOUNDS  s_no_way
-        TILE    2, 1                    ; a goal: walked to
-        EXPECT  t_frames, 1
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        EXPECT  walking, 0
-        EXPECT  player, STRIDE + 2
-        EXPECT  moves, 2
-        TILE    1, 1
-        KEY     'r'
-        EXPECT  walking, 0
-        TILE    1, 3                    ; the crate beside it: to the wall
-        EXPECT  moves, 0
-        TILE    2, 3                    ; itself
-        EXPECT  walking, 0
-        QUIET
-        PRESS   0, 23                   ; off the level
-        PRESS   39, 2
-        TILE    0, 0                    ; a wall
-        TILE    5, 0                    ; outside
-        EXPECT  walking, 0
-        NO_SOUND
-
         ; A step's slide: in level 1 from (2, 3) down to (2, 4).
         KEY     'r'
         lda     #0
@@ -438,15 +386,37 @@ _main:
         HOLD    'u', 30
         EXPECT  moves, 4
 
-        ; The words.
+        ; The words; presses on the board do nothing, nor end a key's walk.
+        KEY     'r'
+        HOLD    's', 13
+        PRESS   16, 14                  ; the floor beside the player,
+        PRESS   16, 12                  ; the crate, the menu bar's row
+        PRESS   34, 0
+        PRESS   34, 2
+        EXPECT  moves, 1
+        EXPECT  pushes, 0
+        EXPECT  t_frames, 1
+        TICK    HOLD_FRAMES
+        EXPECT  moves, 2
+        PRESS   1, 1                    ; Undo, which does end it
+        EXPECT  moves, 1
+        EXPECT  t_frames, 0
+        PRESS   7, 1                    ; Restart
+        EXPECT  moves, 0
         PRESS   34, 1
         EXPECT  level, 1
         PRESS   37, 1
         EXPECT  level, 2
         PRESS   0, 1
-        PRESS   34, 0
         EXPECT  level, 2
         PRESS   33, 1
+        EXPECT  level, 1
+        inc     state                   ; as if it were solved
+        PRESS   20, 5
+        EXPECT  level, 1
+        PRESS   20, 1
+        EXPECT  level, 2
+        PRESS   24, 1
         EXPECT  level, 1
         KEY     'P'
         KEY     'p'
@@ -479,9 +449,16 @@ _main:
         EXPECT  state, PLAYING
         EXPECT  level, 11
         KEY     'l'
-        PRESS   35, PICK_Y + 13         ; 139
-        EXPECT  level, 138
-        KEY     'l'
+        .repeat 12
+        KEY     KEY_DOWN
+        .endrepeat
+        .repeat 7
+        KEY     KEY_RIGHT
+        .endrepeat
+        EXPECT  chosen, 138
+        KEY     KEY_RIGHT               ; there is none after it
+        KEY     KEY_DOWN
+        EXPECT  chosen, 138
         PRESS   36, PICK_Y + 13         ; 140: none
         PRESS   0, PICK_Y + 14
         PRESS   0, PICK_Y - 1
@@ -489,12 +466,14 @@ _main:
         PRESS   0, 0
         PRESS   39, 23
         EXPECT  state, PICKING
-        KEY     KEY_RIGHT
-        EXPECT  chosen, 138
         PRESS   4, PICK_Y + 1
         EXPECT  level, 11
-        lda     #138
-        jsr     new_level
+        KEY     'l'
+        PRESS   35, PICK_Y + 13         ; 139
+        EXPECT  level, 138
+        KEY     'l'
+        KEY     KEY_RETURN
+        EXPECT  level, 138
         KEY     'n'                     ; after the last one the list
         EXPECT  state, PICKING
 
@@ -689,8 +668,8 @@ t_level:
         jmp     t_fail
 
 ; ------------------------------------------------------------------------
-; Draws the level and fails unless the player is on the screen where a
-; press finds it, and the cells after the table are left alone.
+; Draws the level and fails unless the player is on the screen where its
+; tile is, and the cells after the table are left alone.
 ; ------------------------------------------------------------------------
 t_drawn:
         lda     #$5A
@@ -747,13 +726,21 @@ t_drawn:
         jmp     t_fail
 @found:
         sty     column
-        lda     #$FF
-        sta     target_cell
-        jsr     walk_to
-        lda     target_cell
-        cmp     player
+        lda     player
+        ldx     top_y
+@down:
+        cmp     #STRIDE
+        bcc     @across
+        sbc     #STRIDE
+        inx
+        inx
+        bne     @down
+@across:
+        asl     a
+        adc     left_x
+        cmp     column
         bne     @bad
-        lda     walking
+        cpx     row
         bne     @bad
         rts
 

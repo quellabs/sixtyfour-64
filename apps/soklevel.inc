@@ -32,7 +32,6 @@ IN_GOAL         = 3
 IN_PLAYER       = 4
 IN_HOME         = 5
 IN_LAST         = 6
-QUEUE_MAX       = 80            ; the most tiles that are not wall (find_way)
 
 level_count     .set 0
 .macro PUT_BIT bit
@@ -80,7 +79,6 @@ level_count     .set 0
         level_w .set ww
         level_h .set hh
         level_y .set 0
-        level_free .set 0
         PUT_BITS ww - 2, 5
         PUT_BITS hh - 2, 4
 .endmacro
@@ -96,7 +94,6 @@ level_count     .set 0
         PUT_TILE 1 - level_wall
         level_wall .set 1
         .else
-        level_free .set level_free + 1
         .if level_tile = '-'
         PUT_TILE level_wall
         level_wall .set 0
@@ -119,7 +116,6 @@ level_count     .set 0
 .endmacro
 .macro LEVEL_END
         .assert level_y = level_h, error, "a level has as many rows as it says"
-        .assert level_free <= QUEUE_MAX, error, "too many tiles for find_way"
 .endmacro
 .macro LEVELS_END
         GROUP_END

@@ -3,11 +3,9 @@
 ; time.
 ;
 ; The cursor keys, or W, A, S and D, walk and push, on and on while one is
-; held. The mouse: a press on
-; a tile walks there by the shortest way, if there is one without pushing;
-; a press on a crate beside the player pushes it. U or DEL takes a move
-; back, R starts the level again, N and P go to the next and the previous
-; level, L shows them all; the same are words on the screen.
+; held; the mouse does not. U or DEL takes a move back, R starts the level
+; again, N and P go to the next and the previous level, L shows them all;
+; the same are words on the screen to press, as is a level in the list.
 ;
 ; The levels are David W. Skinner's (soklevel.inc). The ones solved, and
 ; the one to go on with, are kept in a file on the system drive. It is
@@ -49,12 +47,9 @@ BOARD_Y         = 2
 
 ; A tile. One that is not BLOCKED is floor, with a GOAL, a CRATE or both.
 ; What is outside the walls is BLOCKED as they are: a wall shows only where
-; it touches a free tile (draw_tile). find_way notes in it that the target
-; can be reached from there (COME) and which way that is.
+; it touches a free tile (draw_tile).
 GOAL            = %00000001
 CRATE           = %00000010
-WAY             = %00001100
-COME            = %00010000
 PLAYER          = %01000000     ; in a level's data: the player's place
 BLOCKED         = %10000000
 
@@ -125,11 +120,6 @@ screen_ptr      = PROGRAM_ZP
 color_ptr       = PROGRAM_ZP + 2
 data_ptr        = PROGRAM_ZP + 4
 
-; find_way's tiles, in the desktop's draw buffer, which this program has no
-; other use for.
-queue           = buf_code
-        .assert buf_color = buf_code + 40, error, "80 bytes in a row"
-
         .segment "TAG"
 
         APPLICATION 1, init, quit, "SOKOBAN"
@@ -137,7 +127,6 @@ queue           = buf_code
         .segment "RODATA"
 
         .include "soklevel.inc"         ; the levels
-        .assert QUEUE_MAX = 80, error
 
         .segment "DATA"
 
@@ -326,8 +315,8 @@ t_solved:   TEXT 0, 1, COLOR_LIGHTGREEN, "Solved! Press RETURN for the next leve
 t_unsaved:  TEXT 0, 1, COLOR_LIGHTRED, "Solved, but not saved. RETURN: the next"
         .assert t_unsaved - texts < 256, lderror, "print's X"
 
-; The sounds: a step, a crate pushed, one pushed onto a goal, no way
-; there, the level solved.
+; The sounds: a step, a crate pushed, one pushed onto a goal, the level
+; solved.
 s_step:     EFFECT  10, $00, $40, 0, 0
             STEP    1, WAVE_NOISE, NOTE_C5, 0
             EFFECT_END
@@ -337,9 +326,6 @@ s_push:     EFFECT  15, $04, $00, 0, 0
 s_home:     EFFECT  20, $07, $00, 0, 0
             STEP    4, WAVE_TRIANGLE, NOTE_G5, 0
             STEP    10, WAVE_TRIANGLE, NOTE_C6 | NOTE_TIED, 0
-            EFFECT_END
-s_no_way:   EFFECT  10, $05, $00, 0, 0
-            STEP    6, WAVE_TRIANGLE, NOTE_C3, 0
             EFFECT_END
 s_solved:   EFFECT  50, $09, $00, $40, 12
             STEP    6, WAVE_PULSE, NOTE_C5, 0
@@ -353,7 +339,6 @@ s_solved:   EFFECT  50, $09, $00, $40, 12
 owner:      .res 1
 ; What a level begins without (load_level): from here
 state:      .res 1
-walking:    .res 1              ; not 0: on the way to target_cell
 left:       .res 1              ; crates not on a goal
 moves:      .res 2
 pushes:     .res 2
@@ -366,7 +351,6 @@ left_x:     .res 1              ; the level's first column
 top_y:      .res 1              ; and row, on the screen
 player:     .res 1              ; its place in cells
 face:       .res 1              ; the way it looks
-target_cell: .res 1
 found:      .res SAVED          ; the file as it is read
 disk:       .res 1              ; READING, WRITING or 0
 unsaved:    .res 1              ; not 0: to be written, when the disk is free
@@ -439,8 +423,6 @@ handle_event:
 @timer:
         jmp     walk_on
 @input:
-        ldy     event + EVENT_MODS      ; or the row
-        sty     row
         cmp     #EV_KEY_DOWN
         bne     @no_key
         jmp     key
@@ -452,23 +434,44 @@ handle_event:
         bne     no_key
         lda     #NO_KEY
         sta     held
+no_key:
         rts
 
 ; ------------------------------------------------------------------------
-; A press: on a level in the list, a word, or a tile.
+; A press: on a level in the list, or on a word (once it is solved, on what
+; is there in their place). One on the board is not taken.
 ;
 ; @param X  the column
 ; ------------------------------------------------------------------------
 press:
         stx     column
-        jsr     take_event
+        lda     event + EVENT_ROW
+        sta     row
         lda     state
-        beq     on_board
-        cmp     #SOLVED
-        beq     @next
+        cmp     #PICKING
+        beq     @list
+        ldx     row
+        cpx     #BOARD_Y
+        bne     no_key
+        pha
+        jsr     take_event
+        pla
+        beq     @words
+        jmp     next                    ; SOLVED
+@words:
+        lda     column
+        ldx     #COMMANDS - 1
+@word:
+        cmp     word_from,x
+        bcs     do_command
+        dex
+        bpl     @word
+        rts
 
-        lda     row                     ; the list: what lies beside it comes
-        sec                             ; out past the last level
+@list:
+        jsr     take_event
+        lda     row                     ; what lies beside the list comes out
+        sec                             ; past the last level
         sbc     #PICK_Y + 1
         ldx     #PICK_ACROSS
         jsr     mul8
@@ -482,36 +485,14 @@ press:
         cmp     #LEVELS
         bcs     no_key
         jmp     new_level
-@next:
-        jmp     next
-no_key:
-        rts
-
-on_board:
-        lda     row
-        cmp     #BOARD_Y + 1
-        bcs     @board
-        cmp     #BOARD_Y
-        bne     no_key
-        lda     column
-        ldx     #COMMANDS - 1
-@word:
-        cmp     word_from,x
-        bcs     do_command
-        dex
-        bpl     @word
-        rts
-@board:
-        jmp     walk_to
 
 ; ------------------------------------------------------------------------
 ; A key.
 ;
 ; @param X  its code
-; @param Y  the modifiers
 ; ------------------------------------------------------------------------
 key:
-        tya
+        lda     event + EVENT_MODS
         and     #MOD_CBM
         bne     no_key
         lda     event + EVENT_KEY
@@ -542,7 +523,7 @@ key:
         bcc     @letter
         sbc     #KEY_RIGHT
         cmp     #WAYS
-        bcs     no_key
+        bcs     @none
         jmp     go_key
 @letter:
         ora     #$20                    ; in small letters
@@ -552,6 +533,7 @@ key:
         beq     do_command
         dex
         bpl     @key
+@none:
         rts
 
 ; Does what key X, or word X, stands for.
@@ -1078,128 +1060,18 @@ bit_of:
         rts
 
 ; ------------------------------------------------------------------------
-; A press on the board: pushes the crate there when it is beside the
-; player, or walks there.
+; Has the timer's events come every frame; set_timer: every Y frames, or
+; not at all with 0.
 ; ------------------------------------------------------------------------
-walk_to:
-        lda     row
-        sec
-        sbc     top_y
-        bcc     nothing
-        lsr     a
-        tax
-        lda     column
-        sec
-        sbc     left_x
-        bcc     nothing
-        lsr     a
-@row:
-        dex
-        bmi     @tile
-        clc
-        adc     #STRIDE
-        bcc     @row                    ; always
-@tile:
-        sta     target_cell
-        tay
-        lda     cells,y
-        bmi     nothing ; a wall, or outside
-        and     #CRATE
-        beq     find_way
-        ldx     #WAYS - 1
-@beside:
-        lda     player
-        clc
-        adc     deltas,x
-        cmp     target_cell
-        beq     push_there
-        dex
-        bpl     @beside
-no_way:
-        PLAY_EFFECT s_no_way
-nothing:
-        rts
-push_there:
-        txa
-        jmp     go
-
-; ------------------------------------------------------------------------
-; Sets off by the shortest way to target_cell without pushing: goes out
-; from there to every tile it can be reached from, nearest first, noting in
-; each which way is back. From the player's tile the walk then follows
-; those (walk_on).
-; ------------------------------------------------------------------------
-find_way:
-        ldx     #0
-        stx     index                   ; the next one to go out from
-@tile:
-        lda     cells,x
-        and     #BLOCKED | CRATE | GOAL
-        sta     cells,x
-        inx
-        bne     @tile
-        inx
-        stx     count                   ; how many were come to
-        ldy     target_cell
-        sty     queue
-        lda     cells,y
-        ora     #COME
-        sta     cells,y
-@from:
-        ldx     index
-        cpx     count
-        bcs     @done
-        inc     index
-        lda     queue,x
-        sta     place
-        ldy     #WAYS - 1
-@way:
-        lda     place
-        clc
-        adc     deltas,y
-        tax
-        lda     cells,x
-        and     #BLOCKED | CRATE | COME
-        bne     @next
-        tya
-        eor     #1                      ; back
-        asl     a
-        asl     a
-        .assert WAY = 3 << 2, error
-        ora     #COME
-        ora     cells,x
-        sta     cells,x
-        txa
-        ldx     count
-        sta     queue,x
-        inc     count
-@next:
-        dey
-        bpl     @way
-        bmi     @from                   ; always
-
-@done:
-        ldx     player
-        lda     cells,x
-        and     #COME
-        beq     no_way
-        cpx     target_cell
-        beq     walk_done               ; it stands there
-        sta     walking
 start_timer:
         ldy     #1
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Has the timer's events come every Y frames, or not at all with 0.
-; ------------------------------------------------------------------------
 set_timer:
         lda     #<table
         ldx     #>table
         jmp     timer_set
 
 ; ------------------------------------------------------------------------
-; Takes a key or a press, which also ends the walk to an earlier one.
+; Takes a key or a press, which also ends the walk by an earlier key.
 ; ------------------------------------------------------------------------
 take_event:
         jsr     clear_event
@@ -1208,27 +1080,13 @@ stop_walk:
         sty     held
         iny
         .assert NO_KEY = $FF, error
-        sty     walking
         beq     set_timer               ; always
 
 ; ------------------------------------------------------------------------
-; The timer: the next step of the walk to a press, or of a key held. A key
-; let go in a menu is seen by key_down only.
+; The timer: the next step of a key held. One let go in a menu is seen by
+; key_down only.
 ; ------------------------------------------------------------------------
 walk_on:
-        lda     walking
-        beq     @key
-        ldx     player
-        lda     cells,x
-        and     #WAY
-        lsr     a
-        lsr     a
-        jsr     go
-        lda     player
-        cmp     target_cell
-        beq     stop_walk
-        rts
-@key:
         lda     held
         bmi     stop_walk
         jsr     key_down
@@ -1244,7 +1102,6 @@ walk_on:
         lda     #0
 @wait:
         sta     hold
-walk_done:
         rts
 
 ; ------------------------------------------------------------------------
