@@ -1,7 +1,9 @@
 ; CALC64, the spreadsheet: one window with a sheet of 26 columns by 255
 ; rows. A view of its own draws the input line (so that its blinking
 ; cursor redraws only that line); the sheet view draws the column
-; letters, then the rows of cells. The cursor keys or a click move the
+; letters, then the rows of cells. Two scroll bars (SCROLLBAR) say which
+; cells are shown; they move those, not the cell cursor, which comes in
+; sight again when it moves. The cursor keys or a click move the
 ; cell cursor; typing replaces a cell, F1 or a click on the input line
 ; edits it, RETURN puts it in, RUN/STOP cancels. While typing, LEFT,
 ; RIGHT, HOME and CLR move in the text, DEL and INST delete before and
@@ -59,6 +61,7 @@
         .include "menu.inc"
         .include "controls.inc"
         .include "filedlg.inc"
+        .include "scrollbar.inc"
         .include "decimal.inc"
         .include "document.inc"
         .include "clipboard.inc"
@@ -128,7 +131,7 @@ F_REF           = 5             ; a plain reference: as SUM, text an error
         .segment "TAG"
 
         .define APP_NAME "CALC64"
-        APPLICATION 1, init, quit, APP_NAME, "DECIMAL", "FILEDLG"
+        APPLICATION 1, init, quit, APP_NAME, "DECIMAL", "FILEDLG", "SCROLLBAR"
 
         .segment "DATA"
 
@@ -136,8 +139,11 @@ F_REF           = 5             ; a plain reference: as SUM, text an error
 file        = window + D_FILE
 busy        = window + D_BUSY   ; not 0 while the file is read or written
 input:      VIEW   input_class, 1, 1, 38, 1, SF_VISIBLE, 0, EV_MOUSE_DOWN, GF_GROW_HI_X
-sheet:      VIEW   sheet_class, 1, 2, 38, 21, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND, GF_GROW_SIZE
-decimal_name    = need_1        ; the tag's name
+sheet:      VIEW   sheet_class, 1, 2, 37, 20, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_COMMAND | EV_BROADCAST, GF_GROW_SIZE
+rows_bar:   SCROLL_BAR 38, 2, 1, 21, GF_GROW_LO_X | GF_GROW_HI_X | GF_GROW_HI_Y
+cols_bar:   SCROLL_BAR 1, 22, 37, 1, GF_GROW_LO_Y | GF_GROW_HI_Y | GF_GROW_HI_X
+decimal_name    = need_1        ; the tag's names
+bar_name        = need_3
 
 ; A byte of the record at at: the one at Y, or the one after it, or its
 ; status, kind or row. Keeps X, and Y as its place. (Each BIT skips what
@@ -168,10 +174,13 @@ for_file:                       ; the document window's (DE_)
         .word   read_sheet, write_sheet, part_done, empty_sheet
 sheet_class:
         .word   sheet_draw, sheet_handle_event, sheet_set_state
-        .word   view_change_bounds, view_valid, view_shutdown
+        .word   sheet_bounds, view_valid, view_shutdown
 input_class:
         .word   input_draw, input_event, view_set_state
         .word   view_change_bounds, view_valid, view_shutdown
+
+views:      .word cols_bar, rows_bar, input, sheet ; the window's, the last first
+VIEWS       = * - views
 
 file_list:  .byte 2
             .word file_menu, edit_menu
@@ -410,16 +419,28 @@ init:
         lda     #>window
         sta     self + 1
         jsr     window_init
-        lda     #<sheet
+        lda     #<bar_name
+        ldx     #>bar_name
+        jsr     widget_find
+        WIDGET_CLASS rows_bar + V_CLASS, SCROLLBAR_CLASS
+        sta     cols_bar + V_CLASS + 1
+        lda     rows_bar + V_CLASS
+        sta     cols_bar + V_CLASS
+        ldx     #VIEWS - 2
+@view:
+        lda     views,x
         sta     target
-        lda     #>sheet
+        lda     views + 1,x
         sta     target + 1
+        txa
+        pha
         jsr     insert
-        lda     #<input
-        sta     target
-        lda     #>input
-        sta     target + 1
-        jsr     insert
+        pla
+        tax
+        dex
+        dex
+        bpl     @view
+        jsr     show_place
         lda     #0
         jsr     select_next
         ldy     owner
@@ -492,11 +513,46 @@ on_input:                               ; A/X on the input line's view
 draw_window:
         lda     #0
         sta     whole
-        jsr     select_box
+        jsr     show_place
         jsr     keep_drawn
         lda     #<window
         ldx     #>window
         jmp     draw_view_of
+
+; ------------------------------------------------------------------------
+; The sheet's size changes, and with it how far the bars go.
+; ------------------------------------------------------------------------
+sheet_bounds:
+        jsr     view_change_bounds
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Measures the sheet and sets the scroll bars: the first row and column
+; shown, of those there are less those shown, which is also the page. The
+; last row or column is not shown before the edge: top_row is made less
+; when it has to be. The bars are drawn with the window.
+; ------------------------------------------------------------------------
+show_place:
+        jsr     measure
+        ldx     #1                      ; the columns, then the rows
+        ldy     #cols_bar - rows_bar
+@axis:
+        lda     past,x
+        sec
+        sbc     vis_rows,x
+        sta     rows_bar + SB_MAX,y     ; (the high bytes stay 0)
+        cmp     top_row,x
+        bcs     @place
+        sta     top_row,x
+@place:
+        lda     top_row,x
+        sta     rows_bar + SB_VALUE,y
+        lda     vis_rows,x
+        sta     rows_bar + SB_PAGE,y
+        ldy     #0
+        dex
+        bpl     @axis
+        rts
 
 ; ========================================================================
 ; The sheet view: drawing.
@@ -505,8 +561,8 @@ draw_window:
 ; ------------------------------------------------------------------------
 ; Works out how many rows and columns of cells the sheet's view shows, and
 ; what is selected. The view's own size is read, whichever view self is:
-; the input line, as wide, measures with it, and a drag goes on measured
-; after the input line was drawn.
+; the input line, one cell wider, measures with it, and a drag goes on
+; measured after the input line was drawn.
 ; ------------------------------------------------------------------------
 measure:
         jsr     select_box
@@ -515,6 +571,9 @@ measure:
         lda     sheet + V_H
         sec
         sbc     #TOP_ROWS
+        bcs     @rows
+        lda     #0                      ; a window too low for the letters
+@rows:
         sta     vis_rows
 
         ; The columns that fit after the row numbers, at least one.
@@ -567,6 +626,7 @@ sheet_draw:
 ; ------------------------------------------------------------------------
 input_draw:
         jsr     measure
+        inc     width                   ; over the scroll bar too
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -1172,10 +1232,14 @@ sheet_set_state:
 
 ; ------------------------------------------------------------------------
 ; The sheet's events: a click, a key, or one of the Edit menu's commands.
-; None is taken while the file is read or written.
+; None is taken while the file is read or written, but for those of the
+; scroll bars.
 ; ------------------------------------------------------------------------
 sheet_handle_event:
         jsr     view_handle_event
+        lda     event + EVENT_TYPE
+        cmp     #EV_BROADCAST
+        beq     bar_moved
         lda     busy                    ; the file is read or written: the
         bne     @done                   ; sheet stays as it is
         jsr     measure
@@ -1189,6 +1253,22 @@ sheet_handle_event:
         cmp     #EV_COMMAND
         bne     @done
         jmp     edit_command
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; A broadcast. A scroll bar moved (the window has only these two): shows
+; the cells from where they are, also while the file is read or written.
+; ------------------------------------------------------------------------
+bar_moved:
+        lda     event + EVENT_COMMAND
+        cmp     #CM_SCROLLBAR_CHANGED
+        bne     @done
+        lda     rows_bar + SB_VALUE
+        sta     top_row
+        lda     cols_bar + SB_VALUE
+        sta     left_col
+        jmp     refresh
 @done:
         rts
 

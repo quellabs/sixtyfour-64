@@ -238,6 +238,8 @@ compares and two adds.
 - With 40 columns of text, the window shows the row numbers (4
   characters) and three or four columns of 8; a cell wider than its
   column is cut, a number that does not fit shows `####`.
+- The scroll bars move the cells shown and leave the cell cursor where
+  it is; when the cursor moves, it comes in sight again.
 - **A widget, `GRID`**: the rows and columns with headers, the cursor,
   scrolling and drawing only what changed. It asks the program for a
   cell's text and colour, so a database or a hex viewer can use it too.

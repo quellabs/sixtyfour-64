@@ -3456,10 +3456,18 @@ Later, on the list (2026-12-21):
     left it out: after ",W" a branch meant always taken was not (the
     flags were the compare's). `test_ramdisk` now checks the listed
     type.
-- **Scrollbars for CALC64** (the user's request): a vertical one for
-  the 255 rows and a horizontal one for the 26 columns, as NOTEPAD and
-  the filer have (`scrollbar.inc`); today the sheet scrolls only as the
-  cursor moves.
+- **Scrollbars for CALC64** (the user's request; built 2026-12-29): a
+  vertical one for the 255 rows, a horizontal one for the 26 columns.
+  The sheet shows 19 rows instead of 20, and still 4 columns. A bar
+  moves what is shown, not the cell cursor; a key that moves the cursor
+  brings it in sight again. They work while a file is read or written.
+  `show_place` sets both bars' fields each time the window is drawn, and
+  the last row and column stay at the edge. Holding or dragging one bar
+  while the other was drawn in between used the other's place, as
+  SCROLLBAR keeps one set of working copies: it now loads them again
+  before each step. 190 bytes of the heap. Tests: `test_calc64_clip`; in
+  VICE the arrows, the track and the thumb of both, held and dragged,
+  a selection dragged past an edge, a smaller window.
 - **An idle routine for applications** (the user's note): not built;
   long work goes in pieces through requests.
 

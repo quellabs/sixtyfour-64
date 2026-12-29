@@ -582,7 +582,7 @@ _main:
         EXPECT  t_enabled + 2, 0
 
         ; ---- The cell under the mouse: 4 columns of 8 after the row
-        ; numbers, 20 rows under the letters; past an edge the next one
+        ; numbers, 19 rows under the letters; past an edge the next one
         ; that way.
         lda     #10
         sta     top_row
@@ -593,7 +593,7 @@ _main:
         lda     #>input                 ; goes on after the input line was
         sta     self + 1                ; drawn
         jsr     measure
-        EXPECT  vis_rows, 20
+        EXPECT  vis_rows, 19
         EXPECT  vis_cols, 4
         lda     #<sheet
         sta     self
@@ -603,9 +603,9 @@ _main:
         EXPECT  outside, 0
         EXPECT  want_row, 10
         EXPECT  want_col, 2
-        MOUSE   35, 20                  ; the last
+        MOUSE   35, 19                  ; the last
         EXPECT  outside, 0
-        EXPECT  want_row, 29
+        EXPECT  want_row, 28
         EXPECT  want_col, 5
         MOUSE   2, 0                    ; on the row numbers and the letters
         EXPECT  outside, 2
@@ -613,7 +613,7 @@ _main:
         EXPECT  want_col, 1
         MOUSE   37, 21                  ; past the last column, below
         EXPECT  outside, 2
-        EXPECT  want_row, 30
+        EXPECT  want_row, 29
         EXPECT  want_col, 6
         MOUSE   -3, -2                  ; left of the view and above it
         EXPECT  want_row, 9
@@ -631,6 +631,77 @@ _main:
         MOUSE   30, 15
         EXPECT  want_row, ROWS - 1
         EXPECT  want_col, COLUMNS - 1
+
+        ; ---- The scroll bars: where the sheet is, of what is left out of
+        ; sight, a page what is shown. No further than the last row and
+        ; column at the edge.
+        jsr     show_place
+        EXPECT  top_row, ROWS - 19
+        EXPECT  left_col, COLUMNS - 4
+        EXPECT  rows_bar + SB_VALUE, ROWS - 19
+        EXPECT  rows_bar + SB_VALUE + 1, 0
+        EXPECT  rows_bar + SB_MAX, ROWS - 19
+        EXPECT  rows_bar + SB_MAX + 1, 0
+        EXPECT  rows_bar + SB_PAGE, 19
+        EXPECT  cols_bar + SB_VALUE, COLUMNS - 4
+        EXPECT  cols_bar + SB_VALUE + 1, 0
+        EXPECT  cols_bar + SB_MAX, COLUMNS - 4
+        EXPECT  cols_bar + SB_MAX + 1, 0
+        EXPECT  cols_bar + SB_PAGE, 4
+
+        ; One moved: the sheet is shown from there, the cursor and the
+        ; selection as they were, also while the file is read; another
+        ; broadcast does nothing.
+        lda     #5
+        sta     cur_row
+        sta     cur_col
+        jsr     anchor_here
+        lda     #100
+        sta     rows_bar + SB_VALUE
+        lda     #7
+        sta     cols_bar + SB_VALUE
+        lda     #EV_BROADCAST
+        sta     event + EVENT_TYPE
+        lda     #CM_RELEASED_FOCUS
+        sta     event + EVENT_COMMAND
+        jsr     sheet_handle_event
+        EXPECT  top_row, ROWS - 19
+        EXPECT  left_col, COLUMNS - 4
+        lda     #1
+        sta     busy
+        lda     #CM_SCROLLBAR_CHANGED
+        sta     event + EVENT_COMMAND
+        jsr     sheet_handle_event
+        lda     #0
+        sta     busy
+        EXPECT  top_row, 100
+        EXPECT  left_col, 7
+        EXPECT  drawn_top, 100
+        EXPECT  drawn_top + 1, 7
+        EXPECT  cur_row, 5
+        EXPECT  cur_col, 5
+        EXPECT  sel_lo, 5
+        EXPECT  sel_hi, 5
+
+        ; The cursor moved: it comes in sight, and the bars follow.
+        jsr     move_right
+        jsr     refresh
+        EXPECT  top_row, 5
+        EXPECT  left_col, 6
+        EXPECT  rows_bar + SB_VALUE, 5
+        EXPECT  cols_bar + SB_VALUE, 6
+
+        ; A window too low for a row: none shown, and nothing past it.
+        lda     sheet + V_H
+        pha
+        lda     #0
+        sta     sheet + V_H
+        jsr     show_place
+        EXPECT  vis_rows, 0
+        EXPECT  rows_bar + SB_PAGE, 0
+        EXPECT  top_row, 5
+        pla
+        sta     sheet + V_H
 
         ; Every band left again.
         EXPECT  nest, 0

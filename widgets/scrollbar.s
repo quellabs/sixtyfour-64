@@ -263,7 +263,8 @@ bar_handle_event:
         cmp     #PART_THUMB
         beq     @drag
 @step:
-        jsr     step
+        jsr     load_fields             ; what the owner drew since may have
+        jsr     step                    ; been another bar
 @wait:
         jsr     next_mouse
         bcs     @up
@@ -274,6 +275,7 @@ bar_handle_event:
 @up:
         jmp     clear_event
 @drag:
+        jsr     load_fields
         jsr     drag
         jsr     next_mouse
         bcc     @drag
