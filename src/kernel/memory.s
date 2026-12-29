@@ -58,9 +58,9 @@
 
         .assert XM_LOOK = XM_OUT + 1 && XM_IN = XM_OUT + 2 && XM_DROP = XM_OUT + 3, error, "mem_xm takes the four entries in this order"
 
-; A fixed block that must be at target (mem_reserve), as a handle's that
-; stays must start a page.
-BK_AT_TARGET    = BK_FIXED | BF_STAYS
+; A fixed block that must be at target (mem_reserve), as a handle's with
+; BF_PAGE must start a page.
+BK_AT_TARGET    = BK_FIXED | BF_PAGE
 
 ; The debug build's (shake): a block moved already, while the others are;
 ; and what room that is left is filled with.
@@ -333,21 +333,22 @@ mem_new_handle:
         bne     new_handle              ; always
 
 ; ------------------------------------------------------------------------
-; Allocates a handle for code relocated by pages: its data starts a page,
-; and its block is never moved.
+; Allocates a handle for code: its block is never moved.
 ;
 ; @param A  the size, low byte (X high byte)
 ; @param Y  its owner
+; @param C  set when its data must start a page (code timed to the cycle)
 ; @return A  the handle, low byte (X high byte); C set when there is no room
 ; ------------------------------------------------------------------------
 mem_new_code:
         sty     req_owner
         ldy     #BK_HANDLE | BF_STAYS
+        bcc     new_handle
+        ldy     #BK_HANDLE | BF_STAYS | BF_PAGE
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Allocates a handle: a master pointer, then its block, which starts a
-; page when it stays.
+; Allocates a handle: a master pointer, then its block.
 ;
 ; @param A  the size, low byte (X high byte)
 ; @param Y  its kind (req_owner its owner)
@@ -1135,7 +1136,7 @@ find_high:
         bcc     lead_ok                 ; too little alone: take keeps it
 
 ; ------------------------------------------------------------------------
-; Tells whether the free block r0 holds want bytes: a handle's that stays
+; Tells whether the free block r0 holds want bytes: a handle's with BF_PAGE
 ; from the first page start leaving no room or a header's at least before
 ; it; BK_AT_TARGET from target on. The room before is cut off as a free
 ; block.
@@ -1149,7 +1150,7 @@ fits:
         .assert BK_FIXED & 1 = 1 && BK_HANDLE & 1 = 0, error, "fits tells a fixed block by bit 0"
         lda     kind
         lsr                             ; C: a fixed block
-        and     #BF_STAYS / 2
+        and     #BF_PAGE / 2
         beq     lead_fits
         bcs     holds_target
 

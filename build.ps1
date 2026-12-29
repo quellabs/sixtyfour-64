@@ -529,6 +529,13 @@ function Find-TableEnd([byte[]]$table, [int]$at) {
 function Build-Program([string]$src, [string]$obj, [string]$out, [switch]$Pack, [switch]$PackRest, [switch]$KeepOptions, [string]$Include = (Split-Path $src), [string]$Place = '') {
     Invoke-Tool $ca65 @('-I', $sdk, '-I', $Include, '-o', $obj, $src)
     Invoke-ProgramLink $out $obj $Place
+    # A line "; starts a page": its text is to, as it has code timed to the
+    # cycle (src/io/o65.s): the mode's bits 0 and 1.
+    if (Select-String -Path $src -Pattern '^;\s*starts a page\b' -Quiet) {
+        $data = [IO.File]::ReadAllBytes($out)
+        $data[6] = $data[6] -bor 3
+        [IO.File]::WriteAllBytes($out, $data)
+    }
     if (-not $KeepOptions) {
         Remove-LinkerOptions $out
     }

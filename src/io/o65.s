@@ -18,6 +18,12 @@
 ; is kept for file.s; a segment asked for must have the stamp and the
 ; number wanted (seg_want), so another file's is turned away as early.
 ;
+; The text goes at any address. One with code timed to the cycle, where a
+; branch or an indexed read over a page's end would take one more, says in
+; its mode that it is to start a page, as the format has it (bits 0 and 1:
+; aligned to a byte, to 2, to 4, or to a page; ld65 writes the first, and
+; build.ps1 the last for a source with a line "; starts a page").
+;
 ; A placed file (KIND_PLACED, tag.inc) has its data and bss go where it
 ; was linked for, into memory its program has there, and no block is taken
 ; for them. Only when that kind is what is asked for (o65_want): any other
@@ -59,7 +65,7 @@
         .importzp r0, r1
 
 ; The header's fields after the marker and version, as kept in head.
-O_MODE          = 0
+O_MODE          = 0             ; bit 0 set: its text starts a page (below)
 O_TBASE         = 2
 O_TLEN          = 4
 O_DBASE         = 6
@@ -375,6 +381,10 @@ take_room:
         cmp     #TAG_COMMON             ; too short to hold a tag
         bcc     no_tag
 @long_enough:
+        tay
+        lda     head + O_MODE
+        lsr                             ; C set: it starts a page
+        tya
         ldy     owner
         jsr     mem_new_code
         bcs     no_room

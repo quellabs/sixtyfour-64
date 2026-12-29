@@ -272,6 +272,8 @@ make:
         bne     @made
 @code:
         lda     new_lo
+        lsr                             ; an odd size: it starts a page
+        lda     new_lo
         ldx     new_hi
         jsr     mem_new_code
         ldy     #S_USED | S_CODE
@@ -601,16 +603,6 @@ one:
         rts
 
 @here:
-        lda     state,x
-        and     #S_CODE
-        beq     @header
-        lda     ptr
-        beq     @header
-        lda     state,x
-        and     #S_PURGE
-        bne     @header                 ; (one filled anew is no code)
-        FAIL    6                       ; code not at a page's start
-@header:
         lda     ptr
         sec
         sbc     #HEADER
@@ -618,6 +610,14 @@ one:
         lda     ptr + 1
         sbc     #0
         sta     end + 1
+        ldy     #H_FLAGS
+        lda     (end),y
+        and     #BF_PAGE
+        beq     @placed
+        lda     ptr
+        beq     @placed
+        FAIL    6                       ; it does not start a page
+@placed:
         lda     state,x
         and     #S_FIXED
         bne     @bytes

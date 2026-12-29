@@ -38,7 +38,7 @@
         .importzp heap_start, heap_end, groups ; memory.s's
         .import error_halt
 
-BF_UNUSED       = %00010100     ; no block has these (shake's mark is gone
+BF_UNUSED       = %00010000     ; no block has these (shake's mark is gone
                                 ; when it is done)
 OWNER_BYTES     = 4             ; a bit for each owner, by its low 5 bits:
                                 ; the desktop's are below 32 (app.inc)

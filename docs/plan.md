@@ -353,7 +353,7 @@ page table: a block says whose it is. Extensions take theirs at start
 and keep them. An application has three kinds of memory:
 
 - **Its code**, with its class tables and constant data, in a handle
-  whose data starts a page (the o65 loader relocates by pages), never
+  at any address (*Code at any address*, below), never
   moved by compacting; the system may move it after loading (see
   *Applications*, step 7h).
 - **Fixed blocks** for its views and its variables, which point at each
@@ -413,6 +413,42 @@ Extensions and widgets are not in this table: they are loaded into the pages fro
 serial bus extension and a 1351 mouse, takes about 2 KiB. Swapping to a RAM
 Expansion Unit (step 9, about 1 KiB) is loaded the same way, only when an
 REU is there.
+
+### Code at any address (built 2026-12-29)
+
+A program's code started a page, which left a gap of up to a page before
+each. The loader never needed that: `relocate` handles low bytes and their
+carry, as a data block's place always asked. So a text goes where any block
+does (`mem_new_code`).
+
+- **Code timed to the cycle** still gets its page, as a branch or an indexed
+  read over a page's end takes one more. Its file says so in the alignment
+  bits the o65 format has in its mode; the build sets them for a source with
+  a line `; starts a page`. `IEC` alone has it. Its block has `BF_PAGE`.
+- **What could count on a page's start** was looked for in all programs,
+  libraries, widgets and extensions: tables read with one high byte, low
+  bytes compared alone, `.align`, `jmp ()` through a vector of the program's
+  own. None does. (A program's own vector must still not lie at `$xxFF`.)
+- **It costs** 10 bytes in the kernel.
+
+The heap in VICE (PAL, a 1541, no REU), `FILER` started first:
+
+| Running | Largest piece before | After |
+|---|---|---|
+| the desktop and the shell | 26,308 | 26,937 |
+| and `FILER` | 19,022 | 20,307 |
+| and `CALC64` | 7,972 | 9,492 |
+| and `NOTEPAD` | 5,148 | 6,827 |
+
+With `NOTEPAD` before `CALC64` it ends the same: 5,068 before, 6,827 after.
+What is free in all is unchanged (7,745 and 7,722): the gaps counted in it,
+but no program fitted in them.
+
+Tests: `test_memory`, `test_o65` and `test_heap` with code of both kinds. In
+VICE every application started from a 1541, before and after, with the same
+screens (but for `KLONDIKE`'s deal and `MEMMAP`'s map); two of them each
+from a 1581, with an REU and on the debug build; the full-screen and the
+clipboard's runs again.
 
 ### `FILER`'s listings under the I/O chips (designed 2026-12-29, not to be built)
 
@@ -512,7 +548,7 @@ desktop.
   so applications are relocatable. ld65 writes them in the o65 format
   (code with a table of the addresses in it, `cfg/program.cfg`), and the
   loader (`src/io/o65.s`) puts the text (code and constant data, the tag
-  first) in a code handle starting a page, the data and the bss in one
+  first) in a code handle, the data and the bss in one
   fixed block, and fixes the addresses as it reads them. It reads a byte
   at a time through a routine it is given, so the same loader reads from
   memory, from the KERNAL at start and from a drive. Programs have no

@@ -491,7 +491,8 @@ purge_checks:
         jmp     mem_dispose_owner
 
 ; ------------------------------------------------------------------------
-; Code: its data starts a page, wherever the free room starts.
+; Code: right after the block before it, or, timed, its data starting a
+; page, wherever the free room starts.
 ; ------------------------------------------------------------------------
 code_checks:
         ; 19-20: after a small block, so the room does not start a page.
@@ -499,9 +500,30 @@ code_checks:
         ldx     #0
         ldy     #4
         jsr     mem_new_block
+        sta     p1
+        stx     p1 + 1
         lda     #<300
         ldx     #>300
         ldy     #4
+        clc
+        jsr     mem_new_code
+        sta     code
+        stx     code + 1
+        EXPECT_CC
+        DEREF   code
+        lda     p
+        sec
+        sbc     p1
+        pha
+        lda     p + 1
+        sbc     p1 + 1
+        tax
+        pla
+        EXPECT_AX 7 + HEADER
+        lda     #<300
+        ldx     #>300
+        ldy     #4
+        sec
         jsr     mem_new_code
         sta     code
         stx     code + 1
@@ -737,7 +759,8 @@ code_with_data:
         lda     #100
         ldx     #0
         ldy     #2
-        jsr     mem_new_code
+        sec                             ; at a page: in the largest room, not
+        jsr     mem_new_code            ; in a gap before it
         sta     code
         stx     code + 1
         sta     r1

@@ -22,7 +22,9 @@ BK_FIXED        = 1
 BK_HANDLE       = 2
 BK_KIND         = %00000011
 BF_SWAP         = %00001000     ; may wait in expansion memory (mem_swappable)
-BF_STAYS        = %00100000     ; never moved (code, relocated by pages)
+BF_PAGE         = %00000100     ; its data starts a page (code timed to the
+                                ; cycle: a file's mode says so, o65.inc)
+BF_STAYS        = %00100000     ; never moved (code)
 BF_LOCKED       = %01000000     ; not moved, not purged, while locked
 BF_PURGEABLE    = %10000000     ; may be thrown away when room is needed
 BK_GROUP        = BK_FIXED | BF_LOCKED  ; the system's: a group of master pointers

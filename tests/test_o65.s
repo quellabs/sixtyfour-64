@@ -21,7 +21,10 @@
         .import mem_new_handle, mem_dispose_handle, mem_new_block
         .importzp r0, r1
 
-TEST_HEAP = $8003               ; an odd start: the text must still start a page
+TEST_HEAP = $8003               ; an odd start
+TEXT_AT   = TEST_HEAP + HEADER + MP_GROUP_SIZE + HEADER ; the first text: after
+                                ; the first group of master pointers
+        .assert <TEXT_AT <> 0, error, "it is to start no page by chance"
 TEST_END  = TEST_HEAP + 2048
 SMALL_END = TEST_HEAP + 120     ; too small for the sample
 OWNER     = 2
@@ -38,6 +41,7 @@ check:  .res 1
 left:   .res 2                  ; the bytes the reading routine still gives
 save_y: .res 1
 free:   .res 2                  ; mem_largest before a load that fails
+text_low: .res 1                ; where a sample's text is to start in a page
 before: .res 2                  ; packed_checks' (loaded_checks uses free)
 data:   .res 2                  ; o65_data of the sample
 icon:   .res ICON_SIZE + 1      ; the sample's icon, and a byte after it
@@ -267,16 +271,34 @@ icon_checks:
 ; The sample: where its parts went, and its addresses fixed.
 ; ------------------------------------------------------------------------
 sample_checks:
-        ; 1-2: it loads, its text (the tag) starting a page.
+        ; It loads, its text (the tag) starting a page when its mode says so.
+        lda     sample + 6
+        sta     before
+        ora     #3
+        sta     sample + 6
         LOAD    sample, sample_end, 0
         EXPECT_CC
+        lda     #0
+        jsr     loaded_checks
+        jsr     o65_give_back
+        lda     before
+        sta     sample + 6
+
+        ; And right after what is there when it does not.
+        LOAD    sample, sample_end, 0
+        EXPECT_CC
+        lda     #<TEXT_AT
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; Checks a sample just loaded: where its parts went, its addresses fixed.
+;
+; @param A  the low byte its text's address is to have
 ; ------------------------------------------------------------------------
 loaded_checks:
+        sta     text_low
         lda     o65_text
+        eor     text_low
         EXPECT_A 0
         lda     o65_data
         sta     data
@@ -412,6 +434,7 @@ packed_checks:
         ; 32-40: it loads, as the sample does.
         LOAD    packed, packed_end, 0
         EXPECT_CC
+        lda     #<TEXT_AT
         jsr     loaded_checks
 
         ; 41: given back, all is free again.
@@ -438,6 +461,7 @@ packed_checks:
         ; does.
         LOAD    packed_rest, packed_rest_end, 0
         EXPECT_CC
+        lda     #<TEXT_AT
         jsr     loaded_checks
 
         ; 57: given back, all is free again: no unpacking block is left.

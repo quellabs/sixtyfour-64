@@ -1,6 +1,9 @@
 ; The standard serial bus (docs/plan.md, "Step 7d"): IEC, the storage
 ; extension for any drive, in place of the KERNAL's disk routines.
 ;
+; starts a page (build.ps1): the fast loader's code is timed to the cycle, and
+; a branch over a page's end takes one more.
+;
 ; The bus has three lines on CIA 2's port A: ATN, CLK and DATA, each
 ; pulled low by whoever asserts it (an output bit of 1) and read back
 ; high or low (an input bit of 1 is high). The C64 calls devices with ATN:

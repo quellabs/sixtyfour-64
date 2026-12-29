@@ -271,7 +271,7 @@ _main:
         ldy     #H_FLAGS
         lda     (ptr),y
         sta     kept
-        ora     #%00000100
+        ora     #%00010000
         sta     (ptr),y
         FAULT   3, 'n', found2
         jsr     wrapped_call
@@ -341,6 +341,7 @@ _main:
         lda     #8
         ldx     #0
         ldy     #STRANGER
+        clc
         jsr     mem_new_code
         bcc     :+
         FAIL    25
