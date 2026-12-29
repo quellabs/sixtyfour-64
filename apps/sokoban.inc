@@ -1,12 +1,11 @@
 ; Sokoban's shapes (sokoban.s): set pixels have the cell's colour, the
-; others are the paper, black. Each look a tile has (the T_ numbers, in
-; their order) is four characters, the upper two and the lower two, from
-; SHAPE_FIRST on: reversed ones the menu bar does not need. In the floor's
-; place, as a floor is blank, are the shadows on it (SHADE_). The player's
-; are for sprites: his cap, face, shirt and trousers, four rows each.
-
-SHAPE_FIRST     = 161
-SHAPES          = 36
+; others are the paper, black. Copied where the menu bar and the texts need
+; no characters (make_shapes). First four shadows on the floor, SHADE_TOP
+; and on; then each look a tile has (the T_ numbers, in their order), four
+; characters, the upper two and the lower two. The player's are for
+; sprites: his cap, face, shirt and trousers, four rows each, first the
+; upper halves of him going right, left, down and up, then the lower ones,
+; where up is as down.
 
 shapes:
         ; shadows: of a wall above, to the left, both, only at the corner
@@ -34,23 +33,24 @@ shapes:
         .byte   $FE, $FE, $FE, $CE, $00, $FF, $FF, $FF
         .byte   $FE, $00, $EF, $EF, $EF, $EF, $EF, $00
         .byte   $FF, $00, $FF, $FF, $FF, $FF, $BF, $00
-        ; right
+        ; right, the upper half
         .byte   $00, $07, $0F, $0F, $0F, $0F, $0F, $07
         .byte   $00, $E0, $F0, $FC, $F0, $B0, $FC, $E0
-        .byte   $07, $0F, $0D, $0D, $07, $06, $0C, $0E
-        .byte   $E0, $F0, $F8, $C0, $E0, $C0, $60, $70
-        ; left
+        ; left, the upper half
         .byte   $00, $07, $0F, $3F, $0F, $0D, $3F, $07
         .byte   $00, $E0, $F0, $F0, $F0, $F0, $F0, $E0
-        .byte   $07, $0F, $1F, $03, $07, $03, $06, $0E
-        .byte   $E0, $F0, $B0, $B0, $E0, $60, $30, $70
-        ; down
+        ; down, the upper half
         .byte   $00, $07, $0F, $1F, $0F, $0D, $0F, $06
         .byte   $00, $E0, $F0, $F8, $F0, $B0, $F0, $60
-        .byte   $0F, $3F, $37, $37, $07, $06, $06, $0E
-        .byte   $F0, $FC, $EC, $EC, $E0, $60, $60, $70
-        ; up
-        .byte   $00, $07, $0F, $0F, $0F, $1F, $0F, $07
-        .byte   $00, $E0, $F0, $F0, $F0, $F8, $F0, $E0
+        ; up, the upper half
+        .byte   $00, $07, $0F, $0F, $0F, $0F, $1F, $07
+        .byte   $00, $E0, $F0, $F0, $F0, $F0, $F8, $E0
+        ; right, the lower half
+        .byte   $07, $0F, $0D, $0D, $07, $06, $0C, $0E
+        .byte   $E0, $F0, $F8, $C0, $E0, $C0, $60, $70
+        ; left, the lower half
+        .byte   $07, $0F, $1F, $03, $07, $03, $06, $0E
+        .byte   $E0, $F0, $B0, $B0, $E0, $60, $30, $70
+        ; down, the lower half
         .byte   $0F, $3F, $37, $37, $07, $06, $06, $0E
         .byte   $F0, $FC, $EC, $EC, $E0, $60, $60, $70

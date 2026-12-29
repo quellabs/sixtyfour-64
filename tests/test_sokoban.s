@@ -4,7 +4,8 @@
 ; right: closed, one player, as many crates as goals, all of them together
 ; as the drawings have them, drawn within its rows; steps, pushes and what
 ; cannot be pushed; a level solved, and all of it taken back; more moves
-; than can be taken back; the walls' shadows; a step's slide, each frame of it; a key held, its
+; than can be taken back; the walls' shadows
+; and torches; the flames, the eyes and the legs; a step's slide, each frame of it; a key held, its
 ; repeats, let go; the words; presses on the board do nothing; the list; the
 ; file read, written, refused; quitting while it is
 ; written; nothing written past the program.
@@ -40,6 +41,10 @@ t_is_down:  .res 1              ; key_down's answer
 t_waits:    .res 1              ; slide's frames: how many,
 t_on:       .res 1              ; and at each one the sprites on,
 t_high:     .res 1
+t_want_x:   .res 4
+t_want_y:   .res 4
+t_leg:      .res 2              ; the feet, at first and at last
+t_crate_y:  .res 1              ; and the crate's, at the last
 t_x:        .res 4              ; and the player's place, of the last slide
 t_y:        .res 4
 shape_copy: .res 32             ; the player's shape downwards, before the
@@ -92,6 +97,7 @@ t_sum:      .res 2              ; the levels'
 .macro PRESS xx, yy
         SEND    EV_MOUSE_DOWN, xx, (yy) + 1, BUTTON_LEFT
 .endmacro
+S_PLAYER_BITS = %11110
 .macro TELL
         SEND    EV_BROADCAST, CM_IO_DONE, 0, 0
 .endmacro
@@ -133,10 +139,12 @@ _main:
         lda     #1                      ; the pointer's sprite alone
         sta     VIC_SPR_ENABLE
         jsr     make_shapes
-        ldx     #31
+        ldx     #15
 @copy:
-        lda     shapes + 32 * (T_PLAYER + DOWN),x
+        lda     shapes + 5 * 32 + 16 * DOWN,x
         sta     shape_copy,x
+        lda     shapes + 7 * 32 + 16 * DOWN,x
+        sta     shape_copy + 16,x
         dex
         bpl     @copy
         stx     t_is_down
@@ -296,14 +304,18 @@ _main:
         KEY     'r'
         lda     #0
         sta     t_waits
-        lda     #$C1                    ; others' bits stay
+        lda     #$01                    ; the pointer's bits stay
         sta     VIC_SPR_ENABLE
         sta     VIC_SPR_XHI
         KEY     's'
         EXPECT  t_waits, SLIDE_FRAMES
-        EXPECT  VIC_SPR_ENABLE, $C1 | S_PLAYER_BITS
-        EXPECT  VIC_SPR_XHI, $C1
-        EXPECT  t_on, $C1 | S_PLAYER_BITS
+        EXPECT  VIC_SPR_ENABLE, 1 | S_BITS
+        EXPECT  VIC_SPR_XHI, 1
+        EXPECT  t_on, 1 | S_BITS
+        lda     t_crate_y               ; that one off the screen
+        jsr     t_hidden
+        lda     VIC_SPR0_Y + 2 * S_CRATE
+        jsr     t_hidden
         EXPECT  t_x, 24 + 8 * (14 + 4)          ; at each frame's start
         EXPECT  t_y, 50 + 8 * (7 + 6)
         EXPECT  t_y + 1, 50 + 8 * (7 + 6) + 4
@@ -350,17 +362,58 @@ _main:
         dex
         bpl     @shape
 
+        ; His legs half-way: the third frame's and the last one's are not
+        ; as the first's, and at the end he stands again.
+        lda     t_leg
+        cmp     t_leg + 1
+        bne     @walked
+        jmp     t_fail
+@walked:
+        lda     TROUSERS_SHAPE + 3 * 15
+        eor     TROUSERS_SHAPE + 3 * 15 + 1
+        cmp     t_leg
+        beq     @stands
+        jmp     t_fail
+@stands:
+
+        ; The flames: another shape after FLAME_FRAMES, the first again after
+        ; four; nothing in the list. The eyes shut once in BLINK.
+        lda     #FLAME_FRAMES
+        sta     flame_wait
+        lda     #BLINK - 1
+        sta     flame
+        TICK    FLAME_FRAMES - 1
+        EXPECT  flame, BLINK - 1
+        EXPECT  EYES, $0D
+        TICK    1
+        EXPECT  flame, BLINK
+        EXPECT  EYES, $0F
+        EXPECT  EYES + 1, $F0
+        EXPECT  TORCH_SHAPE, %00000100
+        TICK    200                             ; late: one all the same
+        EXPECT  flame, BLINK + 1
+        EXPECT  EYES, $0D
+        EXPECT  EYES + 1, $B0
+        EXPECT  TORCH_SHAPE, 0
+        lda     #PICKING
+        sta     state
+        TICK    200
+        EXPECT  flame, BLINK + 1
+        lda     #PLAYING
+        sta     state
+
         ; With a crate: right to left, at (3, 4) from (4, 4).
         KEY     'r'
         KEYS_OF t_round
         EXPECT  player, 4 * STRIDE + 4
         KEY     'a'
         EXPECT  pushes, 1
-        EXPECT  t_on, $C1 | S_PLAYER_BITS | S_CRATE_BIT
+        EXPECT  t_crate_y, 50 + 8 * (7 + 8)
+        lda     VIC_SPR0_Y + 2 * S_CRATE
+        jsr     t_hidden
         EXPECT  t_x, 24 + 8 * (14 + 8)
         EXPECT  t_x + 1, 24 + 8 * (14 + 8) - 4
         EXPECT  VIC_SPR0_X + 2 * S_CRATE, 24 + 8 * (14 + 4)
-        EXPECT  VIC_SPR0_Y + 2 * S_CRATE, 50 + 8 * (7 + 8)
 
         ; Past the 256th pixel: in level 119, whose player goes right there.
         lda     #118
@@ -372,7 +425,7 @@ _main:
         sta     cells + STRIDE + 18
         KEY     'd'
         EXPECT  VIC_SPR0_X + 2, <(24 + 8 * (9 + 36))
-        EXPECT  t_high, $C1 | S_PLAYER_BITS | S_CRATE_BIT
+        EXPECT  t_high, 1 | S_PLAYER_BITS
         lda     #0
         jsr     new_level
 
@@ -401,13 +454,13 @@ _main:
         SEND    EV_KEY_UP, 'w', 0, 9
         TICK    4
         EXPECT  moves, 5
-        EXPECT  t_frames, 0
+        EXPECT  t_frames, FLAME_FRAMES
         HOLD    's', 13                 ; let go where it is not seen
         lda     #0
         sta     t_is_down
         TICK    200
         EXPECT  moves, 6
-        EXPECT  t_frames, 0
+        EXPECT  t_frames, FLAME_FRAMES
         inc     t_is_down
         HOLD    'u', 30                 ; what is no walk repeats as ever
         HOLD    'u', 30
@@ -427,7 +480,7 @@ _main:
         EXPECT  moves, 2
         PRESS   1, 1                    ; Undo, which does end it
         EXPECT  moves, 1
-        EXPECT  t_frames, 0
+        EXPECT  t_frames, FLAME_FRAMES
         PRESS   7, 1                    ; Restart
         EXPECT  moves, 0
         PRESS   34, 1
@@ -593,6 +646,15 @@ t_fail:
         ldx     #0
         jmp     _exit
 
+; Fails unless a sprite of 16 rows at Y register A is off the screen.
+t_hidden:
+        cmp     #250
+        bcs     @yes
+        cmp     #50 - 16 + 1
+        bcs     t_fail
+@yes:
+        rts
+
 ; Fails unless character A is as it was. Keeps A and X.
 t_same_shape:
         pha
@@ -724,8 +786,8 @@ t_drawn:
 
         ; The player's sprites: on, over his tile.
         lda     VIC_SPR_ENABLE
-        and     #S_PLAYER_BITS | S_CRATE_BIT
-        cmp     #S_PLAYER_BITS
+        and     #S_BITS
+        cmp     #S_BITS
         bne     @bad
         lda     player
         ldx     top_y
@@ -801,6 +863,81 @@ t_shaded:
         inx
         cpx     #CELLS
         bne     @tile
+        jmp     t_torches
+@bad:
+        jmp     t_fail
+
+; ------------------------------------------------------------------------
+; Fails unless the torches' places are as they should be: on walls with
+; walls beside them and a free tile below, the last of a level and the
+; third one from there, half a cell in; else off the screen.
+; ------------------------------------------------------------------------
+t_torches:
+        lda     #PARKED
+        sta     t_want_y + 2
+        sta     t_want_y + 3
+        ldy     #1
+        sty     t_home
+        ldy     #3
+        ldx     #CELLS - 1
+@tile:
+        lda     cells,x
+        bmi     @next
+        lda     cells - STRIDE,x
+        and     cells - STRIDE - 1,x
+        and     cells - STRIDE + 1,x
+        bpl     @next
+        dec     t_home
+        bne     @next
+        lda     #NEXT_TORCH
+        sta     t_home
+        stx     t_at
+        txa
+        sec
+        sbc     #STRIDE
+        ldx     #0
+@row:
+        cmp     #STRIDE
+        bcc     @column
+        sbc     #STRIDE
+        inx
+        bcs     @row
+@column:
+        asl     a
+        adc     left_x
+        asl     a
+        adc     #1
+        sta     t_want_x,y
+        txa
+        asl     a
+        adc     top_y
+        asl     a
+        sta     t_want_y,y
+        ldx     t_at
+        dey
+        cpy     #1
+        beq     @all
+@next:
+        dex
+        bne     @tile
+@all:
+        ldx     #3
+        lda     t_want_y + 3            ; one at least
+        cmp     #PARKED
+        beq     @bad
+@compare:
+        lda     t_want_y,x
+        cmp     places_y,x
+        bne     @bad
+        cmp     #PARKED
+        beq     @off
+        lda     t_want_x,x
+        cmp     places_x,x
+        bne     @bad
+@off:
+        dex
+        cpx     #1
+        bne     @compare
         rts
 @bad:
         jmp     t_fail
@@ -814,7 +951,7 @@ t_shown:
 @look:
         asl     a
         asl     a
-        adc     #SHAPE_FIRST
+        adc     #LOOKS
         rts
 @blocked:
         jsr     t_wall
@@ -963,8 +1100,17 @@ t_wait:                                 ; as the kernel's, keeps X and Y
         sta     t_x,x
         lda     VIC_SPR0_Y + 2 * S_PLAYER
         sta     t_y,x
+        lda     TROUSERS_SHAPE + 3 * 15
+        eor     TROUSERS_SHAPE + 3 * 15 + 1
+        cpx     #0
+        bne     @late
+        sta     t_leg
+@late:
+        sta     t_leg + 1
         lda     VIC_SPR_ENABLE
         sta     t_on
+        lda     VIC_SPR0_Y + 2 * S_CRATE
+        sta     t_crate_y
         lda     VIC_SPR_XHI
         sta     t_high
         inc     t_waits

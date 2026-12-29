@@ -9,21 +9,23 @@
 ; floor. A space is outside the walls. Every level is closed: the floor
 ; never reaches the edge of the drawing, so the game need not look for it.
 ;
-; In memory a level is a row of bits, the first in bit 7: 5 for its width
-; and 4 for its height, without the edges, then the tiles within the edges
-; row by row. The edges are wall, or outside, which is kept as wall too:
-; the game shows a wall only where it touches a tile that is not (so a
-; loose piece of wall drawn here is not shown, and an open corner is
-; closed). A tile is as many ones as its number, then a 0, but no 0 after
-; the last number, 6:
+; In memory a level is a row of bits, the first in bit 7: 4 for its width
+; less 5 and 4 for its height and 1, then the tiles within the edges row by
+; row. The edges are wall, or outside, which is kept as wall too: the game
+; shows a wall only where it touches a tile that is not (so a loose piece
+; of wall drawn here is not shown, and an open corner is closed). A tile is
+; as many ones as its number, then a 0, but no 0 after the last number, 6:
 ;
-;   0 as the floor or wall before it, 1 the other of the two,
+;   0 floor or wall, whichever is guessed, 1 the other of the two,
 ;   2 a crate, 3 a goal, 4 the player, 5 a crate on a goal,
 ;   6 the player on a goal
 ;
-; Every IN_GROUP levels begin at a byte, with floor before them, and
-; level_groups tells where: a level is found by reading those before it in
-; its group.
+; The guess goes by the tiles to the left, above, and between those: wall
+; when two of these three are so: the left one is wall, the one above is,
+; the one between them is not. That follows a wall's edge round its corners.
+;
+; Every IN_GROUP levels begin at a byte, and level_groups tells where: a
+; level is found by reading those before it in its group.
 
 IN_GROUP        = 8
 IN_OTHER        = 1
@@ -73,30 +75,40 @@ level_count     .set 0
         level_bytes .set 0
         level_bits .set 0
         level_used .set 0
-        level_wall .set 0
         .endif
         level_count .set level_count + 1
         level_w .set ww
         level_h .set hh
         level_y .set 0
-        PUT_BITS ww - 2, 5
-        PUT_BITS hh - 2, 4
+        level_above .set $FFFFF         ; the row before's walls, a bit each
+        .assert ww >= 5 && ww <= 20 && hh >= 3 && hh <= 11, error, "a level's size"
+        PUT_BITS ww - 5, 4
+        PUT_BITS hh + 1, 4
+.endmacro
+; Floor (0) or wall (1), at a place in the row.
+.macro PUT_GUESSED wall, place
+        level_guess .set ((level_row >> (place - 1)) & 1) + ((level_above >> place) & 1) + 1 - ((level_above >> (place - 1)) & 1)
+        .if (level_guess >= 2) = (wall)
+        PUT_TILE 0
+        .else
+        PUT_TILE IN_OTHER
+        .endif
+        level_row .set level_row | ((wall) << place)
 .endmacro
 .macro ROW tiles
         .assert .strlen(tiles) = level_w, error, "a row is as wide as its level"
+        level_row .set 0
         .repeat .strlen(tiles), n
         level_tile .set .strat(tiles, n)
         .if level_y = 0 || level_y = level_h - 1 || n = 0 || n = level_w - 1
         .if level_tile <> '#' && level_tile <> ' '
         .error  "a level is closed"
         .endif
+        level_row .set level_row | (1 << n)
         .elseif level_tile = '#' || level_tile = ' '
-        PUT_TILE 1 - level_wall
-        level_wall .set 1
-        .else
-        .if level_tile = '-'
-        PUT_TILE level_wall
-        level_wall .set 0
+        PUT_GUESSED 1, n
+        .elseif level_tile = '-'
+        PUT_GUESSED 0, n
         .elseif level_tile = '$'
         PUT_TILE IN_CRATE
         .elseif level_tile = '.'
@@ -110,8 +122,8 @@ level_count     .set 0
         .else
         .error  "no such tile"
         .endif
-        .endif
         .endrepeat
+        level_above .set level_row
         level_y .set level_y + 1
 .endmacro
 .macro LEVEL_END

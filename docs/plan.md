@@ -778,7 +778,7 @@ So an application may take the whole screen but the menu bar.
   `tests/test_chess.s`, with the moves of four positions counted against
   the known numbers; in VICE clicks, dragging, promotion, a game to mate
   and the desktop afterwards, on PAL.
-- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 21 blocks; the shapes in
+- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 22 blocks; the shapes in
   `sokoban.inc`), user's request, 2026-12-29, on a branch of its own, for
   after the beta. Tiles of 2 by 2 characters on black paper, 20 by 11 of
   them under two rows of text. These touch the menu bar: a free row there
@@ -811,8 +811,7 @@ So an application may take the whole screen but the menu bar.
   game waits those out with `frame_wait`, so it needs no frame hook, and
   keys wait in the queue. A key held walks on from the timer, 8 frames
   after its first step, not by the kernel's repeat; `key_down` tells when
-  it was let go unseen, in a menu. Undo and Restart do not slide. Legs that
-  walk would be one or two more shapes a way: not done.
+  it was let go unseen, in a menu. Undo and Restart do not slide.
   The look is after two pictures of the user's (the same day): bricks in
   light blue with a chequered shadow below and to the right, yellow crates
   with an X, green when home, white goals, no dots on the floor, and a
@@ -820,7 +819,22 @@ So an application may take the whole screen but the menu bar.
   out: they would take the menu bar's light blue for theirs, and the one
   place to change the mode (`HOOK_FIRST`, the sixth row) is below the
   board's top. The pictures' title, stripes, frame and mountains have no
-  room in the highest levels: not done. 5,243 bytes in memory.
+  room in the highest levels: not done.
+  Swept again (user's request, the same day): 5,243 bytes in memory became
+  4,824. The board lies in characters nothing shows (`cells`; 256 bytes),
+  as the kernel leaves an application all but 20 of them. A file must not
+  be read into those: a read can go on while the desktop's font is put
+  back. It is read into the end of the moves' memory. The levels, 1,627
+  bytes with their index: a tile that is what the three before it say (the
+  edge of a wall goes on) is one bit. An arithmetic decoder would save some
+  90 bytes more and take twice as long: not done. Opening a level takes
+  160 to 250 ms since the shadows, a step 8.
+  Animation (user's request, the same day), for 285 bytes: 5,109 in
+  memory. The player's legs change half-way a step, he blinks now and then,
+  and torches burn on the walls, one or two in each level. The torches are
+  sprites over the bricks: as characters they were holes in the wall
+  (user's remark). With them all eight sprites are in use. One timer does it
+  all: every frame while a key is held, every sixth otherwise.
 - **PAL or NTSC** (user's question, from this game's clock): the start
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half

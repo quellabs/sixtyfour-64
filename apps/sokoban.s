@@ -18,7 +18,8 @@
 ; The player is sprites, one for each of his colours, over the floor's
 ; characters. A step is a slide of SLIDE_FRAMES frames; a crate is a sprite
 ; too while it is pushed (slide). Nothing else goes on in those; keys wait
-; in the queue. The board is out of reach of the menu bar's menu, which the
+; in the queue. His legs move with it, and while nothing else happens the
+; flames of the torches do, and he blinks (animate). The board is out of reach of the menu bar's menu, which the
 ; player would be in front of.
 
         .include "sixtyfour.inc"
@@ -57,14 +58,12 @@ PLAYER          = %01000000     ; in a level's data: the player's place
 WALL            = %00100000     ; BLOCKED and to be seen
 BLOCKED         = %10000000
 
-; What a tile looks like, as the shapes have them: a free one as its GOAL
-; and CRATE say.
-T_FLOOR         = 0
+; What a tile looks like, as the shapes have them, if it is no bare floor:
+; a free one as its GOAL and CRATE say.
 T_GOAL          = GOAL
 T_CRATE         = CRATE
 T_HOME          = GOAL | CRATE
 T_WALL          = 4
-T_PLAYER        = 5             ; to the right, left, down, up
 
 ; The ways to go, in the order of the cursor keys' codes; one's opposite
 ; differs in bit 0.
@@ -84,28 +83,51 @@ UNDO_SIZE       = 512           ; the moves that can be taken back, two to a
 UNDO_PAGES      = 4             ; byte: 1024
 HOLD_FRAMES     = 8             ; a key held so long goes on walking
 
-; The shadows, in the characters of T_FLOOR.
-SHADE_TOP       = SHAPE_FIRST
-SHADE_LEFT      = SHAPE_FIRST + 1
-SHADE_BOTH      = SHAPE_FIRST + 2
-SHADE_CORNER    = SHAPE_FIRST + 3
+; The characters the menu bar and the texts do not need, all this program's
+; while it has the screen. Those shown:
+SHADE_TOP       = 193           ; the shadows: of a wall above,
+SHADE_LEFT      = 194           ; to the left,
+SHADE_BOTH      = 195           ; both,
+SHADE_CORNER    = 196           ; and only between those
+LOOKS           = 7 - 4 * T_GOAL ; a tile's look, four each from T_GOAL on
+; The others are plain memory (but not for what a device writes to: a read
+; may go on while the desktop's characters are put back).
+cells           = CHARSET + 8 * 161     ; the board: CELLS, and more, to
+                                        ; 256, that is BLOCKED
+UPPER_SHAPES    = CHARSET + 8 * 234     ; the player's, 16 bytes a way
+LOWER_SHAPES    = CHARSET + 8 * 210     ; and here down serves for up
 
 ; The slide, and the sprites: four for the player, from the first on, his
 ; cap, face, shirt and trousers, and the crate; a block of 64 bytes each,
-; where eight characters are that nothing here shows. A sprite's place is
-; kept in units of 4 pixels, UNIT.
+; eight characters. A sprite's place is kept in units of 4 pixels, UNIT.
+; They are all on while a level is shown, but the crate's is PARKED off the
+; screen, up or down a tile too, while none is pushed. The last two are
+; the torches on the walls, a level's second one PARKED if it has no more.
+; Those have three colours, and pixels twice as wide.
 SLIDE_FRAMES    = 4
 UNIT            = 4
 S_PLAYER        = 1
 S_CRATE         = 5
-S_PLAYER_BITS   = %00011110
-S_CRATE_BIT     = 1 << S_CRATE
+S_TORCHES       = 6
+S_BITS          = %11111110
+PARKED          = 55
 CAP_SHAPE       = CHARSET + 8 * 128
 FACE_SHAPE      = CHARSET + 8 * 136
 SHIRT_SHAPE     = CHARSET + 8 * 200
 TROUSERS_SHAPE  = CHARSET + 8 * 216
-PLAYER_SHAPES   = CHARSET + 8 * (SHAPE_FIRST + 4 * T_PLAYER)   ; a way each
 CRATE_SHAPE     = CHARSET + 8 * 224
+TORCH_SHAPE     = CHARSET + 8 * 248
+
+; What moves by itself: the flames, every so many frames, and at every
+; BLINK-th of those the player's eyes are shut. A torch hangs on a wall with
+; wall to its left and right and a free tile below: the last such one of a
+; level, and the NEXT_TORCH-th from there. Every level has one at least.
+FLAME_FRAMES    = 6
+BLINK           = 32
+NEXT_TORCH      = 3
+EYES            = FACE_SHAPE + 3 * 5    ; the row they are in
+
+VIC_SPR_SHARED  = $D025         ; the torches' two other colours
 SPRITE_X0       = 24            ; the screen's top left for sprites
 SPRITE_Y0       = 50
         .assert SLIDE_FRAMES * UNIT = 16, error, "a slide is one tile"
@@ -124,6 +146,7 @@ COLOR_CYAN      = 3
 COLOR_PURPLE    = 4
 COLOR_GREEN     = 5
 COLOR_YELLOW    = 7
+COLOR_ORANGE    = 8
 COLOR_BROWN     = 9
 COLOR_LIGHTRED  = 10
 COLOR_LIGHTGREEN = 13
@@ -165,6 +188,10 @@ held:       .byte NO_KEY
 ; Read at the start into found; from then on only written, from saved.
 file:       FILE_BLOCK 8, 'S', file_name, found, SAVED, table
 
+; The file as it is read, at the end of the moves' memory: what is there
+; is done with by then, and the moves are not that far before the 961st.
+found           = undo_moves + UNDO_SIZE - SAVED
+
 ; The moves to take back: the way, with PUSHED, in 4 bits, an even move in
 ; the low ones; its place is its number, over and over. Until the first
 ; move the start is in here: the shapes and init, needed once.
@@ -201,6 +228,10 @@ init:
         stx     VIC_PAPER               ; black
         stx     VIC_BORDER
         jsr     load_level              ; 0
+        ldx     #HANDLE
+        ldy     #3 * 8
+        jsr     put_torch
+        jsr     stop_walk               ; the timer
 
         lda     SYSTEM_DRIVE
         sta     file + RQ_DEVICE
@@ -218,15 +249,20 @@ init:
 ; @return X  0
 ; ------------------------------------------------------------------------
 make_shapes:
-        ldx     #4 * SHAPES
-        .assert 4 * SHAPES < 256, error
-@shape:
-        lda     shapes - 1,x
-        sta     CHARSET + 8 * SHAPE_FIRST - 1,x
-        lda     shapes + 4 * SHAPES - 1,x
-        sta     CHARSET + 8 * SHAPE_FIRST + 4 * SHAPES - 1,x
+        ldx     #63                     ; (the shadows are 32: what comes
+@shape:                                 ; after them there is cleared below)
+        lda     shapes,x
+        sta     CHARSET + 8 * SHADE_TOP,x
+        lda     shapes + 32,x
+        sta     CHARSET + 8 * (LOOKS + 4 * T_GOAL),x
+        lda     shapes + 32 + 64,x
+        sta     CHARSET + 8 * (LOOKS + 4 * T_GOAL) + 64,x
+        lda     shapes + 32 + 128,x
+        sta     UPPER_SHAPES,x
+        lda     shapes + 32 + 192,x
+        sta     LOWER_SHAPES,x
         dex
-        bne     @shape
+        bpl     @shape
 
         ; The sprites: empty but for the crate, all the while the same.
         ldx     #63
@@ -237,6 +273,7 @@ make_shapes:
         sta     SHIRT_SHAPE,x
         sta     TROUSERS_SHAPE,x
         sta     CRATE_SHAPE,x
+        sta     TORCH_SHAPE,x
         dex
         bpl     @empty
         ldy     #3 * 7
@@ -251,7 +288,15 @@ make_shapes:
         dey
         dex
         bpl     @row
-        ldx     #S_CRATE
+        lda     #PARKED
+        sta     places_y + 1
+        lda     #COLOR_ORANGE
+        sta     VIC_SPR_SHARED
+        lda     #COLOR_BROWN
+        sta     VIC_SPR_SHARED + 1
+        lda     #%11 << S_TORCHES
+        sta     VIC_SPR_MULTI
+        ldx     #S_TORCHES + 1
 @sprite:
         txa
         pha
@@ -270,8 +315,10 @@ sprite_blocks:
         .byte   <((CAP_SHAPE - SCREEN) / 64), <((FACE_SHAPE - SCREEN) / 64)
         .byte   <((SHIRT_SHAPE - SCREEN) / 64), <((TROUSERS_SHAPE - SCREEN) / 64)
         .byte   <((CRATE_SHAPE - SCREEN) / 64)
+        .byte   <((TORCH_SHAPE - SCREEN) / 64), <((TORCH_SHAPE - SCREEN) / 64)
 sprite_inks:
         .byte   COLOR_PURPLE, COLOR_WHITE, COLOR_CYAN, COLOR_BROWN, COLOR_YELLOW
+        .byte   COLOR_YELLOW, COLOR_YELLOW
 
         .assert * - undo_moves <= UNDO_SIZE, lderror, "the start fits in the moves"
         .res    UNDO_SIZE - (* - undo_moves)
@@ -288,6 +335,23 @@ table_class:
 steps_x:    .byte 1, <-1, 0, 0
 steps_y:    .byte 0, 0, 1, <-1
 
+; The legs half-way a step, in the place of the last four rows: going right
+; and left, then down or up, one leg and the other.
+legs:
+        .byte   $07, $E0, $03, $C0, $03, $C0, $03, $E0
+        .byte   $07, $E0, $03, $C0, $03, $C0, $07, $C0
+        .byte   $07, $E0, $06, $60, $07, $60, $00, $70
+        .byte   $07, $E0, $06, $60, $06, $E0, $0E, $00
+; A torch, 4 double pixels across: the flame, a shape after the other, and
+; what it stands in.
+flames:
+        .byte   $04, $14, $19, $69, $69, $69, $69, $14
+        .byte   $00, $10, $14, $19, $69, $69, $69, $14
+        .byte   $10, $04, $14, $64, $69, $69, $69, $14
+        .byte   $00, $04, $14, $64, $68, $69, $69, $14
+        .byte   $FF, $3C, $3C, $3C, $3C, $3C, $00, $00
+HANDLE          = 32            ; from flames on
+
 ; From a tile to the 8 around it: first the next one each way.
 deltas:     .byte 1, <-1, STRIDE, <-STRIDE
             .byte STRIDE + 1, STRIDE - 1, <(1 - STRIDE), <(-1 - STRIDE)
@@ -295,27 +359,27 @@ deltas:     .byte 1, <-1, STRIDE, <-STRIDE
 ; The same in the list of levels.
 pick_deltas: .byte 1, <-1, PICK_ACROSS, <-PICK_ACROSS
 
-; The tiles by their numbers in a level's data (soklevel.inc).
-tiles_in:   .byte 0, BLOCKED, CRATE, GOAL, PLAYER, CRATE | GOAL, PLAYER | GOAL
+; The tiles by their numbers in a level's data, from IN_CRATE on
+; (soklevel.inc).
+tiles_in:   .byte CRATE, GOAL, PLAYER, CRATE | GOAL, PLAYER | GOAL
 
-; Each look's colour, the floor's its shadows'.
-inks:       .byte COLOR_LIGHTBLUE, COLOR_WHITE, COLOR_YELLOW, COLOR_GREEN, COLOR_LIGHTBLUE
+; Each look's colour, from T_GOAL on.
+inks:       .byte COLOR_WHITE, COLOR_YELLOW, COLOR_GREEN, COLOR_LIGHTBLUE
 
 ; The shadow on a tile, by the walls next to it: the one above (1), to the
 ; left (2) and between those (4).
 shades:     .byte ' ', SHADE_TOP, SHADE_LEFT, SHADE_BOTH, SHADE_CORNER, SHADE_TOP, SHADE_LEFT, SHADE_BOTH
 
-; A tile's cells.
+; A tile's cells, and the walls that can shade each.
 corners:    .byte 0, 1, COLUMNS, COLUMNS + 1
+shaders:    .byte 7, 1, 2, 0
 
-; The keys, and what each does; the first five are the words' too.
+; The keys: the words' too, with what each does, then the ways.
 COMMANDS    = 5
-keys:       .byte "urlpnws", "ad"
+keys:       .byte "urlpn", "dasw"
 KEYS        = * - keys
 key_low:    .byte <undo, <restart, <pick, <previous, <next
-            .byte <go_up, <go_down, <go_left, <go_right
 key_high:   .byte >undo, >restart, >pick, >previous, >next
-            .byte >go_up, >go_down, >go_left, >go_right
 word_from:  .byte 1, 7, 16, 24, 34      ; each word's first column
 
 ; The texts (print): where, in what colour, and the letters, ended by a 0.
@@ -369,12 +433,10 @@ undos:      .res 2              ; moves that can be taken back
 cleared_end:                    ; to here
 level:      .res 1              ; from 0
 chosen:     .res 1              ; PICKING: the level pointed out
-cells:      .res 256            ; the board: CELLS, and more that is BLOCKED
 left_x:     .res 1              ; the level's first column
 top_y:      .res 1              ; and row, on the screen
 player:     .res 1              ; its place in cells
 face:       .res 1              ; the way it looks
-found:      .res SAVED          ; the file as it is read
 disk:       .res 1              ; READING, WRITING or 0
 unsaved:    .res 1              ; not 0: to be written, when the disk is free
 unread:     .res 1              ; not 0: the file is there but not to be read,
@@ -389,11 +451,14 @@ column:     .res 1
 row:        .res 1
 bits:       .res 1              ; load_level's
 kind:       .res 1
+flame_wait: .res 1              ; frames until the flames change,
+flame:      .res 1              ; and how often they did
 hold:       .res 1              ; frames until the key held walks on,
 held_way:   .res 1              ; and its way
 pressed:    .res 1              ; the key taken last
-places_x:   .res 2              ; slide's: where the player and the crate
-places_y:   .res 2              ; are, in UNITs from the screen's top left
+places_x:   .res 4              ; where the player, the crate and the two
+places_y:   .res 4              ; torches are, in UNITs from the screen's
+                                ; top left
 frames:     .res 1
 look:       .res 1              ; draw_tile's
 ink:        .res 1
@@ -444,6 +509,7 @@ handle_event:
         bne     no_key
         jmp     told
 @timer:
+        jsr     animate
         jmp     walk_on
 @input:
         cmp     #EV_KEY_DOWN
@@ -546,17 +612,16 @@ key:
         bcc     @letter
         sbc     #KEY_RIGHT
         cmp     #WAYS
-        bcs     @none
-        jmp     go_key
+        bcc     go_key
+        rts
 @letter:
         ora     #$20                    ; in small letters
         ldx     #KEYS - 1
 @key:
         cmp     keys,x
-        beq     do_command
+        beq     key_found
         dex
         bpl     @key
-@none:
         rts
 
 ; Does what key X, or word X, stands for.
@@ -568,17 +633,11 @@ do_command:
 @jump:
         jmp     $0000                   ; written above
 
-go_right:
-        lda     #RIGHT
-        .byte   $2C                     ; bit: passes over the lda below
-go_left:
-        lda     #LEFT
-        .byte   $2C
-go_down:
-        lda     #DOWN
-        .byte   $2C
-go_up:
-        lda     #UP
+key_found:
+        cpx     #COMMANDS
+        bcc     do_command
+        txa
+        sbc     #COMMANDS               ; C set
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -797,15 +856,12 @@ slide:
         jsr     show_player             ; still at rear, but turned
         ldx     front
         stx     player
-        ldy     #1
-        jsr     put_sprite
-        jsr     show_sprites
         lda     way
         cmp     #PUSHED
         bcc     @walk
-        lda     VIC_SPR_ENABLE
-        ora     #S_CRATE_BIT
-        sta     VIC_SPR_ENABLE
+        ldy     #1
+        jsr     put_sprite
+        jsr     show_sprites
         ldx     front                   ; the tile without it
         jsr     draw_tile
 @walk:
@@ -828,20 +884,50 @@ slide:
         bpl     @move
         jsr     show_sprites
         dec     frames
+        beq     @there
+        lda     frames
+        cmp     #SLIDE_FRAMES / 2
         bne     @frame
 
-        jsr     draw_move
-        lda     VIC_SPR_ENABLE
-        and     #<~S_CRATE_BIT
-        sta     VIC_SPR_ENABLE
-        rts
+        ; Half-way: other legs, until show_player. Going down or up it is
+        ; the one and the other by turns.
+        lda     face
+        cmp     #DOWN
+        .assert RIGHT < DOWN && LEFT < DOWN && DOWN = 2, error
+        bcc     @legs
+        lda     moves
+        and     #1
+        ora     #2
+@legs:
+        asl     a
+        asl     a
+        asl     a
+        tax
+        ldy     #3 * 12
+@leg:
+        lda     legs,x
+        sta     TROUSERS_SHAPE,y
+        lda     legs + 1,x
+        sta     TROUSERS_SHAPE + 1,y
+        inx
+        inx
+        iny
+        iny
+        iny
+        cpy     #3 * 16
+        bne     @leg
+        beq     @frame                  ; always
+@there:
+
+        lda     #PARKED                 ; which show_player shows
+        sta     places_y + 1
+        jmp     draw_move
 
 ; ------------------------------------------------------------------------
 ; Shows the player at his tile, looking the way he does.
 ; ------------------------------------------------------------------------
 show_player:
-        lda     face                    ; his shape: 32 bytes
-        asl     a
+        lda     face                    ; his shape
         asl     a
         asl     a
         asl     a
@@ -850,14 +936,10 @@ show_player:
         ldy     #0
 @row:
         .repeat 2, n
-        lda     PLAYER_SHAPES + 8 * n,x
+        lda     UPPER_SHAPES + 8 * n,x
         sta     CAP_SHAPE + n,y
-        lda     PLAYER_SHAPES + 8 * n + 4,x
+        lda     UPPER_SHAPES + 8 * n + 4,x
         sta     FACE_SHAPE + 3 * 4 + n,y
-        lda     PLAYER_SHAPES + 8 * n + 16,x
-        sta     SHIRT_SHAPE + 3 * 8 + n,y
-        lda     PLAYER_SHAPES + 8 * n + 20,x
-        sta     TROUSERS_SHAPE + 3 * 12 + n,y
         .endrepeat
         inx
         iny
@@ -865,16 +947,34 @@ show_player:
         iny
         cpy     #3 * 4
         bne     @row
+        cpx     #16 * DOWN + 4 + 1      ; up, on from there: the same below
+        bcc     @lower
+        ldx     #16 * DOWN + 4
+@lower:
+        ldy     #0
+@low_row:
+        .repeat 2, n
+        lda     LOWER_SHAPES - 4 + 8 * n,x
+        sta     SHIRT_SHAPE + 3 * 8 + n,y
+        lda     LOWER_SHAPES + 8 * n,x
+        sta     TROUSERS_SHAPE + 3 * 12 + n,y
+        .endrepeat
+        inx
+        iny
+        iny
+        iny
+        cpy     #3 * 4
+        bne     @low_row
         ldx     player
         ldy     #0
         jsr     put_sprite
         jsr     show_sprites
         lda     VIC_SPR_ENABLE
-        ora     #S_PLAYER_BITS
+        ora     #S_BITS
         sta     VIC_SPR_ENABLE
         rts
 
-; Puts sprite Y, 0 the player or 1 the crate, at tile X. Keeps Y.
+; Puts Y, 0 the player, 1 the crate, 2 or 3 a torch, at tile X. Keeps Y.
 put_sprite:
         txa
         jsr     tile_cell
@@ -889,49 +989,40 @@ put_sprite:
 ; Moves the sprites to their places.
 ; ------------------------------------------------------------------------
 show_sprites:
-        lda     places_y
-        jsr     @line
-        .repeat 4, n
-        sta     VIC_SPR0_Y + 2 * (S_PLAYER + n)
-        .endrepeat
-        lda     places_y + 1
-        jsr     @line
-        sta     VIC_SPR0_Y + 2 * S_CRATE
-        ldy     #0                      ; the ninth bits
-        lda     places_x
-        jsr     @pixel
-        .repeat 4, n
-        sta     VIC_SPR0_X + 2 * (S_PLAYER + n)
-        .endrepeat
-        bcc     @crate
-        ldy     #S_PLAYER_BITS
-@crate:
-        lda     places_x + 1
-        jsr     @pixel
-        sta     VIC_SPR0_X + 2 * S_CRATE
-        tya
-        bcc     @high
-        ora     #S_CRATE_BIT
-@high:
-        sta     place
-        php
-        sei                             ; the interrupt moves the pointer
-        lda     VIC_SPR_XHI
-        and     #<~(S_PLAYER_BITS | S_CRATE_BIT)
-        ora     place
-        sta     VIC_SPR_XHI
-        plp
-        rts
-@line:
+        ldx     #2 * (S_TORCHES + 1)    ; from the last one's on down
+        ldy     #3
+@sprite:
+        lda     places_y,y
         asl     a
         asl     a
         adc     #SPRITE_Y0              ; C clear
-        rts
-@pixel:
+        sta     VIC_SPR0_Y,x
+        lda     places_x,y
         clc
         adc     #SPRITE_X0 / UNIT
         asl     a
         asl     a                       ; C: the ninth bit
+        sta     VIC_SPR0_X,x
+        rol     place
+        dey
+        bpl     @next
+        iny                             ; the player's, all four
+@next:
+        dex
+        dex
+        bne     @sprite
+        .assert S_BITS = %11111110 && S_CRATE = 5 && S_TORCHES = 6, error
+        asl     place
+        lda     place
+        and     #S_BITS
+        sta     place
+        php
+        sei                             ; the interrupt moves the pointer
+        lda     VIC_SPR_XHI
+        and     #<~S_BITS
+        ora     place
+        sta     VIC_SPR_XHI
+        plp
         rts
 
 ; ------------------------------------------------------------------------
@@ -1091,8 +1182,7 @@ bit_of:
         rts
 
 ; ------------------------------------------------------------------------
-; Has the timer's events come every frame; set_timer: every Y frames, or
-; not at all with 0.
+; Has the timer's events come every frame; set_timer: every Y frames.
 ; ------------------------------------------------------------------------
 start_timer:
         ldy     #1
@@ -1102,16 +1192,65 @@ set_timer:
         jmp     timer_set
 
 ; ------------------------------------------------------------------------
-; Takes a key or a press, which also ends the walk by an earlier key.
+; Takes a key or a press, which also ends the walk by an earlier key: the
+; timer is for the flames alone then.
 ; ------------------------------------------------------------------------
 take_event:
         jsr     clear_event
 stop_walk:
         ldy     #NO_KEY
         sty     held
+        ldy     #FLAME_FRAMES
+        bne     set_timer               ; always
+
+; ------------------------------------------------------------------------
+; What moves by itself, at the timer's event: the flames, which have one
+; shape, and the player's eyes.
+; ------------------------------------------------------------------------
+animate:
+        lda     state
+        cmp     #PICKING
+        beq     walk_done               ; none of it is there
+        lda     flame_wait
+        sec
+        sbc     event + EVENT_INFO
+        sta     flame_wait
+        beq     @now
+        bcs     walk_done
+@now:
+        lda     #FLAME_FRAMES
+        sta     flame_wait
+        jsr     show_player             ; his eyes open
+        inc     flame
+        lda     flame
+        and     #BLINK - 1
+        bne     @open
+        lda     #%00001111
+        sta     EYES
+        lda     #%11110000
+        sta     EYES + 1
+@open:
+        lda     flame
+        and     #3
+        asl     a
+        asl     a
+        asl     a
+        tax
+        ldy     #0
+        ; fall through
+
+; Puts 8 rows of the torches' shape, X from flames on: from byte Y on.
+put_torch:
+        lda     flames,x
+        sta     TORCH_SHAPE,y
         iny
-        .assert NO_KEY = $FF, error
-        beq     set_timer               ; always
+        iny
+        iny
+        inx
+        txa
+        and     #7
+        bne     put_torch
+        rts
 
 ; ------------------------------------------------------------------------
 ; The timer: the next step of a key held. One let go in a menu is seen by
@@ -1133,6 +1272,7 @@ walk_on:
         lda     #0
 @wait:
         sta     hold
+walk_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1154,7 +1294,6 @@ load_level:
         lda     level_groups + 1,x
         sta     data_ptr + 1
         ldy     #0                      ; the next byte
-        sty     kind
         lda     #%10000000              ; no bits yet, only the mark that ends
         sta     bits                    ; them
 @level:
@@ -1174,20 +1313,19 @@ load_level:
         bne     @blocked
 
         ; In the middle: a tile is two cells, so half the tiles left over.
-        lda     #%00001000              ; full after five bits
-        jsr     get_bits
-        sta     column
-        eor     #$FF
-        sec
-        adc     #STRIDE - 2
-        sta     left_x
-        lda     #%00010000              ; four
-        jsr     get_bits
-        sta     row
-        eor     #$FF
-        sec
-        adc     #TILE_ROWS - 2 + BOARD_Y + 1
-        sta     top_y
+        jsr     get_size
+        sta     left_x                  ; 20 less the width
+        inx
+        inx
+        inx
+        stx     column
+        jsr     get_size
+        sta     top_y                   ; 11 less the height, under the texts
+        .assert STRIDE = 20 && TILE_ROWS = 11 && BOARD_Y = 2, error
+        dex
+        dex
+        dex
+        stx     row
 
         ; The tiles within the edges.
         ldx     #STRIDE + 1
@@ -1209,13 +1347,27 @@ load_level:
         lda     look
         cmp     #IN_CRATE
         bcs     @known
-        eor     kind                    ; as the one before, or not
+        lsr     a                       ; floor or wall: as guessed, or not
+        ror     a
         sta     kind
+        lda     cells - STRIDE - 1,x
+        bmi     @both
+        lda     cells - 1,x
+        ora     cells - STRIDE,x
+        bcc     @guessed                ; always
+@both:
+        lda     cells - 1,x
+        and     cells - STRIDE,x
+@guessed:
+        eor     kind
+        and     #BLOCKED
+        bcc     @tile_in                ; always
 @known:
         stx     rear
         tax
-        lda     tiles_in,x
+        lda     tiles_in - IN_CRATE,x
         ldx     rear
+@tile_in:
         sta     cells,x
         cmp     #CRATE
         bne     @home
@@ -1239,8 +1391,16 @@ load_level:
         bmi     @done
         jmp     @level
 
-        ; The walls to be seen: those around the free tiles.
+        ; The walls to be seen: those around the free tiles; and which of
+        ; those above one have a torch.
 @done:
+        ldy     #3                      ; the torches: none yet
+        sty     kind
+        lda     #PARKED
+        sta     places_y + 2
+        sta     places_y + 3
+        lda     #1
+        sta     count
         ldx     #CELLS - 1
 @free_tile:
         lda     cells,x
@@ -1256,6 +1416,25 @@ load_level:
         bpl     @no_wall
         ora     #WALL
         sta     cells,x
+        cpy     #UP
+        bne     @no_wall
+        lda     cells - 1,x             ; wall on both sides
+        and     cells + 1,x
+        bpl     @no_wall
+        dec     count
+        bne     @no_wall
+        lda     #NEXT_TORCH
+        sta     count
+        ldy     kind
+        cpy     #2
+        bcc     @enough
+        dec     kind
+        jsr     put_sprite
+        tya
+        tax
+        inc     places_x,x              ; in the middle: it is half as wide
+@enough:
+        ldy     #UP
 @no_wall:
         dey
         bpl     @around
@@ -1265,15 +1444,18 @@ load_level:
         bne     @free_tile
         rts
 
-; Gets a number from a level's bits: A has a one as many bits from its top
-; as are to come (5: bit 3), and 0s. Keeps X.
-get_bits:
+; Gets a size from a level's bits: X the number that the next four are, A
+; 15 less it. The one goes out at the top after those.
+get_size:
+        lda     #%00010000
         sta     look
 @bit:
         jsr     get_bit
         rol     look
         bcc     @bit
         lda     look
+        tax
+        eor     #15
         rts
 
 ; Gets the next bit, in C. Keeps X.
@@ -1398,7 +1580,7 @@ draw_all:
         dex
         bne     @cell
         lda     VIC_SPR_ENABLE
-        and     #<~S_PLAYER_BITS
+        and     #<~S_BITS
         sta     VIC_SPR_ENABLE
         lda     state
         cmp     #PICKING
@@ -1595,6 +1777,14 @@ print:
         rts
 
 ; ------------------------------------------------------------------------
+; Points them at tile index's upper left cell: at, with place its column.
+; ------------------------------------------------------------------------
+tile_at:
+        lda     index
+        jsr     tile_cell
+        ; fall through
+
+; ------------------------------------------------------------------------
 ; Points screen_ptr at a cell of the screen, and color_ptr at its colour.
 ; Keeps Y.
 ;
@@ -1658,16 +1848,14 @@ draw_tile:
         beq     @open
 @look:
         sta     look
-        lda     index
-        jsr     tile_cell
-        jsr     at
+        jsr     tile_at
         ldx     look
-        lda     inks,x
+        lda     inks - T_GOAL,x
         sta     ink
         txa                             ; its last character
         asl     a
         asl     a
-        adc     #SHAPE_FIRST + 3        ; C clear
+        adc     #LOOKS + 3              ; C clear
         ldx     #3
 @cell:
         ldy     corners,x
@@ -1681,18 +1869,15 @@ draw_tile:
         ; Open: the walls it has a shadow from, as shades goes by. The first
         ; column has none to its left (that is the row before's last).
 @open:
+        jsr     tile_at
         lda     #0
         sta     kind
-        lda     index
-        jsr     tile_cell
-        cmp     left_x
-        php
-        jsr     at
         lda     index
         sec
         sbc     #STRIDE
         tax
-        plp
+        lda     place                   ; its column
+        cmp     left_x
         beq     @above
         lda     cells - 1,x
         jsr     wall_bit
@@ -1702,33 +1887,24 @@ draw_tile:
 @above:
         lda     cells,x
         jsr     wall_bit
-        ldx     kind
-        lda     shades,x
-        ldy     #0
-        jsr     put_shade
+        ldx     #3
+@shade:
         lda     kind
-        and     #1
-        tax
-        lda     shades,x
-        ldy     #1
-        jsr     put_shade
-        lda     kind
-        and     #2
-        tax
-        lda     shades,x
-        ldy     #COLUMNS
-        jsr     put_shade
-        lda     #' '
-        ldy     #COLUMNS + 1
-        ; fall through
-
-; Puts a shadow, A, in cell Y; outside no blank, which may lie past the
-; screen's edge.
-put_shade:
+        and     shaders,x
+        tay
+        lda     shades,y
+        ldy     corners,x
         cmp     #' '
-        bne     put
-        bit     look
-        bmi     put_done
+        bne     @put
+        bit     look                    ; outside no blank, which may lie
+        bmi     @next                   ; past the screen's edge
+@put:
+        jsr     put
+@next:
+        dex
+        bpl     @shade
+        rts
+
 ; Puts character A in cell Y, in ink. Keeps A and X.
 put:
         sta     (screen_ptr),y
@@ -1736,7 +1912,6 @@ put:
         lda     ink
         sta     (color_ptr),y
         pla
-put_done:
         rts
 
 ; Takes a tile's WALL bit into kind, from below. Keeps X.
