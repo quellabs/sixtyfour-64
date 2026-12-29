@@ -60,6 +60,7 @@
 
         .import mem_new_code, mem_new_data, mem_new_block
         .import mem_dispose_handle, mem_dispose_block, address_of_r1, decrunch
+        .import set_r1
         .importzp zp_len_lo             ; decrunch.s's: a sequence's length
         .import ext_has_kind
         .importzp r0, r1
@@ -475,8 +476,7 @@ read_parts:
         bcs     to_no_room
         sta     unpacked
         stx     unpacked + 1
-        sta     r1
-        stx     r1+1
+        jsr     set_r1
         ldy     #O_PACKED
         jsr     read_into
         inc     packed_size
@@ -797,12 +797,12 @@ count_down:
         lda     left
         bne     @low
         lda     left + 1
-        beq     @none
+        beq     counted
         dec     left + 1
 @low:
         dec     left
         sec
-@none:
+counted:
         rts
 
 ; ------------------------------------------------------------------------
@@ -811,7 +811,5 @@ count_down:
 o65_give_back:
         lda     o65_handle
         ldx     o65_handle + 1
-        beq     @done
+        beq     counted
         jmp     mem_dispose_handle      ; the data block with it
-@done:
-        rts

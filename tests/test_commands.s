@@ -20,6 +20,7 @@
         .include "commands.inc"
 
         .export _main, load_file, load_segment
+        .export seg_table, seg_table_hi
         .import _exit
         .import mem_init, settings_boot, desk_setup, desk_put
         .import open_window, window_init
@@ -260,3 +261,7 @@ load_file:
 load_segment:
         sec
         rts
+seg_table:
+        .res    1
+seg_table_hi:
+        .res    1

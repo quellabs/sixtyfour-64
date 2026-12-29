@@ -18,10 +18,11 @@
         .include "segment.inc"
 
         .export dos_command, load_file, start_load, load_done, load_name, load_segment
+        .export seg_table, seg_table_hi
 
         .importzp r0, r1
         .importzp o65_want, o65_text, o65_data, o65_kind, o65_owner
-        .import o65_load, o65_give_back, o65_segments, seg_want, seg_table
+        .import o65_load, o65_give_back, o65_segments, seg_want
         .import do_io, dos_status, mem_new_block
         .import word_at_r1, set_r1      ; memory.s's
 
@@ -42,7 +43,6 @@ chunk:      .res CHUNK          ; what was read; first the name and ",U,R"
         .assert NAME_MAX + 4 <= CHUNK, error, "the name must fit in chunk"
         .assert 2 * CHUNK = SEGMENT_BLOCK, error, "a block is two chunks"
 load_name:  .res NAME_MAX + 1   ; the name of the file opened last, ending in 0
-block:      .res 1              ; load_segment's: the segment's first block
 
         .segment "KERNELZP": zeropage
 
@@ -129,11 +129,7 @@ make_table:
         jsr     mem_new_block
         bcs     table_no_room
         jsr     set_r1
-        ldy     #TAG_SEGMENTS
-        sta     (o65_text),y
-        iny
-        txa
-        sta     (o65_text),y
+        jsr     put_in_tag              ; TAG_SEGMENTS
 
         ldy     #SG_SIZE - 1
 @byte:
@@ -186,6 +182,7 @@ keep_place:
 table_no_room:
         jsr     o65_give_back
         lda     #O65_NO_ROOM
+no_segment:                             ; load_segment's too
         sec
         rts
 
@@ -215,45 +212,54 @@ name_to_r1:
 table_to_r1:
         lda     #0
         clc
-        adc     seg_table
+        adc     #0
+seg_table       := * - 1                ; library.s's find writes both
         sta     r1
-        lda     seg_table + 1
+        lda     #0
+seg_table_hi    := * - 1
         adc     #0
         sta     r1 + 1
-no_table:                               ; load_segment's too
+        rts
+
+; ------------------------------------------------------------------------
+; Puts A and X in the tag of what was read: TAG_SEGMENTS, a program's table
+; of segments, or in a segment TAG_DATA, its program's data. Keeps X.
+; ------------------------------------------------------------------------
+put_in_tag:
+        .assert TAG_DATA = TAG_SEGMENTS, error, "put_in_tag has one place"
+        ldy     #TAG_SEGMENTS
+        sta     (o65_text),y
+        iny
+        txa
+        sta     (o65_text),y
         rts
 
 ; ------------------------------------------------------------------------
 ; Reads the segment whose number is in seg_want, of the program whose
-; table is seg_table (library.s; high byte 0: none), and puts the address of that one's data
-; in its tag.
+; table is seg_table (high byte 0: none), and puts the address of that
+; one's data in its tag.
 ;
+; @param A  the program's owner
+; @param X  the drive its file is on
 ; @return C  set when it could not be read: A then why, as load_file; else
 ;            o65_handle is its code. Changes r0 to r3.
 ; ------------------------------------------------------------------------
 load_segment:
-        sec
-        lda     seg_table + 1
-        beq     no_table                ; the program has no segments: A 0
-        jsr     table_to_r1
-        ldy     #SG_DEVICE
-        lda     (r1),y
-        sta     file_rq + RQ_DEVICE
-        iny
-        lda     (r1),y                  ; SG_OWNER
+        stx     file_rq + RQ_DEVICE
         sta     load_owner
+        lda     seg_table_hi
+        beq     no_segment              ; the program has no segments: A 0
+        jsr     table_to_r1
         ldy     #SG_STAMP + 1
-        lda     (r1),y
-        sta     seg_want + 1
-        dey
-        lda     (r1),y
+        jsr     word_at_r1
         sta     seg_want
+        stx     seg_want + 1
         lda     #KIND_SEGMENT
         sta     o65_want
         ldx     seg_want + 2
         jsr     block_of
         sta     block
-        beq     @out                    ; no such segment: A 0
+        beq     no_segment              ; no such segment: A 0
 
         ; By the nearest place known, its own or one before it, and the
         ; blocks from there to pass over.
@@ -263,9 +269,6 @@ load_segment:
         dex
         bne     @near
         beq     @by_name                ; always
-@out:
-        sec
-        rts
 @known:
         txa                             ; the segment its place is counted
         pha                             ; from
@@ -281,7 +284,8 @@ load_segment:
         jsr     block_of
         eor     #$FF                    ; block less it
         sec
-        adc     block
+@block:
+        adc     #0                      ; block: the segment's first block
         tay
         ldx     #UNIT | UNIT_FAST | UNIT_PLACE
         jsr     open_unit
@@ -289,7 +293,7 @@ load_segment:
         jsr     load_opened
         bcc     @loaded
         cmp     #O65_NO_ROOM
-        beq     @out
+        beq     @done                   ; (C set)
 @forget:
         jsr     table_to_r1
         lda     #0
@@ -327,15 +331,12 @@ load_segment:
         jsr     table_to_r1
         ldy     #SG_DATA + 1
         jsr     word_at_r1
-        ldy     #TAG_DATA
-        sta     (o65_text),y
-        iny
-        txa
-        sta     (o65_text),y
+        jsr     put_in_tag              ; TAG_DATA
         ldx     seg_want + 2
         jmp     keep_place
 @done:
         rts
+block           := @block + 1
 
 ; Closes the file and fails (close_failed), or only fails (not_opened):
 ; open_unit's too.
@@ -499,23 +500,22 @@ file_byte:
         ; The next chunk, read from its start; r0 to r3 wait on the stack
         ; meanwhile.
         sta     chunk_at                ; (A is 0)
-        tax
+        ldx     #7
 @save:
         lda     r0,x
         pha
-        inx
-        cpx     #8
-        bne     @save
+        dex
+        bpl     @save
 
         jsr     read_chunk
 
-        ldx     #7
+        ldx     #<-8
 @restore:
         pla
-        sta     r0,x
-        dex
-        bpl     @restore
-        bmi     @next                   ; always
+        sta     <(r0 + 8),x             ; (zero page, so it wraps)
+        inx
+        bne     @restore
+        beq     @next                   ; always
 @have:
         lda     chunk,x
         inc     chunk_at

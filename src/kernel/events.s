@@ -16,7 +16,7 @@
         .include "event.inc"
 
         .export queue_get, queue_peek, queue_put, queue_flush
-        .export key_frame, events_init
+        .export key_frame
         .import matrix, modifiers, key_char, column_bit
         .importzp event
 
@@ -37,21 +37,11 @@ tail:        .res 1             ; where the next event comes from
 
 queue:       .res QUEUE_BYTES
 previous:    .res ROWS          ; the matrix as the last frame had it
-repeat_key:  .res 1             ; the key that repeats; bit 7 set: none
 repeat_wait: .res 1             ; frames until it repeats
 changed:     .res 1             ; key_frame's: a row's bits that changed,
-now:         .res 1             ; and the row, both shifted a column a time
+                                ; shifted a column a time
 key_event:   .res EVENT_SIZE    ; the key event being made
 
-        .segment "BOOT"
-
-; ------------------------------------------------------------------------
-; Has no key repeat yet.
-; ------------------------------------------------------------------------
-events_init:
-        lda     #NO_KEY
-        sta     repeat_key
-        rts
 
         .segment "HICODE"
 
@@ -114,7 +104,8 @@ key_frame:
         eor     previous,x
         beq     @same
         sta     changed
-        lda     now
+@now:
+        lda     #0                      ; now: the row, shifted as changed is
         sta     previous,x
         txa                             ; the row waits on the stack
         pha
@@ -163,8 +154,10 @@ key_frame:
         bpl     @row
 
         ; The held key repeats while it stays down.
-        lda     repeat_key
-        bmi     key_done                ; none
+now             := @now + 1
+repeat_key      := * + 1
+        lda     #NO_KEY                 ; the key that repeats; bit 7 set: none
+        bmi     key_done
         dec     repeat_wait
         bne     key_done
         sta     key_event + EVENT_KEY

@@ -14,7 +14,7 @@
 
         .export system_start, screen_reset
 
-        .import screen_ready, keyboard_init, events_init, devices_init, irq_init
+        .import screen_ready, keyboard_init, devices_init, irq_init
         .import mem_init, error_halt, reset
         .import hooks_forget            ; frame.s's
         .import kxt_load_all, kxt_finish, ext_start_all, irq_off, irq_boot
@@ -87,7 +87,6 @@ system_start:
         sta     CIA2_DDRA
         jsr     screen_ready
         jsr     keyboard_init
-        jsr     events_init
         jsr     devices_init
         jsr     hooks_forget            ; none yet, but the first of the list
         jsr     ext_start_all

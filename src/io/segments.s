@@ -19,7 +19,7 @@
 
         .importzp r0, r1, WIDGETS_MAX   ; WIDGETS_MAX: library.s's
         .import lib_find, lib_use, let_go, slot_tag, slot_owner, users
-        .import mem_owner_of, first_block, next_block ; memory.s's
+        .import mem_owner_of, first_block, next_block, data_of_r0 ; memory.s's
 
         .segment "HIBSS"
 
@@ -28,7 +28,6 @@
 ; one while a message box is open.
 number:     .res 1
 tag:        .res 2
-owner:      .res 1              ; the program's
 
         .segment "HICODE"
 
@@ -87,6 +86,8 @@ S_RETURN        = S_AFTER + 2
         dey
         lda     (r1),y
         sta     number
+        lda     r1 + 1
+        ldy     r1
         jsr     program
         jsr     take
         sta     r0
@@ -192,7 +193,8 @@ used:
         ldx     #<(WIDGETS_MAX - 1)
 @slot:
         lda     slot_owner,x
-        cmp     owner
+@owner:
+        cmp     #0                      ; owner: the program's (program)
         bne     @next
         lda     users,x
         bne     @found
@@ -201,13 +203,14 @@ used:
         bpl     @slot
 @found:
         txa
+owner           := @owner + 1
 done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Sets tag and owner for the program that called the routine this is
 ; called from (program_of_us); or whose address is on the stack where
-; $0103 + X says (program_at), or in r1 (program). When that is in no
+; $0103 + X says (program_at), or in Y and A (program). When that is in no
 ; program, MAIN_BRK gets the address.
 ;
 ; A program's code is told from its segments', which may call too, by the
@@ -216,15 +219,13 @@ done:
 program_of_us:
         tsx
 program_at:
-        lda     $0103,x                 ; past our own return address
-        sta     r1
-        lda     $0104,x
-        sta     r1 + 1
+        lda     $0104,x                 ; past our own return address
+        ldy     $0103,x
 program:
-        lda     r1
-        sta     at_lo
-        ldx     r1 + 1
-        stx     at_hi
+        sta     at_hi
+        sty     at_lo
+        tax
+        tya
         jsr     mem_owner_of
         bcs     stop
         cmp     #OWNER_MAIN
@@ -249,11 +250,7 @@ program:
         jsr     next_block
         bcc     @block
 @found:
-        lda     r0
-        clc
-        adc     #HEADER
+        jsr     data_of_r0
         sta     tag
-        lda     r0 + 1
-        adc     #0
-        sta     tag + 1
+        stx     tag + 1
         rts

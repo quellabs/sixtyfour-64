@@ -17,10 +17,10 @@
         .importzp r0, r1, r2, r3
         .import do_io, begin_io, start_request, queue_at, drop_at
         .import io_take, reply_now, goes
-        .import file_queue, file_flying, file_step, FILE_QUEUE_AT
+        .import file_queue, file_flying, file_flying_hi, FILE_QUEUE_AT
         .import ext_idle
         .import set_r1, r1_at_r0        ; memory.s's
-        .export file_slot, place_at, place_lo, place_hi, place_drive ; for the tests
+        .export file_slot, file_step, place_at, place_lo, place_hi, place_drive ; for the tests, file_step for io.s
 
 STATUS_UNIT     = 15            ; a drive's command channel
 STATUS_MAX      = 40            ; its status: "62, FILE NOT FOUND,00,00"
@@ -76,7 +76,6 @@ status_text     = FRAME_RATE - STATUS_MAX - 1
 
         .segment "MAINBSS"
 
-file_slot:  .res 1              ; the place of the one in flight
 asks:       .res 1              ; times a command's status is still asked for
 
 ; Each place's drive (0: no file is open there) and block (a high byte of
@@ -116,7 +115,7 @@ dos_status:
 @files:
         lda     status_rq + RQ_DONE
         beq     @wait
-        lda     file_flying + 1
+        lda     file_flying_hi
         beq     @free
 @wait:
         jsr     ext_idle
@@ -285,7 +284,7 @@ f_none:
         sta     file_flying
         lda     r0+1
         sta     place_hi,x
-        sta     file_flying + 1
+        sta     file_flying_hi
         jsr     f_units
         ldy     #RQ_UNIT
         sta     (r0),y
@@ -354,7 +353,7 @@ file_on:
         bpl     @pass
         lda     #0
         sta     place_hi,x
-        sta     file_flying + 1
+        sta     file_flying_hi
         jmp     queue_file
 
 @pass:
@@ -464,13 +463,14 @@ file_work:
         beq     f_rts
         lda     file_flying
         sta     r0
-        lda     file_flying + 1
+        lda     file_flying_hi
         bne     @flying
         jmp     f_none
 @flying:
         sta     r0+1
-        ldx     file_slot
-        lda     file_step
+@slot:
+        ldx     #0                      ; file_slot: the place of the one in flight
+        lda     #0                      ; file_step: what it waits for (F_)
         bmi     f_judge
         .assert F_PART = 1 && F_BACK = 2 && F_OWN = 4, error, "file_work's shifts"
         lsr     a
@@ -492,6 +492,8 @@ file_work:
         jsr     advance
 @on:
         jmp     file_on
+file_slot       := @slot + 1
+file_step       := file_slot + 2
 f_ended:
         ldy     #RQ_ERROR
         sta     (r0),y
@@ -528,7 +530,7 @@ f_back:
         cpy     #RQ_POSITION + 4
         bcc     @on
         lda     #0
-        sta     file_flying + 1
+        sta     file_flying_hi
         beq     f_data                  ; always
 
         ; The file is closed and the drive's status read: its last
@@ -580,7 +582,7 @@ f_judge:
         ; goes on after RQ_LENGTH bytes read.
 f_result:
         lda     #0
-        sta     file_flying + 1         ; its reply goes out now
+        sta     file_flying_hi          ; its reply goes out now
         lda     status_rq + RQ_ERROR
         cmp     #IO_END + 1
         bcs     file_set
@@ -674,6 +676,6 @@ file_drop:
         ldx     file_slot               ; the one in flight, when it went
         lda     place_hi,x
         bne     @done
-        sta     file_flying + 1
+        sta     file_flying_hi
 @done:
         rts

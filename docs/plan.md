@@ -1321,7 +1321,8 @@ Where it differs from the design above, this holds.
   `mem_lock` without room and a segment's failures all go through it.
 - **An application's segments** are the sources in the folder of its name
   in `apps`; `build.ps1` checks their numbers and joins them.
-- **Cost:** 295 bytes of the kernel, which has 60 left, and 274 of the
+- **Cost:** 295 bytes of the kernel, which had 60 left (140 since the ninth
+  size pass), and 274 of the
   desktop, which had 620. The kernel's jump table is full (71 entries): one
   more needs the drive's status text (`status_text`, `dos.s`) elsewhere.
 - **Memory:** `DESKTOP` is 330 bytes smaller. The largest piece with `FILER`,
@@ -4982,6 +4983,49 @@ As *The kernel on its own* above; planned 2026-12-19, step 0 decided;
     quit and started again lies where it was, its library kept, the
     largest piece 3,163 still. Both orders of loading, and with an REU.
     Not on a real C64.
+
+  A ninth kernel size pass (2026-12-29): 80 bytes of the high area, 140
+  free in it after (60 before); 98 in the debug build (18). No zero page
+  was added, and programs see nothing of it: the jump table and every
+  call are as they were.
+  - **Variables in an instruction** (some 40): one that is loaded or
+    compared somewhere is the operand there, as `want_owner` and others
+    were, also when more places write or read it: 2 bytes each, and a
+    cycle or two less. Now so: `move_x`, `move_y`, `buttons`, `held`,
+    `port1_lines`, `repeat_key` (its start value with it, so
+    `events_init` is gone), `now`, `hook_count`, the port `video_save`
+    keeps, `nmi_asked`, `file_flying`, `file_slot`, `file_step`,
+    `want_bit`, `look_first`, `seg_table`, a segment's first block and
+    the owner in `segments.s`. They are set with `:=`, which puts them in
+    `system.lbl`. The two bytes of `file_flying` and `seg_table` are
+    apart now (`file_flying_hi`, `seg_table_hi`), and `move_y` is
+    `move_x + 2`. `modifiers` stays behind `matrix`: `key_matrix` gives
+    both. The queue's `head` and `tail` stay in `MAINBSS`, which empties
+    it when the main program ends.
+  - **Libraries:** taking a list and giving one back go through one
+    routine (`each_name`) that keeps the name round the call; `find` needs
+    no owner of its own for a program without segments.
+  - **Files:** `load_segment` gets the drive and the owner from
+    `library.s`, which has just read them from the table; one routine
+    puts a table's or a data block's address in a tag (`put_in_tag`).
+  - **Segments:** the return address is handed on in registers; the tag's
+    address comes from the allocator's `data_of_r0`.
+  - The rest: `io_reply` compares A and X as they come in; `sprite_take`
+    tells `SPRITE_ANY` by an `iny`; carries known in `fits`; `set_r1` in
+    two more places.
+  - Checked: the unit tests (their links follow), and in VICE, driven
+    through its monitor: segments called, held, faulty and not found, the
+    RAM under the I/O chips after an application's end, its BRK and its
+    hanging, the clipboard there, programs from a 1541 and a 1581 and with
+    an REU, the debug build too; the largest free pieces and the time a
+    program takes to load are as before. Not on a real C64.
+  - Looked at and not done: `forget` through the handle and not by a walk
+    of the blocks (23 bytes: a program's data block has its code's handle,
+    and would stay behind); one request for a file's own work and the
+    drive's status (its close would have to be waited for); the search on
+    the system's drive also when it was the first one (5 bytes: a missing
+    library is looked for twice); the unused end of the main program's
+    room (it is the main program's).
 
   An eighth kernel size pass (2026-12-26): 61 bytes of the high area
   (67 of code, less 6 of constant data added), 1,097 free in it after.

@@ -14,6 +14,7 @@
         .include "o65.inc"
 
         .export _main, load_file, load_segment, ext_has_kind
+        .export seg_table, seg_table_hi
         .export column_bit
         .import _exit, clear_zp
         .import lib_find, lib_use, lib_release, lib_users
@@ -82,6 +83,10 @@ load_segment:
 ext_has_kind:
         sec
         rts
+seg_table:
+        .res    1
+seg_table_hi:
+        .res    1
 
 ; Fails unless A is the value.
 .macro EXPECT_A value

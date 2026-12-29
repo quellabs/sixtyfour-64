@@ -46,13 +46,13 @@
 
         .export lib_find, lib_use, lib_release, lib_users
         .export use_list, release_list, skip_name
-        .export lib_end, seg_table
+        .export lib_end
         .export slot_owner, users, slot_tag, let_go, WIDGETS_MAX ; segments.s's
         .export r1_past_y               ; error.s's too
 
         .importzp r0, r1, r2
         .import first_owner             ; memory.s's: the owner that ends
-        .import load_file, load_segment, seg_want
+        .import load_file, load_segment, seg_want, seg_table, seg_table_hi
         .importzp o65_handle
         .import mem_lock, mem_unlock, set_flag
         .import mem_dispose_handle, mem_owner_of
@@ -66,7 +66,6 @@ WIDGETS_MAX     = 12            ; known at once, in use or purgeable
 ; Each slot's widget: its code's handle (0: none), its users.
 handle_lo:  .res WIDGETS_MAX
 slot_owner: .res WIDGETS_MAX    ; whose segment it is, or 0: a shared widget
-seg_table:  .res 2              ; find's segment's program's table of them
 
 ; Cleared when the main program ends (MAINBSS, mainprog.s), which gives
 ; OWNER_LIBRARY memory back with its own: every widget forgotten.
@@ -76,10 +75,6 @@ handle_hi:  .res WIDGETS_MAX
 users:      .res WIDGETS_MAX    ; TAKING while its own widgets are being taken
 marks:      .res WIDGETS_MAX    ; the applications among them, a bit each (bit_of);
                                 ; says nothing when there are no users
-want_bit:   .res 1              ; the bit of who asks now; 0: only counted
-look_first: .res 1              ; the drive to look on first, or 0: use_list's,
-                                ; or that of the program whose segment is
-                                ; taken (find); for all that a call needs
 
 TAKING          = $81           ; the first user's 1, and bit 7
 MARKED          = 8             ; the applications a byte has bits for
@@ -122,13 +117,15 @@ read_new:
         sta     handle_hi,x
 @free:
         stx     slot
-        lda     want_owner
-        beq     @shared
-        jsr     load_segment
+@look_first:
+        ldx     #0                      ; look_first: the drive to look on
+        lda     want_owner              ; first, or 0: use_list's, or that of
+        beq     @shared                 ; the program whose segment is taken
+        jsr     load_segment            ; (find); for all that a call needs
         bcc     read_it
         bcs     @why                    ; always
 @shared:
-        ldx     look_first
+        txa
         beq     @system
         cpx     SYSTEM_DRIVE
         beq     @system
@@ -140,6 +137,7 @@ read_new:
         bcc     read_it
 @why:
         sta     why                     ; load_file's reason
+look_first      := @look_first + 1
         rts
 
 read_it:
@@ -170,6 +168,8 @@ lib_use:
         jsr     use
         ldy     why
         rts
+use_or_release:                         ; C set: release
+        bcs     release
 use:
         jsr     find
         bcs     read_new
@@ -179,14 +179,15 @@ use:
         lda     users,x
         beq     hold_new
         bmi     refused
-        lda     marks,x
-        and     want_bit
-        bne     tables                  ; it has it already
-        inc     users,x
-        lda     marks,x
-        ora     want_bit
+        lda     want_bit
+        beq     @count
+        ora     marks,x
+        cmp     marks,x
+        beq     tables                  ; it has it already
         sta     marks,x
-        bcc     tables                  ; always (find's C)
+@count:
+        inc     users,x
+        bne     tables                  ; always
 
 ; ------------------------------------------------------------------------
 ; Gives the widget in slot X its first user: locks its code, so it is not
@@ -294,7 +295,8 @@ let_go:                                 ; A the bit of who lets go, or 0
         beq     done                    ; given back once too often
         dec     users,x
         bne     done
-        lda     want_bit
+        lda     #0                      ; want_bit: the bit of who asks now;
+want_bit        := * - 1                ; 0: only counted
         pha
         txa
         pha
@@ -385,16 +387,7 @@ take_list:
         lda     (r1),y
         clc
         beq     @done
-        lda     r1 + 1                  ; the name, kept round the call
-        pha
-        tax
-        lda     r1
-        pha
-        jsr     use
-        pla
-        sta     r1
-        pla
-        sta     r1 + 1
+        jsr     each_name               ; C clear: use
         bcs     @failed
         pha                             ; and round the rest of the list
         lda     r1
@@ -438,19 +431,30 @@ release_names:
         ldy     #0
         lda     (r1),y
         beq     @done
+        sec                             ; release
+        jsr     each_name
+        jsr     next_in_list
+        bcc     release_names           ; always
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Has the widget whose name r1 points at used (C clear) or released (set),
+; and keeps r1.
+;
+; @return C  as use; A the name's high byte
+; ------------------------------------------------------------------------
+each_name:
         lda     r1 + 1
         pha
         tax
         lda     r1
         pha
-        jsr     release
+        jsr     use_or_release
         pla
         sta     r1
         pla
         sta     r1 + 1
-        jsr     next_in_list
-        bcc     release_names           ; always
-@done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -615,8 +619,10 @@ find:
         stx     r0 + 1
         ldy     #TAG_SEGMENTS
         jsr     r1_at_r0                ; (A the high byte)
-        sta     seg_table + 1
-        beq     @none
+        .assert TAG_SEGMENTS + 1 > OWNER_MAIN && TAG_SEGMENTS + 1 < OWNER_FIRST_APP, error, "find's Y is an owner"
+        sta     seg_table_hi
+        beq     @segment                ; none: Y is no slot's owner, and
+                                        ; load_segment fails (always)
         lda     r1
         sta     seg_table
         ldy     #SG_DEVICE              ; what it needs is looked for on its
@@ -630,9 +636,6 @@ find:
         lda     #<(seg_want + 2)
         ldx     #>(seg_want + 2)
         bne     @named                  ; always
-@none:
-        ldy     #OWNER_SYSTEM           ; the program has none: no slot's
-        bne     @segment                ; owner, and load_segment fails (always)
 @shared:
         lda     r1                      ; (Y still 0: no one's)
 @named:

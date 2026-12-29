@@ -33,7 +33,7 @@ VIC_KEPT        = 6             ; vic_kept's registers
 
         .segment "BSS"
 
-saved:      .res 1 + VIC_KEPT   ; port A, then the registers of vic_kept
+kept:       .res VIC_KEPT       ; the registers of vic_kept
 
         .segment "MAINBSS"              ; cleared when the main program ends
 
@@ -217,11 +217,11 @@ video_save:
 @register:
         ldy     vic_kept,x
         lda     VIC_SPR0_X,y
-        sta     saved + 1,x
+        sta     kept,x
         dex
         bpl     @register
         and     #D011_WRITE             ; $D011's
-        sta     saved + 1
+        sta     kept
         lda     #0
         sta     VIC_SPR_ENABLE
         rts
@@ -236,16 +236,18 @@ video_restore:
         lda     CIA2_PRA                ; bits 0 and 1 from saved
         eor     saved
         and     #%11111100
-        eor     saved
+@saved:
+        eor     #0                      ; saved: port A (video_save)
         sta     CIA2_PRA
         plp
         ldx     #VIC_KEPT - 1
 @register:
         ldy     vic_kept,x
-        lda     saved + 1,x
+        lda     kept,x
         sta     VIC_SPR0_X,y
         dex
         bpl     @register
+saved           := @saved + 1
         rts
 
 ; ------------------------------------------------------------------------
@@ -257,9 +259,10 @@ video_restore:
 ; Changes X and Y.
 ; ------------------------------------------------------------------------
 sprite_take:
-        tay
+        .assert SPRITE_ANY = $FF, error, "sprite_take tells SPRITE_ANY by an iny"
         tax
-        cpx     #SPRITE_ANY
+        tay
+        iny                             ; 0: any
         bne     @one
         inx                             ; 0
 @one:
@@ -269,7 +272,7 @@ sprite_take:
         bit     sprites_taken
         beq     @take
         inx
-        cpy     #SPRITE_ANY             ; any: the next
+        tya                             ; any: the next
         beq     @one
         sec
         rts

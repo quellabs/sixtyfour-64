@@ -12,7 +12,8 @@
         .include "event.inc"
 
         .export keyboard_init, keyboard_scan, input_frame
-        .export held, buttons           ; devices.s's too
+        .export held
+        .import buttons                 ; devices.s's
         .export port1_lines
         .export column_bit              ; video.s's sprites too
         .export key_down, key_char, key_matrix, key_any
@@ -29,9 +30,6 @@ KEYNUM_CBM      = 7*8 + 5
 
 matrix:      .res 8             ; this frame's keys, 1 = down; key_matrix
 modifiers:   .res 1             ; gives both: MOD_ bits held now
-port1_lines: .res 1             ; control port 1's lines, 1 = active (the mouse buttons)
-held:        .res 1             ; BUTTON_ bits the devices hold this frame
-buttons:     .res 1             ; and those of the last whole frame
 
         .segment "RODATA"
 
@@ -117,7 +115,9 @@ keyboard_scan:
         cpx     #8
         bne     @row
         jsr     read_port1
-        cmp     port1_lines
+@port1:
+        cmp     #0                      ; port1_lines: control port 1's lines,
+                                        ; 1 = active (the mouse buttons)
         bne     keyboard_scan
 
         ; The last row's bit also picks control port 1's paddle lines (bits
@@ -149,14 +149,16 @@ keyboard_scan:
         ora     matrix + KEYNUM_LSHIFT / 8      ; and the left one
         asl     a                       ; either in C
         rol     modifiers
+port1_lines     := @port1 + 1
                                         ; on into input_frame
 
 ; ------------------------------------------------------------------------
 ; Takes this frame's buttons (devices.s), after the KEXTs gave theirs.
 ; ------------------------------------------------------------------------
 input_frame:
-        lda     held
-        sta     buttons
+held            := * + 1
+        lda     #0                      ; the BUTTON_ bits the devices hold
+        sta     buttons                 ; this frame
         lda     #0
         sta     held
         jmp     key_frame               ; then the key events

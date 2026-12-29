@@ -4,7 +4,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: events keyboard zp
+; links: events keyboard devices zp
 
         .include "event.inc"
 

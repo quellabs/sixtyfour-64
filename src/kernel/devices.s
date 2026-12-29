@@ -11,13 +11,8 @@
         .export devices_init, input_read
         .export input_move, input_buttons, input_port1
         .import port1_lines
-        .import held, buttons           ; keyboard.s's: input_frame takes them
-
-        .segment "BSS"
-
-move_x:     .res 1              ; movement since input_read, signed,
-move_y:     .res 1              ; kept from -128 to 127; down positive
-                                ; (input_move takes move_y as move_x + 1)
+        .export buttons
+        .import held                    ; keyboard.s's: input_frame takes it
 
         .segment "BOOT"
 
@@ -45,7 +40,9 @@ input_move:
         ldx     #0
         jsr     @add                    ; across into move_x
         tya
+        .assert move_y = move_x + 2, error, "input_move's inxs"
         inx                             ; down into move_y
+        inx
 @add:
         clc
         adc     move_x,x
@@ -90,12 +87,15 @@ input_port1:
 input_read:
         php
         sei
-        ldy     move_y
-        ldx     move_x
+move_x          := * + 1                 ; the movement since the last call,
+        ldx     #0                      ; signed, kept from -128 to 127;
+move_y          := * + 1
+        ldy     #0                      ; down positive
         lda     #0
         sta     move_y
         sta     move_x
         txa
-        ldx     buttons
+buttons         := * + 1
+        ldx     #0                      ; those of the last whole frame
         plp
         rts

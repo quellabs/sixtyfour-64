@@ -21,7 +21,6 @@ HOOKS_MAX       = 1 + EXT_MAX + 1 + 8   ; the first, every extension's, the
 
         .segment "BSS"
 
-hook_count: .res 1              ; the routines in the list
 hook_lo:    .res HOOKS_MAX      ; each one's routine
 hook_hi:    .res HOOKS_MAX
 hook_both:  .res HOOKS_MAX      ; HOOK_BOTH: both rounds; HOOK_FRAME: the
@@ -176,8 +175,10 @@ hooks_run:
         tax
 @next:
         inx
-        cpx     hook_count
+@count:
+        cpx     #0                      ; hook_count: the routines in the list
         bcc     @hook
+hook_count      := @count + 1
         rts
 
 ; ------------------------------------------------------------------------

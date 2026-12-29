@@ -19,7 +19,7 @@
 
         .export _main
         .export lib_find, lib_use, let_go, slot_tag, slot_owner, users
-        .export mem_owner_of, first_block, next_block
+        .export mem_owner_of, first_block, next_block, data_of_r0
         .export message_box, pointer_set, full_owner
         .export app_stop, app_break
         .exportzp WIDGETS_MAX
@@ -369,6 +369,16 @@ first_block:
         sta     r0
         lda     #>heap
         sta     r0 + 1
+        rts
+data_of_r0:
+        lda     r0
+        clc
+        adc     #HEADER
+        ldx     r0 + 1
+        bcc     @done
+        inx
+        clc
+@done:
         rts
 next_block:
         ldy     #0

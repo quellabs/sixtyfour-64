@@ -28,7 +28,7 @@
         .include "tag.inc"
         .include "xmem.inc"
 
-        .export first_block, next_block ; segments.s's too
+        .export first_block, next_block, data_of_r0
         .export mem_init, mem_new_block, mem_dispose_block
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
@@ -510,9 +510,8 @@ move_block:
         bcs     @back
         jsr     point_master
         lda     old
-        sta     r1
-        lda     old + 1
-        sta     r1+1
+        ldx     old + 1
+        jsr     set_r1
         jsr     copy_data
         clc
 
@@ -1156,8 +1155,7 @@ fits:
         bcs     holds_target
 
         ; The room to the next page start for the data: -(r0 + HEADER).
-        lda     #<-HEADER
-        sec
+        lda     #<(1 - HEADER)          ; (C is clear)
         sbc     r0
         sta     lead
         beq     lead_fits
@@ -1173,8 +1171,7 @@ fits:
 ; @return C  clear when it does, r0 then the block at target
 ; ------------------------------------------------------------------------
 holds_target:
-        lda     target
-        sec
+        lda     target                  ; (C is set)
         sbc     r0
         sta     lead
         lda     target + 1

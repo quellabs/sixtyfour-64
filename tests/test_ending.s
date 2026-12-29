@@ -36,6 +36,7 @@
         .include "app.inc"
 
         .export _main, load_file, load_segment
+        .export seg_table, seg_table_hi
         .import _exit
         .import mem_init, mem_new_block, mem_dispose_block, mem_new_handle
         .import lib_use, lib_release, lib_users, heard
@@ -1168,6 +1169,10 @@ load_file:
 load_segment:
         sec
         rts
+seg_table:
+        .res    1
+seg_table_hi:
+        .res    1
 
 ; The reading routine: the next byte at src; C set after the last.
 next_byte:

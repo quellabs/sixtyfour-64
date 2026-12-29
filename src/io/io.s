@@ -15,10 +15,10 @@
         .export io_lo, io_hi            ; ext.s's, filled at the start
         .export io_take, reply_now, goes, start_request ; dos.s's, for files
         .export queue_at, drop_at
-        .export file_queue, file_flying, file_step, FILE_QUEUE_AT
+        .export file_queue, file_flying, file_flying_hi, FILE_QUEUE_AT
 
         .import ext_work                ; ext.s's
-        .import file_drop               ; dos.s's
+        .import file_drop, file_step    ; dos.s's
         .import set_r1, owned, owner_to_end ; memory.s's
         .importzp r0, r1, r2, r3
 
@@ -34,12 +34,10 @@ first:      .res 2              ; the oldest
 last:       .res 2              ; and the newest
         .assert last = first + 2, error, "a queue is its first, then its last"
 
-; The files that wait their turn (dos.s), a queue as the replies'; the
-; one in flight: its own request replies to no one, as the kernel tells
-; of it (io_reply). A high byte of 0: none. Then what it waits for.
+; The files that wait their turn (dos.s), a queue as the replies'. The
+; one in flight is file_flying: its own request replies to no one, as the
+; kernel tells of it (io_reply).
 file_queue:  .res 4
-file_flying: .res 2
-file_step:   .res 1
 FILE_QUEUE_AT   = file_queue - first    ; io_take's X for it
         .assert >file_queue = >first, lderror, "queue_at and drop_at: both queues in one page"
 
@@ -51,7 +49,6 @@ FILE_QUEUE_AT   = file_queue - first    ; io_take's X for it
 io_lo:      .res DRIVES
 io_hi:      .res DRIVES
 
-nmi_asked:  .res 1              ; not 0: MAIN_NMI is to be called (nmi.inc);
                                 ; not while the NMI is held off (irq.s)
 
         .segment "HICODE"
@@ -126,7 +123,9 @@ no_device:
         lda     #IO_NO_DEVICE                   ; r0 is still the request
         ldy     #RQ_ERROR
         sta     (r0),y
-        bne     reply_r0                        ; always
+        lda     r0
+        ldx     r0+1
+        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Marks a request done (jump table, for extensions): RQ_DONE becomes 1,
@@ -138,13 +137,14 @@ no_device:
 io_reply:
         sta     r0
         stx     r0+1
-reply_r0:
-        lda     r0                      ; a file's own request: its part is
-        cmp     file_flying             ; back, which the kernel tells of
-        bne     reply_now               ; (file_work)
-        lda     r0+1
-        cmp     file_flying + 1
+@low:
+        cmp     #0                      ; file_flying: a file's own request,
+        bne     reply_now               ; its part is back, which the kernel
+                                        ; tells of (file_work)
+        cpx     #0                      ; file_flying_hi: 0: none
         bne     reply_now
+file_flying     := @low + 1
+file_flying_hi  := file_flying + 4
         inc     file_step
         rts
 reply_now:
@@ -295,8 +295,10 @@ do_io:
         jsr     @request
         ldx     #0                      ; no longer waited for (io_drop)
         stx     waited_for + 1
-        ldx     nmi_asked
-        bne     @asked
+        .assert * = nmi_asked - 1, error, "nmi_asked moved"
+        ldx     #0                      ; nmi_asked: not 0: MAIN_NMI is to be
+        bne     @asked                  ; called (nmi.inc); not while the NMI
+                                        ; is held off (irq.s)
         tay                             ; Z by it
         rts
 
@@ -313,7 +315,8 @@ do_io:
         sei
         ; fall through
 
-waited_for  = @request + 1              ; the request do_io waits for
+waited_for      = @request + 1          ; the request do_io waits for
+nmi_asked       := waited_for + 13
 
 ; ------------------------------------------------------------------------
 ; Calls MAIN_NMI as nmi_asked says, C set for the keys and clear when it

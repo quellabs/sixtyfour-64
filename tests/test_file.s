@@ -27,7 +27,7 @@
         .import read_file, write_file, begin_io, do_io, io_queue, io_drop, io_reply
         .import io_take_reply, io_cancel, dos_status, status_text
         .import ext_idle, idle_chain, io_lo, io_hi
-        .import file_queue, file_flying, file_slot
+        .import file_queue, file_flying, file_flying_hi, file_step, file_slot
         .import place_at, place_lo, place_hi, place_drive
         .importzp r0, r1
 
@@ -317,12 +317,13 @@ _main:
         sta     gave_hi
         sta     logged
         sta     drive + 1
-        ldx     #6
+        sta     file_flying_hi
+        sta     file_step
+        ldx     #3
 @clear:
-        sta     file_queue,x            ; and file_flying, file_step
+        sta     file_queue,x
         dex
         bpl     @clear
-        .assert file_flying = file_queue + 4, error
         sta     file_slot
         sta     place_drive + FIRST
         sta     place_drive + SECOND
@@ -394,7 +395,7 @@ a_file:
         jsr     ext_idle
         AT_DRIVE 0
         NO_REPLY
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  f1 + RQ_DONE, 0
 
         ; 5 to 7: begun: the open is there, and the block not done.
@@ -443,7 +444,7 @@ a_file:
         EXPECT  f1 + RQ_DONE, 1
         EXPECT  f1 + RQ_ERROR, IO_OK
         EXPECT  f1 + RQ_ACTUAL, 50
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         REPLY_IS f1
         NO_REPLY
         jsr     ext_idle
@@ -517,7 +518,7 @@ results:
         AT_DRIVE 0
         EXPECT  f4 + RQ_DONE, 1
         EXPECT  f4 + RQ_ERROR, IO_NO_DEVICE
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         REPLY_IS f4
         NO_REPLY
         jsr     ext_idle
@@ -662,7 +663,7 @@ served_at_once:
         SERVED  3, A_STATUS
         EXPECT  f1 + RQ_DONE, 1
         EXPECT  f1 + RQ_ERROR, IO_TOO_LONG ; (the drive served it with IO_OK)
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         BEGIN   f2
         EXPECT  logged, 8
         SERVED  5, A_WRITE, f2
@@ -846,7 +847,7 @@ cancelled:
         ; close and the status stay; it is not told of.
         CANCEL  f3
         AT_DRIVE 0
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         jsr     ext_idle
         AT_DRIVE 2
         SERVE   IO_OK
@@ -878,7 +879,7 @@ cancelled:
         ; 218 to 221: done, not yet told of: forgotten.
         LAND
         CANCEL  f1
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         jsr     ext_idle
         EXPECT  f1 + RQ_DONE, 0
         NO_REPLY
@@ -957,7 +958,7 @@ owner_ends:
         ldy     #ANOTHER
         jsr     io_cancel
         AT_DRIVE 1
-        EXPECT  file_flying + 1, >TEST_HEAP
+        EXPECT  file_flying_hi, >TEST_HEAP
         EXPECT  file_queue + 1, >TEST_HEAP
 
         ; 230 to 242: its own end: its block leaves the drive, and when
@@ -966,7 +967,7 @@ owner_ends:
         ldy     #OWNER
         jsr     io_cancel
         AT_DRIVE 1
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  file_queue, <f2
         EXPECT  file_queue + 1, >f2
         SERVE   IO_OK
@@ -1027,7 +1028,7 @@ parts_read:
         REPLY_IS f5
         NO_REPLY
         AT_DRIVE 0
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  place_lo + FIRST, <f5
         EXPECT  place_hi + FIRST, >f5
         EXPECT  place_drive + FIRST, 8
@@ -1121,7 +1122,7 @@ parts_read:
         EXPECT  f5 + RQ_ERROR, IO_OK
         EXPECT  f5 + RQ_ACTUAL, 30
         EXPECT  f5 + RQ_POSITION, 200
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         REPLY_IS f5
 
         ; 315, 316: its place is free, and nothing more comes.
@@ -1135,7 +1136,7 @@ parts_read:
         STATUS  s_read
         FAILS   f5, IO_TIMEOUT
         EXPECT  f5 + RQ_ERROR, IO_DRIVE
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         STATUS  s_missing
         FAILS   f5, IO_NO_DEVICE
         EXPECT  f5 + RQ_ERROR, IO_NO_FILE
@@ -1171,7 +1172,7 @@ parts_written:
         EXPECT  f6 + RQ_ACTUAL, 60
         REPLY_IS f6
         AT_DRIVE 0
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  place_lo + FIRST, <f6
         EXPECT  place_drive + FIRST, 9
 
@@ -1204,7 +1205,7 @@ parts_written:
         SERVE   IO_OK
         jsr     ext_idle
         EXPECT  f6 + RQ_ERROR, IO_DRIVE
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         REPLY_IS f6
         STATUS  s_ok
 
@@ -1235,7 +1236,7 @@ parts_written:
         EXPECT  f6 + RQ_DONE, 1
         EXPECT  f6 + RQ_ERROR, IO_BAD_COMMAND
         EXPECT  f6 + RQ_ACTUAL, 0
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  place_drive + FIRST, 0
         REPLY_IS f6
         jsr     ext_idle
@@ -1256,7 +1257,7 @@ parts_written:
         SERVE   IO_OK
         jsr     ext_idle
         EXPECT  f6 + RQ_ERROR, IO_BAD_COMMAND
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         REPLY_IS f6
         jsr     ext_idle
         AT_DRIVE 0
@@ -1277,7 +1278,7 @@ parts_written:
         jsr     ext_idle
         EXPECT  f6 + RQ_DONE, 1
         EXPECT  f6 + RQ_ERROR, IO_BAD_COMMAND
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  place_drive + FIRST, 0
         REPLY_IS f6
         jsr     ext_idle
@@ -1754,7 +1755,7 @@ parts_at_once:
         SERVED  5, A_STATUS
         EXPECT  f5 + RQ_DONE, 1
         EXPECT  f5 + RQ_ERROR, IO_TOO_LONG
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         REPLY_IS f5
         NO_REPLY
         dec     at_once
@@ -1801,7 +1802,7 @@ two_open:
         jsr     ext_idle
         EXPECT  f6 + RQ_ERROR, IO_OK
         REPLY_IS f6
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         EXPECT  place_lo + FIRST, <f5
         EXPECT  place_hi + FIRST, >f5
         EXPECT  place_drive + FIRST, 8
@@ -1884,7 +1885,7 @@ two_open:
         AT_DRIVE 0
         EXPECT  f1 + RQ_DONE, 0
         EXPECT  file_queue, <f1
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
 
         ; 642 to 648: an open file's part passes it: asked for after it, and begun
         ; before it.
@@ -2725,12 +2726,12 @@ commands:
         WRITE   c1
         CANCEL  c1
         AT_DRIVE 0
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         WRITE   c1
         SERVE   IO_OK, 5
         jsr     ext_idle
         CANCEL  c1
-        EXPECT  file_flying + 1, 0
+        EXPECT  file_flying_hi, 0
         lda     #'x'
         sta     said
         SERVE   IO_END
