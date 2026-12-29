@@ -51,6 +51,8 @@ numbers and formulas (`=SUM(A1:A9)*2`; also `MAX`, `MIN`, `COUNT` and
 clipboard, between them too: select text or cells by dragging, or with C=
 and a cursor key. A formula pasted has its references moved with it; a
 `$` keeps a part where it was (`=$A$1*B2`). `CALCULATOR` works with whole numbers.
+`AGENDA` shows a month and the entries of the day chosen, which may come
+back every week, month or year; it keeps them in the file `MY AGENDA`.
 `KLONDIKE` is the patience, on the whole screen: drag the cards, or
 double-click one to send it where it fits. `MINESWEEPER` opens a field
 with the left button and flags it with the right one or F. `CHESS` is for
@@ -132,7 +134,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SOUND`; the serial bus's routines, which the boot loader shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `AGENDA`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |
