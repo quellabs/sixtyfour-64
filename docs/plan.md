@@ -331,6 +331,9 @@ and out now and then, never code and nothing the interrupt touches:
   screen, while the REU is busy (step 9);
 - a cache of the last directory read from each drive.
 
+None of these is there yet: nothing uses this RAM (2026-12-29). What it could
+do is in *Idea: more memory for applications*.
+
 The second part of the system, at `$E000`, is code like the first; the
 VIC-II's bank 3 covers it too, but the VIC only shows what its registers
 point at, so that costs nothing. The program that starts the system is
@@ -4066,7 +4069,9 @@ kept here as the other way to do it.
 ### Swapping applications
 
 (Talked over on 2026-12-20; the details below are design to be
-settled when swapping is built.)
+settled when swapping is built. Not to be built as things are: it needs code
+that moves, and the way without, code coming back to its own address, was
+dropped on 2026-12-29: *Idea: more memory for applications*.)
 
 - **When an application goes out:** only when memory has run out (an
   allocation finds no room after compacting and purging) and there is
@@ -5803,6 +5808,155 @@ that only computes, and it runs in the time the event loop is idle:
 pieces for `idle`. Disk work gains nothing: a worker cannot call the
 kernel, and files are already loaded and saved in the background. Without
 a program that needs it, it is not worth its bytes.
+
+## Idea: more memory for applications
+
+Talked over on 2026-12-29. **Decided by the user the same day:** code at any
+address is to be built; the RAM under the I/O chips is to be used, but only as
+a cache that frees memory elsewhere. Swapping applications is dropped. The
+measurements are from the built system; what is an estimate says so. Nothing
+here is built or tried.
+
+**What there is.** The heap walked in VICE (PAL, a 1541, no REU, the usual
+extensions), each program started from `FILER` after the one before:
+
+| Running | Free | Largest piece |
+|---|---|---|
+| the desktop and the shell | 28,478 | 26,308 |
+| and `FILER` | 21,059 | 18,504 |
+| and `CALC64` | 10,426 | 7,654 |
+| and `NOTEPAD` | 7,761 | 5,148 |
+
+`FONT`, 695 bytes, is purgeable and not counted as free. The largest
+holders: `DESKTOP` 14,076 bytes, `CALC64` 7,832, `FILER` 4,492, `IEC` 3,642,
+`NOTEPAD` 2,665, `SOUND` 928.
+
+**In this order:** code at any address, then the RAM under the I/O chips.
+Neither needs an REU, and they might bring the 7.8 KB of the last row to some
+12 (an estimate), part of it only for data waiting.
+
+### Code at any address (to be built)
+
+A program's code starts a page (`mem_new_code`), so before each lies a gap of
+up to a page. With the three programs open these are some 1,500 bytes, the
+extensions' not counted. Small blocks fill some of them; code cannot.
+
+- The loader should not need the page: a data block does not start one, and
+  is relocated by the same `relocate`, which handles low bytes and the carry
+  of a `HIGH` entry. So the change is mostly the allocator's, where the
+  placing on a page may become shorter.
+- **Extensions keep their page:** `IEC` has code timed to the cycle, and a
+  branch or an indexed read over a page's end takes one more. So a file has
+  to say which it is, or its kind does.
+- **To find out first:** which programs count on where a page begins (tables
+  read with one high byte, `.align`, a `JMP ()` whose vector could lie over a
+  page's end), and what else does (`BF_STAYS`, the debug build's checks).
+
+### The RAM under the I/O chips as a cache (to be built)
+
+The 4 KiB at `$D000` are used by nothing. *Memory* keeps them for menus'
+save-under (which got a place in `DESKTOP`, `src/desk/overlay.inc`), the list
+of applications, the snapshots of windows and a cache of directories; none of
+those is there. It is to be a cache only, for what frees memory elsewhere
+(the user, 2026-12-29). The character set does not go there: that stays
+declined.
+
+**A place for swappable blocks without an REU.** When room runs out the
+allocator sends a block marked swappable out, and `mem_lock` brings it back
+(step B). It reaches the REU by four entries only: `XM_OUT`, `XM_LOOK`,
+`XM_IN` and `XM_DROP`. The same four over this RAM would do for a machine
+without one, and no program changes.
+
+- **What it holds:** 16 pages. A band of `CALC64` is some 1.2 KB, so about
+  three. Less the code for it, some 3.5 KB gained (an estimate).
+- **Who uses it:** only `CALC64` marks blocks now. The clipboard is the next:
+  with an REU it goes there by `XM_STASH`, without one it stays in the heap.
+  `NOTEPAD`'s text stays unmarked, for the reason it is now: a lock with no
+  room ends the program, and the text is lost.
+- **Not as `KIND_MEMORY`:** the RAM disk needs that kind, and programs take
+  units from it, which this has not. So the kernel would take the four
+  entries from an extension of another kind, or have them itself; its high
+  area has 365 bytes free. To be settled.
+- **With an REU** the REU does this, and the 4 KiB are free for the snapshots
+  of *Swapping applications*. So one use must be able to give way to the
+  other, by what is found at start.
+- **Copying** is with the chips out and interrupts off, in short pieces: at
+  some 16 cycles a byte (an estimate), 64 bytes hold the interrupt up by 1,000
+  cycles, 16 lines. `HOOK_FIRST` (line 97, *For the adventure game*) would
+  come late by that, so a piece may have to be shorter still.
+- **RESTORE:** `sei` does not stop the NMI, and its handler would read and
+  write this RAM for the CIAs' registers. `nmi_hold` holds it off (*The NMI
+  held off*), so a copy goes between it and `nmi_free`; whether it may be
+  called while a caller holds it already is to be looked at.
+
+- **Saving with a full heap** is to be tested before it goes in: each band out
+  needs room in the heap to come back while the sheet is saved, and *saving
+  must not need room*. So it is with an REU now; this brings it to every
+  machine.
+
+**What else could lie there,** smaller:
+
+- *`IEC`'s drive program*, 482 bytes, read only as it is written into a drive,
+  32 bytes at a time. It would be put there at start and its bytes in
+  the extension given to the heap.
+
+Not there, as they save time and free nothing: a directory's listing, and
+libraries thrown away.
+
+### Swapping applications, to the same address (dropped)
+
+**Dropped on 2026-12-29,** for the user's objection: applications differ in
+size, so one coming back overlaps whatever was loaded there since. One click
+can push two or three out, and going back to one of those pushes the first
+out again; and one may have to leave while there is room enough elsewhere, as
+it cannot come back at another address. Blocks that cannot leave at all come
+on top (below), and it would serve only those with an REU. Code coming back
+anywhere (step 9) has none of this, but needs code that moves, dropped before.
+What follows is the idea as it was.
+
+The largest gain, with an REU: from 2.7 KB (`NOTEPAD`) to 7.8 KB (`CALC64`)
+for each application out. *Swapping applications* (step 9) has code come back
+anywhere, which needs code that moves after loading: tried and dropped
+(*Before the REU*, items 2 and 3).
+
+**Simpler:** the code comes back to its own address, as the data block has to
+anyway. No table is kept, no address set again, and no rule for programs
+about what they may keep. Its handles still come back anywhere.
+
+**When its memory is another's by then** (the user's question), the two change
+places: the other is copied to the REU whole, and then the first comes back.
+So of two applications in the same place only one is in memory at a time, and
+each switch between them copies both. That works only when all that lies in
+the place can leave it; what cannot is the unsolved part, below.
+
+- **What it costs:** more clashes. What lies in its place has to go first: a
+  handle moves, a purgeable block is thrown away, another application goes
+  out. A library in use by an application that stays, or a fixed block of the
+  system's (a group of master pointers), cannot; so where those are placed
+  while something is out has to be designed.
+- Libraries it holds stay in, or are read again and may then lie elsewhere,
+  while the application keeps their addresses. So at first they stay.
+- The rest of the design stands: the snapshots, who may go, when.
+- **To find out first:** how often two applications clash in ordinary use.
+
+### Weighed again
+
+- **Segments** are built, and no application has them: `seg.s` is 620 bytes
+  of `DESKTOP`. They stay, for programs with parts seldom used, as the word
+  processor (preview, printing, find). `CALC64` gains too little.
+- **Moving code to close gaps** stays dropped: code at any address has part of
+  the gain and none of the risk. **Data that may move** likewise.
+- **A kernel with parts left out** gives applications nothing: its room is not
+  the heap's.
+- **`FILEDLG` only while its dialog is open: declined** (the user,
+  2026-12-29). `NOTEPAD` and `CALC64` hold it from start to quit, 1,216 bytes,
+  and with what it needs (`DIRECTORY`, `LISTBOX`, `SCROLLBAR`) up to 4,096.
+  Taken only for the dialog, Save as could fail for want of room, and the risk
+  of not being able to save is too high. *Saving must not need room* stands.
+- **A game as the main program** is not one of these ways. It takes the
+  desktop's place for good, a program of its own on the kernel (*The kernel on
+  its own*), and the desktop is never loaded back. That it has the 14 KB
+  `DESKTOP` would take gives the desktop's applications nothing.
 
 ## Robustness
 
