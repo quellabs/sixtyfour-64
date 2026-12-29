@@ -5654,6 +5654,51 @@ over:
 It would be two parts: a library that makes the pages, for the word
 processor and `CALC64` alike, and an extension that sends them.
 
+## Idea: charts
+
+**An idea, not decided** (talked over on 2026-12-29). Nothing here is
+approved design; it needs its own design, and the user's yes, before
+it is built. Nothing of it has been tried, and the numbers are estimates.
+
+`CALC64`'s figures as a pie, bars or a line. Two ways to draw one:
+
+**1. In characters** (the one to start with): a small program of its own,
+`CHART`, that takes the screen (*Full-screen applications*) and makes its
+own shapes.
+
+- The figures come by *The clipboard*: cells copied in `CALC64`, pasted
+  in `CHART`. So `CALC64` does not grow.
+- A full-screen application has 236 characters. In a pie of 15 by 15
+  cells only the edge and the lines between slices need shapes of their
+  own, some 100 to 150 for six slices; inside a slice every cell is the
+  same solid one.
+- It needs no REU and no 8 KiB.
+- **Its weak point is colour:** a cell has one colour and the paper all
+  share, so slices look ragged where they meet. Lines in the paper's
+  colour between them hide part of that.
+
+**2. In a bitmap,** which has two colours of its own in each cell. It
+takes 8 KiB, and 1 KiB for the colours, lent by whatever is there:
+
+- The figures are worked out into a small buffer, the 9 KiB copied to the
+  REU (some 9 ms), the chart drawn and shown (`video_mode`), and at a key
+  the same bytes copied back to the same place. Nothing is relocated, as
+  nothing else runs meanwhile.
+- **Where:** the bitmap at `$6000` or `$A000`, its colours in the same
+  bank, at `$5C00` or `$8C00`, say. Bank 3 is the kernel's and the text
+  screen's; banks 0 and 2 show the character ROM at `$1000` and `$9000`,
+  so nothing the VIC-II reads can be there.
+- **Nothing lent may run or be read** while the chart is up: not the
+  drawing code, its buffer, nor what the interrupt uses (extensions,
+  frame hooks). The drawing code as a library could take whichever of the
+  two places it is not in.
+- **The desktop stands still** until the chart is closed: no events,
+  timers or disk work. The pointer's shape is in bank 3, so it is hidden.
+- **Without an REU** only when the memory happens to be free
+  (`mem_reserve`); else it refuses.
+- **To settle:** what RUN/STOP+RESTORE or a crash does while the memory is
+  lent, as it must be put back before anything else runs.
+
 ## Idea: networking
 
 **An idea, not decided** (talked over on 2026-12-20). Nothing here is
