@@ -19,7 +19,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed (its low 8 bits, 255 for 0: there are more than 255).
 ;
-; links: owner desk sound clip main fullscreen document app seg timer dos library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error shared deskzp settings ../tests/overlay
+; links: owner desk sound clip main fullscreen under document app seg timer dos library dialog controls cluster input menu window desktop view group program draw rect math dirty events pointer devices keyboard frame video zp io ext o65 decrunch memory kext error shared deskzp settings ../tests/overlay
 
         .include "hw.inc"
         .include "event.inc"

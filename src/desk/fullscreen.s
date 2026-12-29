@@ -17,16 +17,15 @@
         .include "event.inc"
         .include "view.inc"
         .include "overlay.inc"
+        .include "under.inc"
 
         .export screen_take, full_end, full_owner
 
         .importzp r0, r1
-        .import nmi_hold, nmi_free, sprite_give
+        .import under_copy, sprite_give
         .import open_window, app_quit, look_set
         .import enable_all_commands
         .import overlay                 ; overlay.s
-
-KEPT_CHARS      = $D000         ; 1 KB of the RAM under the I/O chips
 
         .segment "DATA"
 
@@ -59,7 +58,7 @@ screen_take:
         lda     full_owner
         bne     @not                    ; one has it
         lda     #>CHARSET
-        ldx     #>KEPT_CHARS
+        ldx     #>UNDER_CHARS
         ldy     #0
         jsr     chars_copy              ; before full_owner: from then on
         lda     owner                   ; full_end puts them back
@@ -118,55 +117,32 @@ full_end:
 ; Puts the desktop's characters back, and reversed in the upper half.
 ; ------------------------------------------------------------------------
 chars_back:
-        lda     #>KEPT_CHARS
+        lda     #>UNDER_CHARS
         ldx     #>CHARSET
         ldy     #0
         jsr     chars_copy
-        lda     #>KEPT_CHARS
+        lda     #>UNDER_CHARS
         ldx     #>(CHARSET + 8 * REVERSED)
         ldy     #$FF
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Copies half a character set, to or from the RAM under the I/O chips. An
-; interrupt needs the chips, so they are out for a byte at a time (some 30
-; cycles), with interrupts off; the caller's may be off already and stay
-; so, as a hook of the application's may be what broke. sei does not stop
-; the NMI, whose handler would take that RAM for the CIAs: it is held off
-; for the whole copy, some 40 ms. Changes A, X, Y, r0 and r1.
+; Copies half a character set, to or from the RAM under the I/O chips.
+; Changes A, X, Y, r0 and r1.
 ;
 ; @param A  the page it is at
 ; @param X  the page it goes to
 ; @param Y  0, or $FF to reverse each character
 ; ------------------------------------------------------------------------
+        .assert <CHARSET = 0 && <UNDER_CHARS = 0 && <(8 * REVERSED) = 0, error, "whole pages are copied"
 chars_copy:
         sta     r0 + 1
         stx     r1 + 1
-        sty     @flip + 1
-        jsr     nmi_hold
-        ldy     #<CHARSET
-        sty     r0
-        sty     r1
-        ldx     #>(8 * REVERSED)        ; its pages
-@byte:
-        php
-        sei
-        dec     CPU_PORT                ; BANK_IO to BANK_RAM
-        lda     (r0),y
-@flip:
-        eor     #0                      ; written above
-        sta     (r1),y
-        inc     CPU_PORT
-        plp
-        iny
-        bne     @byte
-        inc     r0 + 1
-        inc     r1 + 1
-        dex
-        bne     @byte
-        jmp     nmi_free
-
-        .assert <CHARSET = 0 && <KEPT_CHARS = 0, error, "whole pages are copied"
+        lda     #0
+        sta     r0
+        sta     r1
+        ldx     #>(8 * REVERSED)
+        jmp     under_copy
 
 ; ------------------------------------------------------------------------
 ; Blanks the screen under the menu bar, so that no cell shows a character

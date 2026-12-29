@@ -3,7 +3,8 @@
 ; (ext/reu.s) with a stand-in for the REU as test_swap's: 6 units of
 ; plain memory at FAKE, 5 of them free.
 ;
-; First without the KEXT, then with it: a new one replaces the old one
+; First without the KEXT, in the RAM under the I/O chips (the simulator
+; has no chips over it), then with it: a new one replaces the old one
 ; only when it is done; its header, the program's name in it; too large,
 ; and no room; one never done, and one left open, let go. With the KEXT:
 ; nothing of it in the heap between a copy and a paste, the units it
@@ -15,15 +16,16 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: clip shared memory kext ../ext/reu zp
+; links: clip under shared memory kext ../ext/reu zp
 
         .include "memory.inc"
         .include "tag.inc"
         .include "xmem.inc"
         .include "app.inc"
         .include "clipboard.inc"
+        .include "under.inc"
 
-        .export _main, active_owner, slot_name_to_r1
+        .export _main, active_owner, slot_name_to_r1, nmi_hold, nmi_free
         .import _exit
         .import units, init_table, dma, entries
         .import mem_init, mem_new_block, mem_dispose_owner, mem_largest
@@ -43,6 +45,7 @@ TEST_HEAP       = $3400
 TEST_END        = $5C00
 OWNER           = 20            ; whoever fills the heap or the REU
 APP             = OWNER_FIRST_APP + 1 ; the active application
+LARGEST         = UNDER_CLIP_SIZE - 1 - CL_DATA ; the most data that fits there
 
 REU_C64         = $DF02
 REU_REU         = $DF04
@@ -232,15 +235,53 @@ _main:
 
         jsr     common
 
-        ; It stays in the heap between, unlocked: it may move.
+        ; Nothing of it is in the heap but while it is open.
         COPY    100, 0, 1
+        EXPECT_ROOM
+        PASTE   100, 0, 1
+        EXPECT_USED
+        EXPECT_LOCKED BF_LOCKED
+        PASTE   100, 0, 1               ; open already: the same one
+        jsr     clip_forget             ; left open: let go, and kept
+        EXPECT_ROOM
+        EXPECT_TYPE CLIP_TEXT
+
+        ; The largest that fits there, with nothing written round it; no
+        ; room to come back: it is kept, and opens once there is.
+        lda     #$A7
+        sta     UNDER_CLIP - 1
+        sta     UNDER_CLIP + UNDER_CLIP_SIZE
+        COPY    LARGEST - 200, 200, 21
+        EXPECT_ROOM
+        ldx     #0
+        lda     UNDER_CLIP - 1
+        EXPECT_AX $A7
+        ldx     #0
+        lda     UNDER_CLIP + UNDER_CLIP_SIZE
+        EXPECT_AX $A7
+        jsr     fill_heap
+        jsr     clip_open
+        EXPECT_CS
+        EXPECT_TYPE CLIP_TEXT
+        ldy     #OWNER
+        jsr     mem_dispose_owner
+        PASTE   LARGEST - 200, 200, 21
+        jsr     clip_close
+        EXPECT_ROOM
+
+        ; A byte more stays in the heap between, unlocked: it may move.
+        COPY    LARGEST + 1, 0, 23
         EXPECT_LOCKED 0
         EXPECT_USED
-        PASTE   100, 0, 1
+        PASTE   LARGEST + 1, 0, 23
         EXPECT_LOCKED BF_LOCKED
-        jsr     clip_forget             ; left open: let go, and kept
+        jsr     clip_forget
         EXPECT_LOCKED 0
-        EXPECT_TYPE CLIP_TEXT
+        PASTE   LARGEST + 1, 0, 23
+        COPY    30, 0, 25               ; and a small one goes out again
+        EXPECT_ROOM
+        PASTE   30, 0, 25
+        jsr     clip_close
         NEW     1, 0
         jsr     clip_done
 
@@ -254,7 +295,7 @@ _main:
         inc     entries - 1
         COPY    100, 0, 3
         EXPECT_UNITS FREE_UNITS
-        EXPECT_USED
+        EXPECT_ROOM
 
         ; With the KEXT.
         jsr     clip_start
@@ -550,8 +591,11 @@ lock_of:
         rts
 
 ; ------------------------------------------------------------------------
-; The stand-ins for app.s.
+; The stand-ins for app.s and irq.s.
 ; ------------------------------------------------------------------------
+nmi_hold:
+nmi_free:
+        rts
 active_owner:
         lda     active
         rts

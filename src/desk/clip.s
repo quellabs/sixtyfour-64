@@ -4,8 +4,9 @@
 ; over (clip_done); only then does the old one go. Paste reads it where it
 ; lies (clip_open, clip_close).
 ;
-; With a memory KEXT it waits in expansion memory, and is in the C64 only
-; while it is open. Without one, or with that full, it stays in the C64.
+; With a memory KEXT it waits in expansion memory, and is in the heap only
+; while it is open. Without one it waits in the RAM under the I/O chips
+; (under.inc). Where there is no room for it, it stays in the heap.
 ;
 ; clip_type is 0 while clip_done is at work, so an application stopped in
 ; the middle of it (RUN/STOP+RESTORE) leaves an empty clipboard, not half
@@ -16,30 +17,33 @@
         .include "xmem.inc"
         .include "app.inc"
         .include "clipboard.inc"
+        .include "under.inc"
 
         .export clip_start, clip_new, clip_done, clip_open, clip_close
         .export clip_forget
 
         .importzp r0, r1, r2, r3
         .import mem_new_handle, mem_dispose_handle, mem_lock, mem_unlock
+        .import under_copy
         .import kext_find, active_owner, slot_name_to_r1
         .import clip_type               ; shared.s
 
         .segment "DATA"
 
 ; The KEXT's entries, their addresses written by clip_start. Without one
-; there is no room in it, and the others are not called.
+; these do the same with the RAM under the I/O chips.
         .assert XM_FREE = XM_ALLOC + 1 && XM_STASH = XM_ALLOC + 2 && XM_FETCH = XM_ALLOC + 3, error, "clip_start's order"
-xm_alloc:   jmp none
-xm_free:    jmp none
-xm_stash:   jmp none
-xm_fetch:   jmp none
+xm_alloc:   jmp under_alloc
+xm_free:    jmp no_room                 ; nothing to do: an rts
+xm_stash:   jmp under_stash
+xm_fetch:   jmp under_fetch
 XM_END      = * - xm_alloc
 
 ; Handles: a high byte of 0 is none.
-block:      .word 0             ; the clipboard's while it is in the C64
+block:      .word 0             ; the clipboard's while it is in the heap
 fresh:      .word 0             ; the new one's, from clip_new to clip_done
-place:      .word 0             ; its block in expansion memory; 0: none
+place:      .word 0             ; its block in expansion memory, or not
+                                ; 0 under the I/O chips; 0: none
 
         .segment "BSS"
 
@@ -87,8 +91,33 @@ clip_start:
 
         .segment "CODE"
 
-none:                                   ; the KEXT's entries without one
-        sec
+; ------------------------------------------------------------------------
+; The KEXT's entries without one (xmem.inc), for the one block of size
+; bytes that fits under the I/O chips.
+; ------------------------------------------------------------------------
+        .assert <UNDER_CLIP = 0 && <UNDER_CLIP_SIZE = 0, error, "whole pages"
+under_alloc:
+        lda     size + 1
+        cmp     #>UNDER_CLIP_SIZE       ; C set: too large
+        ldx     #1                      ; a place that is not 0
+        rts
+under_stash:
+        ldy     #>UNDER_CLIP
+        sty     r1 + 1
+        ldy     #0
+        sty     r1
+        jmp     under_copy
+under_fetch:
+        ldy     r0
+        sty     r1
+        ldy     r0 + 1
+        sty     r1 + 1
+        ldy     #>UNDER_CLIP
+        sty     r0 + 1
+        ldy     #0
+        sty     r0
+        jmp     under_copy
+
 no_room:                                ; clip_new's way out, C set
         rts
 
@@ -183,8 +212,8 @@ clip_new:
         rts
 
 ; ------------------------------------------------------------------------
-; Puts the new clipboard in the old one's place (jump table), and in
-; expansion memory when there is room. Without a new one it does nothing.
+; Puts the new clipboard in the old one's place (jump table), and out of
+; the heap when there is room. Without a new one it does nothing.
 ; Keeps self; changes r0 to r3.
 ; ------------------------------------------------------------------------
 clip_done:
@@ -247,8 +276,7 @@ no_clip:
         rts
 
 ; ------------------------------------------------------------------------
-; Opens the clipboard for reading (jump table), back from expansion memory
-; first. It stays where it is until clip_close. Keeps self; changes r0 to
+; Opens the clipboard for reading (jump table), back in the heap first. It stays where it is until clip_close. Keeps self; changes r0 to
 ; r3.
 ;
 ; @return A  the header, low byte (X high byte); C set when it is empty,
@@ -282,7 +310,7 @@ clip_forget:
 
 ; ------------------------------------------------------------------------
 ; Closes the clipboard again (jump table): its block may move from now on,
-; or goes when the clipboard is in expansion memory. Keeps self; changes
+; or goes when the clipboard has a place elsewhere. Keeps self; changes
 ; r0 to r3.
 ; ------------------------------------------------------------------------
 clip_close:
@@ -296,7 +324,7 @@ unlock:
         jmp     mem_unlock
 
 ; ------------------------------------------------------------------------
-; Gives the clipboard's block in the C64 back, if there is one.
+; Gives the clipboard's block in the heap back, if there is one.
 ; ------------------------------------------------------------------------
 drop_block:
         ldx     #block - block

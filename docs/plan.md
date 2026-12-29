@@ -322,14 +322,19 @@ system puts the screen and its character set in bank 3:
 **The RAM under the I/O chips** can only be reached with the chips banked
 out (`$01` = `$34`), with interrupts off for the moment, as the
 interrupt handler needs the chips. So it holds data the system copies in
-and out now and then, never code and nothing the interrupt touches:
+and out now and then, never code and nothing the interrupt touches. It is
+a cache that frees memory elsewhere, and nothing a program has to save is
+there alone (the user, 2026-12-29). Who has what (`src/include/under.inc`):
 
-- the save-under for menu boxes and their shadows, and for the outline
-  while a window is dragged;
-- the list of running applications;
-- the snapshots of swapped-out applications' windows that are on the
-  screen, while the REU is busy (step 9);
-- a cache of the last directory read from each drive.
+- `$D000`: the desktop's characters while a full-screen application runs
+  (*Full-screen applications*);
+- `$D400`: a clipboard of less than 1 KB, without an REU (*The clipboard*);
+- `$D800` to `$DFFF`: free, meant for `FILER`'s listings.
+
+`under_copy` (`src/desk/under.s`) copies to and from it. It has the chips
+out for a byte at a time, some 30 cycles, so an interrupt is hardly late;
+the NMI is held off (`nmi_hold`) for the whole copy, some 40 ms for 1 KB, as
+its handler would take that RAM for the CIAs.
 
 The second part of the system, at `$E000`, is code like the first; the
 VIC-II's bank 3 covers it too, but the VIC only shows what its registers
@@ -782,11 +787,7 @@ So an application may take the whole screen but the menu bar.
 - **The characters under the I/O chips** (built 2026-12-29): the first 128,
   1 KB, at `$D000`; the reversed half is made from them. `FONT` is used at
   the start only (`desk.s`): before, its 695 bytes were held while the
-  application ran, and read from the disk when it started. `chars_copy`
-  (`src/desk/fullscreen.s`) has the chips out for a byte at a time, some 30
-  cycles, so an interrupt is hardly late; the NMI is held off (`nmi_hold`)
-  for the whole copy, some 40 ms, as its handler would take that RAM for
-  the CIAs. `DESKTOP` became 11 bytes shorter. Tests: `test_fullscreen`; in
+  application ran, and read from the disk when it started. Tests: `test_fullscreen`; in
   VICE `TAKEALL` ended by itself, by a BRK and by force, twice each, and
   `KLONDIKE` by its menu: all 256 characters, the colours and the sprites
   as before.
@@ -2131,7 +2132,15 @@ programs notice nothing:
   `clip_close` gives the block back.
 - **Copying again** needs room for the new one only, as the old one is not
   in the C64.
-- **Without an REU,** or with a full one, it stays in the C64 as above.
+- **With a full REU** it stays in the heap as above.
+- **Without an REU** one of less than 1 KB, header and all, waits in the RAM
+  under the I/O chips (built 2026-12-29), a larger one in the heap. `clip.s`
+  has four routines for it in place of the extension's entries, so the rest
+  is the same: opening it needs room in the heap, and without it Paste says
+  so and the clipboard is kept. `DESKTOP` is 46 bytes longer for this and
+  the full-screen characters together. In VICE, on the usual and the debug
+  build and with an REU: copied in `NOTEPAD`, pasted there and in one
+  started again, and nothing of it in the heap between.
 
 The REU is lent in units of 4 KiB, so a small clipboard takes a whole one:
 of the 32 in the smallest REU that is no loss. A program still needs room

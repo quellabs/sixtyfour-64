@@ -10,7 +10,7 @@
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: fullscreen ../tests/overlay
+; links: fullscreen under ../tests/overlay
 
         .include "hw.inc"
 
