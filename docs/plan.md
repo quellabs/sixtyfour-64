@@ -1537,7 +1537,7 @@ next block while it sends one. The system and the extensions then load
 in about 20 seconds instead of 60; other drives (1581, SD2IEC) are read
 over the standard serial bus. Read through the DOS's job queue, a block still often
 waits a turn of the disk; a reader of its own in the drive would gain
-more.
+more (*Reading sectors without the DOS*).
 
 SYSTEM is packed with exomizer (Magnus Lind's, the user's suggestion;
 a simpler packer of our own saved 14% against exomizer's 36%):
@@ -3109,8 +3109,72 @@ Done after 7h was moved (user's choice, 2026-12-19).
   instead of 35. Each file still costs about 1.2 s to find, and each
   block about 240 ms, more than a turn of the disk. The 1541 reads ahead
   in its interrupt, which waits for the sector, so it sends nothing
-  meanwhile. A reader of the drive's own (*The boot loader*) is the next
-  gain. IEC.KXT grew from 1.6 to 3.3 KB on disk.
+  meanwhile. Reading the sectors without the DOS is the next gain (below).
+  IEC.KXT grew from 1.6 to 3.3 KB on disk.
+
+### Reading sectors without the DOS
+
+(Planned 2026-12-29, not begun.) The drive program (`ext/fastdrive.inc`)
+finds a file, follows its blocks and sends them itself, but has the DOS
+read each sector, through the job queue (`JOB_READ`). It is to read them
+itself, on drives that run a 1541's DOS.
+
+**Why.** The adventure game's second room, a dithered picture, is 27
+blocks. In VICE (PAL, 1541, measured 2026-12-29) the screen is black for
+9.6 s: some 2 s before the first data comes, 5.5 s of reading and 2 s of
+unpacking and drawing. The first room, 8 blocks, takes 4.5 s, so a block
+more costs some 0.27 s, unpacking included. A turn of the disk is 0.2 s. The
+game aims at 7 s a room. Every program and library read from a 1541 gains
+too.
+
+**Where the time goes.** The DOS reads in its interrupt, which waits for
+the sector to come by, and the drive sends nothing meanwhile. So reading
+ahead overlaps with sending only in part, and the next sector is often
+missed and comes a turn later.
+
+**First, without new code:** measure which part of each block is waiting,
+reading and sending, and try other distances between a file's sectors on
+the disk (c1541's interleave). If the next sector is just missed, a larger
+distance alone may gain much. It helps only disks the build writes, not
+files copied or saved by the DOS.
+
+**Then the reader:**
+
+- **It reads the sector as it passes,** with the drive's interrupt off, and
+  decodes it itself. The DOS still moves the head to another track, starts
+  the motor and finds the directory's track, so its care for bad disks
+  stays there. To be tried: running it as a job of the DOS (`$E0`, a
+  program in a buffer), which leaves motor and head to the DOS.
+- **The protocol on the bus stays,** so the C64's side (`READ_PAIRS`, the
+  waits for lines without a bad line) does not change.
+- **The sums are checked,** and a sector that fails is read again through
+  the DOS, with its own retries.
+- **What must keep working:** places, `d_skip`, stopping in the middle of a
+  file, noticing a changed disk, and saving after a fast load (the BAM).
+
+**Room is the difficulty.** The program is 482 of the 512 bytes it can
+have, and a sector as it is on the disk takes 325 bytes before it is
+decoded. The drive has 2 KB: two buffers hold blocks, two the program, and
+the last one the BAM, which the DOS is made to read again already. Whether
+that one can be used is to be found out: taking buffers from the DOS once
+damaged a disk (*Saving fast*). A longer program also takes longer to write
+into the drive, and the boot loader's first part, read by the KERNAL, has
+44 bytes free: a block more there makes the start later.
+
+**Expected** (an estimate, not measured): two blocks a turn, some 0.1 s
+each. The room would then take some 7 s instead of 9.6, and with less
+waiting for the first data perhaps less. If a trial does not come near 0.15 s
+a block, it is not worth its room.
+
+**Checks:** each byte compared with the disk, over all the disk's zones; a
+1541, 1541-II and 1571, PAL and NTSC; the mouse moving; sectors with
+errors; disks changed between files; saving, replacing and renaming after
+fast loads; the start's time before and after. Then real drives, where
+speed and head differ from VICE's.
+
+**Not covered: the 1581.** It gets the standard protocol, and the same room
+takes 19.3 s. It has another processor clock, disk controller and DOS, and
+needs a drive program of its own; no plan for it yet.
 
 ### Saving fast
 
