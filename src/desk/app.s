@@ -30,13 +30,14 @@
         .include "app.inc"
         .include "overlay.inc"
 
+JSR_ABS         = $20           ; a JSR's first byte
 STATUS_I        = %00000100     ; interrupts off, in a status on the stack
 
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
         .export add_text, cannot
-        .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
+        .export app_stop, app_break, app_tag_hi
         .export end_asked
         .export active_owner, slot_name_to_r1
 
@@ -51,7 +52,7 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .import use_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
         .import timer_forget, timers_free, full_end, full_owner
-        .import owner_end, hooks_end, seg_forget, clip_forget
+        .import owner_end, hooks_end, clip_forget
         .import pending, queue_flush, cursor_forget, reset_current
         .import desk_open, select_target, desk_shell, with_desktop
         .import pop_self, each_view, target_method  ; view.s, group.s
@@ -729,8 +730,6 @@ remove_app:
         jsr     remove_owned_views
         jsr     clip_forget
 
-        jsr     owner_slot
-        jsr     seg_forget
         ldy     owner
         jsr     owner_end
         jsr     owner_slot
@@ -1120,6 +1119,8 @@ system_broken:
 ; application cannot go on without the block, but that is no crash: it is
 ; ended, and a message box says why.
 ;
+; So does a wrong call of a segment (segments.s), with where its JSR ends.
+;
 ; @param A  where the BRK (or JSR) was, low byte (X high byte)
 ; ------------------------------------------------------------------------
 app_brk:
@@ -1135,6 +1136,18 @@ brk_byte:
         lda     $FFFF                   ; the byte at crash_at
         .assert STOP_FAULT = 0, error, "a BRK's byte is STOP_FAULT"
         beq     app_stop                ; a BRK: STOP_FAULT
+        cmp     #JSR_ABS
+        beq     @no_room
+        lda     crash_at                ; a segment's: where the JSR is
+        sec
+        sbc     #2
+        sta     crash_at
+        bcs     @fault
+        dec     crash_at + 1
+@fault:
+        lda     #STOP_FAULT
+        beq     app_stop                ; always
+@no_room:
         lda     #STOP_NO_ROOM
         ; fall through
 

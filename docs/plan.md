@@ -1143,7 +1143,7 @@ the directory.
   its code: the next read sets it up afresh, as a library's.
 - **Calling one:** a macro in the SDK, `SEG_CALL segment, entry`, is a
   `jsr seg_call` followed by the two numbers as bytes. `seg_call` (the
-  desktop's jump table) reads the segment in if it is not there, locks
+  kernel's jump table) reads the segment in if it is not there, locks
   it, calls the entry, unlocks it on the way back and returns behind
   the two bytes. A, X, Y, the carry and r0 to r3 pass through both
   ways, so an entry takes and gives arguments as any routine. Held this
@@ -1297,13 +1297,21 @@ Where it differs from the design above, this holds.
   In VICE (PAL), a segment of 3 blocks behind a program of 4: 1.1 s on a
   1541, by its place; 4.9 s on a 1581, reading over the program.
 
-### The desktop's part (built 2026-12-24)
+### The calls (built 2026-12-24, in the kernel since 2026-12-29)
 
-- **`src/desk/seg.s`:** `seg_call` (`SEG_CALL` in the SDK), `seg_hold`
-  and `seg_let_go`, the design's `seg_use` and `seg_release`, with the
-  segment in use counted for each application's slot. The application is
-  told by the return address (`mem_owner_of`, a walk of the heap's
-  blocks at each call).
+- **The kernel's part, `src/io/segments.s`:** `seg_call` (`SEG_CALL` in the
+  SDK), and `seg_hold`, the design's `seg_use`, and with A 0 its
+  `seg_release`. The program is told by the return address (`mem_owner_of`,
+  a walk of the heap's blocks at each call, and another for its tag). The
+  segment in use is the one of the program's that has users (`library.s`),
+  so nothing is kept for it, and nothing forgotten when a program ends.
+- **The desktop's, `src/desk/seg.s`:** `seg_read`, which the kernel calls
+  (`MAIN_SEGMENT`, the third entry of a main program's room) for a segment
+  that is not in memory, as only the main program can show the hourglass and
+  ask for the disk. It reads it with `lib_use`.
+- **Why there** (the user, 2026-12-29): segments are the system's, so they
+  are not a library a program names (built and taken out the same day). In
+  the kernel they take no room of the heap's.
 - **When a segment is read** the pointer is an hourglass, then the shape
   it was.
 - **The missing disk's box** has OK and Cancel, as `message_box` has no
@@ -1313,10 +1321,17 @@ Where it differs from the design above, this holds.
   `mem_lock` without room and a segment's failures all go through it.
 - **An application's segments** are the sources in the folder of its name
   in `apps`; `build.ps1` checks their numbers and joins them.
-- **Cost:** some 810 bytes of the desktop.
-- **Tests:** `test_seg`, with stand-ins. In VICE, an application with two
-  segments on a 1541 and a 1581; its file missing; a second segment
-  called while one is held; ended with one held.
+- **Cost:** 295 bytes of the kernel, which has 60 left, and 274 of the
+  desktop, which had 620. The kernel's jump table is full (71 entries): one
+  more needs the drive's status text (`status_text`, `dos.s`) elsewhere.
+- **Memory:** `DESKTOP` is 330 bytes smaller. The largest piece with `FILER`,
+  `CALC64` and `NOTEPAD` open: 6,827 before, 7,157 after.
+- **The debug build** has 18 bytes left in the kernel. Its allocator's own
+  part (`shake`, `memory.s`) went to where its checks are, at the heap's top.
+- **Tests:** `test_seg`, both parts, with stand-ins. In VICE on a 1541, on
+  the debug build too: two applications with two segments each, held, one
+  ended while the other goes on; a segment that calls itself; a second
+  segment called while one is held; the file missing, with OK and Cancel.
 
 ### CALC64's files as a segment (measured 2026-12-24, not done)
 
@@ -1353,8 +1368,7 @@ what can fail without loss.
 
 ### What it costs, and what it gains
 
-- **Costs:** in the desktop (not in the kernel's high area, which has
-  some 112 bytes left), `seg_call`, `seg_use`, `seg_release`, the check
+- **Costs:** in the kernel and the desktop, `seg_call`, `seg_use`, `seg_release`, the check
   of one segment in use, and the table of segments; in the libraries'
   code, the owner of an entry and `lib_app_data`; in the loader, the
   stamp check, in its high area, to be measured before building; in

@@ -1,35 +1,46 @@
-; Unit test of applications' segments (src/desk/seg.s) under sim65, with
-; stand-ins for the kernel's calls and the rest of the desktop: what goes
+; Unit test of the calls of segments: the kernel's part (src/io/segments.s)
+; and the desktop's (src/desk/seg.s) under sim65, with stand-ins for the
+; libraries, the heap and the rest of the desktop: what goes
 ; to an entry and comes back, one segment in use at a time, and what
 ; happens when one cannot be read.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: seg zp ../tests/overlay
+; links: segments seg zp ../tests/overlay
 
         .include "event.inc"
         .include "commands.inc"
         .include "o65.inc"
+        .include "memory.inc"
         .include "tag.inc"
         .include "segment.inc"
         .include "app.inc"
 
         .export _main
-        .export lib_find, lib_use, lib_release, mem_owner_of
+        .export lib_find, lib_use, let_go, slot_tag, slot_owner, users
+        .export mem_owner_of, first_block, next_block
         .export message_box, pointer_set, full_owner
-        .export app_tag_lo, app_tag_hi, app_brk, app_stop, app_break, crash_at
+        .export app_stop, app_break
+        .exportzp WIDGETS_MAX
         .export add_text, cannot
         .exportzp target, vector
-        .import _exit, seg_call, seg_hold, seg_let_go, seg_forget
+        .import _exit, seg_call, seg_hold, seg_read
         .importzp r0, r1, r2, r3, event
 
 SLOT            = 2
+WIDGETS_MAX     = 4
 
 .macro SEG_CALL segment, n
         jsr     seg_call
         .byte   segment, n
 .endmacro
+
+        .segment "ROOM"                 ; what the kernel calls of the desktop
+
+        .res    MAIN_BRK - MAIN_ROOM
+        jmp     app_brk
+        jmp     seg_read
 
         .segment "ZEROPAGE"
 
@@ -40,12 +51,10 @@ vector:     .res 2
 
 check:      .res 1
 got:        .res 5              ; A, X, Y, the flags, r3 + 1
-app_tag_lo: .res APPS_MAX
-app_tag_hi: .res APPS_MAX
 crash_at:   .res 2
 cannot:     .res 80             ; the message (app.s)
 stack:      .res 1
-users:      .res 4              ; by the segment's number
+users:      .res WIDGETS_MAX    ; by the segment's number, which is its slot
 finds:      .res 1
 boxes:      .res 1
 shapes:     .res 1
@@ -62,8 +71,24 @@ answer:     .byte CM_OK
 
         .segment "RODATA"
 
-tag:        .res TAG_SEGMENTS
-            .word table
+; The heap: a block of another's, a segment's code, a fixed block of the
+; program's, then its code.
+heap:       .word   HEADER
+            .byte   BK_HANDLE | BF_STAYS, OWNER_LIBRARY
+            .word   0
+            .word   BLOCK
+            .byte   BK_HANDLE | BF_STAYS, OWNER_FIRST_APP + SLOT
+            .word   0
+            .byte   "64", API_VERSION, KIND_SEGMENT
+BLOCK       = HEADER + 4
+            .word   HEADER
+            .byte   BK_FIXED, OWNER_FIRST_APP + SLOT
+            .word   0
+            .word   HEADER + 100
+            .byte   BK_HANDLE | BF_STAYS, OWNER_FIRST_APP + SLOT
+            .word   0
+tag:        .byte   "64", API_VERSION, KIND_APPLICATION, 1
+            .word   table
 table:      .res SG_DEVICE
             .byte 11, OWNER_FIRST_APP + SLOT
             .byte "PAINT", 0
@@ -74,6 +99,11 @@ expected:   .byte "Insert the disk with", KEY_RETURN, "PAINT", KEY_RETURN
 entries_1:  jmp     swap
             jmp     again
 entries_2:  jmp     swap
+
+; Each slot's: whose, and its segment's tag as far as its number.
+slot_owner: .byte   0, OWNER_FIRST_APP + SLOT, OWNER_FIRST_APP + SLOT, OWNER_FIRST_APP
+tags:       .res    TAG_LIBRARY
+            .byte   0, 1, 2, 3
 
         .segment "CODE"
 
@@ -93,10 +123,7 @@ _main:
         sta     check,x
         dex
         bpl     @clear
-        lda     #<tag
-        sta     app_tag_lo + SLOT
-        lda     #>tag
-        sta     app_tag_hi + SLOT
+        inc     users + 3               ; another program's, in use: no matter
 
         ; 1-8: the registers, the carry and r3 there and back; the segment
         ; taken and given back; it was read, so the pointer changed twice.
@@ -136,9 +163,11 @@ _main:
         EXPECT  users + 2, 1
         SEG_CALL 2, 0
         EXPECT  users + 2, 1
-        jsr     seg_let_go
+        lda     #0
+        jsr     seg_hold
         EXPECT  users + 2, 0
-        jsr     seg_let_go              ; once too often: nothing
+        lda     #0
+        jsr     seg_hold                ; once too often: nothing
 
         ; 16-18: another called meanwhile: stopped, at the JSR.
         lda     #2
@@ -159,8 +188,6 @@ _main:
         EXPECT  got, %00000010
 
         ; 19-20: forgotten, as its application ends: free for another.
-        ldx     #SLOT
-        jsr     seg_forget
         lda     #0
         sta     users + 2
         jsr     try
@@ -316,10 +343,44 @@ lib_use:
         clc
         rts
 
-lib_release:
-        jsr     check_name
+let_go:                                 ; the segment in slot X, A 0
+        cmp     #0
+        bne     @bad
         dec     users,x
         jmp     spoil
+@bad:
+        jmp     fail
+
+slot_tag:
+        txa
+        clc
+        adc     #<tags
+        sta     r0
+        lda     #>tags
+        adc     #0
+        sta     r0 + 1
+        lda     #$DD
+        sta     r1
+        clc
+        rts
+
+first_block:
+        lda     #<heap
+        sta     r0
+        lda     #>heap
+        sta     r0 + 1
+        rts
+next_block:
+        ldy     #0
+        lda     (r0),y
+        clc
+        adc     r0
+        sta     r0
+        bcc     @done
+        inc     r0 + 1
+@done:
+        clc
+        rts
 
 ; The name must have the application's tag; gives its number in X.
 check_name:
@@ -413,7 +474,13 @@ app_break:
         ldx     stack
         txs
         rts
-app_brk:
-        lda     #$EC
-        sta     check
-        jmp     fail
+app_brk:                                ; a fault: where the JSR ends
+        sec
+        sbc     #2
+        sta     crash_at
+        txa
+        sbc     #0
+        sta     crash_at + 1
+        lda     #STOP_FAULT
+        ldy     #OWNER_FIRST_APP + SLOT
+        jmp     app_stop

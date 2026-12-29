@@ -47,6 +47,7 @@
         .export lib_find, lib_use, lib_release, lib_users
         .export use_list, release_list, skip_name
         .export lib_end, seg_table
+        .export slot_owner, users, slot_tag, let_go, WIDGETS_MAX ; segments.s's
         .export r1_past_y               ; error.s's too
 
         .importzp r0, r1, r2

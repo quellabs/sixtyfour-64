@@ -19,7 +19,8 @@ names (`.\build.ps1 -Main <name>`, `DESKTOP` when not given), read from
 the system drive at start. Its tag (the `PROGRAM` macro) names a `boot`
 entry, called once it is read, a `run` entry, called once everything is
 started, and its room, which the kernel copies to `MAIN_ROOM`: first
-the two entries the kernel calls (`MAIN_NMI`, `MAIN_BRK`). When `run`
+the entries the kernel calls (`MAIN_NMI`, `MAIN_BRK`, and with segments
+`MAIN_SEGMENT`: `tag.inc`). When `run`
 returns, the kernel starts it again from the disk: all the memory from
 `OWNER_LIBRARY` on is given back first (the libraries' are
 `OWNER_LIBRARY`, the main program's own `OWNER_MAIN`; the desktop gives
@@ -498,6 +499,8 @@ the blocks of handles that are not locked ("Memory"):
 | `lib_use` **M** | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
 | `lib_release` | A/X the name | one user less; nothing for an application that does not have it |
 | `lib_users` | A/X the name | A how many users it has; C not in memory |
+| `seg_call` **M** (from `API_VERSION` 35) | `SEG_CALL segment, n`: a segment's entry ([Writing applications](applications.md), "Segments") | as the entry gives |
+| `seg_hold` **M** (from `API_VERSION` 35) | A a segment's number, or 0 | kept in memory, with its variables; 0: the one held no longer |
 | `use_list` **M** | r1 a list of names, X the drive to look on first | each taken into use (from there, else the system drive); C failed, A/X which, Y why: `O65_NO_ROOM` no memory for it, another `O65_` error, or 0 (not found, or no free slot) |
 | `release_list` | r1 a list of names | each given back |
 | `skip_name` | r1 a tag, Y where a name is in it | r1 past it |

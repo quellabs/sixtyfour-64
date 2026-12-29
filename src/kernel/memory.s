@@ -28,6 +28,7 @@
         .include "tag.inc"
         .include "xmem.inc"
 
+        .export first_block, next_block ; segments.s's too
         .export mem_init, mem_new_block, mem_dispose_block
         .export mem_new_handle, mem_new_code, mem_dispose_handle
         .export mem_reallocate, mem_set_size, mem_lock, mem_unlock
@@ -1793,6 +1794,8 @@ r0_from_best:
         rts
 
         .ifdef DEBUG
+        .segment "DEBUG"                ; where the kernel has room for it (debug.s)
+
 ; ------------------------------------------------------------------------
 ; The debug build's (docs/plan.md, "A build that shows mistakes"), before
 ; every allocation: all that may go goes, and every handle's block that
@@ -1923,8 +1926,6 @@ poison:
         bne     @tail                   ; always
 @done:
         rts
-
-        .segment "BSS"
 
 shake_at:   .res 2              ; shake's: the block looked at
 

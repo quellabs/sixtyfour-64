@@ -1,15 +1,8 @@
-; Segments of applications (docs/plan.md, "Segments"): seg_call calls an
-; entry of a segment of the application it is called from, reading it when
-; it is not in memory (lib_use, as a library, src/io/library.s); seg_hold
-; and seg_let_go keep one there, with its data, between calls.
-;
-; An application has one segment in use at a time, in a call or held: a
-; call of another meanwhile stops it, as a BRK does. The same one may be
-; called again (from a dialog it opened). One that cannot be read for want
-; of room ends the application; when its file is not there, a message box
-; asks for the disk.
-;
-; Whose code calls is told by the return address (mem_owner_of).
+; Reading a segment of an application (docs/plan.md, "Segments"), when a call
+; of one finds it is not in memory: the kernel's calls (src/io/segments.s)
+; come here for it. The pointer is an hourglass meanwhile. When its file is
+; not there, a message box asks for the disk; when there is no room, the
+; application is ended.
 
         .include "event.inc"
         .include "view.inc"
@@ -22,14 +15,13 @@
         .include "app.inc"
         .include "overlay.inc"
 
-        .export seg_call, seg_hold, seg_let_go, seg_forget
+        .export seg_read
 
         .importzp r0, r1, target, event, vector
-        .import lib_find, lib_use, lib_release, mem_owner_of
+        .import lib_use, mem_owner_of
         .import message_box, pointer_set, full_owner
         .import overlay                 ; overlay.s
-        .import add_text, cannot        ; app.s
-        .import app_tag_lo, app_tag_hi, app_brk, app_stop, app_break, crash_at
+        .import add_text, cannot, app_stop, app_break ; app.s
 
         .segment "RODATA"
 
@@ -39,238 +31,34 @@ second:     .byte KEY_RETURN, "in drive ", 0
 
         .segment "BSS"
 
-current:    .res APPS_MAX       ; each slot's segment in use, or 0
-count:      .res APPS_MAX       ; its calls under way, and seg_holds
-
-; The call being worked on; kept round ask's message box, as another
-; application may call one meanwhile.
         OVERLAY OV_SEG
-        OV      number, 1               ; the segment
-        OV      slot, 1                 ; the application's
-        OV      return, 2               ; where it was called: the JSR's last byte
-CALL        = 4                 ; these three's bytes
-        OV      entries, 2              ; the segment's entry table, once taken
-        OV      name, 3                 ; the segment's name (SEGMENT_NAME)
+        OV      name, 4                 ; the segment's (SEGMENT_NAME: 3; ask keeps 4)
         OVERLAY_END OV_TIMER
-
 
         OVERLAY OV_SHAPE
         OV      kept_shape, 63          ; the pointer's shape while one is read
         OVERLAY_END OV_ROOM_END
 
-        .segment "CODE"
-
-; Puts r0 to r3 on the stack, and takes them back. Change A and X.
-.macro PUSH_REGISTERS
-        .local  byte
-        ldx     #7
-byte:
-        lda     r0,x
-        pha
-        dex
-        bpl     byte
-.endmacro
+        .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Calls an entry of a segment (jump table; the SDK's SEG_CALL): two bytes
-; follow the JSR, the segment's number and the entry's. A, X, Y, the flags
-; and r0 to r3 go to the entry and come back from it as they are.
-; ------------------------------------------------------------------------
-seg_call:
-        ; Room under the registers for what is returned to: the entry,
-        ; then after, then the slot for that.
-        pha
-        pha
-        pha
-        pha
-        pha
-        php
-        pha
-        txa
-        pha
-        tya
-        pha
-        PUSH_REGISTERS
-
-; What is on the stack then, from $0101 + S.
-S_ENTRY         = $0101 + 12
-S_AFTER         = S_ENTRY + 2
-S_SLOT          = S_AFTER + 2
-S_RETURN        = S_SLOT + 1
-
-        tsx
-        lda     S_RETURN,x
-        sta     return
-        sta     r0
-        clc
-        adc     #2                      ; it returns past the two bytes
-        sta     S_RETURN,x
-        lda     S_RETURN + 1,x
-        sta     return + 1
-        sta     r0 + 1
-        adc     #0
-        sta     S_RETURN + 1,x
-        ldy     #1
-        lda     (r0),y
-        sta     number
-        iny
-        lda     (r0),y
-        sta     S_ENTRY,x               ; its number for now
-        jsr     caller
-        tsx
-        lda     slot
-        sta     S_SLOT,x
-        jsr     take
-
-        ; The entry's JMP and after, each less 1 for an RTS.
-        tsx
-        lda     S_ENTRY,x
-        asl
-        adc     S_ENTRY,x               ; C clear: a number below 85
-        adc     entries
-        sta     S_ENTRY,x
-        lda     entries + 1
-        adc     #0
-        sta     S_ENTRY + 1,x
-        lda     S_ENTRY,x
-        bne     @low
-        dec     S_ENTRY + 1,x
-@low:
-        dec     S_ENTRY,x
-        lda     #<(after - 1)
-        sta     S_AFTER,x
-        lda     #>(after - 1)
-        sta     S_AFTER + 1,x
-back:
-        ldx     #0
-@byte:
-        pla
-        sta     r0,x
-        inx
-        cpx     #8
-        bne     @byte
-        pla
-        tay
-        pla
-        tax
-        pla
-        plp
-        rts
-
-; The entry returns here, the slot on the stack above where seg_call does.
-after:
-        sta     kept_a
-        php
-        pla
-        sta     kept_p
-        pla
-        sta     slot
-kept_p = * + 1                          ; and its flags
-        lda     #0
-        pha
-kept_a = * + 1                          ; after's
-        lda     #0
-        pha
-        txa
-        pha
-        tya
-        pha
-        PUSH_REGISTERS
-        jsr     let_go
-        jmp     back
-
-; ------------------------------------------------------------------------
-; Keeps a segment of the application it is called from in memory (jump
-; table), reading it if need be, until seg_let_go is called as often: its
-; data stay as its calls leave them. Changes all registers and r0 to r3.
+; Reads a segment and takes it into use (the kernel's to call,
+; MAIN_SEGMENT). Returns only when it could: else the application is ended.
 ;
-; @param A  its number
+; @param A  its name (SEGMENT_NAME), low byte (X high byte)
+; @return A  its entry table, low byte (X high byte)
 ; ------------------------------------------------------------------------
-seg_hold:
-        sta     number
-        jsr     caller_of_us            ; leaves C clear
-        bcc     take                    ; always
+seg_read:
+        sta     r1
+        stx     r1 + 1
+        ldy     #2
+@name:
+        lda     (r1),y
+        sta     name,y
+        dey
+        bpl     @name
 
-; ------------------------------------------------------------------------
-; Lets go of the segment the application it is called from holds (jump
-; table). Changes all registers and r0 to r3.
-; ------------------------------------------------------------------------
-seg_let_go:
-        jsr     caller_of_us
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Ends one use of the segment slot has in use, if any.
-; ------------------------------------------------------------------------
-let_go:
-        ldx     slot
-        ldy     current,x
-        beq     @done
-        sty     number
-        dec     count,x
-        bne     @still
-        lda     #0
-        sta     current,x
-@still:
-        jsr     which
-        jmp     lib_release
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Forgets the segment an application that ends has in use.
-;
-; @param X  its slot
-; ------------------------------------------------------------------------
-seg_forget:
-        lda     #0
-        sta     current,x
-        sta     count,x
-        rts
-
-; ------------------------------------------------------------------------
-; Sets return and slot for the application that called the routine this is
-; called from; or for the address in return (caller). When that is in no
-; application, the system stops.
-; ------------------------------------------------------------------------
-caller_of_us:
-        tsx
-        lda     $0103,x                 ; past our own return address
-        sta     return
-        lda     $0104,x
-        sta     return + 1
-caller:
-        lda     return
-        ldx     return + 1
-        jsr     mem_owner_of
-        bcs     @not
-        sbc     #OWNER_FIRST_APP - 1    ; C clear: one more
-        cmp     #APPS_MAX
-        bcs     @not
-        sta     slot
-        rts
-@not:
-        lda     return
-        ldx     return + 1
-        jmp     app_brk
-
-; ------------------------------------------------------------------------
-; Takes segment number of the application in slot into use, reading it if
-; need be, and sets entries. Returns only when it could: else the
-; application is ended.
-; ------------------------------------------------------------------------
-take:
-        ldx     slot
-        lda     current,x
-        beq     @free
-        cmp     number
-        bne     @another
-@free:
-        jsr     which
-        jsr     lib_find
-        bcc     @use
-
-        ; To be read: the hourglass meanwhile, then the shape there was.
+@again:
         ldx     #63 - 1
 @keep:
         lda     POINTER_SPRITE,x
@@ -279,8 +67,13 @@ take:
         bpl     @keep
         lda     #POINTER_BUSY
         jsr     pointer_set
-        jsr     use
+        lda     #<name
+        ldx     #>name
+        jsr     lib_use
         php
+        pha
+        txa
+        pha
         tya
         pha
         lda     #<kept_shape
@@ -291,99 +84,53 @@ take:
         jsr     pointer_set
         pla
         tay
+        pla
+        tax
+        pla
         plp
-        jmp     @used
-@use:
-        jsr     use
-@used:
-        bcs     @failed
-        ldx     slot
-        lda     number
-        sta     current,x
-        inc     count,x
-        rts
+        bcc     done
 
-@failed:
         cpy     #O65_NO_ROOM
         beq     @no_room
         jsr     ask
-        beq     take
-        ldy     full_owner              ; no box opens then: said after it
+        beq     @again
+        lda     full_owner              ; no box opens then: said after it
         bne     @no_file
         jsr     owner_to_y
         jmp     app_break
-
-@another:
-        lda     #STOP_FAULT
-        .byte   $2C                     ; bit abs: skips the lda
 @no_room:
         lda     #STOP_NO_ROOM
-        .byte   $2C
+        .byte   $2C                     ; bit abs: skips the lda
 @no_file:
         lda     #STOP_NO_FILE
         pha
-        lda     return                  ; where the JSR is
-        sec
-        sbc     #2
-        sta     crash_at
-        lda     return + 1
-        sbc     #0
-        sta     crash_at + 1
         jsr     owner_to_y
         pla
         jmp     app_stop
 
 ; ------------------------------------------------------------------------
-; Has the kernel take the segment into use.
-;
-; @return entries  its entry table; C and Y as lib_use gives them
-; ------------------------------------------------------------------------
-use:
-        jsr     which
-        jsr     lib_use
-        sta     entries
-        stx     entries + 1
-        rts
-
-; ------------------------------------------------------------------------
-; Gives the segment's name, as the kernel's calls take it.
-;
-; @return A  the name, low byte (X high byte)
-; ------------------------------------------------------------------------
-which:
-        ldx     slot
-        lda     app_tag_lo,x
-        sta     name + 1
-        lda     app_tag_hi,x
-        sta     name + 2
-        lda     number
-        sta     name
-        lda     #<name
-        ldx     #>name
-        rts
-
-; ------------------------------------------------------------------------
-; Gives the owner in slot. Keeps X.
+; Gives the application whose segment it is, by its tag.
 ;
 ; @return Y  the owner
 ; ------------------------------------------------------------------------
 owner_to_y:
-        lda     slot
-        ora     #OWNER_FIRST_APP
+        lda     name + 1
+        ldx     name + 2
+        jsr     mem_owner_of
         tay
+done:
         rts
 
 ; ------------------------------------------------------------------------
 ; Asks for the disk with the application's file in a message box. Keeps
-; event, target, vector and the call worked on.
+; event, target, vector and name.
 ;
 ; @return Z  set when the user chose OK
 ; ------------------------------------------------------------------------
 ask:
-        ldx     slot
-        lda     app_tag_lo,x
+        lda     name + 1
         sta     r1
-        lda     app_tag_hi,x
+        lda     name + 2
         sta     r1 + 1
         ldy     #TAG_SEGMENTS
         lda     (r1),y
@@ -427,15 +174,15 @@ ask:
         sta     cannot + 2,x
 
         ; Kept on the stack: event, target and vector (which follows
-        ; it: deskzp.s), and the call, 4 bytes each.
-        .assert EVENT_SIZE = 4 && CALL = 4, error
+        ; it: deskzp.s), and name, 4 bytes each.
+        .assert EVENT_SIZE = 4, error
         ldx     #4 - 1
 @keep:
         lda     event,x
         pha
         lda     target,x
         pha
-        lda     number,x
+        lda     name,x
         pha
         dex
         bpl     @keep
@@ -451,7 +198,7 @@ ask:
         ldx     #0
 @back:
         pla
-        sta     number,x
+        sta     name,x
         pla
         sta     target,x
         pla

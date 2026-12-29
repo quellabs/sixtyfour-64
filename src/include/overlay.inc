@@ -26,7 +26,7 @@ OV_CONTROLS     = OV_DIALOG + 6         ; controls.s, cluster.s, input.s
 OV_CLUSTER      = OV_CONTROLS + 5
 OV_INPUT        = OV_CLUSTER + 1
 OV_SEG          = OV_INPUT + 3          ; seg.s
-OV_TIMER        = OV_SEG + 9            ; timer.s
+OV_TIMER        = OV_SEG + 4            ; timer.s
 OV_FULL         = OV_TIMER + 4          ; fullscreen.s
 OV_END          = OV_FULL + 3
 

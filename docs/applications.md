@@ -532,7 +532,7 @@ returned.
   r0 at them, the `DATA` first and then the `BSS`; read them with
   `(r0),y`, by offsets both sources include.
 - **The segment's own variables** last one call. `seg_hold` (A the
-  number) keeps it in memory with them until `seg_let_go`.
+  number) keeps it in memory with them until `seg_hold` with A 0.
 - **One segment in use at a time,** in a call or held: calling another
   meanwhile stops the application, with the error page. The same one may
   be called again, as from a dialog it has open.
@@ -582,8 +582,9 @@ are not locked. **R** marks one that may run the code of views, or of other
 programs: what is in `$70` to `$FF` is lost, and as that code may do
 anything, blocks may have moved too.
 
-**The desktop's** (`$0500`); its first two entries, `app_nmi` and
-`app_brk`, are the kernel's to call (RUN/STOP+RESTORE, a BRK):
+**The desktop's** (`$0500`); its first three entries, `app_nmi`, `app_brk` and
+`seg_read`, are the kernel's to call (RUN/STOP+RESTORE, a BRK, a segment to
+be read):
 
 | Entry | Takes | Gives |
 |---|---|---|
@@ -644,9 +645,5 @@ anything, blocks may have moved too.
 | `clip_done` | | the new one takes the old one's place |
 | `clip_open` **M** | | A/X the header, to read from; C empty, or no room |
 | `clip_close` | | read: it may move again |
-| **Segments** | | |
-| `seg_call` **R** | `SEG_CALL segment, n` | as the entry gives |
-| `seg_hold` **R** | A the segment's number | kept in memory, with its variables |
-| `seg_let_go` | | the one held no longer |
 | **The pointer** (from `API_VERSION` 8) | | |
 | `pointer_set` | A a `POINTER_` shape (`POINTER_OWN`: r1 its 63 bytes) | shown at once, until changed; changes A and X |

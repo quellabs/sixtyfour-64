@@ -95,10 +95,6 @@
         J       device_take             ; A a device: the extension starting serves it; C taken
         J       device_message          ; A a drive: A/X what it said at start; C none
 
-        ; Segments (src/io/library.s, segment.inc), from API_VERSION 20.
-        ; Otherwise they are used as libraries are: lib_use, lib_find and
-        ; lib_release take a segment's name (SEGMENT_NAME).
-
         ; The end of a program (src/kernel/owner.s).
         J       owner_end               ; Y an owner: all it has taken back: hooks, requests, segments, libraries, memory
 
@@ -119,3 +115,9 @@
         J       io_cancel               ; A/X a request: cancelled, no reply comes; X 0: all of the owner's in Y
         J       read_file               ; A/X a file block: the whole file read into its buffer, and its view told (CM_IO_DONE)
         J       write_file              ; A/X a file block: its buffer written as a whole file, and its view told (CM_IO_DONE)
+
+        ; Segments (src/io/segments.s, segment.inc), from API_VERSION 35,
+        ; each of the program it is called from. lib_use, lib_find and
+        ; lib_release take a segment's name (SEGMENT_NAME) too.
+        J       seg_call                ; SEG_CALL: the segment's and the entry's number follow the JSR
+        J       seg_hold                ; A a number: kept in memory, with its data; 0: the one held no longer

@@ -1,16 +1,18 @@
 ; The desktop's jump table's entries, in order (docs/plan.md, "The kernel
 ; on its own"): the main program DESKTOP's (src/tv, src/desk), each a JMP
-; at MAIN_ROOM + 3 * its number. The first two are the kernel's to call
-; (tag.inc's MAIN_NMI and MAIN_BRK). Entries are only ever added at the
+; at MAIN_ROOM + 3 * its number. The first three are the kernel's to call
+; (tag.inc's MAIN_NMI, MAIN_BRK and MAIN_SEGMENT). Entries are only ever added at the
 ; end, raising API_VERSION (tag.inc).
 ;
 ; Whoever includes this defines J: the desktop as a JMP to the routine
 ; (src/desk/room.s), an application (sixtyfour.inc) as the routine's
 ; address in the table.
 
-        ; The kernel's: RUN/STOP+RESTORE and a BRK (app.s).
+        ; The kernel's: RUN/STOP+RESTORE and a BRK (app.s), and a segment
+        ; to be read (seg.s).
         J       app_nmi
         J       app_brk
+        J       seg_read
 
         ; Views and groups (view.s, group.s, view.inc): each works on the
         ; view in self and keeps it, unless said otherwise.
@@ -90,12 +92,6 @@
 
         ; Full-screen applications (fullscreen.s), from API_VERSION 19.
         J       screen_take             ; A/X a FULL_WINDOW, Y the owner init got: the screen its own; C not (another has it)
-
-        ; Segments (seg.s, segment.inc), from API_VERSION 20; each works on
-        ; those of the application it is called from.
-        J       seg_call                ; SEG_CALL: the segment's and the entry's number follow the JSR
-        J       seg_hold                ; A a number: kept in memory, with its data
-        J       seg_let_go              ; the one held no longer
 
         ; The clipboard (clip.s, clipboard.inc), from API_VERSION 22; both
         ; calls of a pair within one event.

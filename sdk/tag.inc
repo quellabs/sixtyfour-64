@@ -9,7 +9,7 @@
 ; another 0. Write it with the EXTENSION, PROGRAM, APPLICATION, LIBRARY or
 ; WIDGET macro.
 
-API_VERSION     = 34            ; the jump tables' version this system has
+API_VERSION     = 35            ; the jump tables' version this system has
                                 ; (9: the kernel's mem_set_size; 11: mem_lock
                                 ; gives the address, mem_swappable; 12:
                                 ; device_take, device_message; 13: the
@@ -30,22 +30,29 @@ API_VERSION     = 34            ; the jump tables' version this system has
                                 ; IO_FULL; 32: write_file sends a
                                 ; DOS command, UNIT_DOS; 33:
                                 ; document_class, doc_open; 34:
-                                ; HOOK_FIRST, KIND_PLACED)
-API_OLDEST      = 20            ; the oldest it runs: 20 moved a program's
-                                ; fields after TAG_SEGMENTS
+                                ; HOOK_FIRST, KIND_PLACED; 35: seg_call
+                                ; and seg_hold are the kernel's,
+                                ; MAIN_SEGMENT)
+API_OLDEST      = 35            ; the oldest it runs: 35 moved the desktop's
+                                ; entries
 
 ; The main program's room (docs/plan.md, "The kernel on its own"): a
 ; fixed place for its entry table, which the kernel copies there from the
 ; tag (TAG_ROOM) when it loads it, and for what else of it must be at a
 ; fixed address (the desktop's class tables and draw buffer). Its first
-; two entries are the kernel's to call: RUN/STOP+RESTORE (MAIN_NMI, as an
+; three entries are the kernel's to call: RUN/STOP+RESTORE (MAIN_NMI, as an
 ; interrupt handler, C set: rti to go on, or nmi_later to be called
 ; again with C clear) and a BRK (MAIN_BRK: A/X where it was, the
-; stack started again; it never returns).
+; stack started again; it never returns). The third is for a segment to be read
+; (MAIN_SEGMENT: A/X its name, for lib_use, which it has to call and give
+; the answer of; it returns only with the segment, so when that cannot be
+; read it ends the program). A program that has none, nor runs others that
+; do, needs no such entry.
 MAIN_ROOM       = $0500
 MAIN_ROOM_SIZE  = $0300
 MAIN_NMI        = MAIN_ROOM
 MAIN_BRK        = MAIN_ROOM + 3
+MAIN_SEGMENT    = MAIN_ROOM + 6
 
 ; The system drive: the device number of the drive the system was booted
 ; from, as the boot loader found it (the KERNAL's last device, or 8 when
