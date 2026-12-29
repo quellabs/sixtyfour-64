@@ -778,7 +778,7 @@ So an application may take the whole screen but the menu bar.
   `tests/test_chess.s`, with the moves of four positions counted against
   the known numbers; in VICE clicks, dragging, promotion, a game to mate
   and the desktop afterwards, on PAL.
-- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 20 blocks; the shapes in
+- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 21 blocks; the shapes in
   `sokoban.inc`), user's request, 2026-12-29, on a branch of its own, for
   after the beta. Tiles of 2 by 2 characters on black paper, 20 by 11 of
   them under two rows of text. These touch the menu bar: a free row there
@@ -803,17 +803,24 @@ So an application may take the whole screen but the menu bar.
   The buffers went from 2,244 to 323 of bss and 512 of data: two
   moves to take back share a byte, and the shapes and `init`, needed once,
   lie where those moves go. A wall shows
-  only where it touches a free tile, so loose wall in five levels' drawings
+  only where it touches a free tile (marked once, `WALL`), so loose wall in five levels' drawings
   is not shown, and open corners in one are closed. Opening a level takes
   some 80 to 160 ms.
-  Steps slide (user's request, the same day), for 366 bytes; 5,079 in
-  memory now. Three sprites, the player's head and body and the crate, stand
-  in for their characters while a step lasts, 4 frames of 4 pixels; the
+  Steps slide (user's request, the same day), for 366 bytes. The crate
+  is a sprite while a step lasts, 4 frames of 4 pixels, the player always; the
   game waits those out with `frame_wait`, so it needs no frame hook, and
   keys wait in the queue. A key held walks on from the timer, 8 frames
   after its first step, not by the kernel's repeat; `key_down` tells when
   it was let go unseen, in a menu. Undo and Restart do not slide. Legs that
   walk would be one or two more shapes a way: not done.
+  The look is after two pictures of the user's (the same day): bricks in
+  light blue with a chequered shadow below and to the right, yellow crates
+  with an X, green when home, white goals, no dots on the floor, and a
+  player in four colours, a sprite for each. Multicolour characters are
+  out: they would take the menu bar's light blue for theirs, and the one
+  place to change the mode (`HOOK_FIRST`, the sixth row) is below the
+  board's top. The pictures' title, stripes, frame and mountains have no
+  room in the highest levels: not done. 5,243 bytes in memory.
 - **PAL or NTSC** (user's question, from this game's clock): the start
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half

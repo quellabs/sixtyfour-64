@@ -15,9 +15,11 @@
 ; black. The board (cells) is a row of bytes, STRIDE to a row. It has no
 ; rim: every level is closed, so nothing gets past its walls.
 ;
-; A step is a slide: sprites the shape of the player and the crate take
-; their characters' place, move in SLIDE_FRAMES frames, and give it back
-; (slide). Nothing else goes on in those; keys wait in the queue.
+; The player is sprites, one for each of his colours, over the floor's
+; characters. A step is a slide of SLIDE_FRAMES frames; a crate is a sprite
+; too while it is pushed (slide). Nothing else goes on in those; keys wait
+; in the queue. The board is out of reach of the menu bar's menu, which the
+; player would be in front of.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -47,10 +49,12 @@ BOARD_Y         = 2
 
 ; A tile. One that is not BLOCKED is floor, with a GOAL, a CRATE or both.
 ; What is outside the walls is BLOCKED as they are: a wall shows only where
-; it touches a free tile (draw_tile).
+; it touches a free tile (WALL). It casts a shadow on what is open below it
+; and to its right (draw_tile).
 GOAL            = %00000001
 CRATE           = %00000010
 PLAYER          = %01000000     ; in a level's data: the player's place
+WALL            = %00100000     ; BLOCKED and to be seen
 BLOCKED         = %10000000
 
 ; What a tile looks like, as the shapes have them: a free one as its GOAL
@@ -80,23 +84,32 @@ UNDO_SIZE       = 512           ; the moves that can be taken back, two to a
 UNDO_PAGES      = 4             ; byte: 1024
 HOLD_FRAMES     = 8             ; a key held so long goes on walking
 
-; The slide, and its sprites: the player's head and body, and the crate, a
-; block of 64 bytes each, where eight characters are that nothing here
-; shows. A sprite's place is kept in units of 4 pixels, UNIT.
+; The shadows, in the characters of T_FLOOR.
+SHADE_TOP       = SHAPE_FIRST
+SHADE_LEFT      = SHAPE_FIRST + 1
+SHADE_BOTH      = SHAPE_FIRST + 2
+SHADE_CORNER    = SHAPE_FIRST + 3
+
+; The slide, and the sprites: four for the player, from the first on, his
+; cap, face, shirt and trousers, and the crate; a block of 64 bytes each,
+; where eight characters are that nothing here shows. A sprite's place is
+; kept in units of 4 pixels, UNIT.
 SLIDE_FRAMES    = 4
 UNIT            = 4
-S_HEAD          = 1
-S_BODY          = 2
-S_CRATE         = 3
-S_PLAYER_BITS   = 1 << S_HEAD | 1 << S_BODY
+S_PLAYER        = 1
+S_CRATE         = 5
+S_PLAYER_BITS   = %00011110
 S_CRATE_BIT     = 1 << S_CRATE
-HEAD_SHAPE      = CHARSET + 8 * 200
-BODY_SHAPE      = CHARSET + 8 * 216
+CAP_SHAPE       = CHARSET + 8 * 128
+FACE_SHAPE      = CHARSET + 8 * 136
+SHIRT_SHAPE     = CHARSET + 8 * 200
+TROUSERS_SHAPE  = CHARSET + 8 * 216
+PLAYER_SHAPES   = CHARSET + 8 * (SHAPE_FIRST + 4 * T_PLAYER)   ; a way each
 CRATE_SHAPE     = CHARSET + 8 * 224
 SPRITE_X0       = 24            ; the screen's top left for sprites
 SPRITE_Y0       = 50
         .assert SLIDE_FRAMES * UNIT = 16, error, "a slide is one tile"
-        .assert HEAD_SHAPE .mod 64 = 0 && BODY_SHAPE .mod 64 = 0 && CRATE_SHAPE .mod 64 = 0, error
+        .assert CHARSET .mod 64 = 0, error
 
 ; The list of levels.
 PICK_Y          = 3             ; its first row
@@ -107,11 +120,12 @@ PICK_W          = 4             ; each so many cells
 READING         = 1
 WRITING         = 2
 
+COLOR_CYAN      = 3
+COLOR_PURPLE    = 4
 COLOR_GREEN     = 5
 COLOR_YELLOW    = 7
-COLOR_ORANGE    = 8
+COLOR_BROWN     = 9
 COLOR_LIGHTRED  = 10
-COLOR_DARKGREY  = 11
 COLOR_LIGHTGREEN = 13
 COLOR_LIGHTGREY = 15
 
@@ -180,7 +194,7 @@ init:
         lda     #<window
         ldx     #>window
         jsr     screen_take
-        bcs     no_screen
+        bcs     @no_screen
 
         jsr     sound_find
         jsr     make_shapes
@@ -195,6 +209,8 @@ init:
         lda     #<file
         ldx     #>file
         jmp     read_file
+@no_screen:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Makes the game's characters.
@@ -216,8 +232,10 @@ make_shapes:
         ldx     #63
         lda     #0
 @empty:
-        sta     HEAD_SHAPE,x
-        sta     BODY_SHAPE,x
+        sta     CAP_SHAPE,x
+        sta     FACE_SHAPE,x
+        sta     SHIRT_SHAPE,x
+        sta     TROUSERS_SHAPE,x
         sta     CRATE_SHAPE,x
         dex
         bpl     @empty
@@ -246,12 +264,14 @@ make_shapes:
         sta     VIC_SPR0_COLOR,x
         dex
         bne     @sprite
-no_screen:
         rts
 
 sprite_blocks:
-        .byte   <((HEAD_SHAPE - SCREEN) / 64), <((BODY_SHAPE - SCREEN) / 64), <((CRATE_SHAPE - SCREEN) / 64)
-sprite_inks: .byte COLOR_LIGHTRED, COLOR_LIGHTBLUE, COLOR_ORANGE
+        .byte   <((CAP_SHAPE - SCREEN) / 64), <((FACE_SHAPE - SCREEN) / 64)
+        .byte   <((SHIRT_SHAPE - SCREEN) / 64), <((TROUSERS_SHAPE - SCREEN) / 64)
+        .byte   <((CRATE_SHAPE - SCREEN) / 64)
+sprite_inks:
+        .byte   COLOR_PURPLE, COLOR_WHITE, COLOR_CYAN, COLOR_BROWN, COLOR_YELLOW
 
         .assert * - undo_moves <= UNDO_SIZE, lderror, "the start fits in the moves"
         .res    UNDO_SIZE - (* - undo_moves)
@@ -278,9 +298,12 @@ pick_deltas: .byte 1, <-1, PICK_ACROSS, <-PICK_ACROSS
 ; The tiles by their numbers in a level's data (soklevel.inc).
 tiles_in:   .byte 0, BLOCKED, CRATE, GOAL, PLAYER, CRATE | GOAL, PLAYER | GOAL
 
-; Each look's colour; the player's head has another (draw_tile).
-inks:       .byte COLOR_DARKGREY, COLOR_YELLOW, COLOR_ORANGE, COLOR_GREEN, COLOR_GREY
-            .res WAYS, COLOR_LIGHTBLUE
+; Each look's colour, the floor's its shadows'.
+inks:       .byte COLOR_LIGHTBLUE, COLOR_WHITE, COLOR_YELLOW, COLOR_GREEN, COLOR_LIGHTBLUE
+
+; The shadow on a tile, by the walls next to it: the one above (1), to the
+; left (2) and between those (4).
+shades:     .byte ' ', SHADE_TOP, SHADE_LEFT, SHADE_BOTH, SHADE_CORNER, SHADE_TOP, SHADE_LEFT, SHADE_BOTH
 
 ; A tile's cells.
 corners:    .byte 0, 1, COLUMNS, COLUMNS + 1
@@ -675,7 +698,7 @@ go:
         and     #CRATE
         beq     @push
 @turn:
-        jmp     draw_move
+        jmp     show_player
 @over:
         rts
 
@@ -766,58 +789,26 @@ step_sound:
 
 ; ------------------------------------------------------------------------
 ; Shows a move that was made in cells: the player goes from rear to front,
-; and with PUSHED in way a crate from front to beyond. The sprites begin
-; and end on characters of the same shape, so that it does not matter when
+; and with PUSHED in way a crate from front to beyond. Its sprite begins
+; and ends on characters of the same shape, so that it does not matter when
 ; in a frame one takes the other's place.
 ; ------------------------------------------------------------------------
 slide:
-        lda     face                    ; the player's shape: his characters',
-        asl     a                       ; 32 bytes
-        asl     a
-        asl     a
-        asl     a
-        asl     a
-        tax
-        ldy     #0
-@row:
-        .repeat 2, n
-        lda     CHARSET + 8 * (SHAPE_FIRST + 4 * T_PLAYER + n),x
-        sta     HEAD_SHAPE + n,y
-        lda     CHARSET + 8 * (SHAPE_FIRST + 4 * T_PLAYER + 2 + n),x
-        sta     BODY_SHAPE + 24 + n,y
-        .endrepeat
-        inx
-        iny
-        iny
-        iny
-        cpy     #24
-        bne     @row
-
+        jsr     show_player             ; still at rear, but turned
         ldx     front
+        stx     player
         ldy     #1
-        jsr     put_sprite
-        ldx     rear
-        ldy     #0
         jsr     put_sprite
         jsr     show_sprites
         lda     way
         cmp     #PUSHED
-        lda     #S_PLAYER_BITS
-        bcc     @on
-        lda     #S_PLAYER_BITS | S_CRATE_BIT
-@on:
-        ora     VIC_SPR_ENABLE
+        bcc     @walk
+        lda     VIC_SPR_ENABLE
+        ora     #S_CRATE_BIT
         sta     VIC_SPR_ENABLE
-
-        ldx     #$FF                    ; the tiles without them
-        stx     player
-        ldx     rear
+        ldx     front                   ; the tile without it
         jsr     draw_tile
-        ldx     front
-        jsr     draw_tile
-        lda     front
-        sta     player
-
+@walk:
         lda     #SLIDE_FRAMES
         sta     frames
 @frame:
@@ -841,7 +832,45 @@ slide:
 
         jsr     draw_move
         lda     VIC_SPR_ENABLE
-        and     #<~(S_PLAYER_BITS | S_CRATE_BIT)
+        and     #<~S_CRATE_BIT
+        sta     VIC_SPR_ENABLE
+        rts
+
+; ------------------------------------------------------------------------
+; Shows the player at his tile, looking the way he does.
+; ------------------------------------------------------------------------
+show_player:
+        lda     face                    ; his shape: 32 bytes
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        tax
+        ldy     #0
+@row:
+        .repeat 2, n
+        lda     PLAYER_SHAPES + 8 * n,x
+        sta     CAP_SHAPE + n,y
+        lda     PLAYER_SHAPES + 8 * n + 4,x
+        sta     FACE_SHAPE + 3 * 4 + n,y
+        lda     PLAYER_SHAPES + 8 * n + 16,x
+        sta     SHIRT_SHAPE + 3 * 8 + n,y
+        lda     PLAYER_SHAPES + 8 * n + 20,x
+        sta     TROUSERS_SHAPE + 3 * 12 + n,y
+        .endrepeat
+        inx
+        iny
+        iny
+        iny
+        cpy     #3 * 4
+        bne     @row
+        ldx     player
+        ldy     #0
+        jsr     put_sprite
+        jsr     show_sprites
+        lda     VIC_SPR_ENABLE
+        ora     #S_PLAYER_BITS
         sta     VIC_SPR_ENABLE
         rts
 
@@ -862,16 +891,18 @@ put_sprite:
 show_sprites:
         lda     places_y
         jsr     @line
-        sta     VIC_SPR0_Y + 2 * S_HEAD
-        sta     VIC_SPR0_Y + 2 * S_BODY
+        .repeat 4, n
+        sta     VIC_SPR0_Y + 2 * (S_PLAYER + n)
+        .endrepeat
         lda     places_y + 1
         jsr     @line
         sta     VIC_SPR0_Y + 2 * S_CRATE
         ldy     #0                      ; the ninth bits
         lda     places_x
         jsr     @pixel
-        sta     VIC_SPR0_X + 2 * S_HEAD
-        sta     VIC_SPR0_X + 2 * S_BODY
+        .repeat 4, n
+        sta     VIC_SPR0_X + 2 * (S_PLAYER + n)
+        .endrepeat
         bcc     @crate
         ldy     #S_PLAYER_BITS
 @crate:
@@ -944,15 +975,15 @@ undo:
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Draws the three tiles of a move, and the numbers.
+; Draws what a move changed: the crate's two tiles, the player and the
+; numbers.
 ; ------------------------------------------------------------------------
 draw_move:
-        ldx     rear
-        jsr     draw_tile
         ldx     front
         jsr     draw_tile
         ldx     beyond
         jsr     draw_tile
+        jsr     show_player
         jmp     draw_counts
 
 ; Adds one to a counter, X from moves on.
@@ -1207,7 +1238,31 @@ load_level:
         dec     count
         bmi     @done
         jmp     @level
+
+        ; The walls to be seen: those around the free tiles.
 @done:
+        ldx     #CELLS - 1
+@free_tile:
+        lda     cells,x
+        bmi     @walls
+        stx     place
+        ldy     #7
+@around:
+        lda     place
+        clc
+        adc     deltas,y
+        tax
+        lda     cells,x
+        bpl     @no_wall
+        ora     #WALL
+        sta     cells,x
+@no_wall:
+        dey
+        bpl     @around
+        ldx     place
+@walls:
+        dex
+        bne     @free_tile
         rts
 
 ; Gets a number from a level's bits: A has a one as many bits from its top
@@ -1342,6 +1397,9 @@ draw_all:
         .endrepeat
         dex
         bne     @cell
+        lda     VIC_SPR_ENABLE
+        and     #<~S_PLAYER_BITS
+        sta     VIC_SPR_ENABLE
         lda     state
         cmp     #PICKING
         beq     draw_list
@@ -1357,7 +1415,7 @@ draw_all:
         inx
         cpx     #CELLS
         bne     @tile
-        rts
+        jmp     show_player
 
 ; ------------------------------------------------------------------------
 ; Shows the list of levels.
@@ -1579,44 +1637,30 @@ tile_cell:
         rts
 
 ; ------------------------------------------------------------------------
-; Draws tile X, if it is not outside the walls.
+; Draws tile X, without the player. Outside the walls that is no more than
+; their shadows.
 ;
 ; @return index  the tile
 ; ------------------------------------------------------------------------
 draw_tile:
         stx     index
-        cpx     player
-        bne     @tile
-        lda     face
-        clc
-        adc     #T_PLAYER
-        bne     @look                   ; always
-@tile:
+        lda     #COLOR_LIGHTBLUE        ; the shadows'
+        sta     ink
         lda     cells,x
+        sta     look                    ; bit 7: outside
         bpl     @free
-        ldy     #7                      ; a wall touches a free tile
-@around:
-        lda     index
-        clc
-        adc     deltas,y
-        tax
-        lda     cells,x
-        bpl     @wall
-        dey
-        bpl     @around
-        rts
-@wall:
+        and     #WALL
+        beq     @open
         lda     #T_WALL
         bne     @look                   ; always
 @free:
         and     #GOAL | CRATE
+        beq     @open
 @look:
         sta     look
-
         lda     index
         jsr     tile_cell
         jsr     at
-
         ldx     look
         lda     inks,x
         sta     ink
@@ -1627,21 +1671,77 @@ draw_tile:
         ldx     #3
 @cell:
         ldy     corners,x
-        sta     (screen_ptr),y
-        pha
-        lda     ink
-        sta     (color_ptr),y
-        cpx     #2
-        bne     @next
-        lda     look                    ; on to the upper half: the player's
-        cmp     #T_PLAYER               ; head
-        bcc     @next
-        lda     #COLOR_LIGHTRED
-        sta     ink
-@next:
-        pla
+        jsr     put
         sec
         sbc     #1
         dex
         bpl     @cell
+        rts
+
+        ; Open: the walls it has a shadow from, as shades goes by. The first
+        ; column has none to its left (that is the row before's last).
+@open:
+        lda     #0
+        sta     kind
+        lda     index
+        jsr     tile_cell
+        cmp     left_x
+        php
+        jsr     at
+        lda     index
+        sec
+        sbc     #STRIDE
+        tax
+        plp
+        beq     @above
+        lda     cells - 1,x
+        jsr     wall_bit
+        ldy     index
+        lda     cells - 1,y
+        jsr     wall_bit
+@above:
+        lda     cells,x
+        jsr     wall_bit
+        ldx     kind
+        lda     shades,x
+        ldy     #0
+        jsr     put_shade
+        lda     kind
+        and     #1
+        tax
+        lda     shades,x
+        ldy     #1
+        jsr     put_shade
+        lda     kind
+        and     #2
+        tax
+        lda     shades,x
+        ldy     #COLUMNS
+        jsr     put_shade
+        lda     #' '
+        ldy     #COLUMNS + 1
+        ; fall through
+
+; Puts a shadow, A, in cell Y; outside no blank, which may lie past the
+; screen's edge.
+put_shade:
+        cmp     #' '
+        bne     put
+        bit     look
+        bmi     put_done
+; Puts character A in cell Y, in ink. Keeps A and X.
+put:
+        sta     (screen_ptr),y
+        pha
+        lda     ink
+        sta     (color_ptr),y
+        pla
+put_done:
+        rts
+
+; Takes a tile's WALL bit into kind, from below. Keeps X.
+wall_bit:
+        and     #WALL
+        cmp     #WALL
+        rol     kind
         rts

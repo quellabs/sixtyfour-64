@@ -4,7 +4,7 @@
 ; right: closed, one player, as many crates as goals, all of them together
 ; as the drawings have them, drawn within its rows; steps, pushes and what
 ; cannot be pushed; a level solved, and all of it taken back; more moves
-; than can be taken back; a step's slide, each frame of it; a key held, its
+; than can be taken back; the walls' shadows; a step's slide, each frame of it; a key held, its
 ; repeats, let go; the words; presses on the board do nothing; the list; the
 ; file read, written, refused; quitting while it is
 ; written; nothing written past the program.
@@ -130,6 +130,8 @@ _main:
         .endrepeat
         inx
         bne     @set
+        lda     #1                      ; the pointer's sprite alone
+        sta     VIC_SPR_ENABLE
         jsr     make_shapes
         ldx     #31
 @copy:
@@ -294,30 +296,55 @@ _main:
         KEY     'r'
         lda     #0
         sta     t_waits
-        lda     #$F1                    ; others' bits stay
+        lda     #$C1                    ; others' bits stay
         sta     VIC_SPR_ENABLE
         sta     VIC_SPR_XHI
         KEY     's'
         EXPECT  t_waits, SLIDE_FRAMES
-        EXPECT  VIC_SPR_ENABLE, $F1
-        EXPECT  VIC_SPR_XHI, $F1
-        EXPECT  t_on, $F1 | S_PLAYER_BITS
+        EXPECT  VIC_SPR_ENABLE, $C1 | S_PLAYER_BITS
+        EXPECT  VIC_SPR_XHI, $C1
+        EXPECT  t_on, $C1 | S_PLAYER_BITS
         EXPECT  t_x, 24 + 8 * (14 + 4)          ; at each frame's start
         EXPECT  t_y, 50 + 8 * (7 + 6)
         EXPECT  t_y + 1, 50 + 8 * (7 + 6) + 4
         EXPECT  t_y + 3, 50 + 8 * (7 + 6) + 12
         EXPECT  VIC_SPR0_Y + 2, 50 + 8 * (7 + 8)
-        EXPECT  VIC_SPR0_Y + 4, 50 + 8 * (7 + 8)
-        ldx     #7                      ; the head's shape is his characters'
-@shape:
+        EXPECT  VIC_SPR0_Y + 8, 50 + 8 * (7 + 8)
+        ldx     #15                     ; the shape: row X of 16, its left
+@shape:                                 ; half and its right one
         txa
+        and     #7
         sta     t_at
+        txa
+        and     #8
+        asl     a
+        ora     t_at
+        tay
+        lda     shape_copy,y
+        sta     t_crates
+        lda     shape_copy + 8,y
+        sta     t_goals
+        txa
+        and     #%1100
+        lsr     a
+        tay
+        lda     t_layers,y
+        sta     r0
+        lda     t_layers + 1,y
+        sta     r0 + 1
+        stx     t_at
+        txa
         asl     a
         adc     t_at
         tay
-        lda     HEAD_SHAPE + 1,y
-        cmp     shape_copy + 8,x
+        lda     (r0),y
+        cmp     t_crates
+        bne     @differs
+        iny
+        lda     (r0),y
+        cmp     t_goals
         beq     @same
+@differs:
         jmp     t_fail
 @same:
         dex
@@ -329,7 +356,7 @@ _main:
         EXPECT  player, 4 * STRIDE + 4
         KEY     'a'
         EXPECT  pushes, 1
-        EXPECT  t_on, $F1 | S_PLAYER_BITS | S_CRATE_BIT
+        EXPECT  t_on, $C1 | S_PLAYER_BITS | S_CRATE_BIT
         EXPECT  t_x, 24 + 8 * (14 + 8)
         EXPECT  t_x + 1, 24 + 8 * (14 + 8) - 4
         EXPECT  VIC_SPR0_X + 2 * S_CRATE, 24 + 8 * (14 + 4)
@@ -345,7 +372,7 @@ _main:
         sta     cells + STRIDE + 18
         KEY     'd'
         EXPECT  VIC_SPR0_X + 2, <(24 + 8 * (9 + 36))
-        EXPECT  t_high, $F1 | S_PLAYER_BITS | S_CRATE_BIT
+        EXPECT  t_high, $C1 | S_PLAYER_BITS | S_CRATE_BIT
         lda     #0
         jsr     new_level
 
@@ -695,37 +722,11 @@ t_drawn:
         dex
         bpl     @past
 
-        ; The one cell with the player's top left character.
-        lda     #<TABLE
-        sta     r0
-        lda     #>TABLE
-        sta     r0 + 1
-        lda     #1                      ; on the screen
-        sta     row
-@row:
-        ldy     #0
-@cell:
-        lda     (r0),y
-        cmp     #SHAPE_FIRST + 4 * (T_PLAYER + DOWN)
-        beq     @found
-        iny
-        cpy     #COLUMNS
-        bne     @cell
-        tya
-        clc
-        adc     r0
-        sta     r0
-        bcc     @page
-        inc     r0 + 1
-@page:
-        inc     row
-        lda     row
-        cmp     #ROWS + 1
-        bne     @row
-@bad:
-        jmp     t_fail
-@found:
-        sty     column
+        ; The player's sprites: on, over his tile.
+        lda     VIC_SPR_ENABLE
+        and     #S_PLAYER_BITS | S_CRATE_BIT
+        cmp     #S_PLAYER_BITS
+        bne     @bad
         lda     player
         ldx     top_y
 @down:
@@ -738,11 +739,147 @@ t_drawn:
 @across:
         asl     a
         adc     left_x
-        cmp     column
+        sta     column
+        txa
+        asl     a
+        asl     a
+        asl     a
+        adc     #50
+        cmp     VIC_SPR0_Y + 2 * S_PLAYER
         bne     @bad
-        cpx     row
+        lda     column                  ; * 8 + 24, 9 bits
+        clc
+        adc     #3
+        asl     a
+        asl     a
+        asl     a
+        php
+        cmp     VIC_SPR0_X + 2 * S_PLAYER
+        bne     @bad_php
+        lda     VIC_SPR_XHI
+        and     #S_PLAYER_BITS
+        cmp     #1                      ; C: one is set
+        lda     #0
+        rol     a
+        sta     t_at
+        plp
+        lda     #0
+        rol     a
+        cmp     t_at
         bne     @bad
+        jmp     t_shaded
+@bad_php:
+        plp
+@bad:
+        jmp     t_fail
+
+; ------------------------------------------------------------------------
+; Fails unless each tile's upper left cell shows what it should, worked out
+; anew from cells: a wall where one touches a free tile, a shadow under and
+; to the right of those, blank else; and nothing past the level.
+; ------------------------------------------------------------------------
+t_shaded:
+        ldx     #0
+@tile:
+        stx     t_at
+        txa
+        jsr     tile_cell
+        cpx     #ROWS + 1               ; past the screen's last row
+        bcs     @next
+        cmp     #COLUMNS
+        bcs     @next
+        jsr     at
+        ldx     t_at
+        jsr     t_shown
+        sta     t_goals                 ; what it should be
+        ldy     #0
+        lda     (screen_ptr),y
+        cmp     t_goals
+        bne     @bad
+@next:
+        ldx     t_at
+        inx
+        cpx     #CELLS
+        bne     @tile
         rts
+@bad:
+        jmp     t_fail
+
+; The character of tile X's upper left cell.
+t_shown:
+        lda     cells,x
+        bmi     @blocked
+        and     #GOAL | CRATE
+        beq     @open
+@look:
+        asl     a
+        asl     a
+        adc     #SHAPE_FIRST
+        rts
+@blocked:
+        jsr     t_wall
+        bcc     @open
+        lda     #T_WALL
+        clc
+        bne     @look
+@open:
+        lda     #0
+        sta     t_home
+        ldx     t_at
+        txa                             ; above
+        sec
+        sbc     #STRIDE
+        bcc     @left
+        pha
+        tax
+        jsr     t_wall
+        rol     t_home
+        pla
+        jsr     t_left                  ; the corner
+        rol     t_home
+@left:
+        lda     t_at
+        jsr     t_left
+        rol     t_home
+        ldy     t_home                  ; above, corner, left
+        lda     t_chars,y
+        rts
+; C set when the tile to the left of A, in its row, is a wall that shows.
+t_left:
+        tax
+        ldy     #0
+@column:
+        cmp     #STRIDE
+        bcc     @is
+        sbc     #STRIDE
+        bcs     @column
+@is:
+        cmp     #1
+        bcc     t_none
+        dex
+; C set when tile X is a wall with a free tile around it.
+t_wall:
+        lda     cells,x
+        bpl     t_no
+        stx     t_crates
+        ldy     #7
+@around:
+        lda     t_crates
+        clc
+        adc     deltas,y
+        tax
+        lda     cells,x
+        bpl     t_yes
+        dey
+        bpl     @around
+t_no:
+        clc
+t_none:
+        rts
+t_yes:
+        sec
+        rts
+t_chars:    .byte ' ', SHADE_LEFT, SHADE_CORNER, SHADE_LEFT, SHADE_TOP, SHADE_BOTH, SHADE_TOP, SHADE_BOTH
 
 ; Fails unless the board is as t_kept_cells has it.
 t_compare:
@@ -822,9 +959,9 @@ t_wait:                                 ; as the kernel's, keeps X and Y
         lda     t_waits
         and     #3
         tax
-        lda     VIC_SPR0_X + 2 * S_HEAD
+        lda     VIC_SPR0_X + 2 * S_PLAYER
         sta     t_x,x
-        lda     VIC_SPR0_Y + 2 * S_HEAD
+        lda     VIC_SPR0_Y + 2 * S_PLAYER
         sta     t_y,x
         lda     VIC_SPR_ENABLE
         sta     t_on
@@ -880,6 +1017,7 @@ t_quit:
 
 ; Level 1 after its first two moves, but for the last one.
 t_rest:     .byte "Wdddsawaassdwawdwwasdssddwasaw", 0
+t_layers:   .word CAP_SHAPE, FACE_SHAPE, SHIRT_SHAPE, TROUSERS_SHAPE
 ; Round to the right of the crate on the right.
 t_round:    .byte "dds", 0
 ; To under the crate on the left, and up against it once.
