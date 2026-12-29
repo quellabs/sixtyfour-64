@@ -2,7 +2,8 @@
 ; own. Push every crate onto a goal; a crate can only be pushed, one at a
 ; time.
 ;
-; The cursor keys, or W, A, S and D, walk and push. The mouse: a press on
+; The cursor keys, or W, A, S and D, walk and push, on and on while one is
+; held. The mouse: a press on
 ; a tile walks there by the shortest way, if there is one without pushing;
 ; a press on a crate beside the player pushes it. U or DEL takes a move
 ; back, R starts the level again, N and P go to the next and the previous
@@ -15,6 +16,10 @@
 ; A tile is 2 by 2 cells; a cell has one colour of its own and the paper's,
 ; black. The board (cells) is a row of bytes, STRIDE to a row. It has no
 ; rim: every level is closed, so nothing gets past its walls.
+;
+; A step is a slide: sprites the shape of the player and the crate take
+; their characters' place, move in SLIDE_FRAMES frames, and give it back
+; (slide). Nothing else goes on in those; keys wait in the queue.
 
         .include "sixtyfour.inc"
         .include "hw.inc"
@@ -78,7 +83,25 @@ PICKING         = 2             ; the list of levels is shown
 
 UNDO_SIZE       = 512           ; the moves that can be taken back, two to a
 UNDO_PAGES      = 4             ; byte: 1024
-WALK_FRAMES     = 4             ; between steps, walking to a press
+HOLD_FRAMES     = 8             ; a key held so long goes on walking
+
+; The slide, and its sprites: the player's head and body, and the crate, a
+; block of 64 bytes each, where eight characters are that nothing here
+; shows. A sprite's place is kept in units of 4 pixels, UNIT.
+SLIDE_FRAMES    = 4
+UNIT            = 4
+S_HEAD          = 1
+S_BODY          = 2
+S_CRATE         = 3
+S_PLAYER_BITS   = 1 << S_HEAD | 1 << S_BODY
+S_CRATE_BIT     = 1 << S_CRATE
+HEAD_SHAPE      = CHARSET + 8 * 200
+BODY_SHAPE      = CHARSET + 8 * 216
+CRATE_SHAPE     = CHARSET + 8 * 224
+SPRITE_X0       = 24            ; the screen's top left for sprites
+SPRITE_Y0       = 50
+        .assert SLIDE_FRAMES * UNIT = 16, error, "a slide is one tile"
+        .assert HEAD_SHAPE .mod 64 = 0 && BODY_SHAPE .mod 64 = 0 && CRATE_SHAPE .mod 64 = 0, error
 
 ; The list of levels.
 PICK_Y          = 3             ; its first row
@@ -119,7 +142,7 @@ queue           = buf_code
         .segment "DATA"
 
 window:     FULL_WINDOW window_class
-table:      VIEW table_class, 0, 0, COLUMNS, ROWS, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST
+table:      VIEW table_class, 0, 0, COLUMNS, ROWS, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_KEY_UP | EV_BROADCAST
 
 ; What is kept: a document of this application's, so that a double click
 ; on it starts the game. One bit for each level, 1 when it is solved, the
@@ -131,6 +154,10 @@ saved_level: .byte 0            ; the level to go on with
 solved:     .res (LEVELS + 7) / 8
 SOLVED_BYTES = (LEVELS + 7) / 8
 SAVED       = MARK + 1 + SOLVED_BYTES
+
+; The key held to walk: its number (EVENT_KEY), or NO_KEY.
+NO_KEY          = $FF
+held:       .byte NO_KEY
 
 ; Read at the start into found; from then on only written, from saved.
 file:       FILE_BLOCK 8, 'S', file_name, found, SAVED, table
@@ -195,8 +222,47 @@ make_shapes:
         sta     CHARSET + 8 * SHAPE_FIRST + 4 * SHAPES - 1,x
         dex
         bne     @shape
+
+        ; The sprites: empty but for the crate, all the while the same.
+        ldx     #63
+        lda     #0
+@empty:
+        sta     HEAD_SHAPE,x
+        sta     BODY_SHAPE,x
+        sta     CRATE_SHAPE,x
+        dex
+        bpl     @empty
+        ldy     #3 * 7
+        ldx     #7
+@row:
+        .repeat 4, n
+        lda     shapes + 8 * (4 * T_CRATE + n),x
+        sta     CRATE_SHAPE + 24 * (n / 2) + (n .mod 2),y
+        .endrepeat
+        dey
+        dey
+        dey
+        dex
+        bpl     @row
+        ldx     #S_CRATE
+@sprite:
+        txa
+        pha
+        jsr     sprite_take             ; only the pointer has one
+        pla
+        tax
+        lda     sprite_blocks - 1,x
+        sta     SPRITE_POINTERS,x
+        lda     sprite_inks - 1,x
+        sta     VIC_SPR0_COLOR,x
+        dex
+        bne     @sprite
 no_screen:
         rts
+
+sprite_blocks:
+        .byte   <((HEAD_SHAPE - SCREEN) / 64), <((BODY_SHAPE - SCREEN) / 64), <((CRATE_SHAPE - SCREEN) / 64)
+sprite_inks: .byte COLOR_LIGHTRED, COLOR_LIGHTBLUE, COLOR_ORANGE
 
         .assert * - undo_moves <= UNDO_SIZE, lderror, "the start fits in the moves"
         .res    UNDO_SIZE - (* - undo_moves)
@@ -208,6 +274,10 @@ file_name:  .byte "SOKOBAN.DAT", 0
 table_class:
         .word   draw_all, handle_event, view_set_state
         .word   view_change_bounds, valid, view_shutdown
+
+; How a sprite goes each way.
+steps_x:    .byte 1, <-1, 0, 0
+steps_y:    .byte 0, 0, 1, <-1
 
 ; From a tile to the 8 around it: first the next one each way.
 deltas:     .byte 1, <-1, STRIDE, <-STRIDE
@@ -312,6 +382,12 @@ column:     .res 1
 row:        .res 1
 bits:       .res 1              ; load_level's
 kind:       .res 1
+hold:       .res 1              ; frames until the key held walks on,
+held_way:   .res 1              ; and its way
+pressed:    .res 1              ; the key taken last
+places_x:   .res 2              ; slide's: where the player and the crate
+places_y:   .res 2              ; are, in UNITs from the screen's top left
+frames:     .res 1
 look:       .res 1              ; draw_tile's
 ink:        .res 1
 place:      .res 1              ; scratch
@@ -366,8 +442,17 @@ handle_event:
         ldy     event + EVENT_MODS      ; or the row
         sty     row
         cmp     #EV_KEY_DOWN
-        beq     key
-        ; fall through
+        bne     @no_key
+        jmp     key
+@no_key:
+        cmp     #EV_KEY_UP
+        bne     press
+        lda     event + EVENT_KEY
+        cmp     held
+        bne     no_key
+        lda     #NO_KEY
+        sta     held
+        rts
 
 ; ------------------------------------------------------------------------
 ; A press: on a level in the list, a word, or a tile.
@@ -429,6 +514,12 @@ key:
         tya
         and     #MOD_CBM
         bne     no_key
+        lda     event + EVENT_KEY
+        cmp     held
+        bne     @new
+        jmp     clear_event             ; it repeats: walk_on sees to it
+@new:
+        sta     pressed
         txa
         pha
         jsr     take_event
@@ -439,7 +530,9 @@ key:
 @code:
         ldx     state
         cpx     #PICKING
-        beq     pick_key
+        bne     @game
+        jmp     pick_key
+@game:
         cmp     #KEY_RETURN
         beq     on
         ldx     #0                      ; undo's
@@ -450,7 +543,7 @@ key:
         sbc     #KEY_RIGHT
         cmp     #WAYS
         bcs     no_key
-        jmp     go
+        jmp     go_key
 @letter:
         ora     #$20                    ; in small letters
         ldx     #KEYS - 1
@@ -481,6 +574,21 @@ go_down:
         .byte   $2C
 go_up:
         lda     #UP
+        ; fall through
+
+; ------------------------------------------------------------------------
+; A key that walks: a step now, more from walk_on while it is held.
+;
+; @param A  the way
+; ------------------------------------------------------------------------
+go_key:
+        sta     held_way
+        lda     pressed
+        sta     held
+        lda     #HOLD_FRAMES
+        sta     hold
+        jsr     start_timer
+        lda     held_way
         jmp     go
 
 ; ------------------------------------------------------------------------
@@ -489,7 +597,7 @@ go_up:
 ; ------------------------------------------------------------------------
 on:
         txa                             ; state
-        beq     no_key
+        beq     stay
 next:
         lda     level
         cmp     #LEVELS - 1
@@ -623,34 +731,13 @@ go:
 @all:
         ldx     #0
         jsr     count_up
-        lda     front
-        sta     player
-        jsr     draw_move
-
-        lda     #<s_step
-        ldx     #>s_step
-        ldy     way
-        cpy     #PUSHED
-        bcc     @play
-        ldy     left
-        beq     @solved
-        lda     #<s_push
-        ldx     #>s_push
-        ldy     beyond
-        pha
-        lda     cells,y
-        lsr     a
-        pla
-        bcc     @play
-        .assert GOAL = 1, error
-        lda     #<s_home
-        ldx     #>s_home
-@play:
-        jmp     play_effect
+        jsr     step_sound
+        jsr     slide
+        lda     left
+        bne     @over
 
         ; All are home: noted, and written to the file with the level to go
         ; on with.
-@solved:
         inc     state
         .assert SOLVED = PLAYING + 1, error
         ldx     level
@@ -667,6 +754,172 @@ go:
         PLAY_EFFECT s_solved
         jsr     save
         jmp     draw_words
+
+; ------------------------------------------------------------------------
+; Plays a move's sound, but the last one's, which has its own (go).
+; ------------------------------------------------------------------------
+step_sound:
+        lda     #<s_step
+        ldx     #>s_step
+        ldy     way
+        cpy     #PUSHED
+        bcc     @play
+        ldy     left
+        beq     @none
+        lda     #<s_push
+        ldx     #>s_push
+        ldy     beyond
+        pha
+        lda     cells,y
+        lsr     a
+        pla
+        bcc     @play
+        .assert GOAL = 1, error
+        lda     #<s_home
+        ldx     #>s_home
+@play:
+        jmp     play_effect
+@none:
+        rts
+
+; ------------------------------------------------------------------------
+; Shows a move that was made in cells: the player goes from rear to front,
+; and with PUSHED in way a crate from front to beyond. The sprites begin
+; and end on characters of the same shape, so that it does not matter when
+; in a frame one takes the other's place.
+; ------------------------------------------------------------------------
+slide:
+        lda     face                    ; the player's shape: his characters',
+        asl     a                       ; 32 bytes
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        tax
+        ldy     #0
+@row:
+        .repeat 2, n
+        lda     CHARSET + 8 * (SHAPE_FIRST + 4 * T_PLAYER + n),x
+        sta     HEAD_SHAPE + n,y
+        lda     CHARSET + 8 * (SHAPE_FIRST + 4 * T_PLAYER + 2 + n),x
+        sta     BODY_SHAPE + 24 + n,y
+        .endrepeat
+        inx
+        iny
+        iny
+        iny
+        cpy     #24
+        bne     @row
+
+        ldx     front
+        ldy     #1
+        jsr     put_sprite
+        ldx     rear
+        ldy     #0
+        jsr     put_sprite
+        jsr     show_sprites
+        lda     way
+        cmp     #PUSHED
+        lda     #S_PLAYER_BITS
+        bcc     @on
+        lda     #S_PLAYER_BITS | S_CRATE_BIT
+@on:
+        ora     VIC_SPR_ENABLE
+        sta     VIC_SPR_ENABLE
+
+        ldx     #$FF                    ; the tiles without them
+        stx     player
+        ldx     rear
+        jsr     draw_tile
+        ldx     front
+        jsr     draw_tile
+        lda     front
+        sta     player
+
+        lda     #SLIDE_FRAMES
+        sta     frames
+@frame:
+        jsr     frame_wait
+        ldy     face
+        ldx     #1
+@move:
+        lda     places_x,x
+        clc
+        adc     steps_x,y
+        sta     places_x,x
+        lda     places_y,x
+        clc
+        adc     steps_y,y
+        sta     places_y,x
+        dex
+        bpl     @move
+        jsr     show_sprites
+        dec     frames
+        bne     @frame
+
+        jsr     draw_move
+        lda     VIC_SPR_ENABLE
+        and     #<~(S_PLAYER_BITS | S_CRATE_BIT)
+        sta     VIC_SPR_ENABLE
+        rts
+
+; Puts sprite Y, 0 the player or 1 the crate, at tile X. Keeps Y.
+put_sprite:
+        txa
+        jsr     tile_cell
+        asl     a
+        sta     places_x,y
+        txa
+        asl     a
+        sta     places_y,y
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the sprites to their places.
+; ------------------------------------------------------------------------
+show_sprites:
+        lda     places_y
+        jsr     @line
+        sta     VIC_SPR0_Y + 2 * S_HEAD
+        sta     VIC_SPR0_Y + 2 * S_BODY
+        lda     places_y + 1
+        jsr     @line
+        sta     VIC_SPR0_Y + 2 * S_CRATE
+        ldy     #0                      ; the ninth bits
+        lda     places_x
+        jsr     @pixel
+        sta     VIC_SPR0_X + 2 * S_HEAD
+        sta     VIC_SPR0_X + 2 * S_BODY
+        bcc     @crate
+        ldy     #S_PLAYER_BITS
+@crate:
+        lda     places_x + 1
+        jsr     @pixel
+        sta     VIC_SPR0_X + 2 * S_CRATE
+        tya
+        bcc     @high
+        ora     #S_CRATE_BIT
+@high:
+        sta     place
+        php
+        sei                             ; the interrupt moves the pointer
+        lda     VIC_SPR_XHI
+        and     #<~(S_PLAYER_BITS | S_CRATE_BIT)
+        ora     place
+        sta     VIC_SPR_XHI
+        plp
+        rts
+@line:
+        asl     a
+        asl     a
+        adc     #SPRITE_Y0              ; C clear
+        rts
+@pixel:
+        clc
+        adc     #SPRITE_X0 / UNIT
+        asl     a
+        asl     a                       ; C: the ninth bit
+        rts
 
 ; ------------------------------------------------------------------------
 ; Takes the last move back.
@@ -933,7 +1186,8 @@ find_way:
         cpx     target_cell
         beq     walk_done               ; it stands there
         sta     walking
-        ldy     #WALK_FRAMES
+start_timer:
+        ldy     #1
         ; fall through
 
 ; ------------------------------------------------------------------------
@@ -950,19 +1204,20 @@ set_timer:
 take_event:
         jsr     clear_event
 stop_walk:
-        ldy     #0
-        lda     walking
+        ldy     #NO_KEY
+        sty     held
+        iny
+        .assert NO_KEY = $FF, error
         sty     walking
-        bne     set_timer
-walk_done:
-        rts
+        beq     set_timer               ; always
 
 ; ------------------------------------------------------------------------
-; The timer: the next step of the walk.
+; The timer: the next step of the walk to a press, or of a key held. A key
+; let go in a menu is seen by key_down only.
 ; ------------------------------------------------------------------------
 walk_on:
         lda     walking
-        beq     walk_done               ; ended with this one on its way
+        beq     @key
         ldx     player
         lda     cells,x
         and     #WAY
@@ -972,6 +1227,24 @@ walk_on:
         lda     player
         cmp     target_cell
         beq     stop_walk
+        rts
+@key:
+        lda     held
+        bmi     stop_walk
+        jsr     key_down
+        beq     stop_walk
+        lda     hold
+        sec
+        sbc     event + EVENT_INFO
+        beq     @on
+        bcs     @wait
+@on:
+        lda     held_way
+        jsr     go
+        lda     #0
+@wait:
+        sta     hold
+walk_done:
         rts
 
 ; ------------------------------------------------------------------------
@@ -1429,6 +1702,26 @@ at:
         rts
 
 ; ------------------------------------------------------------------------
+; Finds tile A's upper left cell. Keeps Y.
+;
+; @return A  its column
+; @return X  its row on the screen
+; ------------------------------------------------------------------------
+tile_cell:
+        ldx     top_y
+@row:
+        cmp     #STRIDE
+        bcc     @column
+        sbc     #STRIDE                 ; C set
+        inx
+        inx
+        bne     @row                    ; always
+@column:
+        asl     a
+        adc     left_x                  ; C clear
+        rts
+
+; ------------------------------------------------------------------------
 ; Draws tile X, if it is not outside the walls.
 ;
 ; @return index  the tile
@@ -1463,18 +1756,8 @@ draw_tile:
 @look:
         sta     look
 
-        ldx     top_y
         lda     index
-@row:
-        cmp     #STRIDE
-        bcc     @column
-        sbc     #STRIDE                 ; C set
-        inx
-        inx
-        bne     @row                    ; always
-@column:
-        asl     a
-        adc     left_x                  ; C clear
+        jsr     tile_cell
         jsr     at
 
         ldx     look

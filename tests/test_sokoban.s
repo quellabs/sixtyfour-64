@@ -4,7 +4,8 @@
 ; right: closed, one player, as many crates as goals, all of them together
 ; as the drawings have them, drawn within its rows; steps, pushes and what cannot be pushed; a level solved, and all of
 ; it taken back; more moves than can be taken back; the walk to a press; the
-; list; the words; the file read, written, refused; quitting while it is
+; list; a step's slide, each frame of it; a key held, its repeats, let go;
+; the words; the file read, written, refused; quitting while it is
 ; written; nothing written past the program.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
@@ -34,6 +35,14 @@ t_goals:    .res 1
 t_home:     .res 1
 t_at:       .res 1
 t_kept_cells: .res 256
+t_is_down:  .res 1              ; key_down's answer
+t_waits:    .res 1              ; slide's frames: how many,
+t_on:       .res 1              ; and at each one the sprites on,
+t_high:     .res 1
+t_x:        .res 4              ; and the player's place, of the last slide
+t_y:        .res 4
+shape_copy: .res 32             ; the player's shape downwards, before the
+                                ; moves are noted over it
 t_sum:      .res 2              ; the levels'
 
         .segment "CODE"
@@ -67,8 +76,16 @@ t_sum:      .res 2              ; the levels'
         sta     event + 3
         jsr     handle_event
 .endmacro
+; A key down and up again: its number any but NO_KEY.
 .macro KEY code
-        SEND    EV_KEY_DOWN, code, 0, 0
+        SEND    EV_KEY_DOWN, code, 0, 7
+        SEND    EV_KEY_UP, code, 0, 7
+.endmacro
+.macro HOLD code, key
+        SEND    EV_KEY_DOWN, code, 0, key
+.endmacro
+.macro TICK frames
+        SEND    EV_BROADCAST, CM_TIMER, frames, 0
 .endmacro
 ; A press on a cell of the table.
 .macro PRESS xx, yy
@@ -97,6 +114,9 @@ _main:
         dex
         bpl     @guard
         STAND_IN clear_event, t_clear
+        STAND_IN frame_wait, t_wait
+        STAND_IN key_down, t_down
+        STAND_IN sprite_take, t_take
         STAND_IN mul8, t_mul8
         STAND_IN timer_set, t_timer
         STAND_IN read_file, t_read
@@ -114,6 +134,13 @@ _main:
         inx
         bne     @set
         jsr     make_shapes
+        ldx     #31
+@copy:
+        lda     shapes + 32 * (T_PLAYER + DOWN),x
+        sta     shape_copy,x
+        dex
+        bpl     @copy
+        stx     t_is_down
         ldx     #KEPT - 1
 @kept:
         inc     t_check
@@ -270,11 +297,11 @@ _main:
         KEY     'r'
         QUIET
         TILE    1, 5                    ; from (2, 3)
-        EXPECT  t_frames, WALK_FRAMES
+        EXPECT  t_frames, 1
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         EXPECT  moves, 2
-        EXPECT  t_frames, WALK_FRAMES
+        EXPECT  t_frames, 1
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         EXPECT  t_frames, 0
         EXPECT  walking, 0
@@ -287,13 +314,14 @@ _main:
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         KEY     KEY_RIGHT               ; a key ends the walk
         EXPECT  walking, 0
+        TICK    1
         EXPECT  t_frames, 0
         KEY     'r'
         QUIET
         TILE    3, 4                    ; a crate at an angle
         SOUNDS  s_no_way
         TILE    2, 1                    ; a goal: walked to
-        EXPECT  t_frames, WALK_FRAMES
+        EXPECT  t_frames, 1
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         EXPECT  walking, 0
@@ -313,6 +341,102 @@ _main:
         TILE    5, 0                    ; outside
         EXPECT  walking, 0
         NO_SOUND
+
+        ; A step's slide: in level 1 from (2, 3) down to (2, 4).
+        KEY     'r'
+        lda     #0
+        sta     t_waits
+        lda     #$F1                    ; others' bits stay
+        sta     VIC_SPR_ENABLE
+        sta     VIC_SPR_XHI
+        KEY     's'
+        EXPECT  t_waits, SLIDE_FRAMES
+        EXPECT  VIC_SPR_ENABLE, $F1
+        EXPECT  VIC_SPR_XHI, $F1
+        EXPECT  t_on, $F1 | S_PLAYER_BITS
+        EXPECT  t_x, 24 + 8 * (14 + 4)          ; at each frame's start
+        EXPECT  t_y, 50 + 8 * (7 + 6)
+        EXPECT  t_y + 1, 50 + 8 * (7 + 6) + 4
+        EXPECT  t_y + 3, 50 + 8 * (7 + 6) + 12
+        EXPECT  VIC_SPR0_Y + 2, 50 + 8 * (7 + 8)
+        EXPECT  VIC_SPR0_Y + 4, 50 + 8 * (7 + 8)
+        ldx     #7                      ; the head's shape is his characters'
+@shape:
+        txa
+        sta     t_at
+        asl     a
+        adc     t_at
+        tay
+        lda     HEAD_SHAPE + 1,y
+        cmp     shape_copy + 8,x
+        beq     @same
+        jmp     t_fail
+@same:
+        dex
+        bpl     @shape
+
+        ; With a crate: right to left, at (3, 4) from (4, 4).
+        KEY     'r'
+        KEYS_OF t_round
+        EXPECT  player, 4 * STRIDE + 4
+        KEY     'a'
+        EXPECT  pushes, 1
+        EXPECT  t_on, $F1 | S_PLAYER_BITS | S_CRATE_BIT
+        EXPECT  t_x, 24 + 8 * (14 + 8)
+        EXPECT  t_x + 1, 24 + 8 * (14 + 8) - 4
+        EXPECT  VIC_SPR0_X + 2 * S_CRATE, 24 + 8 * (14 + 4)
+        EXPECT  VIC_SPR0_Y + 2 * S_CRATE, 50 + 8 * (7 + 8)
+
+        ; Past the 256th pixel: in level 119, whose player goes right there.
+        lda     #118
+        jsr     new_level
+        lda     #STRIDE + 17
+        sta     player
+        lda     #0
+        sta     cells + STRIDE + 17
+        sta     cells + STRIDE + 18
+        KEY     'd'
+        EXPECT  VIC_SPR0_X + 2, <(24 + 8 * (9 + 36))
+        EXPECT  t_high, $F1 | S_PLAYER_BITS | S_CRATE_BIT
+        lda     #0
+        jsr     new_level
+
+        ; A key held: a step, then none for a while, then one at each turn
+        ; until it is let go; its repeats are no steps of their own.
+        HOLD    's', 13
+        EXPECT  moves, 1
+        EXPECT  t_frames, 1
+        HOLD    's', 13
+        EXPECT  moves, 1
+        TICK    SLIDE_FRAMES
+        TICK    HOLD_FRAMES - SLIDE_FRAMES - 1
+        EXPECT  moves, 1
+        TICK    1
+        EXPECT  moves, 2
+        EXPECT  player, 5 * STRIDE + 2
+        TICK    4                       ; the wall
+        EXPECT  moves, 2
+        HOLD    'w', 9                  ; another: at once
+        EXPECT  moves, 3
+        SEND    EV_KEY_UP, 's', 0, 13   ; the first one up: no matter
+        TICK    200
+        EXPECT  moves, 4
+        TICK    4
+        EXPECT  moves, 5
+        SEND    EV_KEY_UP, 'w', 0, 9
+        TICK    4
+        EXPECT  moves, 5
+        EXPECT  t_frames, 0
+        HOLD    's', 13                 ; let go where it is not seen
+        lda     #0
+        sta     t_is_down
+        TICK    200
+        EXPECT  moves, 6
+        EXPECT  t_frames, 0
+        inc     t_is_down
+        HOLD    'u', 30                 ; what is no walk repeats as ever
+        HOLD    'u', 30
+        EXPECT  moves, 4
 
         ; The words.
         PRESS   34, 1
@@ -663,6 +787,11 @@ t_type:
         sta     event
         lda     #0
         sta     event + 2
+        lda     #7
+        sta     event + 3
+        jsr     handle_event
+        lda     #EV_KEY_UP
+        sta     event
         jsr     handle_event
         pla
         tay
@@ -700,6 +829,30 @@ t_found:
 ; ------------------------------------------------------------------------
 ; The stand-ins.
 ; ------------------------------------------------------------------------
+t_wait:                                 ; as the kernel's, keeps X and Y
+        txa
+        pha
+        lda     t_waits
+        and     #3
+        tax
+        lda     VIC_SPR0_X + 2 * S_HEAD
+        sta     t_x,x
+        lda     VIC_SPR0_Y + 2 * S_HEAD
+        sta     t_y,x
+        lda     VIC_SPR_ENABLE
+        sta     t_on
+        lda     VIC_SPR_XHI
+        sta     t_high
+        inc     t_waits
+        pla
+        tax
+        rts
+t_down:
+        lda     t_is_down
+        rts
+t_take:
+        clc
+        rts
 t_mul8:                                 ; A times X, as the kernel's
         sta     r3
         lda     #0
@@ -740,6 +893,8 @@ t_quit:
 
 ; Level 1 after its first two moves, but for the last one.
 t_rest:     .byte "Wdddsawaassdwawdwwasdssddwasaw", 0
+; Round to the right of the crate on the right.
+t_round:    .byte "dds", 0
 ; To under the crate on the left, and up against it once.
 t_corner:   .byte "saw", 0
 
