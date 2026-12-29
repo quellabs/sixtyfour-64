@@ -778,6 +778,22 @@ So an application may take the whole screen but the menu bar.
   `tests/test_chess.s`, with the moves of four positions counted against
   the known numbers; in VICE clicks, dragging, promotion, a game to mate
   and the desktop afterwards, on PAL.
+- **The fourth: `SOKOBAN`** (`apps/sokoban.s`, 28 blocks; the shapes in
+  `sokoban.inc`), user's request, 2026-12-29, on a branch of its own, for
+  after the beta. Tiles of 2 by 2 characters on black paper, 20 by 11 of
+  them under two rows of text. These touch the menu bar: a free row there
+  would cut 13 of the levels off at the bottom, so there is none (user's
+  choice). The levels (`soklevel.inc`, drawn as text
+  in the XSB form; 3 bits a tile in memory, 4.7 KB) are the 139 of David
+  W. Skinner's Microban that fit, of 155: he allows distribution with
+  credit, which the list of levels and the README give. Microban II to IV
+  have some 270 more that fit. Cursor keys or W, A, S, D; a click walks
+  the shortest way, or pushes the crate beside the player; Undo for 1024
+  moves. What is solved, and the level to go on with, is in `SOKOBAN.DAT`
+  on the system drive, read and written while the game goes on; Quit
+  waits until it is written (`valid`), and a file that could not be read
+  is never written over. Tests: `tests/test_sokoban.s`, every level too;
+  in VICE a level solved, saved and gone on with, on PAL and NTSC.
 - **PAL or NTSC** (user's question, from this game's clock): the start
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half

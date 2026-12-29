@@ -1,0 +1,712 @@
+; Unit test of Sokoban (apps/sokoban.s, assembled in whole), run under
+; sim65, with stand-ins for the desktop's and the kernel's routines. The
+; characters clear of the menu bar's and the texts'; every level read
+; right: closed, one player, as many crates as goals, drawn within its
+; rows; steps, pushes and what cannot be pushed; a level solved, and all of
+; it taken back; more moves than can be taken back; the walk to a press; the
+; list; the words; the file read, written, refused; quitting while it is
+; written; nothing written past the program.
+;
+; Exits with 0 when every check passes, or with the number of the first
+; check that failed.
+;
+; links: zp
+
+        .include "../apps/sokoban.s"
+        .include "sounds.inc"
+
+        .export _main
+        .import _exit
+
+        .segment "ROOM"         ; MAIN_ROOM: the desktop's jump table, then
+        .res    CLASS_TABLE + 12 * 16 - MAIN_ROOM       ; the classes
+
+        .segment "BSS"
+
+t_guard:    .res 16             ; right after the program's
+t_check:    .res 1
+t_frames:   .res 1              ; the timer's
+t_reads:    .res 1
+t_writes:   .res 1
+t_quits:    .res 1
+t_crates:   .res 1
+t_goals:    .res 1
+t_home:     .res 1
+t_at:       .res 1
+t_kept_cells: .res 256
+
+        .segment "CODE"
+
+.macro EXPECT address, value
+        inc     t_check
+        lda     address
+        cmp     #value
+        beq     :+
+        jmp     t_fail
+:
+.endmacro
+
+.macro STAND_IN entry, routine
+        lda     #$4C
+        sta     entry
+        lda     #<(routine)
+        sta     entry + 1
+        lda     #>(routine)
+        sta     entry + 2
+.endmacro
+
+.macro SEND type, b1, b2, b3
+        lda     #type
+        sta     event
+        lda     #b1
+        sta     event + 1
+        lda     #b2
+        sta     event + 2
+        lda     #b3
+        sta     event + 3
+        jsr     handle_event
+.endmacro
+.macro KEY code
+        SEND    EV_KEY_DOWN, code, 0, 0
+.endmacro
+; A press on a cell of the table.
+.macro PRESS xx, yy
+        SEND    EV_MOUSE_DOWN, xx, (yy) + 1, BUTTON_LEFT
+.endmacro
+; A press on a tile of level 1 (6 by 7).
+.macro TILE xx, yy
+        PRESS   14 + 2 * (xx), 6 + 2 * (yy)
+.endmacro
+.macro TELL
+        SEND    EV_BROADCAST, CM_IO_DONE, 0, 0
+.endmacro
+.macro KEYS_OF text
+        lda     #<(text)
+        ldx     #>(text)
+        jsr     t_type
+.endmacro
+
+_main:
+        lda     #0
+        sta     t_check
+        ldx     #15
+        lda     #$A5
+@guard:
+        sta     t_guard,x
+        dex
+        bpl     @guard
+        STAND_IN clear_event, t_clear
+        STAND_IN timer_set, t_timer
+        STAND_IN read_file, t_read
+        STAND_IN write_file, t_write
+        STAND_IN app_quit, t_quit
+        HEAR_SOUNDS
+
+        ; The characters: the menu bar's 20 and the texts' are not touched.
+        ldx     #0
+        lda     #$42
+@set:
+        .repeat 8, n
+        sta     CHARSET + n * $100,x
+        .endrepeat
+        inx
+        bne     @set
+        jsr     make_shapes
+        ldx     #KEPT - 1
+@kept:
+        inc     t_check
+        lda     t_kept,x
+        jsr     t_same_shape
+        dex
+        bpl     @kept
+        inc     t_check
+        lda     #126                    ; all of ASCII, for the texts
+@ascii:
+        jsr     t_same_shape
+        sec
+        sbc     #1
+        cmp     #31
+        bne     @ascii
+
+        ; Every level.
+        lda     #0
+        sta     level
+@level:
+        jsr     load_level
+        jsr     t_level
+        jsr     t_drawn
+        inc     level
+        lda     level
+        cmp     #LEVELS
+        bne     @level
+
+        ; The first: solved with the keys.
+        lda     #0
+        jsr     new_level
+        EXPECT  left, 1
+        EXPECT  state, PLAYING
+        ldx     #0
+@keep:
+        lda     cells,x
+        sta     t_kept_cells,x
+        inx
+        bne     @keep
+        QUIET
+        KEY     KEY_DOWN
+        SOUNDS  s_step
+        EXPECT  moves, 1
+        EXPECT  pushes, 0
+        KEY     KEY_LEFT
+        KEY     KEY_LEFT                ; against the wall: a turn
+        EXPECT  moves, 2
+        EXPECT  face, LEFT
+        KEYS_OF t_rest
+        EXPECT  state, PLAYING
+        EXPECT  moves, 32
+        QUIET
+        KEY     'w'
+        SOUNDS  s_solved
+        EXPECT  state, SOLVED
+        EXPECT  left, 0
+        EXPECT  moves, 33
+        EXPECT  pushes, 8
+        EXPECT  solved, 1
+        EXPECT  saved_level, 1
+        EXPECT  t_writes, 1
+        EXPECT  disk, WRITING
+        EXPECT  TABLE + COLUMNS, 'S'
+        KEY     'u'                     ; too late
+        EXPECT  moves, 33
+
+        ; Not to be quit until it is written.
+        lda     #CM_QUIT
+        jsr     valid
+        lda     #0
+        rol     a
+        sta     t_at
+        EXPECT  t_at, 1
+        EXPECT  t_quits, 0
+        TELL
+        EXPECT  t_quits, 1
+        EXPECT  disk, 0
+        lda     #0
+        sta     quitting
+        lda     #CM_QUIT
+        jsr     valid
+        lda     #0
+        rol     a
+        sta     t_at
+        EXPECT  t_at, 0
+
+        ; All of it taken back, as if it were not solved: as it began.
+        lda     #PLAYING
+        sta     state
+        ldx     #33
+@back:
+        txa
+        pha
+        KEY     'U'
+        pla
+        tax
+        dex
+        bne     @back
+        EXPECT  moves, 0
+        EXPECT  pushes, 0
+        EXPECT  left, 1
+        jsr     t_compare
+        KEY     KEY_DELETE              ; no more
+        EXPECT  moves, 0
+        EXPECT  moves + 1, 0
+
+        ; More than can be taken back: 1040 steps, 1024 back.
+        ldx     #0
+        stx     t_at
+        lda     #4
+        sta     t_crates
+@far:
+        KEY     's'
+        KEY     'w'
+        dec     t_at
+        bne     @far
+        dec     t_crates
+        bne     @far
+        EXPECT  moves + 1, 8            ; 2048
+        EXPECT  undos + 1, UNDO_PAGES
+        lda     #0
+        sta     t_at
+        lda     #5
+        sta     t_crates
+@near:
+        KEY     KEY_DELETE
+        dec     t_at
+        bne     @near
+        dec     t_crates
+        bne     @near
+        EXPECT  moves + 1, 4            ; 1024 left
+        EXPECT  moves, 0
+        EXPECT  undos + 1, 0
+        jsr     t_compare
+
+        ; A crate against a wall stays.
+        KEY     'r'
+        EXPECT  moves + 1, 0
+        KEYS_OF t_corner                ; the crate at (1, 3) up, off its
+        EXPECT  pushes, 1               ; goal
+        EXPECT  left, 2
+        KEY     'w'
+        EXPECT  moves, 4
+        EXPECT  pushes, 2
+        KEY     'w'                     ; against the wall no further
+        EXPECT  pushes, 2
+        EXPECT  moves, 4
+
+        ; Presses: a walk, a crate beside the player, one out of reach.
+        KEY     'r'
+        QUIET
+        TILE    1, 5                    ; from (2, 3)
+        EXPECT  steps, 3
+        EXPECT  t_frames, WALK_FRAMES
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0
+        EXPECT  steps, 1
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0
+        EXPECT  t_frames, 0
+        EXPECT  steps, 0
+        EXPECT  player, 5 * STRIDE + 1
+        EXPECT  moves, 3
+        TILE    1, 3                    ; a crate, not beside it
+        EXPECT  moves, 3
+        TILE    2, 3
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0
+        KEY     KEY_RIGHT               ; a key ends the walk
+        EXPECT  steps, 0
+        EXPECT  t_frames, 0
+        KEY     'r'
+        QUIET
+        TILE    3, 4                    ; a crate at an angle
+        SOUNDS  s_no_way
+        TILE    2, 1                    ; a goal: walked to
+        EXPECT  steps, 2
+        KEY     'r'
+        EXPECT  steps, 0
+        TILE    1, 3                    ; the crate beside it: to the wall
+        EXPECT  moves, 0
+        TILE    2, 3                    ; itself
+        EXPECT  steps, 0
+        QUIET
+        PRESS   0, 23                   ; off the level
+        PRESS   39, 2
+        TILE    0, 0                    ; a wall
+        TILE    5, 0                    ; outside
+        EXPECT  steps, 0
+        NO_SOUND
+
+        ; The words.
+        PRESS   34, 1
+        EXPECT  level, 1
+        PRESS   37, 1
+        EXPECT  level, 2
+        PRESS   38, 1
+        PRESS   33, 1
+        PRESS   0, 1
+        PRESS   34, 0
+        EXPECT  level, 2
+        PRESS   24, 1
+        EXPECT  level, 1
+        KEY     'P'
+        KEY     'p'
+        EXPECT  level, 0
+        KEY     'N'
+        EXPECT  level, 1
+
+        ; The list.
+        PRESS   16, 1
+        EXPECT  state, PICKING
+        EXPECT  chosen, 1
+        EXPECT  TABLE + PICK_Y * COLUMNS + 6, '>'
+        EXPECT  TABLE + PICK_Y * COLUMNS + 7, '2'
+        EXPECT  TABLE + PICK_Y * COLUMNS + 5, ' '
+        KEY     KEY_LEFT
+        KEY     KEY_LEFT
+        EXPECT  chosen, 0
+        EXPECT  TABLE + PICK_Y * COLUMNS + 6, ' '
+        EXPECT  TABLE + PICK_Y * COLUMNS + 2, '>'
+        KEY     KEY_UP
+        EXPECT  chosen, 0
+        KEY     KEY_DOWN
+        EXPECT  chosen, 10
+        KEY     KEY_STOP
+        EXPECT  state, PLAYING
+        EXPECT  level, 1
+        KEY     'l'
+        KEY     KEY_DOWN
+        KEY     KEY_RETURN
+        EXPECT  state, PLAYING
+        EXPECT  level, 11
+        KEY     'l'
+        PRESS   35, PICK_Y + 13         ; 139
+        EXPECT  level, 138
+        KEY     'l'
+        PRESS   36, PICK_Y + 13         ; 140: none
+        PRESS   0, PICK_Y + 14
+        PRESS   0, PICK_Y - 1
+        EXPECT  state, PICKING
+        KEY     KEY_RIGHT
+        EXPECT  chosen, 138
+        PRESS   4, PICK_Y + 1
+        EXPECT  level, 11
+        lda     #138
+        jsr     new_level
+        KEY     'n'                     ; after the last one the list
+        EXPECT  state, PICKING
+
+        ; The file: none yet, then one with some solved.
+        lda     #0
+        jsr     new_level
+        lda     #READING
+        sta     disk
+        lda     #IO_NO_FILE
+        sta     in_file + RQ_ERROR
+        TELL
+        EXPECT  disk, 0
+        EXPECT  unread, 0
+        EXPECT  level, 0
+        jsr     t_found
+        TELL
+        EXPECT  solved, 1
+        EXPECT  solved + 1, 0
+        EXPECT  solved + 7, 1
+        EXPECT  solved + 138, 1
+        EXPECT  level, 8
+        EXPECT  saved_level, 8
+        jsr     t_found                 ; one begun is left as it is
+        lda     #0
+        jsr     new_level
+        KEY     's'
+        TELL
+        EXPECT  level, 0
+        jsr     t_found                 ; another's file
+        lda     #0
+        jsr     new_level
+        inc     found
+        TELL
+        EXPECT  level, 0
+
+        ; Solved while it is read: written after, with what it said.
+        jsr     t_found
+        lda     #0
+        sta     solved + 7
+        sta     t_writes
+        jsr     save
+        EXPECT  t_writes, 0
+        TELL
+        EXPECT  t_writes, 1
+        EXPECT  solved + 7, 1
+        jsr     save                    ; twice more while it is written:
+        jsr     save                    ; once after it
+        EXPECT  t_writes, 1
+        TELL
+        EXPECT  t_writes, 2
+        TELL
+        EXPECT  t_writes, 2
+        EXPECT  disk, 0
+
+        ; It cannot be written: said in the list.
+        jsr     save
+        KEY     'l'
+        lda     #IO_DRIVE
+        sta     out_file + RQ_ERROR
+        TELL
+        EXPECT  failed, IO_DRIVE
+        EXPECT  TABLE + 21 * COLUMNS + 1, 'W'
+        KEY     'l'
+
+        ; It cannot be read: never written over.
+        lda     #0
+        sta     t_writes
+        lda     #READING
+        sta     disk
+        lda     #IO_DRIVE
+        sta     in_file + RQ_ERROR
+        TELL
+        jsr     save
+        EXPECT  t_writes, 0
+        EXPECT  disk, 0
+
+        ldx     #15
+        inc     t_check
+@guarded:
+        lda     t_guard,x
+        cmp     #$A5
+        bne     t_fail
+        dex
+        bpl     @guarded
+        lda     #0
+        tax
+        jmp     _exit
+
+t_fail:
+        lda     t_check
+        ldx     #0
+        jmp     _exit
+
+; Fails unless character A is as it was. Keeps A and X.
+t_same_shape:
+        pha
+        sta     r0
+        lda     #>CHARSET / 8
+        .repeat 3
+        asl     r0
+        rol     a
+        .endrepeat
+        sta     r0 + 1
+        ldy     #7
+@row:
+        lda     (r0),y
+        cmp     #$42
+        bne     t_fail
+        dey
+        bpl     @row
+        pla
+        rts
+
+; ------------------------------------------------------------------------
+; Fails unless the level read has one player, on the floor, as many crates
+; as goals and left right, and is closed: nothing free at its edges, and
+; all beyond them blocked.
+; ------------------------------------------------------------------------
+t_level:
+        inc     t_check
+        bne     @counts
+        inc     t_check                 ; never 0
+@counts:
+        ldx     #0
+        stx     t_crates
+        stx     t_goals
+        stx     t_home
+@cell:
+        lda     cells,x
+        bmi     @next
+        cpx     #STRIDE                 ; the top row
+        bcc     @bad
+        lsr     a
+        bcc     @no_goal
+        inc     t_goals
+@no_goal:
+        lsr     a
+        bcc     @edge
+        inc     t_crates
+        lda     cells,x
+        lsr     a
+        bcc     @edge
+        inc     t_home
+@edge:
+        txa                             ; its column within the walls
+@column:
+        cmp     #STRIDE
+        bcc     @is
+        sbc     #STRIDE
+        bcs     @column
+@is:
+        cmp     #0
+        beq     @bad
+        clc
+        adc     #1
+        cmp     width
+        bcs     @bad
+        lda     cells - 1,x             ; what is around it is not outside
+        ora     cells + 1,x
+        ora     cells - STRIDE,x
+        ora     cells + STRIDE,x
+        and     #OUTSIDE
+        bne     @bad
+@next:
+        inx
+        bne     @cell
+        lda     t_goals
+        beq     @bad
+        cmp     t_crates
+        bne     @bad
+        sec
+        sbc     t_home
+        beq     @bad                    ; solved already
+        cmp     left
+        bne     @bad
+        ldx     player
+        lda     cells,x
+        and     #BLOCKED | CRATE
+        bne     @bad
+        rts
+@bad:
+        jmp     t_fail
+
+; ------------------------------------------------------------------------
+; Draws the level and fails unless the player is on the screen where a
+; press finds it, and the cells after the table are left alone.
+; ------------------------------------------------------------------------
+t_drawn:
+        lda     #$5A
+        sta     TABLE + COLUMNS * ROWS
+        sta     TABLE + COLUMNS * ROWS + 40
+        sta     SPRITE_POINTERS
+        .repeat COLUMNS, n
+        sta     TABLE + COLUMNS * ROWS + n
+        .endrepeat
+        sta     TABLE - 1
+        jsr     draw_all
+        lda     TABLE + COLUMNS * ROWS
+        cmp     #$5A
+        bne     @bad
+        cmp     TABLE + COLUMNS * ROWS + 40
+        bne     @bad
+        cmp     TABLE - 1
+        bne     @bad
+        ldx     #COLUMNS - 1
+@past:
+        cmp     TABLE + COLUMNS * ROWS,x
+        bne     @bad
+        dex
+        bpl     @past
+
+        ; The one cell with the player's top left character.
+        lda     #<TABLE
+        sta     r0
+        lda     #>TABLE
+        sta     r0 + 1
+        lda     #0
+        sta     row
+@row:
+        ldy     #0
+@cell:
+        lda     (r0),y
+        cmp     tile_chars + 4 * (T_PLAYER + DOWN)
+        beq     @found
+        iny
+        cpy     #COLUMNS
+        bne     @cell
+        tya
+        clc
+        adc     r0
+        sta     r0
+        bcc     @page
+        inc     r0 + 1
+@page:
+        inc     row
+        lda     row
+        cmp     #ROWS
+        bne     @row
+@bad:
+        jmp     t_fail
+@found:
+        sty     column
+        lda     #$FF
+        sta     target_cell
+        jsr     walk_to
+        lda     target_cell
+        cmp     player
+        bne     @bad
+        lda     steps
+        bne     @bad
+        rts
+
+; Fails unless the board is as t_kept_cells has it.
+t_compare:
+        inc     t_check
+        ldx     #0
+@cell:
+        lda     cells,x
+        cmp     t_kept_cells,x
+        bne     @bad
+        inx
+        bne     @cell
+        rts
+@bad:
+        jmp     t_fail
+
+; Types the text at A/X, ended by a 0.
+t_type:
+        sta     r2
+        stx     r2 + 1
+        ldy     #0
+@key:
+        lda     (r2),y
+        beq     @done
+        sta     event + 1
+        tya
+        pha
+        lda     #EV_KEY_DOWN
+        sta     event
+        lda     #0
+        sta     event + 2
+        jsr     handle_event
+        pla
+        tay
+        iny
+        bne     @key
+@done:
+        rts
+
+; The file as it is read: levels 1, 8 and 139 solved, on with 9.
+t_found:
+        ldx     #SAVED
+        lda     #0
+@byte:
+        sta     found - 1,x
+        dex
+        bne     @byte
+        ldx     #MARK - 1
+@mark:
+        lda     saved,x
+        sta     found,x
+        dex
+        bpl     @mark
+        lda     #8
+        sta     found + MARK
+        lda     #1
+        sta     found + MARK + 1
+        sta     found + MARK + 1 + 7
+        sta     found + MARK + 1 + 138
+        lda     #READING
+        sta     disk
+        lda     #IO_OK
+        sta     in_file + RQ_ERROR
+        lda     #SAVED
+        sta     in_file + RQ_ACTUAL
+        rts
+
+; ------------------------------------------------------------------------
+; The stand-ins.
+; ------------------------------------------------------------------------
+t_clear:
+        lda     #EV_NOTHING
+        sta     event
+        rts
+t_timer:
+        sty     t_frames
+        rts
+t_read:
+        inc     t_reads
+        rts
+t_write:
+        inc     t_writes
+        lda     #IO_OK
+        sta     out_file + RQ_ERROR
+        rts
+t_quit:
+        inc     t_quits
+        rts
+
+        .segment "RODATA"
+
+; Level 1 after its first two moves, but for the last one.
+t_rest:     .byte "Wdddsawaassdwawdwwasdssddwasaw", 0
+; To under the crate on the left, and up against it once.
+t_corner:   .byte "saw", 0
+
+; What the menu bar and its menu are drawn with (sdk/window.inc).
+t_kept:     .byte " Quit", CH_SYSTEM, CH_CBM
+            .byte ' ' | REVERSED, 'Q' | REVERSED, 'u' | REVERSED, 'i' | REVERSED
+            .byte 't' | REVERSED, CH_SYSTEM | REVERSED, CH_CBM | REVERSED
+            .byte CH_HLINE, CH_VLINE, CH_TOPLEFT, CH_TOPRIGHT, CH_BOTTOMLEFT
+            .byte CH_BOTTOMRIGHT
+KEPT        = * - t_kept

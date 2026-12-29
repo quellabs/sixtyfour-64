@@ -55,7 +55,11 @@ and a cursor key. A formula pasted has its references moved with it; a
 double-click one to send it where it fits. `MINESWEEPER` opens a field
 with the left button and flags it with the right one or F. `CHESS` is for
 one player against the computer, or for two: click a piece and the board
-shows where it can go.
+shows where it can go. `SOKOBAN` has 139 levels: push every crate onto a
+goal with the cursor keys or W, A, S and D, or click where to walk; U takes
+a move back. What is solved is kept in `SOKOBAN.DAT` on the system disk.
+Its levels are from the Microban set by David W. Skinner, who lets them be
+freely distributed as long as they are credited to him.
 
 Click a window to bring it forward, drag its title to move it or its
 bottom right corner to size it. The menu bar shows the system menu (≡)
@@ -132,7 +136,7 @@ In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SOUND`; the serial bus's routines, which the boot loader shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`; an application's segments in a folder of its name |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`, `SOKOBAN`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |
