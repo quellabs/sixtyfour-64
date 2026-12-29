@@ -5885,6 +5885,21 @@ that runs each in a window, and one key to try what was typed.
 user). Who still has a C64 often likes to program it, and it would let
 others make applications without the tools on a PC.
 
+**A window editor** (the user's idea), in the way Visual Basic had one: a
+window is drawn in place of described. Buttons, input lines, check boxes,
+radio buttons, lists and texts are picked from a list, put on the window
+with the mouse, moved and sized, and their text, name and command filled
+in. A double click on a button goes to the lines of the program that are
+done when it is pressed.
+
+- It suits a text screen: everything lies on whole characters, so nothing
+  has to be lined up, and the window looks as it will in the program.
+- A window is data already: a program describes its views in tables. The
+  editor makes such tables, and shows them with the desktop's own views.
+- It can be a program by itself, before there is a language: its window is
+  saved as a file, which a program made on a PC includes too. That is a
+  much smaller project, and useful alone.
+
 **What there is for it:** windows, menus and dialogs a program can use; the
 jump table; relocatable files, which `FILER` starts; the clipboard;
 documents that open in the program that made them; what waits in an REU; and
