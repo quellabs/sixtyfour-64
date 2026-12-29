@@ -1,4 +1,4 @@
-; The applications running (src/desk/app.s, timer.s; libraries/segments.s).
+; The applications running (app.s, timer.s).
 
 APPS_MAX        = 6             ; at once
 OWNER_FIRST_APP = 16            ; an application's owner: this, plus its slot

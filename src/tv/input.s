@@ -29,7 +29,7 @@
         OV      len, 1                  ; working copies of IL_LEN and IL_POS
         OV      pos, 1
         OV      pos_offset, 1           ; the cursor's offset in self
-        OVERLAY_END OV_TIMER
+        OVERLAY_END OV_SEG
 
         .segment "CODE"
 

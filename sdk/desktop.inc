@@ -91,9 +91,8 @@
         ; Full-screen applications (fullscreen.s), from API_VERSION 19.
         J       screen_take             ; A/X a FULL_WINDOW, Y the owner init got: the screen its own; C not (another has it)
 
-        ; Segments (libraries/segments.s, segment.inc), from API_VERSION 20;
-        ; each works on those of the application it is called from, which
-        ; needs the library SEGMENTS: it writes these three.
+        ; Segments (seg.s, segment.inc), from API_VERSION 20; each works on
+        ; those of the application it is called from.
         J       seg_call                ; SEG_CALL: the segment's and the entry's number follow the JSR
         J       seg_hold                ; A a number: kept in memory, with its data
         J       seg_let_go              ; the one held no longer
@@ -111,8 +110,3 @@
         ; Windows with a document (document.s, docwindow.inc), from
         ; API_VERSION 33.
         J       doc_open                ; self the window, Y the owner init got: opened, with the document it was started with
-
-        ; Ending an application that cannot go on (app.s, app.inc), for
-        ; libraries, from API_VERSION 35; neither returns.
-        J       app_stop                ; A why (STOP_), Y its owner, r1 where it was: ended, and said
-        J       app_break               ; Y its owner: ended, nothing said

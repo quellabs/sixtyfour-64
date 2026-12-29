@@ -709,10 +709,6 @@ foreach ($src in $apps + $libraries) {
         $segments += $segment
     }
     if ($segments) {
-        # Their calls are in a library, as few programs have any.
-        if (-not (Select-String -Path $src.FullName -Pattern '^\s*APPLICATION\b.*,\s*"SEGMENTS"' -Quiet)) {
-            throw "$($src.FullName) has segments: its APPLICATION line is to name the library `"SEGMENTS`""
-        }
         Join-Segments $app $segments $app
     }
     $write = '-write', $app, ($src.BaseName.ToLower() + ',u')

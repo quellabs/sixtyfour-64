@@ -517,10 +517,6 @@ application's name (`apps/paint/1_load.s`, `apps/paint/2_print.s` for
 `apps/paint.s`), numbered from 1 in the order of the names. The build
 joins them all to the application's one file.
 
-The calls below are in the library `SEGMENTS`, so an application with
-segments names it among those it needs (`APPLICATION 1, init, quit,
-"PAINT", "SEGMENTS"`); the build refuses one that does not.
-
 A segment starts with `SEGMENT number, version, entries, needs` in its
 `TAG`; `entries` is a table of JMPs, as a library's. The application
 calls entry `n` with
@@ -648,12 +644,9 @@ anything, blocks may have moved too.
 | `clip_done` | | the new one takes the old one's place |
 | `clip_open` **M** | | A/X the header, to read from; C empty, or no room |
 | `clip_close` | | read: it may move again |
-| **Segments** (with the library `SEGMENTS`) | | |
+| **Segments** | | |
 | `seg_call` **R** | `SEG_CALL segment, n` | as the entry gives |
 | `seg_hold` **R** | A the segment's number | kept in memory, with its variables |
 | `seg_let_go` | | the one held no longer |
-| **Ending an application** (for libraries; `app.inc`; from `API_VERSION` 35) | | |
-| `app_stop` | A why (`STOP_`), Y its owner, r1 where it was | ended, and the user told; does not return |
-| `app_break` | Y its owner | ended, nothing said; does not return |
 | **The pointer** (from `API_VERSION` 8) | | |
 | `pointer_set` | A a `POINTER_` shape (`POINTER_OWN`: r1 its 63 bytes) | shown at once, until changed; changes A and X |
