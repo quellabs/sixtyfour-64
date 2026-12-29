@@ -38,7 +38,7 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .export add_text, cannot
         .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
         .export end_asked
-        .export active_owner, slot_name_to_r1, arrow_again
+        .export active_owner, slot_name_to_r1
 
         .import pointer_set
         .importzp r0, r1, r2, self, target, event, vector, ticks
@@ -238,13 +238,7 @@ app_load:
         lda     #POINTER_BUSY
         jsr     pointer_set             ; keeps Y and r1
         jsr     read_app
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Gives the pointer the arrow's shape again, A, X, Y and the flags kept.
-; ------------------------------------------------------------------------
-arrow_again:
-        php
+        php                             ; its result, kept
         pha
         txa
         pha

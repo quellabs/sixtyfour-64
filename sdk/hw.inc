@@ -6,6 +6,8 @@
 CPU_PORT        = $01
 BANK_IO         = $35           ; RAM, I/O at $D000 (BASIC and KERNAL out)
 BANK_CHARROM    = $31           ; RAM, character ROM at $D000
+BANK_RAM        = $34           ; RAM alone: what is under the I/O chips
+        .assert BANK_IO = BANK_RAM + 1, error, "dec and inc of CPU_PORT go from one to the other"
 
 ; VIC-II.
 VIC_SPR0_X      = $D000

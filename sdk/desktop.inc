@@ -89,7 +89,7 @@
         J       settings_use            ; A/X a settings file as read (settings.inc): used from now on
 
         ; Full-screen applications (fullscreen.s), from API_VERSION 19.
-        J       screen_take             ; A/X a FULL_WINDOW, Y the owner init got: the screen its own; C not (said why)
+        J       screen_take             ; A/X a FULL_WINDOW, Y the owner init got: the screen its own; C not (another has it)
 
         ; Segments (seg.s, segment.inc), from API_VERSION 20; each works on
         ; those of the application it is called from.

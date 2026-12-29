@@ -9,33 +9,28 @@
 ; timers stop (timer.s).
 ;
 ; However it ends, full_end puts the desktop's characters and colours back
-; before anything is drawn: with FONT, kept in memory meanwhile, so that
-; no disk is needed.
+; before anything is drawn: screen_take kept the characters in the RAM under
+; the I/O chips, so neither a disk nor room in the heap is needed.
 
         .include "hw.inc"
+        .include "charset.inc"
         .include "event.inc"
         .include "view.inc"
         .include "overlay.inc"
 
-        .export screen_take, full_end, full_owner, font_take, font_build
+        .export screen_take, full_end, full_owner
 
-        .importzp self
-        .import lib_use, lib_release, sprite_give
-        .import open_window, app_quit, error_box, pointer_set, look_set
+        .importzp r0, r1
+        .import nmi_hold, nmi_free, sprite_give
+        .import open_window, app_quit, look_set
         .import enable_all_commands
-        .import arrow_again             ; app.s
         .import overlay                 ; overlay.s
+
+KEPT_CHARS      = $D000         ; 1 KB of the RAM under the I/O chips
 
         .segment "DATA"
 
 full_owner: .byte 0             ; the application that has the screen, or 0
-font_call:  jmp     $0000       ; FONT's entry, once font_take took it
-font_name:  .byte "FONT", 0
-
-        .segment "RODATA"
-
-no_font:    .byte "The screen cannot be used:", KEY_RETURN
-            .byte "FONT could not be read.", 0
 
         .segment "BSS"
 
@@ -50,8 +45,8 @@ no_font:    .byte "The screen cannot be used:", KEY_RETURN
 ; Gives an application the whole screen but the menu bar (jump table), in
 ; place of open_window: its window (FULL_WINDOW) in front. The screen is
 ; blank then, so that it can change the characters before its views are
-; drawn. When it fails it says why and the application ends: init has
-; only to return.
+; drawn. When another has it the application ends: init has only to
+; return.
 ;
 ; @param A  the window, low byte (X high byte)
 ; @param Y  its application's owner, as init got it
@@ -63,13 +58,11 @@ screen_take:
         sty     owner
         lda     full_owner
         bne     @not                    ; one has it
-        lda     #POINTER_BUSY
-        jsr     pointer_set
-        jsr     font_take
-        jsr     arrow_again             ; keeps C
-        bcs     @no_font
-
-        lda     owner
+        lda     #>CHARSET
+        ldx     #>KEPT_CHARS
+        ldy     #0
+        jsr     chars_copy              ; before full_owner: from then on
+        lda     owner                   ; full_end puts them back
         sta     full_owner
         jsr     blank
         lda     window
@@ -80,10 +73,6 @@ screen_take:
         clc
         rts
 
-@no_font:
-        lda     #<no_font
-        ldx     #>no_font
-        jsr     error_box
 @not:
         ldy     owner
         jsr     app_quit
@@ -101,8 +90,8 @@ full_end:
         cmp     full_owner
         bne     @done                   ; never 0: an owner
         jsr     blank
-        jsr     font_build
-        jsr     look_set
+        jsr     chars_back
+        jsr     look_set                ; for the border
         lda     #COLOR_BLUE
         sta     VIC_PAPER
         lda     #COLOR_WHITE
@@ -126,33 +115,58 @@ full_end:
         rts
 
 ; ------------------------------------------------------------------------
-; Takes the library FONT into use, for font_build.
-;
-; @return C  set when it could not be read
+; Puts the desktop's characters back, and reversed in the upper half.
 ; ------------------------------------------------------------------------
-font_take:
-        lda     #<font_name
-        ldx     #>font_name
-        jsr     lib_use
-        bcs     @done
-        sta     font_call + 1
-        stx     font_call + 2
-@done:
-        rts
+chars_back:
+        lda     #>KEPT_CHARS
+        ldx     #>CHARSET
+        ldy     #0
+        jsr     chars_copy
+        lda     #>KEPT_CHARS
+        ldx     #>(CHARSET + 8 * REVERSED)
+        ldy     #$FF
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Builds the desktop's characters with FONT, if font_take got it, and
-; gives it back. The pattern's is look_set's.
+; Copies half a character set, to or from the RAM under the I/O chips. An
+; interrupt needs the chips, so they are out for a byte at a time (some 30
+; cycles), with interrupts off; the caller's may be off already and stay
+; so, as a hook of the application's may be what broke. sei does not stop
+; the NMI, whose handler would take that RAM for the CIAs: it is held off
+; for the whole copy, some 40 ms. Changes A, X, Y, r0 and r1.
+;
+; @param A  the page it is at
+; @param X  the page it goes to
+; @param Y  0, or $FF to reverse each character
 ; ------------------------------------------------------------------------
-font_build:
-        lda     font_call + 2
-        beq     @done
-        jsr     font_call
-        lda     #<font_name
-        ldx     #>font_name
-        jmp     lib_release
-@done:
-        rts
+chars_copy:
+        sta     r0 + 1
+        stx     r1 + 1
+        sty     @flip + 1
+        jsr     nmi_hold
+        ldy     #<CHARSET
+        sty     r0
+        sty     r1
+        ldx     #>(8 * REVERSED)        ; its pages
+@byte:
+        php
+        sei
+        dec     CPU_PORT                ; BANK_IO to BANK_RAM
+        lda     (r0),y
+@flip:
+        eor     #0                      ; written above
+        sta     (r1),y
+        inc     CPU_PORT
+        plp
+        iny
+        bne     @byte
+        inc     r0 + 1
+        inc     r1 + 1
+        dex
+        bne     @byte
+        jmp     nmi_free
+
+        .assert <CHARSET = 0 && <KEPT_CHARS = 0, error, "whole pages are copied"
 
 ; ------------------------------------------------------------------------
 ; Blanks the screen under the menu bar, so that no cell shows a character

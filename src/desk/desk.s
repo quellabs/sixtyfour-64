@@ -24,7 +24,7 @@
 
         .importzp self, target, event
         .import desk_chime, clip_start
-        .import queue_flush, pointer_init, font_take, font_build
+        .import queue_flush, pointer_init, lib_use, lib_release
         .import view_shutdown, program_handle_event, group_set_state
         .import group_change_bounds, group_valid, group_class
         .import background_class, window_init, window_class, frame_class
@@ -61,6 +61,8 @@ shell_name:     .byte "SHELL", 0
 ; What menu.s's the_menu_bar and the_desktop, which follows it, point at.
 bar_and_desktop: .word menu_bar, desktop
 
+font_call:  jmp     $0000       ; FONT's entry, once desk_boot took it
+font_name:  .byte "FONT", 0
 no_shell:   .byte 0             ; bit 7 set when desk_boot could not read the shell
 
 ; ------------------------------------------------------------------------
@@ -71,7 +73,13 @@ desk_boot:
         lda     BOOT_SETTINGS
         ldx     BOOT_SETTINGS + 1
         jsr     settings_boot
-        jsr     font_take
+        lda     #<font_name
+        ldx     #>font_name
+        jsr     lib_use
+        bcs     @no_font
+        sta     font_call + 1
+        stx     font_call + 2
+@no_font:
         lda     #<shell_name
         ldx     #>shell_name
         ldy     SYSTEM_DRIVE
@@ -87,7 +95,13 @@ desk_boot:
 desk_start:
         ; The desktop's font, built with FONT, which is given back as it
         ; is used once. Without it the kernel's font stays.
-        jsr     font_build
+        lda     font_call + 2
+        beq     @built
+        jsr     font_call
+        lda     #<font_name
+        ldx     #>font_name
+        jsr     lib_release
+@built:
         jsr     queue_flush             ; keys pressed before there was a desk
         jsr     pointer_init
         jsr     desk_setup

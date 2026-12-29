@@ -710,15 +710,12 @@ So an application may take the whole screen but the menu bar.
   the paper colour, the chosen item white among light blue, no shadow.
   (Or some more characters are kept, for the bar to look as it does.)
   A box already saves the cells under it and puts them back.
-- **Restoring the font:** `FONT` builds it again. It is kept in memory,
-  not purgeable, while the application runs (704 bytes), so that ending
-  never needs a disk.
-- **Restoring the desktop's pattern:** `FONT` leaves `CH_DESKTOP` empty,
-  as its shape is the user's (*Settings*). So `look_set`
-  (`src/desk/settings.s`) comes after it, as at the start: it draws the
-  character again from `desk_pattern`, its reversed one too, and gives the
-  border its colour back. `desk_pattern` stays in memory, so this needs no
-  disk either.
+- **Restoring the font:** `screen_take` copies the desktop's characters
+  to the RAM under the I/O chips, and the ending copies them back, so it
+  needs neither a disk nor room in the heap (*As built*).
+- **Restoring the desktop's pattern:** it is one of those characters.
+  `look_set` (`src/desk/settings.s`) comes after them, as at the start, and
+  gives the border its colour back.
 - **Sprites:** the pointer keeps sprite 0 and its shape at `$C400`; the
   application takes others (`sprite_take`). Their shapes must be in the
   VIC-II's bank 3, where only the application's own characters are free:
@@ -782,8 +779,17 @@ So an application may take the whole screen but the menu bar.
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half
   second use it. The mouse is still read at half a PAL frame.
-- With `FONT` not to be read, `screen_take` says so and the application
-  ends.
+- **The characters under the I/O chips** (built 2026-12-29): the first 128,
+  1 KB, at `$D000`; the reversed half is made from them. `FONT` is used at
+  the start only (`desk.s`): before, its 695 bytes were held while the
+  application ran, and read from the disk when it started. `chars_copy`
+  (`src/desk/fullscreen.s`) has the chips out for a byte at a time, some 30
+  cycles, so an interrupt is hardly late; the NMI is held off (`nmi_hold`)
+  for the whole copy, some 40 ms, as its handler would take that RAM for
+  the CIAs. `DESKTOP` became 11 bytes shorter. Tests: `test_fullscreen`; in
+  VICE `TAKEALL` ended by itself, by a BRK and by force, twice each, and
+  `KLONDIKE` by its menu: all 256 characters, the colours and the sprites
+  as before.
 - Checked in VICE with `tests/files/takeall.s`, which changes all 236
   but the reversed box lines: ended by the menu, by itself, by a BRK and
   hanging, each time all 256 characters, the colours and the sprites were

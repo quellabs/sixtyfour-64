@@ -621,7 +621,7 @@ anything, blocks may have moved too.
 | `message_owner` **R** | A a command | broadcast to `self`'s owner, `self` the info |
 | `timer_set` (from `API_VERSION` 16) | A/X a view, Y frames (0: stop) | `CM_TIMER` that often; C no application's view |
 | `settings_use` (from `API_VERSION` 18) | A/X a settings file as `REC_READ` gives it | the desktop's pattern, its colour and the border used from now on |
-| `screen_take` **R** (from `API_VERSION` 19) | A/X a `FULL_WINDOW`, Y the owner init got | the screen but the menu bar is the application's; C not (it said why, and the application ends) |
+| `screen_take` **R** (from `API_VERSION` 19) | A/X a `FULL_WINDOW`, Y the owner init got | the screen but the menu bar is the application's; C not (another has it, and the application ends) |
 | **Views of programs' own, and text** | | |
 | `buf_fill` | A code, X colour, Y count: from `buf_at` on | |
 | `buf_text` | r0 text, A bits to add, X colour | |
