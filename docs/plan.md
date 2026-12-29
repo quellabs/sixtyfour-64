@@ -5832,8 +5832,10 @@ holders: `DESKTOP` 14,076 bytes, `CALC64` 7,832, `FILER` 4,492, `IEC` 3,642,
 `NOTEPAD` 2,665, `SOUND` 928.
 
 **In this order:** code at any address, then the RAM under the I/O chips.
-Neither needs an REU, and they might bring the 7.8 KB of the last row to some
-12 (an estimate), part of it only for data waiting.
+Neither needs an REU. The first might give some 1.5 KB in the last row, the
+second some 500 bytes with one window of 30 files, more with full disks or a
+large clipboard, and 695 bytes while a full-screen application runs
+(the first two are estimates).
 
 ### Code at any address (to be built)
 
@@ -5855,31 +5857,46 @@ extensions' not counted. Small blocks fill some of them; code cannot.
 ### The RAM under the I/O chips as a cache (to be built)
 
 The 4 KiB at `$D000` are used by nothing. *Memory* keeps them for menus'
-save-under (which got a place in `DESKTOP`, `src/desk/overlay.inc`), the list
+save-under (which got a place in `DESKTOP`, `src/desk/overlay.s`), the list
 of applications, the snapshots of windows and a cache of directories; none of
 those is there. It is to be a cache only, for what frees memory elsewhere
 (the user, 2026-12-29). The character set does not go there: that stays
 declined.
 
-**A place for swappable blocks without an REU.** When room runs out the
-allocator sends a block marked swappable out, and `mem_lock` brings it back
-(step B). It reaches the REU by four entries only: `XM_OUT`, `XM_LOOK`,
-`XM_IN` and `XM_DROP`. The same four over this RAM would do for a machine
-without one, and no program changes.
+**What goes there** (the user, 2026-12-29), in this order:
 
-- **What it holds:** 16 pages. A band of `CALC64` is some 1.2 KB, so about
-  three. Less the code for it, some 3.5 KB gained (an estimate).
-- **Who uses it:** only `CALC64` marks blocks now. The clipboard is the next:
-  with an REU it goes there by `XM_STASH`, without one it stays in the heap.
-  `NOTEPAD`'s text stays unmarked, for the reason it is now: a lock with no
-  room ends the program, and the text is lost.
-- **Not as `KIND_MEMORY`:** the RAM disk needs that kind, and programs take
-  units from it, which this has not. So the kernel would take the four
-  entries from an extension of another kind, or have them itself; its high
-  area has 365 bytes free. To be settled.
-- **With an REU** the REU does this, and the 4 KiB are free for the snapshots
-  of *Swapping applications*. So one use must be able to give way to the
-  other, by what is found at start.
+1. *The desktop's characters, while a full-screen application runs*, in 4
+   fixed pages. `screen_take` copies the first 128 from `$C800`, 1 KB, before
+   the application changes any; `full_end` copies them back and reverses them
+   into the other half, and `look_set` does the pattern and the border, as
+   now. So `FONT` is needed at boot only: its 695 bytes are not kept in the
+   heap while the application runs, starting one reads no disk for it, and the
+   message that it could not be read goes. Ending needs no heap and no disk.
+   `font_take` and `font_build` can go to `DESKTOP`'s start code, which may
+   pay for the copying (an estimate).
+2. *The clipboard.* With an REU it waits there already (`XM_STASH`,
+   `src/desk/clip.s`); without one it stays in the heap. It frees what was
+   copied. When it does not fit it stays in the heap, as now with a full REU.
+   Opening it to paste needs room in the heap, as with an REU.
+3. *`FILER`'s listings*, some 16 bytes a file (an estimate): 500 for 30
+   files, 2 KB for a full disk, for each window. The only copy, read a row at
+   a time as it is drawn, never brought back whole. The most work: `FILER` and
+   `LISTBOX` follow pointers to the names now, and `DIRECTORY` gathers and
+   sorts them in the heap, so reading a disk needs the room for a moment still.
+
+**Not `CALC64`'s bands** (the user, 2026-12-29). So the allocator's swappable
+blocks do not go there, `XM_OUT` to `XM_DROP` are not needed, and nothing a
+program has to save lies there.
+
+- **What it needs:** a place taken and given back, and bytes copied in and
+  out, a part at a time. Not as `KIND_MEMORY`: the RAM disk needs that kind,
+  and programs take units from it, which this has not. It can be
+  `DESKTOP`'s, as only `DESKTOP` itself and `FILER` use it, so the kernel's high
+  area (365 bytes free) is left alone.
+- **How the 12 pages left are shared** between the clipboard and the listings
+  is to be settled: one large copy must not leave a listing without a place.
+  What finds none stays in the heap.
+- **With an REU** the clipboard goes there; the characters and the listings are here.
 - **Copying** is with the chips out and interrupts off, in short pieces: at
   some 16 cycles a byte (an estimate), 64 bytes hold the interrupt up by 1,000
   cycles, 16 lines. `HOOK_FIRST` (line 97, *For the adventure game*) would
@@ -5889,19 +5906,17 @@ without one, and no program changes.
   held off*), so a copy goes between it and `nmi_free`; whether it may be
   called while a caller holds it already is to be looked at.
 
-- **Saving with a full heap** is to be tested before it goes in: each band out
-  needs room in the heap to come back while the sheet is saved, and *saving
-  must not need room*. So it is with an REU now; this brings it to every
-  machine.
+Not there, as they save time and free nothing: a second copy of a directory's
+listing, and libraries thrown away.
 
-**What else could lie there,** smaller:
+**Not `FONT` itself:** as code it would have to come back into the heap to
+run, when the application ends and there may be no room. The pages for the
+characters are fixed, not taken when an application starts: they could be
+full then, and `FONT` would have to stay as the other way.
 
-- *`IEC`'s drive program*, 482 bytes, read only as it is written into a drive,
-  32 bytes at a time. It would be put there at start and its bytes in
-  the extension given to the heap.
-
-Not there, as they save time and free nothing: a directory's listing, and
-libraries thrown away.
+**Not `IEC`'s drive program** (the user, 2026-12-29), 482 bytes. Some 400
+would be gained (an estimate), for 2 pages taken for good, from a main program
+without `DESKTOP` too, and more code in an extension every machine needs.
 
 ### Swapping applications, to the same address (dropped)
 
