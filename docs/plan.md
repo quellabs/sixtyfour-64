@@ -5829,14 +5829,40 @@ loading from a disk disturbs the timing.
 
 | Game | Known from | |
 |---|---|---|
+| **A game like Perplex** | Magic Disk 64, 1992 | blocks that turn others their colour by touching them; see below |
 | **Reversi** | Windows 1.0 | 8 by 8 in a small window, against the computer; far simpler than chess |
 | **FreeCell** | Windows 95 | nearly every deal can be won. `KLONDIKE`'s cards and dragging may serve both, as a library |
 | **Taipei** (mahjong solitaire) | Windows Entertainment Pack | clicking pairs away; to find out first: whether stacked tiles can be read in characters |
 | **15-puzzle** | the first Macintosh (Puzzle) | 15 numbered tiles and a gap, 4 by 4. Very small. Half of all arrangements cannot be solved, so it is shuffled by moves, or checked |
 | **TetraVex** | Windows Entertainment Pack | tiles with numbers on their edges, laid so that these match. Small |
 
-A possible order: Reversi, FreeCell, Taipei, the 15-puzzle. With the four
-there are, that makes eight.
+A possible order: the game like Perplex, Reversi, FreeCell, Taipei, the
+15-puzzle. With the four there are, that makes nine.
+
+**The game like Perplex** (the user's idea). Perplex is a C64 puzzle by Axel
+Teichmann, published in Magic Disk 64, 1992/09: brown and grey blocks, 64
+levels, a number of moves for each. Ours has a name, levels and pictures of
+its own.
+
+- A brown block is selected and moved one step, to an empty place beside
+  it: with the mouse a click on each, with the keys the cursor keys and
+  RETURN.
+- A grey block that touches a brown one turns brown, and turns the grey
+  ones it touches in its turn, until nothing changes. (Perplex has no such
+  chain; the user wants it.) They may turn one after another, so that it is
+  seen.
+- The level is won when all blocks are brown, within its number of moves.
+  There is no clock.
+- Grey blocks cannot be moved.
+- *Assumed, to be confirmed:* touching is along the sides, not at the
+  corners.
+- *Levels:* a connected group of grey blocks is one target, so what makes a
+  level hard is separate groups, and which is taken first. Walls to begin
+  with; blocks that stay where they are, or are two places wide, perhaps
+  later.
+- *First, on the PC:* a program that finds the fewest moves. It shows
+  whether the rules are fun, that each level can be solved, and what its
+  number of moves should be, and may look for good levels itself.
 
 **Also possible:** Spider and Golf (patiences, once the cards are shared),
 Hearts (three players by the computer), Rodent's Revenge (pushing blocks,
