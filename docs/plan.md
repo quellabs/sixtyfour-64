@@ -5650,11 +5650,10 @@ A small set that works together, rather than many programs:
 |---|---|---|
 | **Word processor** | `NOTEPAD`: plain text, 3,072 characters | word wrap, longer documents (in handles that may wait in the REU), bold, underline, centring, find and replace, page numbers, a preview. A program of its own: `NOTEPAD` stays small, for text files. On the screen bold and underline are colours |
 | **Spreadsheet** | `CALC64` | column widths, more functions (`docs/spreadsheet.md`) |
-| **Card file** | nothing | addresses, a collection, a stock; later letters to every address in it |
 | **Agenda** (built) | nothing | a month and its days' entries, birthdays (*The agenda*) |
 
 What ties them together is *The clipboard*. A possible order: the
-clipboard, the word processor, the rest of `CALC64`, the card file.
+clipboard, the word processor, the rest of `CALC64`.
 
 Not now: a drawing program (the desktop is text), presentations. A
 calendar was here too, as the C64 forgets the date when it is off; *The
@@ -5678,7 +5677,6 @@ too. The direction is agreed; how it is built is still to be designed.
   user's own RETURN is in the text.
 - **Undelete:** the last three pieces deleted can be brought back.
 - **A preview** of the page's layout.
-- **Merge:** a letter to every address in the card file.
 
 **Lines wrap to the window.** A printed line has some 65 characters, the
 screen 40. The whole text is in sight while writing, and the lines break
@@ -5698,7 +5696,7 @@ item.
 | F3 | Reveal Codes |
 
 Only in the menus: New, Save as, replace, centring, page breaks, margins,
-page numbers, the preview, merge, printing. No keys of their own for
+page numbers, the preview, printing. No keys of their own for
 deleting a word or a line: select, then DEL.
 
 **In the clipboard** other programs find the plain text; its codes go in the
