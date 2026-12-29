@@ -5710,6 +5710,55 @@ code of its own, not a copy (its licence not checked).
 extension), a Telnet or IRC client, and fetching a URL to a file in the
 filer.
 
+## Idea: preemptive multitasking
+
+**An idea, not decided, and not something to work towards** (noted
+2026-12-29, after a look at GordonOS, a kernel for a C64 with an REU:
+`github.com/besimatalay/gordon-os-binaries`, its docs and its binary).
+The multitasking here stays cooperative (*Applications*).
+
+**How GordonOS does it:** a timer interrupt, about 60 a second, counts
+down the running task's slice (its "priority", 1 to 5 ticks). When it is
+up, the used part of the stack page, the zero page range the task asked for
+and 16 bytes of call parameters go to the REU by DMA, and the next task's
+come back: 1,115 cycles by its docs, 1,403 with 64 bytes of zero page.
+Code and data stay where they were loaded. The REU makes the switch
+quick, but it does not take one: the 6510 could copy the same bytes in
+perhaps 2,000 to 3,000 cycles (an estimate). Each task has a screen of its
+own, a lock guards it, and the kernel's calls turn interrupts off.
+
+**Between whole applications it does not fit this system,** which counts
+on a handler running until it returns:
+
+- the kernel's and the desktop's calls are not reentrant: they share
+  `r0` to `r3`, the kernel's variables and the one event being handled;
+- applications share `$70` to `$FF`, and nothing of theirs is kept there
+  between events;
+- windows overlap on one screen, so drawing would need a lock;
+- code moves, and applications are to be swapped out, only while none of
+  their code is on the stack. Code cut off halfway always is.
+
+**What would fit: a worker.** An application gives the system one routine
+that only computes, and it runs in the time the event loop is idle:
+
+- The event loop itself is never cut off, only the worker: the frame's
+  interrupt goes back to the loop when there is something to do, and the
+  loop goes on with the worker when it is idle again. So the kernel, the
+  desktop and every handler stay as they are.
+- The worker calls nothing in the system, and reads and writes only its
+  application's fixed memory. It returns when it is done, and the
+  application then gets an event.
+- It needs a part of the stack page, and its zero page (`r0` to `r3` and
+  what it uses of `$70` to `$FF`) saved and put back at each switch. One
+  worker at a time keeps that small. No REU is needed.
+- Its application's code may not move or be swapped out until it is done,
+  and ending the application ends the worker.
+
+**What it would gain:** long calculations written straight on, not cut into
+pieces for `idle`. Disk work gains nothing: a worker cannot call the
+kernel, and files are already loaded and saved in the background. Without
+a program that needs it, it is not worth its bytes.
+
 ## Robustness
 
 Planned 2026-12-26; the ending of an application (holes 1 to 4, and the
