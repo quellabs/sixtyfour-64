@@ -1,8 +1,8 @@
 ; Unit test of Sokoban (apps/sokoban.s, assembled in whole), run under
 ; sim65, with stand-ins for the desktop's and the kernel's routines. The
 ; characters clear of the menu bar's and the texts'; every level read
-; right: closed, one player, as many crates as goals, drawn within its
-; rows; steps, pushes and what cannot be pushed; a level solved, and all of
+; right: closed, one player, as many crates as goals, all of them together
+; as the drawings have them, drawn within its rows; steps, pushes and what cannot be pushed; a level solved, and all of
 ; it taken back; more moves than can be taken back; the walk to a press; the
 ; list; the words; the file read, written, refused; quitting while it is
 ; written; nothing written past the program.
@@ -34,6 +34,7 @@ t_goals:    .res 1
 t_home:     .res 1
 t_at:       .res 1
 t_kept_cells: .res 256
+t_sum:      .res 2              ; the levels'
 
         .segment "CODE"
 
@@ -96,6 +97,7 @@ _main:
         dex
         bpl     @guard
         STAND_IN clear_event, t_clear
+        STAND_IN mul8, t_mul8
         STAND_IN timer_set, t_timer
         STAND_IN read_file, t_read
         STAND_IN write_file, t_write
@@ -131,6 +133,8 @@ _main:
         ; Every level.
         lda     #0
         sta     level
+        sta     t_sum
+        sta     t_sum + 1
 @level:
         jsr     load_level
         jsr     t_level
@@ -139,6 +143,8 @@ _main:
         lda     level
         cmp     #LEVELS
         bne     @level
+        EXPECT  t_sum, <LEVELS_SUM
+        EXPECT  t_sum + 1, >LEVELS_SUM
 
         ; The first: solved with the keys.
         lda     #0
@@ -264,14 +270,15 @@ _main:
         KEY     'r'
         QUIET
         TILE    1, 5                    ; from (2, 3)
-        EXPECT  steps, 3
         EXPECT  t_frames, WALK_FRAMES
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
-        EXPECT  steps, 1
+        EXPECT  moves, 2
+        EXPECT  t_frames, WALK_FRAMES
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         EXPECT  t_frames, 0
-        EXPECT  steps, 0
+        EXPECT  walking, 0
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0    ; one more, on its way
         EXPECT  player, 5 * STRIDE + 1
         EXPECT  moves, 3
         TILE    1, 3                    ; a crate, not beside it
@@ -279,26 +286,32 @@ _main:
         TILE    2, 3
         SEND    EV_BROADCAST, CM_TIMER, 4, 0
         KEY     KEY_RIGHT               ; a key ends the walk
-        EXPECT  steps, 0
+        EXPECT  walking, 0
         EXPECT  t_frames, 0
         KEY     'r'
         QUIET
         TILE    3, 4                    ; a crate at an angle
         SOUNDS  s_no_way
         TILE    2, 1                    ; a goal: walked to
-        EXPECT  steps, 2
+        EXPECT  t_frames, WALK_FRAMES
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0
+        SEND    EV_BROADCAST, CM_TIMER, 4, 0
+        EXPECT  walking, 0
+        EXPECT  player, STRIDE + 2
+        EXPECT  moves, 2
+        TILE    1, 1
         KEY     'r'
-        EXPECT  steps, 0
+        EXPECT  walking, 0
         TILE    1, 3                    ; the crate beside it: to the wall
         EXPECT  moves, 0
         TILE    2, 3                    ; itself
-        EXPECT  steps, 0
+        EXPECT  walking, 0
         QUIET
         PRESS   0, 23                   ; off the level
         PRESS   39, 2
         TILE    0, 0                    ; a wall
         TILE    5, 0                    ; outside
-        EXPECT  steps, 0
+        EXPECT  walking, 0
         NO_SOUND
 
         ; The words.
@@ -306,12 +319,10 @@ _main:
         EXPECT  level, 1
         PRESS   37, 1
         EXPECT  level, 2
-        PRESS   38, 1
-        PRESS   33, 1
         PRESS   0, 1
         PRESS   34, 0
         EXPECT  level, 2
-        PRESS   24, 1
+        PRESS   33, 1
         EXPECT  level, 1
         KEY     'P'
         KEY     'p'
@@ -350,6 +361,9 @@ _main:
         PRESS   36, PICK_Y + 13         ; 140: none
         PRESS   0, PICK_Y + 14
         PRESS   0, PICK_Y - 1
+        PRESS   39, PICK_Y - 1
+        PRESS   0, 0
+        PRESS   39, 23
         EXPECT  state, PICKING
         KEY     KEY_RIGHT
         EXPECT  chosen, 138
@@ -366,17 +380,16 @@ _main:
         lda     #READING
         sta     disk
         lda     #IO_NO_FILE
-        sta     in_file + RQ_ERROR
+        sta     file + RQ_ERROR
         TELL
         EXPECT  disk, 0
         EXPECT  unread, 0
         EXPECT  level, 0
         jsr     t_found
         TELL
-        EXPECT  solved, 1
+        EXPECT  solved, %10000001
         EXPECT  solved + 1, 0
-        EXPECT  solved + 7, 1
-        EXPECT  solved + 138, 1
+        EXPECT  solved + 17, %00000100
         EXPECT  level, 8
         EXPECT  saved_level, 8
         jsr     t_found                 ; one begun is left as it is
@@ -395,13 +408,13 @@ _main:
         ; Solved while it is read: written after, with what it said.
         jsr     t_found
         lda     #0
-        sta     solved + 7
+        sta     solved + 17
         sta     t_writes
         jsr     save
         EXPECT  t_writes, 0
         TELL
         EXPECT  t_writes, 1
-        EXPECT  solved + 7, 1
+        EXPECT  solved + 17, %00000100
         jsr     save                    ; twice more while it is written:
         jsr     save                    ; once after it
         EXPECT  t_writes, 1
@@ -415,10 +428,10 @@ _main:
         jsr     save
         KEY     'l'
         lda     #IO_DRIVE
-        sta     out_file + RQ_ERROR
+        sta     file + RQ_ERROR
         TELL
         EXPECT  failed, IO_DRIVE
-        EXPECT  TABLE + 21 * COLUMNS + 1, 'W'
+        EXPECT  TABLE + 21 * COLUMNS + 1, 'I'
         KEY     'l'
 
         ; It cannot be read: never written over.
@@ -427,7 +440,7 @@ _main:
         lda     #READING
         sta     disk
         lda     #IO_DRIVE
-        sta     in_file + RQ_ERROR
+        sta     file + RQ_ERROR
         TELL
         jsr     save
         EXPECT  t_writes, 0
@@ -471,24 +484,43 @@ t_same_shape:
         rts
 
 ; ------------------------------------------------------------------------
-; Fails unless the level read has one player, on the floor, as many crates
-; as goals and left right, and is closed: nothing free at its edges, and
-; all beyond them blocked.
+; Fails unless the level read has as many crates as goals, some not on one,
+; left right, and is closed: nothing free at the board's edges. Adds its
+; tiles, with 4 more for the player's, to t_sum, which goes round to the
+; left before each.
 ; ------------------------------------------------------------------------
+; Of the 139 levels, worked out from their author's file.
+LEVELS_SUM  = $2A0A
+
 t_level:
-        inc     t_check
-        bne     @counts
-        inc     t_check                 ; never 0
-@counts:
+        lda     #1                      ; (not to pass 255)
+        sta     t_check
         ldx     #0
         stx     t_crates
         stx     t_goals
-        stx     t_home
+        stx     t_home                  ; crates on goals
 @cell:
+        lda     cells,x
+        and     #BLOCKED | CRATE | GOAL
+        cpx     player
+        bne     @sum
+        ora     #4
+@sum:
+        sta     t_at
+        lda     t_sum + 1
+        asl     a
+        rol     t_sum
+        rol     t_sum + 1
+        lda     t_sum
+        eor     t_at
+        sta     t_sum
+
         lda     cells,x
         bmi     @next
         cpx     #STRIDE                 ; the top row
         bcc     @bad
+        cpx     #STRIDE * (TILE_ROWS - 1)
+        bcs     @bad
         lsr     a
         bcc     @no_goal
         inc     t_goals
@@ -501,7 +533,7 @@ t_level:
         bcc     @edge
         inc     t_home
 @edge:
-        txa                             ; its column within the walls
+        txa                             ; its column
 @column:
         cmp     #STRIDE
         bcc     @is
@@ -510,16 +542,8 @@ t_level:
 @is:
         cmp     #0
         beq     @bad
-        clc
-        adc     #1
-        cmp     width
-        bcs     @bad
-        lda     cells - 1,x             ; what is around it is not outside
-        ora     cells + 1,x
-        ora     cells - STRIDE,x
-        ora     cells + STRIDE,x
-        and     #OUTSIDE
-        bne     @bad
+        cmp     #STRIDE - 1
+        beq     @bad
 @next:
         inx
         bne     @cell
@@ -573,13 +597,13 @@ t_drawn:
         sta     r0
         lda     #>TABLE
         sta     r0 + 1
-        lda     #0
+        lda     #1                      ; on the screen
         sta     row
 @row:
         ldy     #0
 @cell:
         lda     (r0),y
-        cmp     tile_chars + 4 * (T_PLAYER + DOWN)
+        cmp     #SHAPE_FIRST + 4 * (T_PLAYER + DOWN)
         beq     @found
         iny
         cpy     #COLUMNS
@@ -593,7 +617,7 @@ t_drawn:
 @page:
         inc     row
         lda     row
-        cmp     #ROWS
+        cmp     #ROWS + 1
         bne     @row
 @bad:
         jmp     t_fail
@@ -605,7 +629,7 @@ t_drawn:
         lda     target_cell
         cmp     player
         bne     @bad
-        lda     steps
+        lda     walking
         bne     @bad
         rts
 
@@ -615,7 +639,8 @@ t_compare:
         ldx     #0
 @cell:
         lda     cells,x
-        cmp     t_kept_cells,x
+        eor     t_kept_cells,x
+        and     #BLOCKED | CRATE | GOAL ; (the rest is find_way's)
         bne     @bad
         inx
         bne     @cell
@@ -662,21 +687,36 @@ t_found:
         bpl     @mark
         lda     #8
         sta     found + MARK
-        lda     #1
+        lda     #%10000001
         sta     found + MARK + 1
-        sta     found + MARK + 1 + 7
-        sta     found + MARK + 1 + 138
+        lda     #%00000100
+        sta     found + MARK + 1 + 17
         lda     #READING
         sta     disk
         lda     #IO_OK
-        sta     in_file + RQ_ERROR
-        lda     #SAVED
-        sta     in_file + RQ_ACTUAL
+        sta     file + RQ_ERROR
         rts
 
 ; ------------------------------------------------------------------------
 ; The stand-ins.
 ; ------------------------------------------------------------------------
+t_mul8:                                 ; A times X, as the kernel's
+        sta     r3
+        lda     #0
+        sta     r3 + 1
+        cpx     #0
+        beq     @done
+@add:
+        clc
+        adc     r3
+        bcc     @page
+        inc     r3 + 1
+@page:
+        dex
+        bne     @add
+@done:
+        ldx     r3 + 1
+        rts
 t_clear:
         lda     #EV_NOTHING
         sta     event
@@ -690,7 +730,7 @@ t_read:
 t_write:
         inc     t_writes
         lda     #IO_OK
-        sta     out_file + RQ_ERROR
+        sta     file + RQ_ERROR
         rts
 t_quit:
         inc     t_quits

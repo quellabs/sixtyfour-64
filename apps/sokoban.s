@@ -32,36 +32,43 @@ COLUMNS         = 40            ; the table, under the menu bar
 ROWS            = 24
 TABLE           = SCREEN + COLUMNS
 TO_COLOR        = COLOR_RAM - SCREEN
+        .assert <SCREEN = 0, error, "at counts on it"
 
-; Two rows of text, then the board: the highest levels need all the rows
+; The board, under two rows of text: the highest levels need all the rows
 ; there are, so none is left free under the menu bar.
-TEXT_Y          = 0
 STRIDE          = 20            ; the most tiles across
 TILE_ROWS       = 11            ; and down
-        .assert STRIDE * TILE_ROWS < 256, error, "a tile's place is one byte"
-BOARD_Y         = TEXT_Y + 2
+CELLS           = STRIDE * TILE_ROWS
+BOARD_Y         = 2
         .assert BOARD_Y + 2 * TILE_ROWS = ROWS, error, "the board ends at the last row"
 
 ; A tile. One that is not BLOCKED is floor, with a GOAL, a CRATE or both.
+; What is outside the walls is BLOCKED as they are: a wall shows only where
+; it touches a free tile (draw_tile). find_way notes in it that the target
+; can be reached from there (COME) and which way that is.
 GOAL            = %00000001
 CRATE           = %00000010
-OUTSIDE         = %01000000     ; not wall but nothing at all
+WAY             = %00001100
+COME            = %00010000
+PLAYER          = %01000000     ; in a level's data: the player's place
 BLOCKED         = %10000000
 
-; What a tile looks like, as tile_chars has them.
-T_OUTSIDE       = 0
-T_FLOOR         = 1
-T_WALL          = 2
-T_CRATE         = 3
-T_HOME          = 4             ; a crate on a goal
-T_GOAL          = 5
-T_PLAYER        = 6             ; to the right, left, down, up
+; What a tile looks like, as the shapes have them: a free one as its GOAL
+; and CRATE say.
+T_FLOOR         = 0
+T_GOAL          = GOAL
+T_CRATE         = CRATE
+T_HOME          = GOAL | CRATE
+T_WALL          = 4
+T_PLAYER        = 5             ; to the right, left, down, up
 
-; The ways to go, in the order of the cursor keys' codes.
+; The ways to go, in the order of the cursor keys' codes; one's opposite
+; differs in bit 0.
 RIGHT           = 0
 LEFT            = 1
 DOWN            = 2
 UP              = 3
+WAYS            = 4
 PUSHED          = %00000100     ; a move to take back: with a crate
 
 ; What goes on.
@@ -69,7 +76,8 @@ PLAYING         = 0
 SOLVED          = 1
 PICKING         = 2             ; the list of levels is shown
 
-UNDO_PAGES      = 4             ; moves that can be taken back: 1024
+UNDO_SIZE       = 512           ; the moves that can be taken back, two to a
+UNDO_PAGES      = 4             ; byte: 1024
 WALK_FRAMES     = 4             ; between steps, walking to a press
 
 ; The list of levels.
@@ -84,7 +92,6 @@ WRITING         = 2
 COLOR_GREEN     = 5
 COLOR_YELLOW    = 7
 COLOR_ORANGE    = 8
-COLOR_BROWN     = 9
 COLOR_LIGHTRED  = 10
 COLOR_DARKGREY  = 11
 COLOR_LIGHTGREEN = 13
@@ -95,14 +102,19 @@ screen_ptr      = PROGRAM_ZP
 color_ptr       = PROGRAM_ZP + 2
 data_ptr        = PROGRAM_ZP + 4
 
+; find_way's tiles, in the desktop's draw buffer, which this program has no
+; other use for.
+queue           = buf_code
+        .assert buf_color = buf_code + 40, error, "80 bytes in a row"
+
         .segment "TAG"
 
         APPLICATION 1, init, quit, "SOKOBAN"
 
         .segment "RODATA"
 
-        .include "sokoban.inc"          ; the shapes
         .include "soklevel.inc"         ; the levels
+        .assert QUEUE_MAX = 80, error
 
         .segment "DATA"
 
@@ -110,17 +122,84 @@ window:     FULL_WINDOW window_class
 table:      VIEW table_class, 0, 0, COLUMNS, ROWS, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST
 
 ; What is kept: a document of this application's, so that a double click
-; on it starts the game. One byte for each level, 1 when it is solved.
+; on it starts the game. One bit for each level, 1 when it is solved, the
+; first in bit 0.
 saved:      .byte DOC_MARK, "SOKOBAN 1", KEY_RETURN
 MARK        = 13
-        .assert * - saved = MARK, error, "its mark's length"
+        .assert * - saved = MARK, lderror, "its mark's length"
 saved_level: .byte 0            ; the level to go on with
-solved:     .res LEVELS
-SAVED       = MARK + 1 + LEVELS
-        .assert SAVED < 256, error, "its bytes are counted in one"
+solved:     .res (LEVELS + 7) / 8
+SOLVED_BYTES = (LEVELS + 7) / 8
+SAVED       = MARK + 1 + SOLVED_BYTES
 
-in_file:    FILE_BLOCK 8, 'S', file_name, found, SAVED, table
-out_file:   FILE_BLOCK 8, 'S', file_name, saved, SAVED, table
+; Read at the start into found; from then on only written, from saved.
+file:       FILE_BLOCK 8, 'S', file_name, found, SAVED, table
+
+; The moves to take back: the way, with PUSHED, in 4 bits, an even move in
+; the low ones; its place is its number, over and over. Until the first
+; move the start is in here: the shapes and init, needed once.
+undo_moves:
+        .include "sokoban.inc"          ; the shapes
+
+; ------------------------------------------------------------------------
+; Starts it: takes the screen, makes the characters and the first level,
+; and asks for the file. The event loop draws it.
+;
+; @param A  its owner
+; ------------------------------------------------------------------------
+init:
+        sta     owner
+        lda     #<window
+        sta     self
+        lda     #>window
+        sta     self + 1
+        lda     #<table
+        sta     target
+        lda     #>table
+        sta     target + 1
+        jsr     insert
+        lda     #0
+        jsr     select_next
+        ldy     owner
+        lda     #<window
+        ldx     #>window
+        jsr     screen_take
+        bcs     no_screen
+
+        jsr     sound_find
+        jsr     make_shapes
+        stx     VIC_PAPER               ; black
+        stx     VIC_BORDER
+        jsr     load_level              ; 0
+
+        lda     SYSTEM_DRIVE
+        sta     file + RQ_DEVICE
+        inc     disk                    ; READING
+        .assert READING = 1, error
+        lda     #<file
+        ldx     #>file
+        jmp     read_file
+
+; ------------------------------------------------------------------------
+; Makes the game's characters.
+;
+; @return X  0
+; ------------------------------------------------------------------------
+make_shapes:
+        ldx     #4 * SHAPES
+        .assert 4 * SHAPES < 256, error
+@shape:
+        lda     shapes - 1,x
+        sta     CHARSET + 8 * SHAPE_FIRST - 1,x
+        lda     shapes + 4 * SHAPES - 1,x
+        sta     CHARSET + 8 * SHAPE_FIRST + 4 * SHAPES - 1,x
+        dex
+        bne     @shape
+no_screen:
+        rts
+
+        .assert * - undo_moves <= UNDO_SIZE, lderror, "the start fits in the moves"
+        .res    UNDO_SIZE - (* - undo_moves)
 
         .segment "RODATA"
 
@@ -130,28 +209,22 @@ table_class:
         .word   draw_all, handle_event, view_set_state
         .word   view_change_bounds, valid, view_shutdown
 
-; From a tile to the next one each way.
+; From a tile to the 8 around it: first the next one each way.
 deltas:     .byte 1, <-1, STRIDE, <-STRIDE
+            .byte STRIDE + 1, STRIDE - 1, <(1 - STRIDE), <(-1 - STRIDE)
 
-; The tiles as a level's data has them (soklevel.inc).
-tiles_in:   .byte BLOCKED | OUTSIDE, 0, GOAL, BLOCKED, CRATE, CRATE | GOAL, 0, GOAL
+; The same in the list of levels.
+pick_deltas: .byte 1, <-1, PICK_ACROSS, <-PICK_ACROSS
 
-; A free tile's look by its GOAL and CRATE.
-looks:      .byte T_FLOOR, T_GOAL, T_CRATE, T_HOME
+; The tiles by their numbers in a level's data (soklevel.inc).
+tiles_in:   .byte 0, BLOCKED, CRATE, GOAL, PLAYER, CRATE | GOAL, PLAYER | GOAL
 
-; Each look's colours: its upper two cells, its lower two.
-upper_ink:  .byte COLOR_BLACK, COLOR_DARKGREY, COLOR_GREY, COLOR_ORANGE
-            .byte COLOR_GREEN, COLOR_YELLOW
-            .res 4, COLOR_LIGHTRED
-lower_ink:  .byte COLOR_BLACK, COLOR_DARKGREY, COLOR_GREY, COLOR_ORANGE
-            .byte COLOR_GREEN, COLOR_YELLOW
-            .res 4, COLOR_LIGHTBLUE
+; Each look's colour; the player's head has another (draw_tile).
+inks:       .byte COLOR_DARKGREY, COLOR_YELLOW, COLOR_ORANGE, COLOR_GREEN, COLOR_GREY
+            .res WAYS, COLOR_LIGHTBLUE
 
-powers_low:  .byte <10000, <1000, <100, <10, <1
-powers_high: .byte >10000, >1000, >100, >10, >1
-THREE_DIGITS = 2                ; put_number's Y
-FOUR_DIGITS = 1
-FIVE_DIGITS = 0
+; A tile's cells.
+corners:    .byte 0, 1, COLUMNS, COLUMNS + 1
 
 ; The keys, and what each does; the first five are the words' too.
 COMMANDS    = 5
@@ -161,22 +234,27 @@ key_low:    .byte <undo, <restart, <pick, <previous, <next
             .byte <go_up, <go_down, <go_left, <go_right
 key_high:   .byte >undo, >restart, >pick, >previous, >next
             .byte >go_up, >go_down, >go_left, >go_right
+word_from:  .byte 1, 7, 16, 24, 34      ; each word's first column
 
-t_words:    .byte "Undo  Restart  Levels  Previous  Next", 0
-WORDS_X     = 1
-word_from:  .byte 1, 7, 16, 24, 34      ; each word's first column,
-word_to:    .byte 5, 14, 22, 32, 38     ; and the one after it
-t_counts:   .byte "Level      Moves        Pushes", 0
-COUNTS_X    = 1
-LEVEL_X     = 7                 ; the numbers'
-MOVES_X     = 18
-PUSHES_X    = 32
-t_solved:   .byte "Solved! Press RETURN for the next level", 0
-t_unsaved:  .byte "Solved, but not saved. RETURN: the next", 0
-t_pick:     .byte "Choose a level", 0
-t_pick_2:   .byte "RETURN plays it, RUN/STOP goes back", 0
-t_credit:   .byte "Levels: Microban by David W. Skinner", 0
-t_failed:   .byte "What is solved could not be saved.", 0
+; The texts (print): where, in what colour, and the letters, ended by a 0.
+; The place is that of the first byte: three cells before the letters, so
+; on the row before.
+.macro TEXT xx, yy, color, letters
+        .byte   COLUMNS - 3 + (xx), yy, color, letters, 0
+.endmacro
+texts:
+t_words:    TEXT 1, 1, COLOR_LIGHTBLUE, "Undo  Restart  Levels  Previous  Next"
+t_counts:   TEXT 1, 0, COLOR_LIGHTGREY, "Level      Moves        Pushes"
+LEVEL_END_X = 9                 ; the numbers' last columns
+MOVES_END_X = 22
+PUSHES_END_X = 36
+t_pick:     TEXT 1, 0, COLOR_WHITE, "Choose a level"
+t_pick_2:   TEXT 1, 1, COLOR_LIGHTGREY, "RETURN plays it, RUN/STOP goes back"
+t_credit:   TEXT 1, 19, COLOR_LIGHTBLUE, "Levels: Microban by David W. Skinner"
+t_failed:   TEXT 1, 21, COLOR_LIGHTRED, "It could not be saved."
+t_solved:   TEXT 0, 1, COLOR_LIGHTGREEN, "Solved! Press RETURN for the next level"
+t_unsaved:  TEXT 0, 1, COLOR_LIGHTRED, "Solved, but not saved. RETURN: the next"
+        .assert t_unsaved - texts < 256, lderror, "print's X"
 
 ; The sounds: a step, a crate pushed, one pushed onto a goal, no way
 ; there, the level solved.
@@ -203,28 +281,21 @@ s_solved:   EFFECT  50, $09, $00, $40, 12
         .segment "BSS"
 
 owner:      .res 1
+; What a level begins without (load_level): from here
 state:      .res 1
-state_before: .res 1            ; PICKING: what the list goes back to
-level:      .res 1              ; from 0
-chosen:     .res 1              ; PICKING: the level pointed out
-cells:      .res 256            ; the board
-width:      .res 1              ; the level's
-height:     .res 1
-left_x:     .res 1              ; its first tile's column and row
-top_y:      .res 1              ; in the table,
-origin:     .res 2              ; and where that is on the screen
-player:     .res 1              ; its place in cells
-face:       .res 1              ; the way it looks
+walking:    .res 1              ; not 0: on the way to target_cell
 left:       .res 1              ; crates not on a goal
 moves:      .res 2
 pushes:     .res 2
 undos:      .res 2              ; moves that can be taken back
-undo_at:    .res 2              ; where the next one goes in undo_moves
-undo_moves: .res 256 * UNDO_PAGES
-steps:      .res 1              ; still to go of the walk to a press,
-path:       .res 256            ; which way each, the last one first
-came:       .res 256            ; the way each tile was first come by
-queue:      .res 256            ; the tiles come to
+cleared_end:                    ; to here
+level:      .res 1              ; from 0
+chosen:     .res 1              ; PICKING: the level pointed out
+cells:      .res 256            ; the board: CELLS, and more that is BLOCKED
+left_x:     .res 1              ; the level's first column
+top_y:      .res 1              ; and row, on the screen
+player:     .res 1              ; its place in cells
+face:       .res 1              ; the way it looks
 target_cell: .res 1
 found:      .res SAVED          ; the file as it is read
 disk:       .res 1              ; READING, WRITING or 0
@@ -233,93 +304,21 @@ unread:     .res 1              ; not 0: the file is there but not to be read,
                                 ; and so is left alone
 failed:     .res 1              ; not 0: it could not be written
 quitting:   .res 1              ; not 0: to end when it is
-way:        .res 1              ; go's
+way:        .res 1              ; go's and undo's: the way, with PUSHED,
+rear:       .res 1              ; the player's tile, and the two that way
 front:      .res 1
 beyond:     .res 1
 column:     .res 1
 row:        .res 1
 bits:       .res 1              ; load_level's
-number:     .res 2              ; put_number's
-power:      .res 1
-place:      .res 1
-begun:      .res 1
+kind:       .res 1
+look:       .res 1              ; draw_tile's
 ink:        .res 1
-count:      .res 1              ; scratch
+place:      .res 1              ; scratch
+count:      .res 1
 index:      .res 1
 
         .segment "CODE"
-
-; Shows a text at a place in the table.
-.macro PRINT text, xx, yy, color
-        lda     #color
-        sta     ink
-        lda     #<(TABLE + (yy) * COLUMNS + (xx))
-        ldx     #>(TABLE + (yy) * COLUMNS + (xx))
-        jsr     at
-        lda     #<(text)
-        ldx     #>(text)
-        jsr     print
-.endmacro
-
-; ------------------------------------------------------------------------
-; Starts it: takes the screen, makes the characters and the first level,
-; and asks for the file. The event loop draws it.
-;
-; @param A  its owner
-; ------------------------------------------------------------------------
-init:
-        sta     owner
-        lda     #<window
-        sta     self
-        lda     #>window
-        sta     self + 1
-        lda     #<table
-        sta     target
-        lda     #>table
-        sta     target + 1
-        jsr     insert
-        lda     #0
-        jsr     select_next
-        ldy     owner
-        lda     #<window
-        ldx     #>window
-        jsr     screen_take
-        bcs     quit
-
-        jsr     sound_find
-        jsr     make_shapes
-        lda     #COLOR_BLACK
-        sta     VIC_PAPER
-        sta     VIC_BORDER
-        jsr     load_level              ; 0
-
-        lda     SYSTEM_DRIVE
-        sta     in_file + RQ_DEVICE
-        sta     out_file + RQ_DEVICE
-        lda     #READING
-        sta     disk
-        lda     #<in_file
-        ldx     #>in_file
-        jmp     read_file
-
-; ------------------------------------------------------------------------
-; Makes the game's characters.
-; ------------------------------------------------------------------------
-make_shapes:
-        ldx     #8 * SHAPES
-        .assert 8 * SHAPES < 256, error
-@shape:
-        lda     shapes - 1,x
-        sta     CHARSET + 8 * SHAPE_FIRST - 1,x
-        dex
-        bne     @shape
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Ends it: the system does all there is to do.
-; ------------------------------------------------------------------------
-quit:
-        rts
 
 ; ------------------------------------------------------------------------
 ; Whether it may end (the view's valid): not while the file is written,
@@ -338,6 +337,8 @@ valid:
         rts
 @may:
         clc
+; Ends it: the system does all there is to do.
+quit:
         rts
 
 ; ------------------------------------------------------------------------
@@ -350,53 +351,66 @@ valid:
 ; The table's events.
 ; ------------------------------------------------------------------------
 handle_event:
+        ldx     event + EVENT_CODE      ; or the command
         lda     event + EVENT_TYPE
         cmp     #EV_BROADCAST
         bne     @input
-        lda     event + EVENT_COMMAND
-        cmp     #CM_TIMER
+        cpx     #CM_TIMER
         beq     @timer
-        cmp     #CM_IO_DONE
-        bne     @done
+        cpx     #CM_IO_DONE
+        bne     no_key
         jmp     told
 @timer:
         jmp     walk_on
-@done:
-        rts
-
 @input:
+        ldy     event + EVENT_MODS      ; or the row
+        sty     row
         cmp     #EV_KEY_DOWN
         beq     key
         ; fall through
 
 ; ------------------------------------------------------------------------
 ; A press: on a level in the list, a word, or a tile.
+;
+; @param X  the column
 ; ------------------------------------------------------------------------
 press:
-        ldx     event + EVENT_COLUMN
         stx     column
-        ldx     event + EVENT_ROW
-        dex                             ; under the menu bar
-        stx     row
-        jsr     clear_event
-        jsr     stop_walk
+        jsr     take_event
         lda     state
-        beq     @playing
-        cmp     #PICKING
-        beq     @picking
-        jmp     next                    ; SOLVED
+        beq     on_board
+        cmp     #SOLVED
+        beq     @next
 
-@playing:
+        lda     row                     ; the list: what lies beside it comes
+        sec                             ; out past the last level
+        sbc     #PICK_Y + 1
+        ldx     #PICK_ACROSS
+        jsr     mul8
+        sta     count
+        lda     column
+        lsr     a
+        lsr     a
+        .assert PICK_W = 4, error
+        clc
+        adc     count
+        cmp     #LEVELS
+        bcs     no_key
+        jmp     new_level
+@next:
+        jmp     next
+no_key:
+        rts
+
+on_board:
         lda     row
-        cmp     #BOARD_Y
+        cmp     #BOARD_Y + 1
         bcs     @board
-        cmp     #TEXT_Y + 1
+        cmp     #BOARD_Y
         bne     no_key
         lda     column
         ldx     #COMMANDS - 1
 @word:
-        cmp     word_to,x
-        bcs     no_key                  ; past it, and not on the one after
         cmp     word_from,x
         bcs     do_command
         dex
@@ -405,58 +419,37 @@ press:
 @board:
         jmp     walk_to
 
-@picking:
-        lda     row
-        sec
-        sbc     #PICK_Y
-        cmp     #(LEVELS + PICK_ACROSS - 1) / PICK_ACROSS
-        bcs     no_key
-        sta     count                   ; the level: 10 a row
-        asl     a
-        asl     a
-        adc     count                   ; C clear
-        asl     a
-        sta     count
-        lda     column
-        lsr     a
-        lsr     a
-        .assert PICK_ACROSS = 10 && PICK_W = 4, error
-        clc
-        adc     count
-        cmp     #LEVELS
-        bcs     no_key
-        jmp     new_level
-
 ; ------------------------------------------------------------------------
 ; A key.
+;
+; @param X  its code
+; @param Y  the modifiers
 ; ------------------------------------------------------------------------
 key:
-        lda     event + EVENT_MODS
+        tya
         and     #MOD_CBM
         bne     no_key
-        lda     event + EVENT_CODE
+        txa
         pha
-        jsr     clear_event
-        jsr     stop_walk
+        jsr     take_event
         pla
+        cmp     #' '
+        bne     @code
+        lda     #KEY_RETURN             ; the same
+@code:
         ldx     state
         cpx     #PICKING
         beq     pick_key
-        cpx     #SOLVED
-        bne     @playing
         cmp     #KEY_RETURN
-        beq     next
-        cmp     #' '
-        beq     next
-@playing:
+        beq     on
         ldx     #0                      ; undo's
         cmp     #KEY_DELETE
         beq     do_command
         cmp     #KEY_RIGHT
         bcc     @letter
-        cmp     #KEY_UP + 1
+        sbc     #KEY_RIGHT
+        cmp     #WAYS
         bcs     no_key
-        sbc     #KEY_RIGHT - 1          ; C clear
         jmp     go
 @letter:
         ora     #$20                    ; in small letters
@@ -466,7 +459,6 @@ key:
         beq     do_command
         dex
         bpl     @key
-no_key:
         rts
 
 ; Does what key X, or word X, stands for.
@@ -492,39 +484,40 @@ go_up:
         jmp     go
 
 ; ------------------------------------------------------------------------
-; To the next level, from the last one to the list; to the previous one; the
-; same again.
+; To the next level (on: when this one is solved), from the last one to
+; the list; to the previous one; the same again; to level A.
 ; ------------------------------------------------------------------------
+on:
+        txa                             ; state
+        beq     no_key
 next:
-        ldx     level
-        inx
-        cpx     #LEVELS
+        lda     level
+        cmp     #LEVELS - 1
         bcs     pick
-        txa
+        adc     #1                      ; C clear
         bcc     new_level               ; always
 previous:
-        ldx     level
-        beq     no_key
-        dex
-        txa
-        jmp     new_level
+        lda     level
+        beq     stay
+        dec     level
 restart:
         lda     level
 new_level:
         sta     level
         jsr     load_level
         jmp     draw_all
+stay:
+        rts
 
 ; ------------------------------------------------------------------------
 ; Shows the list of levels, this one pointed out.
 ; ------------------------------------------------------------------------
 pick:
-        lda     state
-        sta     state_before
-        lda     #PICKING
-        sta     state
         lda     level
         sta     chosen
+        lda     #PICKING
+set_state:
+        sta     state
         jmp     draw_all
 
 ; ------------------------------------------------------------------------
@@ -534,46 +527,41 @@ pick:
 ; @param A  its code
 ; ------------------------------------------------------------------------
 pick_key:
+        cmp     #KEY_STOP
+        beq     @back
         ldx     chosen
         cmp     #KEY_RETURN
         beq     @play
-        cmp     #' '
-        beq     @play
-        cmp     #KEY_STOP
-        beq     @back
-        ldy     #3
-@way:
-        cmp     @codes,y
-        beq     @move
-        dey
-        bpl     @way
+        cmp     #KEY_RIGHT
+        bcs     @move
         ora     #$20
         cmp     #'l'
-        bne     no_key
+        bne     @none
 @back:
-        lda     state_before
-        sta     state
-        jmp     draw_all
+        lda     #PLAYING
+        ldx     left
+        bne     set_state
+        lda     #SOLVED
+        bne     set_state               ; always
 @play:
         txa
         jmp     new_level
 
 @move:
+        sbc     #KEY_RIGHT              ; C set
+        cmp     #WAYS
+        bcs     @none
+        tay
         txa
-        clc
-        adc     @moves,y
+        adc     pick_deltas,y           ; C clear
         cmp     #LEVELS                 ; (below 0 is far above it)
         bcs     @none
-        ldx     chosen
         sta     chosen
-        jsr     draw_choice             ; the one before
+        jsr     draw_choice             ; the one before, X
         ldx     chosen
         jmp     draw_choice
 @none:
         rts
-
-@codes: .byte   KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP
-@moves: .byte   1, <-1, PICK_ACROSS, <-PICK_ACROSS
 
 ; ------------------------------------------------------------------------
 ; Goes one tile, pushing the crate there if there is one and it can move.
@@ -586,81 +574,90 @@ go:
         bne     @over                   ; SOLVED
         sta     way
         sta     face
-        tax
-        lda     player
-        clc
-        adc     deltas,x
-        sta     front
-        tay
-        clc
-        adc     deltas,x
-        sta     beyond
-        lda     cells,y
+        jsr     ahead
+        ldx     front
+        lda     cells,x
         bmi     @turn
         and     #CRATE
         beq     @walk
-
-        ldx     beyond
-        lda     cells,x
+        lda     cells,y
         bmi     @turn
         and     #CRATE
         beq     @push
 @turn:
-        ldx     player
-        jmp     draw_tile
+        jmp     draw_move
 @over:
         rts
 
 @push:
-        jsr     push_crate              ; from front to beyond
-        inc     pushes
-        bne     @pushed
-        inc     pushes + 1
-@pushed:
+        jsr     push_crate              ; from X, front, to Y, beyond
+        ldx     #pushes - moves
+        jsr     count_up
         lda     way
         ora     #PUSHED
         sta     way
+
+        ; The move is noted, over the oldest when there is no room.
 @walk:
+        jsr     undo_place
+        bcs     @odd
+        and     #%11110000
+        ora     way
+        bcc     @note                   ; always
+@odd:
+        and     #%00001111
+        sta     place
         lda     way
-        jsr     note_move
-        inc     moves
-        bne     @moved
-        inc     moves + 1
-@moved:
-        ldx     player
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        ora     place
+@note:
+        sta     (data_ptr),y
+        lda     undos + 1
+        cmp     #UNDO_PAGES
+        bcs     @all                    ; all in use
+        ldx     #undos - moves
+        jsr     count_up
+@all:
+        ldx     #0
+        jsr     count_up
         lda     front
         sta     player
-        jsr     draw_tile
-        ldx     player
-        jsr     draw_tile
-        jsr     draw_counts
+        jsr     draw_move
 
-        lda     way
-        and     #PUSHED
-        bne     @crate
-        PLAY_EFFECT s_step
-        rts
-@crate:
-        lda     left
+        lda     #<s_step
+        ldx     #>s_step
+        ldy     way
+        cpy     #PUSHED
+        bcc     @play
+        ldy     left
         beq     @solved
-        ldx     beyond
-        lda     cells,x
-        and     #GOAL
-        beq     @floor
-        PLAY_EFFECT s_home
-        rts
-@floor:
-        PLAY_EFFECT s_push
-        rts
+        lda     #<s_push
+        ldx     #>s_push
+        ldy     beyond
+        pha
+        lda     cells,y
+        lsr     a
+        pla
+        bcc     @play
+        .assert GOAL = 1, error
+        lda     #<s_home
+        ldx     #>s_home
+@play:
+        jmp     play_effect
 
         ; All are home: noted, and written to the file with the level to go
         ; on with.
 @solved:
-        lda     #SOLVED
-        sta     state
+        inc     state
+        .assert SOLVED = PLAYING + 1, error
         ldx     level
-        sta     solved,x                ; 1
-        .assert SOLVED = 1, error
+        jsr     bit_of
+        ora     solved,x
+        sta     solved,x
+        ldx     level
         inx
         cpx     #LEVELS
         bcc     @next
@@ -672,132 +669,159 @@ go:
         jmp     draw_words
 
 ; ------------------------------------------------------------------------
-; Moves the crate at front to beyond, keeps count of those not on a goal,
-; and draws beyond.
-; ------------------------------------------------------------------------
-push_crate:
-        ldx     front
-        lda     cells,x
-        and     #<~CRATE
-        sta     cells,x
-        and     #GOAL
-        beq     @from
-        inc     left
-@from:
-        ldx     beyond
-        lda     cells,x
-        ora     #CRATE
-        sta     cells,x
-        and     #GOAL
-        beq     @to
-        dec     left
-@to:
-        jmp     draw_tile
-
-; ------------------------------------------------------------------------
-; Notes a move, to be taken back; the oldest is forgotten when there is no
-; room.
-;
-; @param A  the way, with PUSHED if a crate went along
-; ------------------------------------------------------------------------
-note_move:
-        jsr     undo_place
-        sta     (data_ptr),y
-        inc     undo_at
-        bne     @counted
-        ldx     undo_at + 1
-        inx
-        txa
-        and     #UNDO_PAGES - 1
-        sta     undo_at + 1
-@counted:
-        lda     undos + 1
-        cmp     #UNDO_PAGES
-        bcs     @done                   ; all in use
-        inc     undos
-        bne     @done
-        inc     undos + 1
-@done:
-        rts
-
-; Points data_ptr, with Y 0, at undo_at's place in undo_moves. Keeps A.
-undo_place:
-        pha
-        clc
-        lda     undo_at
-        adc     #<undo_moves
-        sta     data_ptr
-        lda     undo_at + 1
-        adc     #>undo_moves
-        sta     data_ptr + 1
-        ldy     #0
-        pla
-        rts
-
-; ------------------------------------------------------------------------
 ; Takes the last move back.
 ; ------------------------------------------------------------------------
 undo:
         lda     state
-        bne     @done                   ; SOLVED
+        bne     go_over                 ; SOLVED
         lda     undos
         ora     undos + 1
-        beq     @done
+        beq     go_over
         ldx     #undos - moves
         jsr     count_down
-        lda     undo_at
-        bne     @at
-        ldx     undo_at + 1
-        dex
-        txa
-        and     #UNDO_PAGES - 1
-        sta     undo_at + 1
-@at:
-        dec     undo_at
+        ldx     #0
+        jsr     count_down
         jsr     undo_place
-        lda     (data_ptr),y
+        bcc     @even
+        lsr     a
+        lsr     a
+        lsr     a
+        lsr     a
+@even:
+        and     #PUSHED | UP
         sta     way
-        and     #<~PUSHED
+        and     #UP                     ; without PUSHED
         sta     face
         tax
-
-        ; The crate, from in front of the player to where it stands, which
-        ; then steps back.
-        lda     player
-        sta     beyond
-        clc
-        adc     deltas,x
-        sta     front
         lda     player
         sec
         sbc     deltas,x
         sta     player
+        jsr     ahead
         lda     way
-        and     #PUSHED
-        beq     @walked
+        cmp     #PUSHED
+        bcc     draw_move
+        ldx     beyond                  ; the crate steps back after the player
+        ldy     front
         jsr     push_crate
-        ldx     front
-        jsr     draw_tile
         ldx     #pushes - moves
         jsr     count_down
-@walked:
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Draws the three tiles of a move, and the numbers.
+; ------------------------------------------------------------------------
+draw_move:
+        ldx     rear
+        jsr     draw_tile
+        ldx     front
+        jsr     draw_tile
         ldx     beyond
         jsr     draw_tile
-        ldx     player
-        jsr     draw_tile
-        ldx     #0
-        jsr     count_down
         jmp     draw_counts
-@done:
+
+; Adds one to a counter, X from moves on.
+count_up:
+        inc     moves,x
+        bne     go_over
+        inc     moves + 1,x
+go_over:
         rts
 
-; Takes one from a counter, X from moves on.
+; Takes one from it.
 count_down:
         lda     moves,x
         bne     @low
         dec     moves + 1,x
 @low:
         dec     moves,x
+        rts
+
+; ------------------------------------------------------------------------
+; Notes the player's tile and the next two the way it looks.
+;
+; @return rear, front, beyond  they (Y beyond too)
+; ------------------------------------------------------------------------
+ahead:
+        ldx     face
+        lda     player
+        sta     rear
+        clc
+        adc     deltas,x
+        sta     front
+        clc
+        adc     deltas,x
+        sta     beyond
+        tay
+        rts
+
+; ------------------------------------------------------------------------
+; Moves the crate at X to Y, and keeps count of those not on a goal.
+; ------------------------------------------------------------------------
+push_crate:
+        .assert GOAL = 1, error
+        lda     cells,x
+        eor     #CRATE
+        sta     cells,x
+        lsr     a
+        bcc     @from
+        inc     left
+@from:
+        lda     cells,y
+        eor     #CRATE
+        sta     cells,y
+        lsr     a
+        bcc     @to
+        dec     left
+@to:
+        rts
+
+; ------------------------------------------------------------------------
+; Finds where move number moves is noted.
+;
+; @return data_ptr, Y  the byte, and A what is in it
+; @return C  set when it is in the high 4 bits
+; ------------------------------------------------------------------------
+undo_place:
+        lda     #<undo_moves
+        sta     data_ptr
+        lda     moves + 1
+        and     #UNDO_PAGES / 2
+        .assert UNDO_PAGES = 4 && UNDO_SIZE = 512, error
+        lsr     a
+        adc     #>undo_moves            ; C clear
+        sta     data_ptr + 1
+        lda     moves + 1
+        lsr     a
+        lda     moves
+        ror     a
+        tay
+        lda     (data_ptr),y
+        rts
+
+; ------------------------------------------------------------------------
+; Finds level X's bit in solved.
+;
+; @return X  its byte
+; @return A  its bit
+; ------------------------------------------------------------------------
+bit_of:
+        txa
+        and     #7
+        tay
+        lda     #0
+        sec
+@bit:
+        rol     a
+        dey
+        bpl     @bit
+        pha
+        txa
+        lsr     a
+        lsr     a
+        lsr     a
+        tax
+        pla
         rts
 
 ; ------------------------------------------------------------------------
@@ -808,51 +832,107 @@ walk_to:
         lda     row
         sec
         sbc     top_y
-        bcc     @nothing
+        bcc     nothing
         lsr     a
-        cmp     height
-        bcs     @nothing
         tax
         lda     column
         sec
         sbc     left_x
-        bcc     @nothing
+        bcc     nothing
         lsr     a
-        cmp     width
-        bcs     @nothing
 @row:
         dex
         bmi     @tile
-        adc     #STRIDE                 ; C clear, and stays so
+        clc
+        adc     #STRIDE
         bcc     @row                    ; always
 @tile:
         sta     target_cell
         tay
         lda     cells,y
-        bmi     @nothing                ; a wall, or outside
+        bmi     nothing ; a wall, or outside
         and     #CRATE
-        beq     @floor
-        ldx     #3
+        beq     find_way
+        ldx     #WAYS - 1
 @beside:
         lda     player
         clc
         adc     deltas,x
         cmp     target_cell
-        beq     @push
+        beq     push_there
         dex
         bpl     @beside
-@no_way:
+no_way:
         PLAY_EFFECT s_no_way
-@nothing:
+nothing:
         rts
-@push:
+push_there:
         txa
         jmp     go
-@floor:
-        jsr     find_way
-        bcs     @no_way
-        lda     steps
-        beq     @nothing                ; it stands there
+
+; ------------------------------------------------------------------------
+; Sets off by the shortest way to target_cell without pushing: goes out
+; from there to every tile it can be reached from, nearest first, noting in
+; each which way is back. From the player's tile the walk then follows
+; those (walk_on).
+; ------------------------------------------------------------------------
+find_way:
+        ldx     #0
+        stx     index                   ; the next one to go out from
+@tile:
+        lda     cells,x
+        and     #BLOCKED | CRATE | GOAL
+        sta     cells,x
+        inx
+        bne     @tile
+        inx
+        stx     count                   ; how many were come to
+        ldy     target_cell
+        sty     queue
+        lda     cells,y
+        ora     #COME
+        sta     cells,y
+@from:
+        ldx     index
+        cpx     count
+        bcs     @done
+        inc     index
+        lda     queue,x
+        sta     place
+        ldy     #WAYS - 1
+@way:
+        lda     place
+        clc
+        adc     deltas,y
+        tax
+        lda     cells,x
+        and     #BLOCKED | CRATE | COME
+        bne     @next
+        tya
+        eor     #1                      ; back
+        asl     a
+        asl     a
+        .assert WAY = 3 << 2, error
+        ora     #COME
+        ora     cells,x
+        sta     cells,x
+        txa
+        ldx     count
+        sta     queue,x
+        inc     count
+@next:
+        dey
+        bpl     @way
+        bmi     @from                   ; always
+
+@done:
+        ldx     player
+        lda     cells,x
+        and     #COME
+        beq     no_way
+        cpx     target_cell
+        beq     walk_done               ; it stands there
+        sta     walking
         ldy     #WALK_FRAMES
         ; fall through
 
@@ -865,200 +945,154 @@ set_timer:
         jmp     timer_set
 
 ; ------------------------------------------------------------------------
-; Ends the walk to a press.
+; Takes a key or a press, which also ends the walk to an earlier one.
 ; ------------------------------------------------------------------------
+take_event:
+        jsr     clear_event
 stop_walk:
-        lda     steps
-        beq     @done
         ldy     #0
-        sty     steps
-        beq     set_timer               ; always
-@done:
+        lda     walking
+        sty     walking
+        bne     set_timer
+walk_done:
         rts
 
 ; ------------------------------------------------------------------------
 ; The timer: the next step of the walk.
 ; ------------------------------------------------------------------------
 walk_on:
-        ldx     steps
-        beq     @done                   ; stopped with this one on its way
-        dex
-        lda     path,x
-        pha
-        txa
-        beq     @last
-        stx     steps
-        pla
-        jmp     go
-@last:
-        jsr     stop_walk
-        pla
-        jmp     go
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Finds the shortest way to target_cell without pushing: goes out from the
-; player to every tile it can come to, nearest first, noting which way
-; each was come by, then back along those from the target.
-;
-; @return path, steps  the way
-; @return C  set when there is none
-; ------------------------------------------------------------------------
-find_way:
-        ldx     #0
-        lda     #$FF
-@tile:
-        sta     came,x
-        inx
-        bne     @tile
-        stx     index                   ; the next one to go out from
+        lda     walking
+        beq     walk_done               ; ended with this one on its way
         ldx     player
-        stx     queue
-        lda     #1
-        sta     count                   ; how many were come to
-        sta     came,x                  ; (any way: it is not gone back past)
-@from:
-        ldx     index
-        cpx     count
-        bcs     @done                   ; none left: no way
-        inc     index
-        lda     queue,x
-        cmp     target_cell
-        beq     @found
-        sta     place
-        ldy     #3
-@way:
-        lda     place
-        clc
-        adc     deltas,y
-        tax
-        lda     came,x
-        bpl     @next
         lda     cells,x
-        and     #BLOCKED | CRATE
-        bne     @next
-        tya
-        sta     came,x
-        txa
-        ldx     count
-        sta     queue,x
-        inc     count
-@next:
-        dey
-        bpl     @way
-        bmi     @from                   ; always
-
-@found:
-        ldy     #0
-@back:
-        cmp     player
-        beq     @there
-        tax
-        lda     came,x
-        sta     path,y
-        iny
-        stx     place
-        tax
-        lda     place
-        sec
-        sbc     deltas,x
-        jmp     @back
-@there:
-        sty     steps
-        clc
-@done:
+        and     #WAY
+        lsr     a
+        lsr     a
+        jsr     go
+        lda     player
+        cmp     target_cell
+        beq     stop_walk
         rts
 
 ; ------------------------------------------------------------------------
-; Makes the board of level, from its data.
+; Makes the board of level, from its data, reading those before it in its
+; group too.
 ; ------------------------------------------------------------------------
 load_level:
-        lda     #<levels
+        lda     level
+        and     #IN_GROUP - 1
+        sta     count
+        lda     level
+        lsr     a
+        lsr     a
+        .assert IN_GROUP = 8, error
+        and     #%11111110
+        tax
+        lda     level_groups,x
         sta     data_ptr
-        lda     #>levels
+        lda     level_groups + 1,x
         sta     data_ptr + 1
-        ldx     level
-        beq     @found
-@skip:
-        ldy     #2
-        lda     (data_ptr),y            ; its bytes, and the three before them
-        sec
-        adc     #2
-        adc     data_ptr                ; C clear
-        sta     data_ptr
-        bcc     @page
-        inc     data_ptr + 1
-@page:
-        dex
-        bne     @skip
-@found:
+        ldy     #0                      ; the next byte
+        sty     kind
+        lda     #%10000000              ; no bits yet, only the mark that ends
+        sta     bits                    ; them
+@level:
+        ldx     #cleared_end - state - 1
         lda     #0
-        sta     state
-        sta     steps
-        sta     left
-        ldx     #undo_moves - moves - 1 ; the counters and undo_at
 @clear:
-        sta     moves,x
+        sta     state,x
         dex
         bpl     @clear
         lda     #DOWN
         sta     face
-        ldx     #0
-        lda     #BLOCKED | OUTSIDE
-@outside:
+        inx
+        lda     #BLOCKED
+@blocked:
         sta     cells,x
         inx
-        bne     @outside
+        bne     @blocked
 
         ; In the middle: a tile is two cells, so half the tiles left over.
-        ldy     #0
-        lda     (data_ptr),y
-        sta     width
-        lda     #STRIDE
-        sec
-        sbc     width
-        sta     left_x
-        iny
-        lda     (data_ptr),y
-        sta     height
-        sta     count
-        lda     #TILE_ROWS + BOARD_Y
-        sec
-        sbc     height
-        sta     top_y
-        tax
-        lda     #<TABLE
-        clc
-        adc     left_x                  ; C stays clear
-        sta     origin
-        lda     #>TABLE
-        sta     origin + 1
-@down:
-        lda     origin
-        clc
-        adc     #COLUMNS
-        sta     origin
-        bcc     @line
-        inc     origin + 1
-@line:
-        dex
-        bne     @down
-
-        ; The tiles: X where each goes, Y the byte that is next.
-        ldy     #3
-        lda     #%10000000              ; no bits yet, only the mark that ends
-        sta     bits                    ; them
-        lda     #0
-@row:
-        sta     index
-        tax
-        lda     width
+        lda     #%00001000              ; full after five bits
+        jsr     get_bits
         sta     column
-@tile:
-        lda     #%00100000              ; full after three bits
+        eor     #$FF
+        sec
+        adc     #STRIDE - 2
+        sta     left_x
+        lda     #%00010000              ; four
+        jsr     get_bits
+        sta     row
+        eor     #$FF
+        sec
+        adc     #TILE_ROWS - 2 + BOARD_Y + 1
+        sta     top_y
+
+        ; The tiles within the edges.
+        ldx     #STRIDE + 1
+@row:
+        stx     index
+        lda     column
         sta     place
+@tile:
+        lda     #0                      ; its number: ones, up to a 0
+        sta     look
+@one:
+        jsr     get_bit
+        bcc     @number
+        inc     look
+        lda     look
+        cmp     #IN_LAST
+        bne     @one
+@number:
+        lda     look
+        cmp     #IN_CRATE
+        bcs     @known
+        eor     kind                    ; as the one before, or not
+        sta     kind
+@known:
+        stx     rear
+        tax
+        lda     tiles_in,x
+        ldx     rear
+        sta     cells,x
+        cmp     #CRATE
+        bne     @home
+        inc     left
+@home:
+        asl     a
+        bpl     @free
+        .assert PLAYER = $40, error
+        stx     player
+@free:
+        inx
+        dec     place
+        bne     @tile
+        lda     index
+        clc
+        adc     #STRIDE
+        tax
+        dec     row
+        bne     @row
+        dec     count
+        bmi     @done
+        jmp     @level
+@done:
+        rts
+
+; Gets a number from a level's bits: A has a one as many bits from its top
+; as are to come (5: bit 3), and 0s. Keeps X.
+get_bits:
+        sta     look
 @bit:
+        jsr     get_bit
+        rol     look
+        bcc     @bit
+        lda     look
+        rts
+
+; Gets the next bit, in C. Keeps X.
+get_bit:
         asl     bits
         bne     @got
         lda     (data_ptr),y            ; C set, the mark, goes in behind
@@ -1066,29 +1100,6 @@ load_level:
         rol     a
         sta     bits
 @got:
-        rol     place
-        bcc     @bit
-        sty     row
-        ldy     place
-        lda     tiles_in,y
-        sta     cells,x
-        cmp     #CRATE
-        bne     @home
-        inc     left
-@home:
-        cpy     #IN_PLAYER
-        bcc     @free
-        stx     player
-@free:
-        ldy     row
-        inx
-        dec     column
-        bne     @tile
-        lda     index
-        clc
-        adc     #STRIDE
-        dec     count
-        bne     @row
         rts
 
 ; ------------------------------------------------------------------------
@@ -1104,8 +1115,12 @@ save:
         sta     unsaved
         lda     #WRITING
         sta     disk
-        lda     #<out_file
-        ldx     #>out_file
+        lda     #<saved
+        sta     file + RQ_DATA
+        lda     #>saved
+        sta     file + RQ_DATA + 1
+        lda     #<file
+        ldx     #>file
         jmp     write_file
 @not:
         sta     failed
@@ -1116,86 +1131,74 @@ save:
 ; The kernel is done with the file (CM_IO_DONE).
 ; ------------------------------------------------------------------------
 told:
+        ldy     #0
         lda     disk
-        ldx     #0
-        stx     disk
+        sty     disk
+        ldx     file + RQ_ERROR
         cmp     #READING
-        beq     @read
-        lda     out_file + RQ_ERROR
-        sta     failed
-        beq     @more
+        beq     file_read
+        stx     failed
+        txa
+        beq     told_more
         jsr     show_failed
-@more:
+told_more:
         lda     unsaved
         beq     @saved
         jmp     save                    ; another solved meanwhile
 @saved:
         lda     quitting
-        beq     @done
+        beq     told_done
         ldy     owner
         jmp     app_quit
-@done:
+told_done:
         rts
 
-@read:
-        lda     in_file + RQ_ERROR
-        beq     @is_read
+file_read:
+        txa
+        beq     is_read
         cmp     #IO_NO_FILE
-        beq     @more                   ; the first time
+        beq     told_more ; the first time
         inc     unread
         lda     unsaved
-        beq     @done
+        beq     told_done
         jsr     save                    ; which only says so
-        jmp     show_failed
-@is_read:
-        lda     in_file + RQ_ACTUAL
-        cmp     #SAVED
-        bne     @more                   ; not a whole one: as if it were not
-        ldx     #MARK - 1               ; there
+show_failed:
+        lda     state
+        beq     told_done ; the list says it later
+        jmp     draw_all
+
+is_read:
+        ldx     #MARK - 1
 @mark:
         lda     found,x
         cmp     saved,x
-        bne     @more
+        bne     told_more ; not one of these: as if there were none
         dex
         bpl     @mark
-        ldx     #LEVELS
-@level:
-        lda     found + MARK,x          ; (the level to go on with is first)
-        beq     @not
-        lda     #1
-        sta     solved - 1,x
-@not:
+        ldx     #SOLVED_BYTES - 1
+@solved:
+        lda     found + MARK + 1,x
+        ora     solved,x
+        sta     solved,x
         dex
-        bne     @level
+        bpl     @solved
 
         ; On with the level it says, when none is begun or chosen yet.
         lda     state
-        cmp     #PICKING
-        beq     @list
+        bne     @show
         lda     moves
         ora     moves + 1
         ora     level
-        ora     state
-        bne     @more
+        bne     told_more
         lda     found + MARK
         cmp     #LEVELS
-        bcs     @more
+        bcs     told_more
         sta     saved_level
         jsr     new_level
-        jmp     @more
-@list:
-        jsr     draw_all
-        jmp     @more
-
-; ------------------------------------------------------------------------
-; Shows that the file could not be written, where that is said.
-; ------------------------------------------------------------------------
-show_failed:
-        lda     state
-        beq     @done                   ; the list says it later
-        jmp     draw_all
-@done:
-        rts
+        jmp     told_more
+@show:
+        jsr     draw_all                ; the list
+        jmp     told_more
 
 ; ------------------------------------------------------------------------
 ; Draws the whole table (the view's draw).
@@ -1213,186 +1216,185 @@ draw_all:
         cmp     #PICKING
         beq     draw_list
 
-        PRINT   t_counts, COUNTS_X, TEXT_Y, COLOR_LIGHTGREY
-        lda     #COLOR_WHITE
-        sta     ink
-        lda     #<(TABLE + TEXT_Y * COLUMNS + LEVEL_X)
-        ldx     #>(TABLE + TEXT_Y * COLUMNS + LEVEL_X)
-        jsr     at
-        ldy     level
-        iny
-        tya
-        ldx     #0
-        ldy     #THREE_DIGITS
-        jsr     put_number
+        ldx     #t_counts - texts
+        jsr     print
         jsr     draw_counts
         jsr     draw_words
-
-        lda     height                  ; the tiles
-        sta     count
-        lda     #0
-@row:
-        sta     row
-        tax
-        lda     width
-        sta     column
+        ldx     #0
 @tile:
-        stx     index
         jsr     draw_tile
         ldx     index
         inx
-        dec     column
+        cpx     #CELLS
         bne     @tile
-        lda     row
-        clc
-        adc     #STRIDE
-        dec     count
-        bne     @row
         rts
 
 ; ------------------------------------------------------------------------
 ; Shows the list of levels.
 ; ------------------------------------------------------------------------
 draw_list:
-        PRINT   t_pick, 1, TEXT_Y, COLOR_WHITE
-        PRINT   t_pick_2, 1, TEXT_Y + 1, COLOR_LIGHTGREY
-        PRINT   t_credit, 1, 19, COLOR_LIGHTBLUE
+        ldx     #t_pick - texts
+        jsr     print
+        ldx     #t_pick_2 - texts
+        jsr     print
+        ldx     #t_credit - texts
+        jsr     print
         lda     failed
         beq     @levels
-        PRINT   t_failed, 1, 21, COLOR_LIGHTRED
+        ldx     #t_failed - texts
+        jsr     print
 @levels:
-        ldx     #LEVELS - 1
+        ldx     #0
 @level:
-        jsr     draw_choice             ; (which keeps X in index)
+        jsr     draw_choice
         ldx     index
-        dex
-        cpx     #$FF
+        inx
+        cpx     #LEVELS
         bne     @level
         rts
 
 ; ------------------------------------------------------------------------
 ; Shows level X in the list: green when it is solved, white with a mark
 ; when it is the one pointed out.
+;
+; @return index  the level
 ; ------------------------------------------------------------------------
 draw_choice:
-        stx     number
         stx     index
+        jsr     bit_of
         ldy     #COLOR_GREY
-        lda     solved,x
+        and     solved,x
         beq     @color
         ldy     #COLOR_GREEN
 @color:
-        cpx     chosen
+        lda     index
+        cmp     chosen
         bne     @plain
         ldy     #COLOR_WHITE
 @plain:
         sty     ink
-        lda     #<(TABLE + PICK_Y * COLUMNS)
-        sta     screen_ptr
-        lda     #>(TABLE + PICK_Y * COLUMNS)
-        sta     screen_ptr + 1
-        txa
+        ldx     #PICK_Y + 1
 @row:
         cmp     #PICK_ACROSS
         bcc     @across
         sbc     #PICK_ACROSS            ; C set
-        tax
-        lda     screen_ptr
-        clc
-        adc     #COLUMNS
-        sta     screen_ptr
-        txa
-        bcc     @row
-        inc     screen_ptr + 1
-        bcs     @row                    ; always
+        inx
+        bne     @row                    ; always
 @across:
         asl     a
         asl     a
         .assert PICK_W = 4, error
-        adc     screen_ptr              ; C clear
-        ldx     screen_ptr + 1
-        bcc     @page
-        inx
-@page:
         jsr     at
-        ldx     number
-        inx
-        txa
-        ldx     #0
-        ldy     #FOUR_DIGITS            ; the first is always a space
-        jsr     put_number
+        ldy     #PICK_W - 1
         ldx     index
-        cpx     chosen
+        jsr     put_level
+        lda     index
+        cmp     chosen
         bne     @done
-        ldy     #PICK_W - 1             ; the mark right before the number
-@mark:
-        dey
-        lda     (screen_ptr),y
-        cmp     #' '
-        bne     @mark
-        lda     #'>'
+        lda     #'>'                    ; right before the number
         sta     (screen_ptr),y
 @done:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the moves and the pushes.
+; Shows the level, the moves and the pushes.
 ; ------------------------------------------------------------------------
 draw_counts:
         lda     #COLOR_WHITE
         sta     ink
-        lda     #<(TABLE + TEXT_Y * COLUMNS + MOVES_X)
-        ldx     #>(TABLE + TEXT_Y * COLUMNS + MOVES_X)
+        lda     #0
+        ldx     #1
         jsr     at
+        ldy     #LEVEL_END_X
+        ldx     level
+        jsr     put_level
+        ldy     #MOVES_END_X
         lda     moves
         ldx     moves + 1
-        ldy     #FIVE_DIGITS
         jsr     put_number
-        lda     #<(TABLE + TEXT_Y * COLUMNS + PUSHES_X)
-        ldx     #>(TABLE + TEXT_Y * COLUMNS + PUSHES_X)
-        jsr     at
+        ldy     #PUSHES_END_X
         lda     pushes
         ldx     pushes + 1
-        ldy     #FIVE_DIGITS
-        jmp     put_number
+        bcs     put_number              ; always (put_number's)
+
+; Shows level X's number, as put_number.
+put_level:
+        inx
+        txa
+        ldx     #0
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Shows the number A/X in ink, and a space before it.
+;
+; @param Y  its last digit's column, from screen_ptr
+; @return Y  the space's
+; @return C  set
+; ------------------------------------------------------------------------
+put_number:
+        sta     r0
+        stx     r0 + 1
+@digit:
+        ldx     #16                     ; by 10: the rest in A
+        lda     #0
+@bit:
+        asl     r0
+        rol     r0 + 1
+        rol     a
+        cmp     #10
+        bcc     @less
+        sbc     #10
+        inc     r0
+@less:
+        dex
+        bne     @bit
+        ora     #'0'
+        sta     (screen_ptr),y
+        lda     ink
+        sta     (color_ptr),y
+        dey
+        lda     r0
+        ora     r0 + 1
+        bne     @digit
+        lda     #' '
+        sta     (screen_ptr),y
+        sec
+        rts
 
 ; ------------------------------------------------------------------------
 ; Shows the words to press; once it is solved, that, in their place.
 ; ------------------------------------------------------------------------
 draw_words:
+        ldx     #t_words - texts
         lda     state
-        bne     @solved
-        PRINT   t_words, WORDS_X, TEXT_Y + 1, COLOR_LIGHTBLUE
-        rts
-@solved:
+        beq     print
+        ldx     #t_solved - texts
         lda     failed
-        bne     @unsaved
-        PRINT   t_solved, 0, TEXT_Y + 1, COLOR_LIGHTGREEN
-        rts
-@unsaved:
-        PRINT   t_unsaved, 0, TEXT_Y + 1, COLOR_LIGHTRED
-        rts
+        beq     print
+        ldx     #t_unsaved - texts
+        ; fall through
 
 ; ------------------------------------------------------------------------
-; Points screen_ptr at A/X on the screen, and color_ptr at its colour.
-; ------------------------------------------------------------------------
-at:
-        sta     screen_ptr
-        sta     color_ptr
-        stx     screen_ptr + 1
-        txa
-        clc
-        adc     #>TO_COLOR
-        sta     color_ptr + 1
-        rts
-
-; ------------------------------------------------------------------------
-; Shows the text at A/X, ended by a 0, in ink, from screen_ptr on.
+; Shows text X, from texts on.
 ; ------------------------------------------------------------------------
 print:
+        txa
+        clc
+        adc     #<texts
         sta     data_ptr
-        stx     data_ptr + 1
+        lda     #0
+        adc     #>texts
+        sta     data_ptr + 1
+        ldy     #1
+        lda     (data_ptr),y
+        tax
+        iny
+        lda     (data_ptr),y
+        sta     ink
         ldy     #0
+        lda     (data_ptr),y
+        jsr     at
+        ldy     #3
 @letter:
         lda     (data_ptr),y
         beq     @done
@@ -1405,62 +1407,34 @@ print:
         rts
 
 ; ------------------------------------------------------------------------
-; Shows the number A/X in ink from screen_ptr on, spaces before it.
+; Points screen_ptr at a cell of the screen, and color_ptr at its colour.
+; Keeps Y.
 ;
-; @param Y  THREE_DIGITS, FOUR_DIGITS or FIVE_DIGITS
+; @param A  its column, which may be past the row's end
+; @param X  its row, the menu bar's 0
 ; ------------------------------------------------------------------------
-put_number:
-        sta     number
-        stx     number + 1
-        sty     power
-        lda     #0
+at:
         sta     place
-        sta     begun
-@digit:
-        ldy     power
-        ldx     #0
-@more:
-        lda     number
-        sec
-        sbc     powers_low,y
-        pha
-        lda     number + 1
-        sbc     powers_high,y
-        bcc     @less
-        sta     number + 1
-        pla
-        sta     number
-        inx
-        bne     @more                   ; always
-@less:
-        pla
-        cpy     #4                      ; the last one shows as 0 too
-        beq     @show
+        lda     #COLUMNS
+        jsr     mul8
+        clc
+        adc     place
+        sta     screen_ptr
+        sta     color_ptr
         txa
-        ora     begun
-        bne     @show
-        lda     #' '
-        bne     @put                    ; always
-@show:
-        inc     begun
-        txa
-        ora     #'0'
-@put:
-        ldy     place
-        sta     (screen_ptr),y
-        lda     ink
-        sta     (color_ptr),y
-        inc     place
-        inc     power
-        lda     power
-        cmp     #5
-        bne     @digit
+        adc     #>SCREEN
+        sta     screen_ptr + 1
+        adc     #>TO_COLOR              ; C clear
+        sta     color_ptr + 1
         rts
 
 ; ------------------------------------------------------------------------
-; Draws tile X.
+; Draws tile X, if it is not outside the walls.
+;
+; @return index  the tile
 ; ------------------------------------------------------------------------
 draw_tile:
+        stx     index
         cpx     player
         bne     @tile
         lda     face
@@ -1469,72 +1443,65 @@ draw_tile:
         bne     @look                   ; always
 @tile:
         lda     cells,x
-        bmi     @blocked
-        tay
-        lda     looks,y
+        bpl     @free
+        ldy     #7                      ; a wall touches a free tile
+@around:
+        lda     index
+        clc
+        adc     deltas,y
+        tax
+        lda     cells,x
+        bpl     @wall
+        dey
+        bpl     @around
+        rts
+@wall:
+        lda     #T_WALL
         bne     @look                   ; always
-@blocked:
-        ldy     #T_WALL
-        and     #OUTSIDE
-        beq     @is_wall
-        ldy     #T_OUTSIDE
-@is_wall:
-        tya
+@free:
+        and     #GOAL | CRATE
 @look:
-        pha
+        sta     look
 
-        ; Its row and column, from its place: each row is 80 cells on.
-        lda     origin
-        sta     screen_ptr
-        lda     origin + 1
-        sta     screen_ptr + 1
-        txa
+        ldx     top_y
+        lda     index
 @row:
         cmp     #STRIDE
         bcc     @column
         sbc     #STRIDE                 ; C set
-        tax
-        lda     screen_ptr
-        clc
-        adc     #2 * COLUMNS
-        sta     screen_ptr
-        txa
-        bcc     @row
-        inc     screen_ptr + 1
-        bcs     @row                    ; always
+        inx
+        inx
+        bne     @row                    ; always
 @column:
         asl     a
-        adc     screen_ptr              ; C clear
-        ldx     screen_ptr + 1
-        bcc     @page
-        inx
-@page:
+        adc     left_x                  ; C clear
         jsr     at
+
+        ldx     look
+        lda     inks,x
+        sta     ink
+        txa                             ; its last character
+        asl     a
+        asl     a
+        adc     #SHAPE_FIRST + 3        ; C clear
+        ldx     #3
+@cell:
+        ldy     corners,x
+        sta     (screen_ptr),y
+        pha
+        lda     ink
+        sta     (color_ptr),y
+        cpx     #2
+        bne     @next
+        lda     look                    ; on to the upper half: the player's
+        cmp     #T_PLAYER               ; head
+        bcc     @next
+        lda     #COLOR_LIGHTRED
+        sta     ink
+@next:
         pla
-        tax
-        ldy     #0
-        lda     upper_ink,x
-        sta     (color_ptr),y
-        iny
-        sta     (color_ptr),y
-        ldy     #COLUMNS
-        lda     lower_ink,x
-        sta     (color_ptr),y
-        iny
-        sta     (color_ptr),y
-        txa
-        asl     a
-        asl     a
-        tax
-        lda     tile_chars + 3,x
-        sta     (screen_ptr),y
-        dey
-        lda     tile_chars + 2,x
-        sta     (screen_ptr),y
-        ldy     #1
-        lda     tile_chars + 1,x
-        sta     (screen_ptr),y
-        dey
-        lda     tile_chars,x
-        sta     (screen_ptr),y
+        sec
+        sbc     #1
+        dex
+        bpl     @cell
         rts

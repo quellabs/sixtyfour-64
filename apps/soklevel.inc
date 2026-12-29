@@ -9,68 +9,129 @@
 ; floor. A space is outside the walls. Every level is closed: the floor
 ; never reaches the edge of the drawing, so the game need not look for it.
 ;
-; In memory a level is its width, its height, how many bytes follow, and
-; the tiles row by row, 3 bits each, from bit 7 down.
+; In memory a level is a row of bits, the first in bit 7: 5 for its width
+; and 4 for its height, without the edges, then the tiles within the edges
+; row by row. The edges are wall, or outside, which is kept as wall too:
+; the game shows a wall only where it touches a tile that is not (so a
+; loose piece of wall drawn here is not shown, and an open corner is
+; closed). A tile is as many ones as its number, then a 0, but no 0 after
+; the last number, 6:
+;
+;   0 as the floor or wall before it, 1 the other of the two,
+;   2 a crate, 3 a goal, 4 the player, 5 a crate on a goal,
+;   6 the player on a goal
+;
+; Every IN_GROUP levels begin at a byte, with floor before them, and
+; level_groups tells where: a level is found by reading those before it in
+; its group.
 
-IN_OUTSIDE      = 0
-IN_FLOOR        = 1
-IN_GOAL         = 2
-IN_WALL         = 3
-IN_CRATE        = 4
-IN_HOME         = 5             ; a crate on a goal
-IN_PLAYER       = 6
-IN_PLAYER_GOAL  = 7
+IN_GROUP        = 8
+IN_OTHER        = 1
+IN_CRATE        = 2
+IN_GOAL         = 3
+IN_PLAYER       = 4
+IN_HOME         = 5
+IN_LAST         = 6
+QUEUE_MAX       = 80            ; the most tiles that are not wall (find_way)
 
+level_count     .set 0
+.macro PUT_BIT bit
+        level_bits .set (level_bits << 1) | (bit)
+        level_used .set level_used + 1
+        .if level_used = 8
+        .byte   level_bits
+        level_bytes .set level_bytes + 1
+        level_bits .set 0
+        level_used .set 0
+        .endif
+.endmacro
+.macro PUT_BITS value, count
+        .repeat count, n
+        PUT_BIT ((value) >> (count - 1 - n)) & 1
+        .endrepeat
+.endmacro
+.macro PUT_TILE number
+        .repeat number
+        PUT_BIT 1
+        .endrepeat
+        .if number < IN_LAST
+        PUT_BIT 0
+        .endif
+.endmacro
+; The last byte of a group.
+.macro GROUP_END
+        .if level_count > 0
+        .if level_used > 0
+        .byte   (level_bits << (8 - level_used)) & $FF
+        .endif
+        .assert level_bytes < 255, error, "a group is read with one index byte"
+        .endif
+.endmacro
 .macro LEVEL ww, hh
-        .byte   ww, hh, (ww * hh * 3 + 7) / 8
+        .if level_count .mod IN_GROUP = 0
+        GROUP_END
+        .ident(.sprintf("group_%d", level_count / IN_GROUP)):
+        level_bytes .set 0
+        level_bits .set 0
+        level_used .set 0
+        level_wall .set 0
+        .endif
+        level_count .set level_count + 1
         level_w .set ww
         level_h .set hh
-        level_bits .set 0
-        level_free .set 8       ; bits still free in the byte
+        level_y .set 0
+        level_free .set 0
+        PUT_BITS ww - 2, 5
+        PUT_BITS hh - 2, 4
 .endmacro
 .macro ROW tiles
         .assert .strlen(tiles) = level_w, error, "a row is as wide as its level"
-        level_h .set level_h - 1
         .repeat .strlen(tiles), n
-        .if .strat(tiles, n) = ' '
-        level_tile .set IN_OUTSIDE
-        .elseif .strat(tiles, n) = '-'
-        level_tile .set IN_FLOOR
-        .elseif .strat(tiles, n) = '.'
-        level_tile .set IN_GOAL
-        .elseif .strat(tiles, n) = '#'
-        level_tile .set IN_WALL
-        .elseif .strat(tiles, n) = '$'
-        level_tile .set IN_CRATE
-        .elseif .strat(tiles, n) = '*'
-        level_tile .set IN_HOME
-        .elseif .strat(tiles, n) = '@'
-        level_tile .set IN_PLAYER
-        .elseif .strat(tiles, n) = '+'
-        level_tile .set IN_PLAYER_GOAL
+        level_tile .set .strat(tiles, n)
+        .if level_y = 0 || level_y = level_h - 1 || n = 0 || n = level_w - 1
+        .if level_tile <> '#' && level_tile <> ' '
+        .error  "a level is closed"
+        .endif
+        .elseif level_tile = '#' || level_tile = ' '
+        PUT_TILE 1 - level_wall
+        level_wall .set 1
+        .else
+        level_free .set level_free + 1
+        .if level_tile = '-'
+        PUT_TILE level_wall
+        level_wall .set 0
+        .elseif level_tile = '$'
+        PUT_TILE IN_CRATE
+        .elseif level_tile = '.'
+        PUT_TILE IN_GOAL
+        .elseif level_tile = '@'
+        PUT_TILE IN_PLAYER
+        .elseif level_tile = '*'
+        PUT_TILE IN_HOME
+        .elseif level_tile = '+'
+        PUT_TILE IN_LAST
         .else
         .error  "no such tile"
         .endif
-        .if level_free > 3
-        level_free .set level_free - 3
-        level_bits .set level_bits | (level_tile << level_free)
-        .else
-        .byte   level_bits | (level_tile >> (3 - level_free))
-        level_free .set level_free + 5
-        level_bits .set (level_tile << level_free) & $FF
         .endif
         .endrepeat
+        level_y .set level_y + 1
 .endmacro
 .macro LEVEL_END
-        .assert level_h = 0, error, "a level has as many rows as it says"
-        .if level_free < 8
-        .byte   level_bits
-        .endif
+        .assert level_y = level_h, error, "a level has as many rows as it says"
+        .assert level_free <= QUEUE_MAX, error, "too many tiles for find_way"
+.endmacro
+.macro LEVELS_END
+        GROUP_END
+        .assert level_count = LEVELS, error, "LEVELS is how many there are"
+level_groups:
+        .repeat (LEVELS + IN_GROUP - 1) / IN_GROUP, n
+        .word   .ident(.sprintf("group_%d", n))
+        .endrepeat
 .endmacro
 
 LEVELS          = 139
 
-levels:
         LEVEL   6, 7                    ; 1: Microban 1
         ROW     "####  "
         ROW     "#-.#  "
@@ -1498,3 +1559,4 @@ levels:
         ROW     "#..--#--#--# "
         ROW     "############ "
         LEVEL_END
+        LEVELS_END
