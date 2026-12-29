@@ -35,8 +35,8 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .export app_start, open_window, app_quit, app_handle_event
         .export app_window_closed, app_nmi, app_brk, desk_menus
         .export app_load, app_run, app_open, error_box
-        .export add_text, cannot
-        .export app_stop, app_break, app_tag_lo, app_tag_hi, crash_at
+        .export app_stop, app_break, app_tag_hi
+        .export seg_call, seg_hold, seg_let_go
         .export end_asked
         .export active_owner, slot_name_to_r1
 
@@ -51,7 +51,7 @@ STATUS_I        = %00000100     ; interrupts off, in a status on the stack
         .import use_list, skip_name, send_message
         .import error_page, mem_owner_of, redraw
         .import timer_forget, timers_free, full_end, full_owner
-        .import owner_end, hooks_end, seg_forget, clip_forget
+        .import owner_end, hooks_end, clip_forget, lib_find
         .import pending, queue_flush, cursor_forget, reset_current
         .import desk_open, select_target, desk_shell, with_desktop
         .import pop_self, each_view, target_method  ; view.s, group.s
@@ -79,7 +79,8 @@ end_asked:  .res 1              ; app_nmi's: the application to end, or 0
         OV      owner, 1                ; the application being started or ended
         OV      app_drive, 1            ; the drive the application is read from
         OV      cannot, 2 * NAME_MAX + 48 ; the message when one cannot start
-        OVERLAY_END OV_SHAPE
+        OV      crash_at, 2             ; app_stop's: where it was
+        OVERLAY_END OV_ROOM_END
 
         .segment "RODATA"
 
@@ -92,6 +93,8 @@ no_file_text: .byte KEY_RETURN, "Its file could not be read.", 0
 stopped_text: .byte KEY_RETURN, "has stopped at $"
 ended_text: .byte ".", KEY_RETURN, "It has been ended.", KEY_RETURN, 0
 out_text:   .byte KEY_RETURN, "has been ended.", 0
+
+segments:   .byte "SEGMENTS", 0      ; the library (libraries/segments.s)
 
 too_many:   .byte "Too many applications are", KEY_RETURN
             .byte "running. Quit one first.", 0
@@ -310,6 +313,25 @@ read_app:
         sta     app_tag_hi,x
         pla
         sta     app_tag_lo,x
+
+        ; The library for segments, if there: told of it, as it may be one
+        ; that needs it (its start: A/Y the tag, X the slot).
+        lda     #<segments
+        ldx     #>segments
+        jsr     lib_find
+        bcs     @loaded
+        sta     @start + 1
+        stx     @start + 2
+        lda     #<full_owner
+        sta     r1
+        lda     #>full_owner
+        sta     r1 + 1
+        jsr     owner_slot
+        ldy     app_tag_hi,x
+        lda     app_tag_lo,x
+@start:
+        jsr     $0000                   ; written above
+@loaded:
         clc
         rts
 
@@ -320,6 +342,13 @@ read_app:
         ldy     owner
         jsr     mem_dispose_owner
         jmp     @cannot
+
+; What the jump table has for segments until an application needs them: the
+; build lets none have any without the library.
+seg_call:
+seg_hold:
+seg_let_go:
+        brk
 
 ; ------------------------------------------------------------------------
 ; Makes the message that an application stopped, where, and was ended.
@@ -729,8 +758,6 @@ remove_app:
         jsr     remove_owned_views
         jsr     clip_forget
 
-        jsr     owner_slot
-        jsr     seg_forget
         ldy     owner
         jsr     owner_end
         jsr     owner_slot
@@ -1025,7 +1052,7 @@ in_its_code:
         rts
 
 ; ------------------------------------------------------------------------
-; Ends an application, which may hang, from anywhere: resets the stack,
+; Ends an application, which may hang, from anywhere (jump table): resets the stack,
 ; removes modal dialogs and the application, redraws and restarts the
 ; event loop.
 ;
@@ -1106,8 +1133,8 @@ take_out:
 ; app_brk's way out when the BRK was in no application's memory.
 ; ------------------------------------------------------------------------
 system_broken:
-        lda     crash_at
-        ldx     crash_at + 1
+        lda     r1
+        ldx     r1 + 1
         jmp     system_crash
 
 ; ------------------------------------------------------------------------
@@ -1123,36 +1150,40 @@ system_broken:
 ; @param A  where the BRK (or JSR) was, low byte (X high byte)
 ; ------------------------------------------------------------------------
 app_brk:
-        sta     crash_at
-        stx     crash_at + 1
-
-        jsr     mem_owner_of
+        jsr     mem_owner_of            ; r1 the address
         bcs     system_broken
         cmp     #OWNER_FIRST_APP
         bcc     system_broken
-        tay
-brk_byte:
-        lda     $FFFF                   ; the byte at crash_at
+        tax
+        ldy     #0
+        lda     (r1),y
         .assert STOP_FAULT = 0, error, "a BRK's byte is STOP_FAULT"
-        beq     app_stop                ; a BRK: STOP_FAULT
+        beq     @why                    ; a BRK: STOP_FAULT
         lda     #STOP_NO_ROOM
+@why:
+        pha
+        txa
+        tay
+        pla
         ; fall through
 
-crash_at = brk_byte + 1                 ; app_brk's: where the BRK was
-
 ; ------------------------------------------------------------------------
-; Ends an application that cannot go on, from anywhere, saying why: on
-; the error page for STOP_FAULT, else in a message box.
+; Ends an application that cannot go on, from anywhere (jump table),
+; saying why: on the error page for STOP_FAULT, else in a message box.
 ;
 ; @param A  why: STOP_
 ; @param Y  its owner
-; @param crash_at  where it was, for STOP_FAULT
+; @param r1  where it was, for STOP_FAULT
 ; ------------------------------------------------------------------------
 app_stop:
         ldx     #$FF
         txs
         cld
         sty     owner
+        ldx     r1
+        stx     crash_at
+        ldx     r1 + 1
+        stx     crash_at + 1
         pha
         jsr     tag_name_to_r1
         pla

@@ -1,49 +1,40 @@
-; Unit test of applications' segments (src/desk/seg.s) under sim65, with
-; stand-ins for the kernel's calls and the rest of the desktop: what goes
+; Unit test of the library SEGMENTS (libraries/segments.s) under sim65,
+; with stand-ins in the jump tables for the kernel and the desktop: what goes
 ; to an entry and comes back, one segment in use at a time, and what
 ; happens when one cannot be read.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
 ;
-; links: seg zp ../tests/overlay
+; links: ../libraries/segments zp
 
+        .include "sixtyfour.inc"
         .include "event.inc"
         .include "commands.inc"
         .include "o65.inc"
-        .include "tag.inc"
         .include "segment.inc"
         .include "app.inc"
 
         .export _main
-        .export lib_find, lib_use, lib_release, mem_owner_of
-        .export message_box, pointer_set, full_owner
-        .export app_tag_lo, app_tag_hi, app_brk, app_stop, app_break, crash_at
-        .export add_text, cannot
-        .exportzp target, vector
-        .import _exit, seg_call, seg_hold, seg_let_go, seg_forget
-        .importzp r0, r1, r2, r3, event
+        .import _exit, entries
 
 SLOT            = 2
 
-.macro SEG_CALL segment, n
-        jsr     seg_call
-        .byte   segment, n
+; Puts a JMP to a stand-in at a jump table's entry.
+.macro STAND_IN entry, routine
+        lda     #$4C
+        sta     entry
+        lda     #<routine
+        sta     entry + 1
+        lda     #>routine
+        sta     entry + 2
 .endmacro
-
-        .segment "ZEROPAGE"
-
-target:     .res 2
-vector:     .res 2
 
         .segment "BSS"
 
 check:      .res 1
 got:        .res 5              ; A, X, Y, the flags, r3 + 1
-app_tag_lo: .res APPS_MAX
-app_tag_hi: .res APPS_MAX
-crash_at:   .res 2
-cannot:     .res 80             ; the message (app.s)
+crash_at:   .res 2              ; app_stop's r1
 stack:      .res 1
 users:      .res 4              ; by the segment's number
 finds:      .res 1
@@ -62,9 +53,9 @@ answer:     .byte CM_OK
 
         .segment "RODATA"
 
-tag:        .res TAG_SEGMENTS
-            .word table
-table:      .res SG_DEVICE
+a_tag:      .res TAG_SEGMENTS
+            .word a_table
+a_table:    .res SG_DEVICE
             .byte 11, OWNER_FIRST_APP + SLOT
             .byte "PAINT", 0
 
@@ -93,10 +84,16 @@ _main:
         sta     check,x
         dex
         bpl     @clear
-        lda     #<tag
-        sta     app_tag_lo + SLOT
-        lda     #>tag
-        sta     app_tag_hi + SLOT
+        STAND_IN lib_find, t_find
+        STAND_IN lib_use, t_use
+        STAND_IN lib_release, t_release
+        STAND_IN mem_owner_of, t_owner_of
+        STAND_IN message_box, t_box
+        STAND_IN pointer_set, t_pointer
+        STAND_IN app_stop, t_stop
+        STAND_IN app_break, t_break
+        STAND_IN app_brk, t_brk
+        jsr     start                   ; writes seg_call's and the others'
 
         ; 1-8: the registers, the carry and r3 there and back; the segment
         ; taken and given back; it was read, so the pointer changed twice.
@@ -159,8 +156,7 @@ _main:
         EXPECT  got, %00000010
 
         ; 19-20: forgotten, as its application ends: free for another.
-        ldx     #SLOT
-        jsr     seg_forget
+        jsr     start                   ; as the next one starts in its slot
         lda     #0
         sta     users + 2
         jsr     try
@@ -225,6 +221,17 @@ try_call:
         SEG_CALL 1, 0
         rts
 
+; Tells the library that the application has started, as the desktop does.
+start:
+        lda     #<full_owner
+        sta     r1
+        lda     #>full_owner
+        sta     r1 + 1
+        lda     #<a_tag
+        ldy     #>a_tag
+        ldx     #SLOT
+        jmp     entries
+
 ; Keeps what a call gave in got.
 keep:
         sta     got
@@ -275,13 +282,13 @@ again:
 ; ------------------------------------------------------------------------
 ; The stand-ins; those that are calls into the system spoil r0 to r3.
 ; ------------------------------------------------------------------------
-mem_owner_of:                           ; all is the application's
+t_owner_of:                           ; all is the application's
         jsr     spoil
         lda     #OWNER_FIRST_APP + SLOT
         clc
         rts
 
-lib_find:                               ; read each time but when in use
+t_find:                                 ; read each time but when in use
         inc     finds
         jsr     check_name
         lda     users,x
@@ -293,7 +300,7 @@ lib_find:                               ; read each time but when in use
         clc
         rts
 
-lib_use:
+t_use:
         jsr     check_name
         lda     absent
         beq     @there
@@ -316,7 +323,7 @@ lib_use:
         clc
         rts
 
-lib_release:
+t_release:
         jsr     check_name
         dec     users,x
         jmp     spoil
@@ -327,11 +334,11 @@ check_name:
         stx     r1 + 1
         ldy     #1
         lda     (r1),y
-        cmp     #<tag
+        cmp     #<a_tag
         bne     @bad
         iny
         lda     (r1),y
-        cmp     #>tag
+        cmp     #>a_tag
         bne     @bad
         ldy     #0
         lda     (r1),y
@@ -356,7 +363,7 @@ spoil:
         pla
         rts
 
-message_box:
+t_box:
         inc     boxes
         ldy     #0
 @char:
@@ -379,41 +386,26 @@ wrong_text:
         sta     check
         jmp     fail
 
-pointer_set:
+t_pointer:
         inc     shapes
         rts
 
-; app.s's: a text, up to its 0, to where Y says in cannot.
-add_text:
-        sta     r2
-        stx     r2 + 1
-        tya
-        tax
-        ldy     #0
-@char:
-        lda     (r2),y
-        sta     cannot,x
-        beq     @done
-        inx
-        iny
-        bne     @char                   ; always
-@done:
-        txa
-        tay
-        rts
-
-app_stop:
+t_stop:
         sta     stopped
         sty     stopped + 1
+        lda     r1
+        sta     crash_at
+        lda     r1 + 1
+        sta     crash_at + 1
         ldx     stack
         txs
         rts
-app_break:
+t_break:
         sty     broken
         ldx     stack
         txs
         rts
-app_brk:
+t_brk:
         lda     #$EC
         sta     check
         jmp     fail

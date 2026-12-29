@@ -450,6 +450,44 @@ screens (but for `KLONDIKE`'s deal and `MEMMAP`'s map); two of them each
 from a 1581, with an REU and on the debug build; the full-screen and the
 clipboard's runs again.
 
+### The segments' calls in a library (built 2026-12-29)
+
+`seg_call`, `seg_hold` and `seg_let_go` were 620 bytes of `DESKTOP`, and no
+application has segments yet. They stay for those that will (the word
+processor), but in a library, `SEGMENTS` (`libraries/segments.s`), which is
+in memory only while one of them runs.
+
+- **A program names it** among the libraries it needs, so it is read before
+  `init`, held until the program ends and given back however that is. When it
+  cannot be read, the program does not start. `build.ps1` refuses a program
+  that has segments and does not name it.
+- **The calls stay where they were,** in the desktop's jump table. After
+  reading an application the desktop calls the library's first entry, if it
+  is in memory, which writes those three entries and notes the program's tag.
+  It does not move while it is in use.
+- **Two new entries,** `app_stop` and `app_break`, are what the library needs
+  of the desktop; the jump table's room was there. `app_stop` takes the
+  address where the program stopped in r1.
+- **Saving** is no different: it stays in an application's core.
+
+`DESKTOP` is 574 bytes smaller in memory, and so is the room larger with any
+programs open, but for one with segments (677 bytes for the library). The
+largest piece, as in *Code at any address*:
+
+| Running | Before | After |
+|---|---|---|
+| the desktop and the shell | 26,937 | 27,511 |
+| and `FILER` | 20,307 | 20,881 |
+| and `CALC64` | 9,492 | 10,066 |
+| and `NOTEPAD` | 6,827 | 7,401 |
+
+The library is 3 blocks on the disk, `DESKTOP` 2 fewer.
+
+Tests: `test_seg`, through the jump table. In VICE, also on the debug build,
+two applications with two segments each: called, held, one ended while the
+other goes on, started again; a second segment called while one is held; the
+file missing, with OK and with Cancel.
+
 ### `FILER`'s listings under the I/O chips (designed 2026-12-29, not to be built)
 
 For the 2 KB at `$D800`, which the clipboard has now (below).
@@ -1299,7 +1337,7 @@ Where it differs from the design above, this holds.
 
 ### The desktop's part (built 2026-12-24)
 
-- **`src/desk/seg.s`:** `seg_call` (`SEG_CALL` in the SDK), `seg_hold`
+- **`libraries/segments.s`** (*The segments' calls in a library*): `seg_call` (`SEG_CALL` in the SDK), `seg_hold`
   and `seg_let_go`, the design's `seg_use` and `seg_release`, with the
   segment in use counted for each application's slot. The application is
   told by the return address (`mem_owner_of`, a walk of the heap's
@@ -1313,7 +1351,7 @@ Where it differs from the design above, this holds.
   `mem_lock` without room and a segment's failures all go through it.
 - **An application's segments** are the sources in the folder of its name
   in `apps`; `build.ps1` checks their numbers and joins them.
-- **Cost:** some 810 bytes of the desktop.
+- **Cost:** 677 bytes, while a program with segments runs.
 - **Tests:** `test_seg`, with stand-ins. In VICE, an application with two
   segments on a 1541 and a 1581; its file missing; a second segment
   called while one is held; ended with one held.

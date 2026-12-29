@@ -16,8 +16,7 @@ OV_DIRTY        = OV_DRAW + 189         ; dirty.s
 OV_GROUP        = OV_DIRTY + 32         ; group.s
 OV_VIEW         = OV_GROUP + 9          ; view.s
 OV_APP          = OV_VIEW + 5           ; app.s
-OV_SHAPE        = OV_APP + 82           ; seg.s: the pointer's shape
-OV_ROOM_END     = OV_SHAPE + 63         ; at most the room's size
+OV_ROOM_END     = OV_APP + 84           ; at most the room's size
 
 OV_LATER        = 388                   ; at least the room's size
 OV_WINDOW       = OV_LATER              ; window.s
@@ -25,8 +24,7 @@ OV_DIALOG       = OV_WINDOW + 13        ; dialog.s
 OV_CONTROLS     = OV_DIALOG + 6         ; controls.s, cluster.s, input.s
 OV_CLUSTER      = OV_CONTROLS + 5
 OV_INPUT        = OV_CLUSTER + 1
-OV_SEG          = OV_INPUT + 3          ; seg.s
-OV_TIMER        = OV_SEG + 9            ; timer.s
+OV_TIMER        = OV_INPUT + 3          ; timer.s
 OV_FULL         = OV_TIMER + 4          ; fullscreen.s
 OV_END          = OV_FULL + 3
 
