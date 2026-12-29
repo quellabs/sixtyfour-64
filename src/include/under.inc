@@ -3,5 +3,4 @@
 
 UNDER_CHARS     = $D000                 ; fullscreen.s: the desktop's characters
 UNDER_CLIP      = $D400                 ; clip.s: a clipboard of less than
-UNDER_CLIP_SIZE = $0400                 ; this, header and all
-; $D800 to $DFFF: free
+UNDER_CLIP_SIZE = $0C00                 ; this, header and all: the rest of it

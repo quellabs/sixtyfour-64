@@ -328,8 +328,8 @@ there alone (the user, 2026-12-29). Who has what (`src/include/under.inc`):
 
 - `$D000`: the desktop's characters while a full-screen application runs
   (*Full-screen applications*);
-- `$D400`: a clipboard of less than 1 KB, without an REU (*The clipboard*);
-- `$D800` to `$DFFF`: free, meant for `FILER`'s listings.
+- `$D400` to `$DFFF`: a clipboard of less than 3 KB, without an REU (*The
+  clipboard*).
 
 `under_copy` (`src/desk/under.s`) copies to and from it. It has the chips
 out for a byte at a time, some 30 cycles, so an interrupt is hardly late;
@@ -414,9 +414,9 @@ serial bus extension and a 1351 mouse, takes about 2 KiB. Swapping to a RAM
 Expansion Unit (step 9, about 1 KiB) is loaded the same way, only when an
 REU is there.
 
-### `FILER`'s listings under the I/O chips (designed 2026-12-29, not built)
+### `FILER`'s listings under the I/O chips (designed 2026-12-29, not to be built)
 
-The last use of the RAM under the I/O chips, in the 2 KB left at `$D800`.
+For the 2 KB at `$D800`, which the clipboard has now (below).
 
 **What a listing takes:** 6 bytes a file and its name: its 0, its type, its
 blocks (2) and its place in the table (2). Measured in VICE on the system's
@@ -441,7 +441,7 @@ heap, so the room is needed there for a moment as now.
   come first served, to one owner at a time, and takes them back when that
   application ends, however it ends. Three entries more in its jump table:
   take, give, and `under_copy`. The clipboard's 1 KB is apart from them, so
-  neither can push the other out.
+  neither could push the other out.
 - **Two windows** share the 8 pages: 2 pages each for 30 files. A listing
   that finds none stays in the heap. That needs no second way of reading:
   `under_copy` reads the heap as well, so `FILER` keeps an address and
@@ -459,16 +459,12 @@ heap, so the room is needed there for a moment as now.
 - **The View menu's orders** need the listing in the heap again for the
   sort. With no room for that the order stays, and a box says so.
 
-**Instead, for nothing:** `UNDER_CLIP_SIZE` at `$0C00` gives the clipboard
-the 2 KB too: one number, no code. A copy of up to 3,049 bytes of text is
-then out of the heap, nearly all a `NOTEPAD` holds (3,072). It frees more
-than a listing does, but only after a large copy.
-
-**Recommended:** the clipboard's number now, the listings not: 160 bytes in
-the usual case for changes in three programs. *Code at any address* gives
-some 1,500 with three programs open (an estimate). The listings are worth it
-for who often has full disks or several windows open. To be decided by the
-user.
+**Not built: the clipboard got the 2 KB instead** (the user, 2026-12-29), so
+`UNDER_CLIP_SIZE` is `$0C00`: one number, no code. A copy of up to 3,049
+bytes of text is out of the heap then, nearly all a `NOTEPAD` holds (3,072).
+The listings would have given some 160 bytes in the usual case, for changes
+in three programs. Built after all, they would need pages back from the
+clipboard.
 
 ## Objects in machine code
 
@@ -2189,14 +2185,15 @@ programs notice nothing:
 - **Copying again** needs room for the new one only, as the old one is not
   in the C64.
 - **With a full REU** it stays in the heap as above.
-- **Without an REU** one of less than 1 KB, header and all, waits in the RAM
+- **Without an REU** one of less than 3 KB, header and all, waits in the RAM
   under the I/O chips (built 2026-12-29), a larger one in the heap. `clip.s`
   has four routines for it in place of the extension's entries, so the rest
   is the same: opening it needs room in the heap, and without it Paste says
   so and the clipboard is kept. `DESKTOP` is 46 bytes longer for this and
   the full-screen characters together. In VICE, on the usual and the debug
   build and with an REU: copied in `NOTEPAD`, pasted there and in one
-  started again, and nothing of it in the heap between.
+  started again, and nothing of it in the heap between; `CLIPTRY`'s 2,300
+  bytes the same, on the usual and the debug build.
 
 The REU is lent in units of 4 KiB, so a small clipboard takes a whole one:
 of the 32 in the smallest REU that is no loss. A program still needs room
