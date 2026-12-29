@@ -5871,6 +5871,49 @@ but not in turns), a code to break (as Mastermind), Lights Out.
 **Left out:** falling blocks, as Tetris is a protected brand and the C64 has
 many. Names that are a brand are not used: Reversi, not Othello.
 
+## Idea: a programming environment
+
+**An idea, not decided** (talked over on 2026-12-29). Nothing here is
+approved design; it needs its own design, and the user's yes, before it is
+built. A big project, for after the beta.
+
+Programs for SIXTYFOUR/64, written on the C64 itself, after Turbo Pascal,
+whose look the desktop has already: an editor, the help and the program
+that runs each in a window, and one key to try what was typed.
+
+**Why:** the system has good applications but none that people come for (the
+user). Who still has a C64 often likes to program it, and it would let
+others make applications without the tools on a PC.
+
+**What there is for it:** windows, menus and dialogs a program can use; the
+jump table; relocatable files, which `FILER` starts; the clipboard;
+documents that open in the program that made them; what waits in an REU; and
+RUN/STOP+RESTORE, which ends a program that hangs.
+
+**What is open:**
+
+- *The language.* An assembler is the smallest and gives small, fast
+  programs, but is the hardest for its users. A small language of its own,
+  or a BASIC with the windows in it, is easier. A Pascal is nearest to the
+  example.
+- *Compiled or interpreted.* Good 6510 code is hard to generate: it is why
+  the first system's compiler was given up (see the start of this plan),
+  and that one ran on a PC. Compact code for an interpreter is smaller and
+  easier to make, and slower; the interpreter would be a library, which
+  the programs made with it need.
+- *Memory.* The editor, the source, the compiler and the program that runs
+  want it at once, on a C64 without an REU. The compiler may be a segment,
+  or read the source from disk in parts.
+- *The drive.* A 1541 is slow: compiling in memory is what made Turbo
+  Pascal quick to work with.
+- *Mistakes.* No program is protected from another: one with a mistake can
+  take the editor and a text not saved with it. An interpreter can check
+  what it does; machine code cannot be checked.
+
+**First,** when it comes to it: the language, by writing down a few small
+programs in it, `HELLO` with a button among them, and seeing how they read
+and how large they would be.
+
 ## Idea: networking
 
 **An idea, not decided** (talked over on 2026-12-20). Nothing here is
