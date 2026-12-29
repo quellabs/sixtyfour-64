@@ -5709,37 +5709,87 @@ tables, columns, footnotes, pictures, macros.
 
 ### The agenda
 
-**An idea, not decided** (the user's, 2026-12-28), for after the beta.
+**An idea** (the user's, 2026-12-28), chosen as the next to do on
+2026-12-29. **The design below waits for the user's yes.**
 
-**Today's date,** the best there is:
+`AGENDA`, one window, about 37 by 22, the month above and the day below:
 
-1. *A clock in the hardware,* through a `KIND_CLOCK` extension (the kind is
-   there, no extension yet). CMD drives, and SD2IECs with a clock chip, can
-   be asked over the serial bus, so one extension might do for both. How an
-   Ultimate's clock is read is to be looked up; the network is another
-   source (*Idea: networking*).
-2. *The user.* Without a clock it opens on the last date used, and the user
-   steps on or types today's. Looking and planning work without it.
+    ■ Family ══════════════════════════
+      <        December 2026         >
+      Mo   Tu   We   Th   Fr   Sa   Su
+            1    2    3    4    5    6
+       7    8    9   10   11   12   13
+      14   15   16   17   18   19   20
+      21   22   23   24   25   26   27
+      28  [29]  30   31
 
-**A first version:**
+      Tuesday 29 December
+      09:00 Bins out                  ^
+      10:30 Dentist                   #
+            Anna's birthday           v
 
-- **The month:** 7 columns by 6 rows, the days with entries in a colour,
-  today reversed.
-- **The day:** its entries in a `LISTBOX` beside or below the month, each a
-  line of text with a time if wanted.
-- **Repeats:** every year (birthdays) and every week.
-- **The file:** a document of its own, opened and saved as `NOTEPAD`'s and
-  `CALC64`'s are. Not with `RECORDS`, whose files have 254 bytes at most.
-  At some 30 bytes an entry (a guess), 200 are 6 KB, kept in memory.
+- **The month** takes the window's width, 5 characters a day, so a day is
+  easy to click. Weeks start on Monday. Days with entries have a colour of
+  their own, the day chosen is reversed. Beside the month a list would have
+  some 15 characters a line; below it has 30 and more.
+- **The day:** its entries in a `LISTBOX`, by time, those without one
+  last.
+- **Moving:** the cursor keys a day or a week, into the next month too; a
+  click on a day; `<` and `>` or `+` and `-` a month; Go to... for a date
+  typed. TAB's part, between month and list, is as in the dialogs.
+- **An entry:** a date, a time if wanted, a text of 30 characters at most,
+  and how it repeats: not, every week, every month or every year, from its
+  date on. A day the month does not have (31, 29 February) is skipped.
+  Add..., Change... and Delete are in an Entry menu, Add and Change with
+  one dialog; RETURN or a double click on an entry changes it, DEL
+  deletes it.
+- **Years** 1901 to 2099, in which every fourth is a leap year, without
+  exception.
 
-**Not at first:** alarms. They need the time, and the agenda running.
+**The date.** There is no clock to ask, so nothing is shown as today. An
+agenda opens on the day that was chosen when it was last saved; going to
+another day alone is no change to save. A `KIND_CLOCK` extension (CMD
+drives and SD2IECs with a clock chip; an Ultimate's to be looked up) is
+for later, and then today gets its mark. It cannot be tried without the
+hardware.
 
-The sums with dates (the weekday, leap years, a month's days) are in the
-program, and become a library once a second one needs them.
+**The file** is a document as `CALC64`'s are (`docwindow.inc`, `FILER`
+opens it), a line an entry, readable and mendable in `NOTEPAD`:
 
-It is smaller than the word processor and does not wait for printing. The
-card file is much like it, short entries and a form to change one, and
-could take over what works. Whether it comes first is open.
+    64:AGENDA 1
+    2026-12-29
+    1978-12-29 --:-- Y Anna's birthday
+    2026-12-29 10:30 - Dentist
+    2026-12-01 09:00 W Bins out
+
+The second line is the day to open on; `-`, `W`, `M` and `Y` say how an
+entry repeats.
+
+**In memory it is the same text,** in one handle that grows. So saving
+writes the block as it is and needs no room, and reading needs no second
+copy. An entry is 20 bytes and its text, some 200 in 6 KB. For a month
+all of them are looked at once, into a table of 31 days; moving within the
+month needs only that table and the day's own entries. A file with a line
+that does not read is refused, the box naming the line.
+
+**Memory.** With `FILER`, `CALC64` and `NOTEPAD` open the largest free piece
+is 6,954 bytes. `AGENDA` is to stay under 4 KB with an empty agenda (a
+goal, not measured; `NOTEPAD` is 2.9 KB on the disk, `FILER` 4.0).
+
+**Not at first:** alarms (they need the time, and the agenda running), a
+search, a week's view, printing, entries of more than a line. The sums with
+dates are in the program, and become a library once a second one needs
+them.
+
+**Steps,** each with its tests:
+
+1. The dates: the weekday, a month's days, a day on or back, over 1901 to
+   2099, checked against the PC's calendar.
+2. The entries: read, checked, put in, taken out; which fall on a day.
+3. The window: the month, the list, the keys and the mouse.
+4. The dialogs, the menus, the files.
+5. In VICE: typed in, saved, opened from `FILER`, changed; with the other
+   applications open; `tests/` and the debug build. The user docs.
 
 ### Printing: open
 
