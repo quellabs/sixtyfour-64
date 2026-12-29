@@ -122,6 +122,11 @@ Needs PowerShell and:
 
 In VICE, ALT+M grabs the PC's mouse for the 1351 and lets it go.
 
+`python tools\record\record.py sokoban` records the built system in VICE as
+`build\sokoban.gif`; with `--png` an animated PNG, with every frame. It needs
+Python with Pillow. A clip is a script in `tools\record\clips`: what the
+pointer and the keys do, and which waits are left out.
+
 ## Layout
 
 | Path | What |
