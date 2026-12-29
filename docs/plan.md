@@ -414,6 +414,62 @@ serial bus extension and a 1351 mouse, takes about 2 KiB. Swapping to a RAM
 Expansion Unit (step 9, about 1 KiB) is loaded the same way, only when an
 REU is there.
 
+### `FILER`'s listings under the I/O chips (designed 2026-12-29, not built)
+
+The last use of the RAM under the I/O chips, in the 2 KB left at `$D800`.
+
+**What a listing takes:** 6 bytes a file and its name: its 0, its type, its
+blocks (2) and its place in the table (2). Measured in VICE on the system's
+own disk, 30 files with names of 6.7 letters: a block of 388 bytes. The code
+for it stays in memory for good: some 230 bytes (an estimate: `DESKTOP` 72,
+`LISTBOX` 20, `FILER` 135). So, with names as long as those:
+
+| Open in `FILER` | Freed | Less the code |
+|---|---|---|
+| nothing (`FILER` not running) | 0 | -72 |
+| one disk of 30 files | 388 | some 160 |
+| two of them | 776 | some 550 |
+| one disk of 64 files | 819 | some 590 |
+| one of 128, the most listed | 1,632 | some 1,400 |
+
+Reading a disk gains nothing: `DIRECTORY` gathers and sorts the names in the
+heap, so the room is needed there for a moment as now.
+
+**How it would work:**
+
+- **Places:** `DESKTOP` lends the 8 pages, a listing's side by side, first
+  come first served, to one owner at a time, and takes them back when that
+  application ends, however it ends. Three entries more in its jump table:
+  take, give, and `under_copy`. The clipboard's 1 KB is apart from them, so
+  neither can push the other out.
+- **Two windows** share the 8 pages: 2 pages each for 30 files. A listing
+  that finds none stays in the heap. That needs no second way of reading:
+  `under_copy` reads the heap as well, so `FILER` keeps an address and
+  copies from there, whichever it is.
+- **After reading,** `FILER` has the listing sorted in the heap as now,
+  makes the table's addresses those of the new place, copies it there and
+  gives the block back.
+- **Drawing:** a list box gets a routine of its program's that gives an
+  item's text (0: the table, as now). `FILER`'s copies the table's entry,
+  then the 20 bytes at most of the name and what follows it, into a buffer:
+  some 1,100 cycles a row, 15 ms for 14 rows (an estimate). A letter typed
+  looks at up to 128 names, 0.1 s at worst.
+- **The file worked on** (Open, Copy, Rename, Delete) goes into a buffer of
+  its own, as a row may be drawn between.
+- **The View menu's orders** need the listing in the heap again for the
+  sort. With no room for that the order stays, and a box says so.
+
+**Instead, for nothing:** `UNDER_CLIP_SIZE` at `$0C00` gives the clipboard
+the 2 KB too: one number, no code. A copy of up to 3,049 bytes of text is
+then out of the heap, nearly all a `NOTEPAD` holds (3,072). It frees more
+than a listing does, but only after a large copy.
+
+**Recommended:** the clipboard's number now, the listings not: 160 bytes in
+the usual case for changes in three programs. *Code at any address* gives
+some 1,500 with three programs open (an estimate). The listings are worth it
+for who often has full disks or several windows open. To be decided by the
+user.
+
 ## Objects in machine code
 
 - **A view** is a record: a pointer to its class's table (2 bytes), owner,
