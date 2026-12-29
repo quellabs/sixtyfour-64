@@ -5813,6 +5813,38 @@ over:
 It would be two parts: a library that makes the pages, for the word
 processor and `CALC64` alike, and an extension that sends them.
 
+## Idea: a games disk
+
+**An idea, not decided** (talked over on 2026-12-29). A disk of its own
+with the games, some day. Each new game needs its own design, and the
+user's yes, before it is built.
+
+There are `KLONDIKE`, `MINESWEEPER` and `CHESS`, and Sokoban on its own
+branch. The adventure stays on a disk of its own, as it runs without the
+desktop.
+
+**What suits the system:** games in turns, on a grid, with the mouse, drawn
+in characters. Fast action does not: the programs share the machine, and
+loading from a disk disturbs the timing.
+
+| Game | Known from | |
+|---|---|---|
+| **Reversi** | Windows 1.0 | 8 by 8 in a small window, against the computer; far simpler than chess |
+| **FreeCell** | Windows 95 | nearly every deal can be won. `KLONDIKE`'s cards and dragging may serve both, as a library |
+| **Taipei** (mahjong solitaire) | Windows Entertainment Pack | clicking pairs away; to find out first: whether stacked tiles can be read in characters |
+| **15-puzzle** | the first Macintosh (Puzzle) | 15 numbered tiles and a gap, 4 by 4. Very small. Half of all arrangements cannot be solved, so it is shuffled by moves, or checked |
+| **TetraVex** | Windows Entertainment Pack | tiles with numbers on their edges, laid so that these match. Small |
+
+A possible order: Reversi, FreeCell, Taipei, the 15-puzzle. With the four
+there are, that makes eight.
+
+**Also possible:** Spider and Golf (patiences, once the cards are shared),
+Hearts (three players by the computer), Rodent's Revenge (pushing blocks,
+but not in turns), a code to break (as Mastermind), Lights Out.
+
+**Left out:** falling blocks, as Tetris is a protected brand and the C64 has
+many. Names that are a brand are not used: Reversi, not Othello.
+
 ## Idea: networking
 
 **An idea, not decided** (talked over on 2026-12-20). Nothing here is
