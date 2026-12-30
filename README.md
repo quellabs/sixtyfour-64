@@ -59,7 +59,9 @@ shows where it can go. `SOKOBAN` has 139 levels: push every crate onto a
 goal with the cursor keys or W, A, S and D; U takes
 a move back. What is solved is kept in `SOKOBAN.DAT` on the system disk.
 Its levels are from the Microban set by David W. Skinner, who lets them be
-freely distributed as long as they are credited to him.
+freely distributed as long as they are credited to him. `PAIRS` is the
+card game Memory, with 6, 12 or 16 pairs: alone, with two players, or
+against the computer, which remembers better at each of its three levels.
 
 Click a window to bring it forward, drag its title to move it or its
 bottom right corner to size it. The menu bar shows the system menu (≡)
@@ -141,7 +143,7 @@ pointer and the keys do, and which waits are left out.
 | `sdk/` | what programs build against |
 | `ext/` | the extensions: `1351`, `JOY`, `IEC`, `REU`, `RAMDISK`, `SOUND`; the serial bus's routines, which the boot loader shares |
 | `libraries/`, `widgets/` | shared libraries: `DECIMAL`, `DIRECTORY`, `FONT`, `RECORDS`; `SCROLLBAR`, `LISTBOX`, `FILEDLG` |
-| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`, `SOKOBAN`; an application's segments in a folder of its name |
+| `apps/` | the applications: `SHELL`, `FILER`, `NOTEPAD`, `CALC64`, `CALCULATOR`, `EXTMANAGER`, `APPEARANCE`, `MEMMAP`, `KLONDIKE`, `MINESWEEPER`, `CHESS`, `SOKOBAN`, `PAIRS`; an application's segments in a folder of its name |
 | `programs/` | main programs other than the desktop: `HELLO` |
 | `disk/` | the settings the build puts on the disk |
 | `cfg/` | the linker files |

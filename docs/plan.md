@@ -838,7 +838,35 @@ So an application may take the whole screen but the menu bar.
   sprites over the bricks: as characters they were holes in the wall
   (user's remark). With them all eight sprites are in use. One timer does it
   all: every frame while a key is held, every sixth otherwise.
-- **PAL or NTSC** (user's question, from this game's clock): the start
+- **The fifth: `PAIRS`** (`apps/pairs.s`, 12 blocks, 3,195 bytes in memory;
+  the shapes in `pairs.inc`, a line of bits for each row of pixels), the
+  user's idea, 2026-12-30, on a branch of its own, for after the beta. The
+  game is Memory; that name sounds like a tool beside `MEMMAP`, and is a
+  trademark. 6, 12 or 16 pairs, of 16 pictures, everyday things and the
+  C64's own (user's choice). Cards of 5 by 5 characters with a picture of 3
+  by 3, each character in a colour of its own: 16 pictures are 144
+  characters, the cards' rims and back 12. The paper is the cards' white and
+  the table green, as in `KLONDIKE`. A card turns in four steps of 3 frames,
+  from its side in the middle. One found stays, with a rim in the colour of
+  who found it.
+  Alone, two players, or the computer. Alone nothing is counted: the turns
+  and the best were shown at first, and taken out (user's choice). The
+  computer knows only cards that were turned, and
+  forgets each with a chance of 90, 24 or 0 in 256 whenever two are turned
+  back. Simulated with 16 pairs against a player who forgets 50 in 256, it
+  wins some 8, 77 and 96 of 100 games.
+  Tests: `tests/test_pairs.s`, with whole games at each level; in VICE a game
+  alone and one against the computer, the menu and the desktop afterwards,
+  on PAL.
+  Swept for size (user's request, the same day), with no more zero page:
+  3,874 bytes in memory became 3,195. The shapes are needed once, so the
+  variables lie there after it (260 bytes of bss became 6). The rims'
+  characters are in an order that makes them a sum, not a table; the
+  pictures' colours are two to a byte; a card found keeps its finder's
+  colour as its state; the texts end with a reversed character, and "wins"
+  is said once. The pictures of a game are every so many-th of the 16, an odd
+  number on from any one, not a free choice: 64 sets.
+- **PAL or NTSC** (user's question, from `MINESWEEPER`'s clock): the start
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half
   second use it. The mouse is still read at half a PAL frame.
