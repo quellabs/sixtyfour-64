@@ -47,9 +47,9 @@
 
 ; The pointer sprite's lines, for bytes_in: from SPRITE_BEFORE lines before
 ; its first, SPRITE_LINES in all, the VIC-II may take cycles in the next
-; eight, which is how long bytes follow each other.
-SPRITE_BEFORE   = 8
-SPRITE_LINES    = 30
+; three.
+SPRITE_BEFORE   = 3
+SPRITE_LINES    = 25
 
 ; The VIC-II compares only the line's low 8 bits with a sprite's, so one
 ; above LOW_COPY is fetched a second time from line 256 on, past the last
@@ -1332,6 +1332,9 @@ start_program:
 ; ------------------------------------------------------------------------
 wait_start:
         KEEP_LINES f_ready, f_busy, bi_fix, cmd_at
+        sta     bi_busy + 1
+        lda     f_ready
+        sta     bi_ready + 1
         KEEP_SCROLL bi_scroll
 
         lda     f_busy
@@ -1560,13 +1563,12 @@ read_block:
 silent = @silent
 
 ; ------------------------------------------------------------------------
-; Reads bytes from the drive. For each it waits for the drive to be ready,
-; then, with interrupts off, for a raster line where the VIC-II takes no
-; cycles in the next two (no bad line: CHECK_LINE; not the pointer sprite's
-; lines, nor the few before them); lets DATA go, reads the four pairs and
-; holds DATA again. The next byte follows at once, interrupts still off,
-; when the drive has it and there is time for it before the next bad line:
-; three or four of them go between two.
+; Reads bytes from the drive. Each goes, with interrupts off, on a raster
+; line where the VIC-II takes no cycles in the next two: no bad line, not
+; the pointer sprite's lines, nor the few before them. It lets DATA go,
+; reads the four pairs and holds DATA again. The next byte follows at once,
+; interrupts still off, when the drive has it; the lines are looked at
+; while it gets it ready.
 ;
 ; The interrupt may move the sprite while it is drawn: the VIC-II goes on
 ; at the old lines, which its register no longer tells. So once it has
@@ -1577,64 +1579,73 @@ silent = @silent
 ; @param X  how many (0: 256)
 ; ------------------------------------------------------------------------
 bytes_in:
-        sta     bi_store + 1
         sty     bi_store + 2
-        stx     f_got
+        stx     f_got                   ; Y counts up to 0, from 256 less
+        clc                             ; them: written from so much lower on
+        adc     f_got
+        sta     bi_store + 1
+        txa
+        beq     @from                   ; 256
+        bcs     @from
+        dec     bi_store + 2
+@from:
+        eor     #$FF
+        tay
+        iny
         ldx     f_ready
-        ldy     f_busy
 bi_wait:
         cli
         bit     CIA2_PRA
         bvs     bi_line
         jsr     out_of_patience         ; CLK held: the drive is busy
         bcc     bi_wait
-        bcs     silent                  ; always
+        jmp     silent
+bi_later:
+        cli
 bi_line:
         sei
         lda     VIC_SPR0_Y
 bi_seen:
         cmp     #0                      ; where it was, written below
         bne     bi_moved
-        lda     VIC_RASTER
-        sec
-        sbc     VIC_SPR0_Y
-        clc
-        adc     #SPRITE_BEFORE
-        cmp     #SPRITE_LINES
-        bcc     bi_later
 bi_next:
         lda     VIC_RASTER              ; after the sprite's lines: from the
 bi_low:                                 ; last line to line 0 one refuses
         cmp     #0                      ; LOW_COPY_LINES near the top, else 0
         bcc     bi_later
-        CHECK_LINE bi_scroll, 5
+bi_sprite:
+        sbc     #0                      ; its first line less SPRITE_BEFORE,
+        cmp     #SPRITE_LINES           ; written below (C is set)
+        bcc     bi_later
+        lda     VIC_RASTER              ; as CHECK_LINE, with 71 cycles to the
+bi_scroll:                              ; last pair
+        sbc     #0
+        and     #%00000111
+        cmp     #6
         bcs     bi_later
+        bit     CIA2_PRA
+        bvc     bi_wait                 ; not ready yet
 
-        READ_PAIRS
+        READ_PAIRS bi_busy              ; (written by wait_start, as bi_fix)
 bi_fix:
         eor     #0                      ; the other bits read, undone
 bi_store:
-        sta     $FFFF
-        inc     bi_store + 1
-        bne     bi_count
-        inc     bi_store + 2
-bi_count:
-        dec     f_got
-        beq     bi_done
-        .repeat 4                       ; the drive needs some 40 cycles
-        bit     CIA2_PRA
-        bvs     bi_next
-        .endrepeat
-        jmp     bi_wait
-bi_done:
+        sta     $FFFF,y
+bi_ready:
+        ldx     #0                      ; f_ready, written by wait_start
+        iny
+        bne     bi_next
         cli
         rts
-bi_later:
-        cli
-        jmp     bi_line
+
 bi_moved:
         sta     bi_seen + 1
         cli
+        pha
+        sec
+        sbc     #SPRITE_BEFORE
+        sta     bi_sprite + 1
+        pla
         cmp     #LOW_COPY
         lda     #0
         bcs     @low
@@ -1695,26 +1706,40 @@ fast_read:
         ldy     #RQ_DATA
         clc
         adc     (r0),y
-        sta     r1
+        sta     @to1 + 1
+        sta     @to2 + 1
         ldy     #RQ_ACTUAL + 1
         lda     (r0),y
         ldy     #RQ_DATA + 1
         adc     (r0),y
-        sta     r1 + 1
+        sta     @to1 + 2
+        sta     @to2 + 2
         lda     f_buf
         clc
         adc     f_pos
-        sta     r2
+        sta     @from1 + 1
+        sta     @from2 + 1
         lda     f_buf + 1
         adc     #0
-        sta     r2 + 1
-        ldy     f_got
-@byte:
+        sta     @from1 + 2
+        sta     @from2 + 2
+
+        ; Two at a time (12 cycles each): the drive has the next block
+        ; ready meanwhile. An odd one goes first, alone.
+        lda     f_got
+        tay
+        lsr
+        bcs     @odd
+@bytes:
         dey
-        lda     (r2),y
-        sta     (r1),y
+@from1: lda     $FFFF,y
+@to1:   sta     $FFFF,y
+@odd:
+        dey
+@from2: lda     $FFFF,y
+@to2:   sta     $FFFF,y
         tya
-        bne     @byte
+        bne     @bytes
         lda     f_got
         clc
         adc     f_pos

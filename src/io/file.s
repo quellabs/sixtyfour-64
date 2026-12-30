@@ -22,6 +22,8 @@
 
         .importzp r0, r1
         .importzp o65_want, o65_text, o65_data, o65_kind, o65_owner
+        .import chunk_next, chunk_byte
+        .importzp chunk_left
         .import o65_load, o65_give_back, o65_segments, seg_want
         .import do_io, dos_status, mem_new_block
         .import word_at_r1, set_r1      ; memory.s's
@@ -46,7 +48,6 @@ load_name:  .res NAME_MAX + 1   ; the name of the file opened last, ending in 0
 
         .segment "KERNELZP": zeropage
 
-chunk_at:   .res 1              ; the next byte's place in chunk
 saved_x:    .res 1
 saved_y:    .res 1
 
@@ -404,8 +405,6 @@ open_unit:
         lda     #IO_OPEN
         jsr     request                 ; Z set: IO_OK
         bne     not_opened
-        sta     file_rq + RQ_ACTUAL     ; nothing in chunk yet (A IO_OK, 0):
-                                        ; file_byte reads, wherever chunk_at is
         lda     #CHUNK                  ; from now on it reads
         sta     file_rq + RQ_LENGTH
         clc
@@ -483,23 +482,24 @@ request:
 
 ; ------------------------------------------------------------------------
 ; Gives the file's next byte, for the o65 loader, reading the next chunk
-; when needed. The loader's r0 to r3 are kept round the request.
+; when needed; the loader takes the chunk's others itself when unpacking
+; (o65.s's chunk_left, 0 when it starts). Its r0 to r3 are kept round the
+; request.
 ;
 ; @return A  the byte; C set when there is none. Keeps X and Y.
 ; ------------------------------------------------------------------------
 file_byte:
+        dec     chunk_left
+        bpl     @have
         stx     saved_x
         sty     saved_y
-@next:
-        ldx     chunk_at
-        cpx     file_rq + RQ_ACTUAL     ; the bytes in chunk
-        bcc     @have
+@read:
+        inc     chunk_left              ; 0 again
         lda     file_rq + RQ_ERROR      ; IO_END, or an error, with the last
-        bne     @out                    ; ones: C set, none
+        cmp     #IO_OK + 1              ; ones: C set, none
+        bcs     @out
 
-        ; The next chunk, read from its start; r0 to r3 wait on the stack
-        ; meanwhile.
-        sta     chunk_at                ; (A is 0)
+        ; The next chunk; r0 to r3 wait on the stack meanwhile.
         ldx     #7
 @save:
         lda     r0,x
@@ -515,12 +515,19 @@ file_byte:
         sta     <(r0 + 8),x             ; (zero page, so it wraps)
         inx
         bne     @restore
-        beq     @next                   ; always
-@have:
-        lda     chunk,x
-        inc     chunk_at
-        clc
+        lda     #<chunk
+        sta     chunk_next
+        lda     #>chunk
+        sta     chunk_next + 1
+        ldx     file_rq + RQ_ACTUAL     ; none: its error tells
+        dex
+        stx     chunk_left
+        bmi     @read
+        jsr     @have
 @out:
         ldx     saved_x
         ldy     saved_y
         rts
+@have:
+        clc
+        jmp     chunk_byte

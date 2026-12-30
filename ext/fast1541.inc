@@ -141,18 +141,15 @@ F_FAILED        = 2
 ; done in the bad line's first cycles; the VIC-II takes them from 12 on.)
 ;
 ; @param scroll  a label to give the sbc # that KEEP_SCROLL writes
-; @param last    the first not allowed: 6, or 5 for bytes that follow each
-;                other until the bad line. One begun at 5 may be done just
-;                after it, and the next would go on into the lines beyond
 ; @return C  set when one may
 ; ------------------------------------------------------------------------
-.macro CHECK_LINE scroll, last
+.macro CHECK_LINE scroll
         lda     VIC_RASTER
         sec
 scroll:
         sbc     #0
         and     #%00000111
-        cmp     #last
+        cmp     #6
 .endmacro
 
 ; ------------------------------------------------------------------------
@@ -161,13 +158,23 @@ scroll:
 ; (CLK let go) and no cycles taken by the VIC-II. An eor # with KEEP_LINES'
 ; fix must follow, to undo the other bits read.
 ;
+; DATA is held right after the last pair: a bad line may begin there, and
+; the drive, seeing it let go still, would send the next byte.
+;
+; @param busy  a label for the ldx # that is to load CIA2_PRA with DATA
+;              pulled, for a loop that needs Y; else Y holds it
 ; @param X  CIA2_PRA with DATA let go
-; @param Y  and pulled
 ; @return A  the byte, before the eor
 ; ------------------------------------------------------------------------
-.macro READ_PAIRS
+.macro READ_PAIRS busy
         stx     CIA2_PRA                ; ready
+    .ifblank busy
         DELAY   FIRST_PAIR
+    .else
+busy:
+        ldx     #0
+        DELAY   (FIRST_PAIR - 2)
+    .endif
         lda     CIA2_PRA                ; bits 0 and 1 in 6 and 7
         lsr
         lsr
@@ -181,5 +188,9 @@ scroll:
         lsr
         DELAY   4
         eor     CIA2_PRA                ; bits 6 and 7
+    .ifblank busy
         sty     CIA2_PRA                ; not ready
+    .else
+        stx     CIA2_PRA
+    .endif
 .endmacro

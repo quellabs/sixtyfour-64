@@ -540,7 +540,7 @@ byte_in:
         bvc     byte_in                 ; CLK held: the drive is busy
 
 wait_line:
-        CHECK_LINE scroll, 6
+        CHECK_LINE scroll
         bcs     wait_line
 
         READ_PAIRS

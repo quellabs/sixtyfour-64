@@ -3138,39 +3138,51 @@ DOS wrote (user's choice: fast wherever a file is).
   early fails its sum and is read again.
 - **A sector that fails 9 times** is read by the DOS, with its own retries.
 
-**In the C64** (`bytes_in`, `ext/iec.s`): bytes follow each other between two
-bad lines, interrupts off, where each waited for a line of its own before.
-Such a group must end at the bad line. One that began two lines before it
-went on after it, into the lines of a sprite that was only looked at when
-the group began, and the block came in wrong; so those bytes wait now
-(`CHECK_LINE`'s 5). What is asked for is copied from the block at once, not
-byte by byte. The protocol on the bus is as it was.
+**In the C64.** Two sectors of a file pass a turn, 95 ms apart, so receiving
+and unpacking a block must take less than that, or the drive waits for the
+next turn. They took 111 ms, so every other block came a turn late; a gain
+on either side of that limit is hardly seen, the step past it is.
 
-**Measured** in VICE, PAL (NTSC is within 0.4 s), the adventure game:
+- **Receiving** (`bytes_in`, `ext/iec.s`): bytes follow each other with
+  interrupts off, 107 cycles each, where each waited for a line of its own.
+  The lines are looked at for every byte, while the drive gets it ready. A
+  block takes 40 ms.
+- **DATA is held right after the last pair.** A few cycles later, a bad line
+  could begin before it was, and the drive, seeing DATA let go still, sent
+  the next byte too early.
+- **Unpacking** (`get_crunched_byte`, `src/io/o65.s`): the unpacker takes its
+  bytes from the chunk that was read itself (`chunk_left`), 32 cycles
+  instead of 87, and gets its bits without a call (`INLINE_GET_BITS`). This
+  cost 90 bytes of the high area, which has 48 left.
+- **A block is copied** from IEC.KXT's buffer two bytes at a time, not by one
+  request for each.
 
-| | before | now |
-|---|---|---|
-| to the gate (33 blocks), black | 11.4 s | 7.5 s |
-| back (8 blocks), black | 4.5 s | 3.0 s |
-| first block after | 1.9 s | 1.0 s |
-| the start, to the first room | 49.5 s | 42.8 s |
+The protocol on the bus is as it was.
 
-A block takes some 0.1 s in the boot loader, and 0.2 s in the system, where
-unpacking takes most of the rest. The gate's file on other tracks
-and with its sectors 1, 4, 7 or 10 apart takes 6.4 to 9.3 s from its first
-byte.
+**Measured** in VICE, PAL, the adventure game (NTSC within 0.6 s):
 
-**Checked** in VICE, each byte compared with the disk: 104 loads of the gate
-begun at different moments, PAL and NTSC; 29 openings of a disk window with
+| | before | the drive's part | and the C64's |
+|---|---|---|---|
+| to the gate (33 blocks), black | 11.4 s | 7.5 s | 5.3 s |
+| of that, first to last byte | | 6.4 s | 4.1 s |
+| back (8 blocks), black | 4.5 s | 3.0 s | 2.8 s |
+| the start, to the first room | 49.5 s | 42.8 s | 42.5 s |
+
+The gate's file on other tracks, from its first byte: sectors 10 apart, as
+the DOS writes them, 4.0 s; 7 apart 5.9 s, 4 apart 8.0 s, 1 apart 6.9 s.
+
+**Checked** in VICE, each byte compared with the disk: 74 loads of the gate
+begun at different moments, PAL and NTSC; 27 openings of a disk window with
 the pointer moving each frame, over nearly all lines; files in each of the
 disk's four zones; a 1541, 1541-II and 1571; a disk changed for one with
-another ID; a sector with a wrong sum and one with no header (an error, no
-hang); copying, deleting and renaming between fast loads, the BAM and all
-chains compared after. **Not yet on real drives,** where speed, head and
-motor differ from VICE's.
+another ID; a sector with a wrong sum (an error, no hang); copying,
+deleting and renaming between fast loads, the BAM and all chains compared
+after. **Not yet on real drives,** where speed, head and motor differ from
+VICE's.
 
-**What is left to gain** is on the C64's side, unpacking while the drive
-waits, and in reading a file's sectors in the order they pass.
+**What is left to gain:** the first second, before a block comes (the head,
+and the directory); blocks that take longer than 55 ms to unpack; and
+reading a file's sectors in the order they pass.
 
 **Not covered: the 1581.** It gets the standard protocol, and the same room
 takes 19.3 s. It has another processor clock, disk controller and DOS, and

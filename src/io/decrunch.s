@@ -18,6 +18,7 @@
 UNPACK_ZP       = $10
 
 DECRUNCH_FORWARDS = 1
+INLINE_GET_BITS = 1             ; 71 bytes more, 12 cycles less for each
 MAX_SEQUENCE_LENGTH_256 = 1
 LITERAL_SEQUENCES_NOT_USED = 1  ; exomizer's -c
 DONT_REUSE_OFFSET = 1           ; and -P 7

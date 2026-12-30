@@ -56,6 +56,8 @@
         .export o65_load, o65_icons, o65_no_icons, o65_no_icon, o65_give_back
         .export get_crunched_byte, get_literal, take_sequence ; decrunch.s's
         .export o65_segments, seg_want
+        .export chunk_next, chunk_byte  ; file.s's
+        .exportzp chunk_left
         .exportzp o65_handle, o65_text, o65_data, o65_kind, o65_want, o65_owner
 
         .import mem_new_code, mem_new_data, mem_new_block
@@ -127,6 +129,8 @@ o65_kind:   .res 1              ; the kind of a file refused as O65_WRONG_KIND
 left:       .res 2              ; bytes still to copy, clear or unpack
 option      = left              ; the type of an option skipped, while left is free
 stack_at:   .res 1              ; the stack in read_header, to fail out
+chunk_left: .res 1              ; bytes the reader has ready at chunk_next, at
+                                ; most 128; 0 when it gives each itself
 
 ; start_part finds a part's segment from its length's field.
         .assert O_TBASE = O_TLEN - 2 && O_DBASE = O_DLEN - 2 && O_BBASE = O_BLEN - 2, error, "bases must precede lengths"
@@ -161,6 +165,7 @@ o65_load:
         stx     read_byte + 2
         sty     owner
         lda     #0
+        sta     chunk_left
         sta     o65_handle + 1          ; no handle yet
         sta     unpacked + 1            ; and nothing unpacked
         ldx     #o65_segments + SG_OPTION - 1 - delta_low
@@ -297,17 +302,6 @@ check_want:
         dex
         bpl     @same
         bmi     take_room               ; always
-
-; ------------------------------------------------------------------------
-; Gives the decruncher a literal, which it writes at once: counted off the
-; part first, so one past the part's end fails (O65_BAD), unwritten.
-;
-; @return A  the byte. Keeps X and Y.
-; ------------------------------------------------------------------------
-get_literal:
-        jsr     count_down
-        bcc     bad
-        ; fall through
 
 ; ------------------------------------------------------------------------
 ; Reads the next byte; a file that ends first fails (O65_BAD).
@@ -689,16 +683,47 @@ o65_no_icon:
         .segment "HICODE"
 
 ; ------------------------------------------------------------------------
-; Gives the decruncher its next byte, for its bits. A failed read fails
-; (O65_BAD).
+; Gives the decruncher a literal, which it writes at once: counted off the
+; part first, so one past the part's end fails (O65_BAD), unwritten.
+;
+; @return A  the byte. Keeps X and Y.
+; ------------------------------------------------------------------------
+get_literal:
+        lda     left
+        bne     @low
+        lda     left + 1
+        beq     bad_far
+        dec     left + 1
+@low:
+        dec     left
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the decruncher its next byte. A failed read fails (O65_BAD). Most
+; come straight from what the reader has read (chunk_left): there are some
+; 250 a block, and the drive waits for the C64 meanwhile.
 ;
 ; @return A  the byte; keeps X, Y, C and V (as exodecrunch.s asks)
 ; ------------------------------------------------------------------------
 get_crunched_byte:
+        dec     chunk_left
+        bmi     @reader
+@byte:
+        lda     $FFFF
+        inc     chunk_next
+        bne     @done
+        inc     chunk_next + 1
+@done:
+        rts
+@reader:
+        inc     chunk_left              ; 0 again
         php
         jsr     next_byte
         plp
         rts
+
+chunk_byte      = @byte                 ; file.s's too: the next, counted already
+chunk_next      = chunk_byte + 1
 
 ; ------------------------------------------------------------------------
 ; Counts a sequence off the part before the decruncher copies it: one that
