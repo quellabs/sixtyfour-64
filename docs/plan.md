@@ -812,7 +812,7 @@ So an application may take the whole screen but the menu bar.
   Steps slide (user's request, the same day), for 366 bytes. The crate
   is a sprite while a step lasts, 4 frames of 4 pixels, the player always; the
   game waits those out with `frame_wait`, so it needs no frame hook, and
-  keys wait in the queue. A key held walks on from the timer, 8 frames
+  keys wait in the queue. A key held walks on from the timer, 16 frames
   after its first step, not by the kernel's repeat; `key_down` tells when
   it was let go unseen, in a menu. Undo and Restart do not slide.
   The look is after two pictures of the user's (the same day): bricks in

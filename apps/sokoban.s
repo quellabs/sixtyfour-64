@@ -81,7 +81,8 @@ PICKING         = 2             ; the list of levels is shown
 
 UNDO_SIZE       = 512           ; the moves that can be taken back, two to a
 UNDO_PAGES      = 4             ; byte: 1024
-HOLD_FRAMES     = 8             ; a key held so long goes on walking
+HOLD_FRAMES     = 16            ; a key held so long goes on walking: longer
+                                ; than a tap lasts (PAL: 0.32 s)
 
 ; The characters the menu bar and the texts do not need, all this program's
 ; while it has the screen. Those shown:
