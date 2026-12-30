@@ -131,6 +131,7 @@ _main:
         jsr     changed_checks
         jsr     end_checks
         jsr     name_checks
+        jsr     load_place_checks
         lda     #0
         tax
         rts
@@ -365,6 +366,51 @@ no_tag: .res    16                      ; a tag with no segments
 no_segment:
         SEGMENT_NAME 1, no_tag
         .segment "CODE"
+
+; ------------------------------------------------------------------------
+; load_file by a place: SEGS by that of its first block, with no name asked for;
+; refused when the disk was changed (A 0), and by a drive that has none.
+; ------------------------------------------------------------------------
+load_place_checks:
+        inc     by_place
+        lda     #0
+        sta     names
+        sta     places
+        lda     disk
+        sta     segs_place + 2
+        jsr     @load
+        EXPECT_CC
+        sta     r1
+        stx     r1 + 1
+        ldy     #0
+        lda     (r1),y
+        EXPECT_A '6'                    ; its tag
+        EXPECT  places, 1
+        EXPECT  names, 0
+        EXPECT  skipped, 0
+
+        inc     disk
+        jsr     @load
+        EXPECT_CS
+        EXPECT_A 0
+        dec     disk
+        dec     by_place
+        jsr     @load
+        EXPECT_CS
+        EXPECT_A 0
+        EXPECT  names, 0
+        rts
+@load:
+        lda     #<segs_place
+        sta     r1
+        lda     #>segs_place
+        sta     r1 + 1
+        lda     #KIND_APPLICATION
+        ldx     #DRIVE
+        ldy     #APP
+        jmp     load_file
+
+segs_place:     .byte 0, 1, 0, 0, 0        ; no name; its block + 1, the disk
 
 ; ------------------------------------------------------------------------
 ; Reads SEGS and keeps its tag.

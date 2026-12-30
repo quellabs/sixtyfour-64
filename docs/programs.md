@@ -494,7 +494,7 @@ the blocks of handles that are not locked ("Memory"):
 | `dos_status` **M** | A a drive | r1 its status as text; C an error |
 | `dos_command` **M** | A a drive, r1 the command, Y its length | as `dos_status` |
 | **Programs and libraries** (also `widget_find`, ...) | | |
-| `load_file` **M** | r1 a name, A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
+| `load_file` **M** | r1 a name (from `API_VERSION` 36 also a 0 and a place on the disk, `sdk/request.inc`), A a kind, X the drive, Y an owner | A/X its tag; C failed: A why (an `O65_` error, 0 not opened), X the kind for `O65_WRONG_KIND` |
 | `lib_find` | A/X the name | A/X its entries, r1 its classes (0: none) |
 | `lib_use` **M** | A/X the name: read if need be | the same; C failed, Y why, as `use_list` |
 | `lib_release` | A/X the name | one user less; nothing for an application that does not have it |

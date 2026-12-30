@@ -61,7 +61,8 @@ suffix:     .byte ",U,R"
 ; Reads a program from a drive (jump table). At start, while the boot
 ; loader reads, it comes from the system drive whatever X says.
 ;
-; @param r1  its name, ending in 0
+; @param r1  its name, ending in 0; or a 0 and its place on the disk
+;            (PLACE_SIZE bytes, request.inc), for a file without segments
 ; @param A   the kind it must be
 ; @param X   the drive's device number
 ; @param Y   the owner of its memory
@@ -365,7 +366,7 @@ block_of:
 ; Opens a file, its name with ",U,R" put in chunk, fast where the drive
 ; can; otherwise the drive's status says whether it opened.
 ;
-; @param r1  the name, ending in 0
+; @param r1  the name, ending in 0; or a 0 and a place, opened fast there
 ; @param X   UNIT with UNIT_FAST, and UNIT_AT for its block RQ_BLOCK
 ; @return C  set when it could not (the file is closed again), A then 0
 ; ------------------------------------------------------------------------
@@ -380,6 +381,8 @@ open_file:
         cpy     #NAME_MAX
         bcc     @char
 @end:
+        tya
+        beq     @place
         txa
         pha
         ldx     #<-4                    ; -4 to -1: the suffix's 4
@@ -391,6 +394,16 @@ open_file:
         bne     @suffix
         pla
         tax
+        bne     open_unit               ; always
+
+@place:
+        ldy     #PLACE_SIZE
+@byte:
+        lda     (r1),y
+        sta     file_rq + RQ_PLACE - 1,y
+        dey
+        bne     @byte                   ; then 0 blocks passed over
+        ldx     #UNIT | UNIT_FAST | UNIT_PLACE
         ; fall through
 
 ; ------------------------------------------------------------------------

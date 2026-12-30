@@ -3294,6 +3294,13 @@ them on:
   with `UNIT_AT` that of the block after the last one read (0: none, or
   not known). So a place is asked for at the close, by those who want
   it; it costs an `M-R`, some 35 ms.
+- **A program's file by its place:** `load_file` takes a 0 and a place
+  instead of a name (`API_VERSION` 36). A program with many files looks
+  them all up in one reading of the directory: `"$"` opened with
+  `UNIT_FAST` gives its blocks (where `UNIT_FAST` is still there after the
+  `IO_OPEN`; else the listing), with each file's track and sector, and its
+  close with `UNIT_PLACE` the other two bytes of every place. The
+  adventure's rooms are read so.
 - **The drive program:** a name that starts with 0 is a place, and one
   byte more says how many blocks to pass over. The disk's ID is read
   from the place's own track, so the head does not go to the directory.

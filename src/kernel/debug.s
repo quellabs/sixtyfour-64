@@ -45,7 +45,7 @@ OWNER_BYTES     = 4             ; a bit for each owner, by its low 5 bits:
 RETURN          = 13
 ANSWER          = 4             ; the page's last word: "yes." or "no. "
 
-        .segment "BSS"
+        .segment "DEBUG"                ; (the kernel's BSS is full)
 
 kept_a:     .res 1              ; wrapped's: the registers round a check
 kept_x:     .res 1
