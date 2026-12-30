@@ -7497,6 +7497,218 @@ let it.
 **Test:** a double click on `FILER` in a drive's window: no second one in
 the system menu, and another application still starts twice.
 
+## From C64 OS: things for the desktop and the start (planned, not built)
+
+Noted 2026-12-30, from the user's guide of C64 OS
+(<https://www.c64os.com/c64os/usersguide/userinterface>), whose interface was
+laid beside this one, and its appendices
+(<https://www.c64os.com/c64os/usersguide/appendices>). Seven things the user
+wants, the first three small; what they cost in bytes is not measured. They do
+not depend on each other.
+The places named below were found by reading the code; nothing is tried.
+
+### C= and a click on a scroll bar's arrow
+
+It goes to that end: the first arrow to 0, the last to the highest value.
+Without C= an arrow moves by one and repeats while held, as now.
+
+- All of it is in `SCROLLBAR` (`step`), so every program with a bar has it,
+  and none changes: `NOTEPAD`, `FILER`, `EXTMANAGER` and the file dialog. In a
+  list the bar's value is the focused item, so the first or the last item gets
+  the focus, as with HOME and CLR.
+- A mouse event does not say which modifiers are held, so the bar asks the
+  kernel's `key_down` for C=. The events stay as they are.
+- **With a joystick it does not work as things are:** `JOY` does not read port
+  2 while a key in row 7 of the keyboard is held, and C= is in that row (CTRL
+  too), so the fire button is not seen. `JOY` keeps off because a second key
+  in the same column would read as a line of the port. It could look for that
+  second key instead, in rows 0 to 4 of C='s column, and read the port when
+  there is none.
+- A click in the track, and dragging the thumb, do the same with C= as
+  without.
+
+**Test:** each arrow with C= and without, both ways round (a vertical bar and
+a horizontal one), at the end already (no message to the owner), and a bar
+with nothing to scroll. In VICE with the mouse and with the joystick.
+
+### Select all
+
+**Select all** (C=+A) at the end of the Edit menu, in `NOTEPAD` and `CALC64`.
+Until now a long text is selected only by dragging or by holding C= with a
+cursor key.
+
+- **A system command,** `CM_SELECT_ALL`, beside `CM_PASTE` (27 is free), as
+  the other three are, so that another program's view can take it.
+  `AGENDA` has C=+A for Add; a letter belongs to the active window's menus,
+  so the two do not meet.
+- **`NOTEPAD`:** the anchor goes to the end of the text and the cursor to its
+  start. An empty text has nothing selected, as now.
+- **`CALC64`:** from A1 to the last row and the last column with a filled
+  cell, not all 26 by 255 cells: Copy writes a TAB or a RETURN for each cell,
+  the empty ones too. The records are sorted by row, so the last row is found
+  at once; the last column takes a pass over them. In an empty sheet A1 alone
+  is selected. While a cell is typed in the item is grey, as the input line
+  has no selection.
+- The cursor goes to the start in both, so the view shows the start, and C=
+  with a cursor key goes on from there.
+- Cut, Copy and Paste need nothing new: a selection too large for the
+  clipboard is refused as it is now.
+
+**Test:** in both programs, an empty document, one longer than the window, and
+Cut, Copy, typing and Paste after it; in `CALC64` a sheet whose last column is
+not in its last row, and one with its bands in the REU.
+
+### A menu's title lights up at its shortcut
+
+C= with an item's letter shows the title of that item's menu as open for a
+moment, with no box, as on the Macintosh. It says that the key was understood
+before what it does can be seen, which counts most when a drive is waited for.
+
+- `shortcut` (`src/tv/menu.s`) has the menu at hand when it finds the item,
+  and `draw_menu_bar` already draws the title in `bar_open` lit. So: set
+  `bar_open`, draw the bar at once, and go on with the command.
+- **It must not wait:** a held C=+V repeats, and a pause would slow each one.
+  The title stays lit while the command is carried out, and goes out when the
+  next event is asked for, but not before it was seen: some 6 frames, to be
+  tried.
+- **Going out belongs in `get_event`,** which the dialogs' loops use too: a
+  command that opens a dialog does not come back to the main loop until the
+  dialog closes.
+- **When the bar gets other menus meanwhile** (C=+W closes the window, C=+O
+  opens a dialog), `bar_open` counts in the old ones and would light another
+  title. It goes out then.
+- A letter whose item is grey, or that no menu has, lights nothing. Neither
+  does C= with a number, which is no menu item.
+
+**Test:** the right title for an item of the system menu and of the window's,
+out again after the time, after C=+W and with a dialog open; F1 or a click on
+a title while one is lit; a held C=+V as fast as before.
+
+### A clock in the menu bar
+
+The time at the right end of the menu bar, once it is known. `AGENDA` could
+then mark today.
+
+- **The C64 can keep it itself.** Each CIA has a clock of hours, minutes,
+  seconds and tenths, and nothing in the system uses either. It goes on while
+  interrupts are held off, as during a load, where counting frames would lose
+  time. CIA 1's is the one to take: the kernel writes CIA 2's control register
+  for `nmi_hold`, and the bit that tells the clock 50 from 60 Hz is in it.
+- **It forgets when the C64 is off,** so the user types the time and the date,
+  in a dialog opened from the system menu or by a click on the clock. Until
+  then the bar shows none, and nothing is asked at start.
+- **The date is the system's to keep:** the CIA has none. It goes on a day
+  when the hours pass midnight, which has to be noticed also when nobody asked
+  for the time around then.
+- **The last date set is remembered,** in a record of its own in `SETTINGS`,
+  so that the dialog opens on it and mostly the day and the time are left to
+  type. C64 OS's clock without hardware reads the time from a file too. It is
+  written when the user sets the clock, not at midnight: that would start the
+  drive with nobody asking.
+- **Hardware that knows the time** fills it in at start through a `KIND_CLOCK`
+  extension (the kind is there, no extension yet). It only sets the clock;
+  programs ask the system and do not see where the time came from. C64 OS
+  shows that two cover most of it: one asks over the serial bus (CMD drives
+  and SD2IECs, and there RAMLink and IDE64 too), the other an Ultimate through
+  its command interface. The network is another source, for later. How each is
+  asked is still to be looked up.
+- **On the bar:** five cells, `14:05`, drawn again when the minute changes and
+  not each second. Menus go first: where their titles need the cells there is
+  no clock. A full-screen application's bar is left without one at first.
+- **`AGENDA`** marks today in the month and opens on it. Without the time it
+  does as it does now: the day it was last saved on.
+
+**To settle:** whether the dialog and the date are the desktop's, which keeps
+their bytes in memory always, or a program's that sets the clock and ends; 12
+hours as well as 24; and the calls programs get for the time and the date.
+The CIA counts in 12 hours with a bit for the afternoon.
+
+**Test:** noon and midnight, a month's and a leap year's end, a load over a
+minute's change, PAL and NTSC; the time against a real clock after an hour.
+
+### The mouse wheel
+
+The wheel scrolls what is **under the pointer**, without bringing its window
+forward or moving the focus.
+
+- **The hardware:** a mouse with a wheel on an adapter, the Micromys or one
+  that does the same. In 1351 mode it gives the wheel on two lines of the
+  control port the 1351 leaves alone: bit 2 for up and bit 3 for down, a pulse
+  of 50 ms for each click and 50 ms between two
+  (<http://wiki.icomp.de/wiki/Micromys_Protocol>). Looking once a frame is
+  often enough.
+- **`1351` can read it:** `input_port1` gives those lines already, beside the
+  buttons. It counts a line going down; the clicks need a way into the events,
+  as the buttons have one.
+- **A joystick in port 1** uses the same lines for left and right. The
+  extension should not take it for a wheel: with no mouse there, the paddle
+  lines read `NO_MOUSE`.
+- **The keyboard shares the lines.** The scan leaves out the columns of the
+  lines that are active, so for 50 ms a key held in one of those two columns
+  reads as let go, and as pressed again after it. Harmless or not is to be
+  tried.
+- **The event** goes to the view under the pointer, as a click does, but makes
+  no window active. Who acts on it is open: the scroll bar is seldom under the
+  pointer, the text or the list beside it is.
+- **A list's bar is its focused item,** so scrolling a `LISTBOX` moves the
+  item too. Within a list that does not have the focus that is to be looked
+  at: does the wheel move the item, or only what is shown?
+
+**When:** the VICE used here (3.8) emulates a Micromys mouse, so it can
+probably be built and tried there; whether that emulation gives the wheel is
+to be tried. A real mouse and adapter have to wait, as all real hardware does.
+
+### A safe start
+
+**SHIFT held while the system starts leaves `SETTINGS` unread,** and the
+build's own settings are used. Now an extension in the list that hangs the
+machine can be taken out only by starting from another disk.
+
+- **The loader has all of it:** the build's settings are in its table until
+  `read_settings` puts the file's there, as for a missing or damaged file. So
+  a safe start is that call passed over.
+- **Not `IEC` alone,** as *Risks* had it: without `1351` or `JOY` there is no
+  pointer, and a drive's icon opens with the pointer only. The build's list has
+  what is needed to get to `EXTMANAGER` and turn the bad one off.
+- **What it does not help against:** one of the build's own extensions that
+  hangs, or a damaged file of one. Those still take another disk.
+- **The key** is read from the keyboard's matrix just before the settings
+  would be. SHIFT LOCK does as well, and leaves the hands free. `LOADER` takes
+  some seconds to load, so there is time to press it after `RUN`.
+- **It should say so,** on the splash or in the desktop, as the pattern and
+  the colours are the build's too, and somebody with SHIFT LOCK down would
+  wonder. `SETTINGS` on the disk stays as it is.
+- **To look at:** `EXTMANAGER` and `APPEARANCE` have to show and change what is
+  in the file, not what this start used.
+
+**Test:** in VICE, an extension that loops in its `start`, and one that loops
+in its interrupt: a usual start hangs, one with SHIFT reaches the desktop, and
+after `EXTMANAGER` turned it off a usual start does too. Both SHIFT keys and
+SHIFT LOCK; the settings on the disk unchanged by a safe start.
+
+### A joystick's second fire button
+
+As the right button, as in C64 OS. `JOY` gives only the left one, so with a
+joystick a flag in `MINESWEEPER`, the one program that uses the right button,
+takes the F key.
+
+- **Where it is:** a second button is not on a line of its own but on the
+  port's paddle line, which the SID reads (`SID_POT_X`).
+- **The SID reads one port's paddles at a time,** 512 cycles after the port is
+  picked, and the kernel keeps port 1's picked for the 1351, which is read
+  twice a frame. `JOY` is in port 2. So the two have to take turns: port 2
+  once in a few frames is enough for a button, but the mouse misses a reading
+  each time, and with half the readings a fast one seems to move backwards.
+- **Simplest, to be tried first:** port 2's paddles are read only while the
+  1351 sees no mouse. Somebody with both has the mouse's right button.
+- **Which way the line goes** when the button is pressed, and what a joystick
+  without one reads, is to be looked up: a joystick with one button must never
+  give a right click.
+
+**Test:** in VICE if it has such a joystick, else on the real C64, later: a
+right click, none from a joystick with one button, and the 1351 as smooth as
+before with `JOY` loaded.
+
 ## Risks
 
 - **Size.** 26.5 KiB for the system is tight for this much. Each step
@@ -7525,8 +7737,8 @@ the system menu, and another application still starts twice.
 - **Extensions break everything.** An extension runs in the interrupt
   with no protection; a bad one hangs the machine, and RUN/STOP+RESTORE
   cannot help when the interrupt itself is stuck. Extensions are few and
-  come with the system or are tested against it; SHIFT held at start
-  loads only the standard serial bus extension.
+  come with the system or are tested against it; SHIFT held at start is to
+  leave the settings' list aside (*A safe start*, planned).
 - **Drives that do not say what they are,** or say it differently by
   firmware: the matches of a fast protocol's extension name what it was
   tested with, and anything else falls to the standard serial bus
