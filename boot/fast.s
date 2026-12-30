@@ -2,13 +2,11 @@
 ; drive that runs a 1541's DOS (1541, 1541-II, 1571) several times faster than
 ; the KERNAL can. Other drives are read over the standard serial bus.
 ;
-; A small program is written into the drive's memory at $0500 (M-W) and
+; A small program is written into the drive's memory at $0400 (M-W) and
 ; started for each file (M-E), with the file's name written into it. It
-; finds the file in the directory and reads its blocks through the DOS's
-; own job queue into its buffer at $0300, the next block into $0400
-; while it sends one (the DOS reads in its interrupt, which only waits
-; while a byte goes out), so it is ready when the block after passes
-; under the head, 10 sectors on; it sends each block as a count
+; finds the file in the directory and reads its blocks itself, straight
+; from the disk, into its buffer at $0300 (ext/fastdrive.inc): one while
+; the C64 works on the last. It sends each block as a count
 ; (1 to 254 bytes; 0 after the last block, 255 after an error) and the
 ; bytes, then goes back to the DOS. Asked for "$", it sends the
 ; directory's blocks (the loader takes the extensions' names from them).
@@ -76,7 +74,7 @@ F_BUF           = BOOT_END - $100
 
 ; LOADER's first part, in the blocks the drive program passes over; the
 ; file's address comes before it.
-PART1_BLOCKS    = 5
+PART1_BLOCKS    = 6
         .assert __PART1_SIZE__ + 2 = PART1_BLOCKS * 254, lderror, "LOADER's first part is not whole blocks"
 
         .segment "FASTBSS"
@@ -542,7 +540,7 @@ byte_in:
         bvc     byte_in                 ; CLK held: the drive is busy
 
 wait_line:
-        CHECK_LINE scroll
+        CHECK_LINE scroll, 6
         bcs     wait_line
 
         READ_PAIRS

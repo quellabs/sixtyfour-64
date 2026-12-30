@@ -45,11 +45,11 @@
         .include "bus.inc"
         .include "fast1541.inc"
 
-; The pointer sprite's lines, for byte_in: from SPRITE_BEFORE lines before
+; The pointer sprite's lines, for bytes_in: from SPRITE_BEFORE lines before
 ; its first, SPRITE_LINES in all, the VIC-II may take cycles in the next
-; three.
-SPRITE_BEFORE   = 3
-SPRITE_LINES    = 25
+; eight, which is how long bytes follow each other.
+SPRITE_BEFORE   = 8
+SPRITE_LINES    = 30
 
 ; The VIC-II compares only the line's low 8 bits with a sprite's, so one
 ; above LOW_COPY is fetched a second time from line 256 on, past the last
@@ -1326,7 +1326,7 @@ start_program:
 ; ------------------------------------------------------------------------
 ; Waits for the drive program to start: the C64 holds DATA (busy), the
 ; program holds CLK once it runs. Keeps the lines' values for read_block
-; and the bad lines' scroll for byte_in.
+; and the bad lines' scroll for bytes_in.
 ;
 ; @return C  set when it did not start
 ; ------------------------------------------------------------------------
@@ -1530,29 +1530,20 @@ read_block:
         plp
         lda     ticks
         sta     waited
-        jsr     byte_in
-        sta     f_count
+        lda     #<f_count
+        ldy     #>f_count
+        ldx     #1
+        jsr     bytes_in
+        ldx     f_count
         beq     @ended
-        cmp     #255
+        cpx     #255
         beq     @failed
-        sta     f_got                   ; so many to come
         lda     f_buf
-        sta     @store + 1
-        lda     f_buf + 1
-        sta     @store + 2
-@byte:
-        jsr     byte_in
-@store:
-        sta     $FFFF
-        inc     @store + 1
-        bne     @count
-        inc     @store + 2
-@count:
-        dec     f_got
-        bne     @byte
+        ldy     f_buf + 1
+        jsr     bytes_in
         jmp     nmi_free                ; RESTORE works again
 
-@silent:                                ; byte_in's: the drive stopped sending
+@silent:                                ; bytes_in's: the drive stopped sending
         pla
         pla
 @failed:
@@ -1569,26 +1560,34 @@ read_block:
 silent = @silent
 
 ; ------------------------------------------------------------------------
-; Reads a byte from the drive: waits for it to be ready, then, with
-; interrupts off, for a raster line where the VIC-II takes no cycles in
-; the next three (no bad line: m 5 to 7 from the scroll + 1; not the
-; pointer sprite's lines, nor the few before them); lets DATA go, reads
-; the four pairs and holds DATA again.
+; Reads bytes from the drive. For each it waits for the drive to be ready,
+; then, with interrupts off, for a raster line where the VIC-II takes no
+; cycles in the next two (no bad line: CHECK_LINE; not the pointer sprite's
+; lines, nor the few before them); lets DATA go, reads the four pairs and
+; holds DATA again. The next byte follows at once, interrupts still off,
+; when the drive has it and there is time for it before the next bad line:
+; three or four of them go between two.
 ;
 ; The interrupt may move the sprite while it is drawn: the VIC-II goes on
 ; at the old lines, which its register no longer tells. So once it has
 ; moved, this first waits for longer than a sprite's 21 lines. Near the
 ; top it is fetched in the frame's first lines too (LOW_COPY).
 ;
-; @param X  CIA2_PRA with DATA let go
-; @param Y  and pulled
-; @return A  the byte
+; @param A  where to, low byte (Y high byte)
+; @param X  how many (0: 256)
 ; ------------------------------------------------------------------------
-byte_in:
+bytes_in:
+        sta     bi_store + 1
+        sty     bi_store + 2
+        stx     f_got
+        ldx     f_ready
+        ldy     f_busy
+bi_wait:
+        cli
         bit     CIA2_PRA
         bvs     bi_line
         jsr     out_of_patience         ; CLK held: the drive is busy
-        bcc     byte_in
+        bcc     bi_wait
         bcs     silent                  ; always
 bi_line:
         sei
@@ -1603,16 +1602,31 @@ bi_seen:
         adc     #SPRITE_BEFORE
         cmp     #SPRITE_LINES
         bcc     bi_later
+bi_next:
         lda     VIC_RASTER              ; after the sprite's lines: from the
 bi_low:                                 ; last line to line 0 one refuses
         cmp     #0                      ; LOW_COPY_LINES near the top, else 0
         bcc     bi_later
-        CHECK_LINE bi_scroll
+        CHECK_LINE bi_scroll, 5
         bcs     bi_later
 
         READ_PAIRS
 bi_fix:
         eor     #0                      ; the other bits read, undone
+bi_store:
+        sta     $FFFF
+        inc     bi_store + 1
+        bne     bi_count
+        inc     bi_store + 2
+bi_count:
+        dec     f_got
+        beq     bi_done
+        .repeat 4                       ; the drive needs some 40 cycles
+        bit     CIA2_PRA
+        bvs     bi_next
+        .endrepeat
+        jmp     bi_wait
+bi_done:
         cli
         rts
 bi_later:
@@ -1633,7 +1647,7 @@ bi_moved:
         bit     $00                     ; 256 times 8 cycles: 31 lines or more
         sbc     #1
         bne     @wait
-        beq     bi_line                 ; always
+        jmp     bi_line
 
 ; ------------------------------------------------------------------------
 ; IO_READ on the file read fast: what is left of the block, then the
@@ -1652,24 +1666,73 @@ fast_read:
         sbc     #0                      ; (C clear: less one)
         jmp     finish
 
+        ; As many as the block has left and are asked for.
 @copy:
+        lda     f_count
+        sec
+        sbc     f_pos
+        sta     f_got
+        jsr     current_r0
+        ldy     #RQ_LENGTH
+        lda     (r0),y
+        ldy     #RQ_ACTUAL
+        sec
+        sbc     (r0),y
+        tax
+        ldy     #RQ_LENGTH + 1
+        lda     (r0),y
+        ldy     #RQ_ACTUAL + 1
+        sbc     (r0),y
+        bne     @move
+        cpx     f_got
+        bcs     @move
+        stx     f_got
+        txa
+        beq     @full
+@move:
+        ldy     #RQ_ACTUAL              ; to RQ_DATA + RQ_ACTUAL
+        lda     (r0),y
+        ldy     #RQ_DATA
+        clc
+        adc     (r0),y
+        sta     r1
+        ldy     #RQ_ACTUAL + 1
+        lda     (r0),y
+        ldy     #RQ_DATA + 1
+        adc     (r0),y
+        sta     r1 + 1
         lda     f_buf
+        clc
+        adc     f_pos
         sta     r2
         lda     f_buf + 1
+        adc     #0
         sta     r2 + 1
+        ldy     f_got
 @byte:
-        jsr     sent_all
-        bcs     @full
-        ldy     f_pos                   ; the block used up: the next one only
-        cpy     f_count                 ; when more is asked for, so that a
-        beq     @used                   ; close tells its place as the one
-        jsr     next_place              ; after (tell_places)
-        ldy     f_pos
+        dey
         lda     (r2),y
-        ldy     #0
         sta     (r1),y
-        inc     f_pos
-        bne     @byte                   ; always: 254 bytes at most
+        tya
+        bne     @byte
+        lda     f_got
+        clc
+        adc     f_pos
+        sta     f_pos
+        ldy     #RQ_ACTUAL
+        lda     (r0),y
+        clc
+        adc     f_got
+        sta     (r0),y
+        iny
+        lda     (r0),y
+        adc     #0
+        sta     (r0),y
+
+        ; The block used up: the next one only when more is asked for, so
+        ; that a close tells its place as the one after (tell_places).
+        jsr     sent_all
+        bcc     @used
 @full:
         jmp     finish_ok
 @used:

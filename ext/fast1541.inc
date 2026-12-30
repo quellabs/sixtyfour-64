@@ -5,11 +5,18 @@
 ; bus extension (ext/iec.s). Needs sdk/hw.inc and ext/bus.inc.
 
 ; The drive.
-D_CODE          = $0500         ; buffers 2 and 3
+D_CODE          = $0400         ; buffers 1, 2 and 3
+DRIVE_ROOM      = $0300
 D_BUF           = $0300         ; buffer 0: the block being sent
-D_AHEAD         = $0400         ; buffer 1: the next, read meanwhile
-D_JOB           = $00           ; buffer 0's job, then its result; 1's after
-D_TRACK         = $06           ; buffer 0's track and sector; 1's after
+D_RAW           = $01BA         ; where a sector's first bytes go as they are on
+RAW_SIZE        = 70            ; the disk (as the DOS has it), the rest in D_BUF
+D_HIGHS         = $0150         ; where the program makes its tables: below the
+D_LOWS          = D_HIGHS + CODES ; bytes at D_RAW, above the DOS's stack
+CODES           = 32
+DOS_HIGHS       = $F8A0         ; the DOS's: a high half for each five bits, and
+                                ; the low ones after them
+D_JOB           = $00           ; buffer 0's job, then its result
+D_TRACK         = $06           ; its track and sector
 D_SECTOR        = $07
 D_PORT          = $1800         ; VIA 1, port B
 D_DATA_IN       = %00000001     ; 1: DATA pulled
@@ -17,13 +24,29 @@ D_DATA_OUT      = %00000010     ; 1: DATA pulled
 D_CLK_OUT       = %00001000     ; 1: CLK pulled
                                 ; bit 7 reads ATN: 1 when pulled
 D_DISK_ID       = $12           ; 2: the ID the jobs expect
-D_HEADER_ID     = $16           ; 2: the ID of the header last read
+D_HEADER_ID     = $16           ; 2: the ID of the header last read; its track,
+                                ; its sector and its sum after it
+D_HEADER        = $24           ; DOS_HEADER's: a header as it is on the disk,
+HEADER_SIZE     = 8             ; the bytes of it that tell
+DOS_HEADER      = $F934         ; makes it of what is at D_HEADER_ID
+D_HEAD          = $1C00         ; VIA 2: bit 7 is 0 in a sync mark
+D_DISK          = $1C01         ; the byte read; it sets V,
+D_HEAD_LINES    = $1C0C         ; with this
+BYTES_ON        = $EE           ; (and the head reading)
+D_STATUS        = $20           ; bit 7: the motor was started and is waited for,
+D_START_TIME    = $48           ; for so many of the DOS's interrupts (15 ms)
+SHORT_START     = 5             ; as many are enough to begin with
+READ_TRIES      = 9             ; for a sector, its track found too
+HEADERS         = 90            ; sync marks: more than two turns of the disk
+SYNC_WAIT       = 10            ; times 2.8 ms for one of them
+SUM_RIGHT       = $0E           ; the sum of a right sector, its mark (7) with it,
+                                ; as D_BUF has it
 D_CHANGED       = $1C           ; the DOS makes it 1 when the disk may have been
                                 ; changed (its write protect sensor), and reads
                                 ; the BAM again when bit 0 is set, then clears it
 D_MARK          = $81           ; the drive program's: bit 0 set, but not by the DOS
 JOB_READ        = $80
-JOB_SEEK        = $B0           ; reads a header of the track
+JOB_SEEK        = $B0           ; goes to the track, and reads a header
 JOB_ERRORS      = 2             ; results from here on are errors
 DIR_TRACK       = 18
 DIR_SECTOR      = 1
@@ -112,20 +135,24 @@ F_FAILED        = 2
 .endmacro
 
 ; ------------------------------------------------------------------------
-; Tells whether a bad line may come in this raster line or the two after:
-; one is a line whose low 3 bits are the scroll's, so this one's less the
-; scroll + 1 must not be 5 to 7.
+; Tells whether a bad line may come before READ_PAIRS is done, within 71
+; cycles: one is a line whose low 3 bits are the scroll's, so this one's
+; less the scroll + 1 must not be 6 or 7. (Begun at the end of line 5 it is
+; done in the bad line's first cycles; the VIC-II takes them from 12 on.)
 ;
 ; @param scroll  a label to give the sbc # that KEEP_SCROLL writes
+; @param last    the first not allowed: 6, or 5 for bytes that follow each
+;                other until the bad line. One begun at 5 may be done just
+;                after it, and the next would go on into the lines beyond
 ; @return C  set when one may
 ; ------------------------------------------------------------------------
-.macro CHECK_LINE scroll
+.macro CHECK_LINE scroll, last
         lda     VIC_RASTER
         sec
 scroll:
         sbc     #0
         and     #%00000111
-        cmp     #5
+        cmp     #last
 .endmacro
 
 ; ------------------------------------------------------------------------
