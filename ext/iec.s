@@ -1517,8 +1517,9 @@ read_block:
         sei
         stx     CIA2_PRA
 @heard:
-        bit     CIA2_PRA
-        bvs     @heard                  ; CLK let go: not yet seen
+        LINES_LOW
+        asl
+        bmi     @heard                  ; CLK let go: not yet seen
         sty     CIA2_PRA
 
         ; The drive sends the block now: RESTORE would take cycles from the
@@ -1582,8 +1583,9 @@ silent = @silent
 ; @return A  the byte
 ; ------------------------------------------------------------------------
 byte_in:
-        bit     CIA2_PRA
-        bvs     bi_line
+        LINES_HIGH
+        asl
+        bmi     bi_line
         jsr     out_of_patience         ; CLK held: the drive is busy
         bcc     byte_in
         bcs     silent                  ; always

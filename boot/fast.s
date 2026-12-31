@@ -377,11 +377,12 @@ start_drive:
         lda     #0
         sta     timeout
         sta     timeout + 1
-        lda     #3
+        lda     #2
         sta     timeout + 2
 @hello:
-        bit     CIA2_PRA
-        bvc     @answered
+        LINES_LOW
+        asl
+        bpl     @answered
         dec     timeout
         bne     @hello
         dec     timeout + 1
@@ -490,12 +491,14 @@ read_block:
 
         ; The drive asks whether to go on: yes.
 @asked:
-        bit     CIA2_PRA
-        bvc     @asked                  ; CLK held: not yet
+        LINES_HIGH
+        asl
+        bpl     @asked                  ; CLK held: not yet
         stx     CIA2_PRA
 @heard:
-        bit     CIA2_PRA
-        bvs     @heard                  ; CLK let go: not yet seen
+        LINES_LOW
+        asl
+        bmi     @heard                  ; CLK let go: not yet seen
         sty     CIA2_PRA
 
         jsr     byte_in
@@ -538,8 +541,9 @@ read_block:
 ; @return A  the byte
 ; ------------------------------------------------------------------------
 byte_in:
-        bit     CIA2_PRA
-        bvc     byte_in                 ; CLK held: the drive is busy
+        LINES_HIGH
+        asl
+        bpl     byte_in                 ; CLK held: the drive is busy
 
 wait_line:
         CHECK_LINE scroll

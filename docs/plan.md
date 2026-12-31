@@ -3360,6 +3360,26 @@ Later, on the list (2026-12-21):
   As with the EOI pulse, a turn not seen within a millisecond counts
   as missed. Checked 3 times on the 1581, twice on the 1571 and the
   1541.
+- **The first report from a real C64** (2026-12-31, 1.0 beta 1: a PAL
+  C64C, a Pi1541, a Kung Fu Flash 2, a MouSTer). From the `.d64` the
+  desktop came up, but listings were incomplete and programs did not
+  load; from the `.d81` the start froze with `SYSTEM` read, and once the
+  Datasette's motor ran. What the C64's KERNAL and the boot's fast loader
+  read was right; what `ext/buscode.inc` read was not.
+  - **The likely cause, not proven:** the KERNAL looks at the lines twice
+    and goes by two looks that agree. `receive_byte` did so too, until the
+    boot loader's reading was rewritten (2026-12-24). A spike on a line
+    then makes one bit two. VICE's lines have none.
+  - **Changed:** the waits for a line take two looks again (`LINES_HIGH`,
+    `LINES_LOW`), the fast loader's too. Only the wait for a bit's start
+    looks once: two looks there lost bits from a 1581 in VICE.
+  - **The motor** needs no KERNAL: it is bit 5 of the 6510's port, `$01`.
+    In VICE, `SYSTEM` with 8 to 146 bytes spoilt froze with its name on
+    the screen in 8 of 12 starts, and turned the motor on in 3.
+  - **`tools/bustest`** builds a disk that shows which way of reading gets
+    bytes wrong on a real machine: the KERNAL's, beta 1's and today's; and
+    how much room the fast loader's timing has. In VICE all three are
+    right on a 1541, 1571 and 1581.
 
 ## Step 9: the REU
 

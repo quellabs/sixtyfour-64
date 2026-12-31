@@ -90,8 +90,9 @@ talk:
         jsr     clk_high
         jsr     time_ms
 @turned:
-        bit     CIA2_PRA
-        bvc     @talking                ; CLK pulled
+        LINES_LOW
+        asl
+        bpl     @talking                ; CLK pulled
         lda     TIMER_B_HIGH
         bmi     @turned
 @talking:
@@ -194,7 +195,7 @@ send_byte:
         jsr     clk_high
         ldx     #READY_POLLS
 @poll:
-        lda     CIA2_PRA
+        LINES_HIGH
         bmi     @bits                   ; DATA let go: ready
         dex
         bne     @poll
@@ -240,7 +241,7 @@ send_byte:
         ; the byte now and then: a name or a command cut short.)
         jsr     time_ms
 @answer:
-        lda     CIA2_PRA
+        LINES_LOW
         bpl     @answered               ; DATA pulled
         lda     TIMER_B_HIGH
         bmi     @answer
@@ -288,11 +289,11 @@ send_byte:
         plp
         jsr     time_ms
 @taken:
-        lda     CIA2_PRA
+        LINES_LOW
         bpl     @ok                     ; DATA pulled
         lda     TIMER_B_HIGH
         bmi     @taken
-        lda     CIA2_PRA                ; an interrupt may have taken the
+        LINES_LOW                       ; an interrupt may have taken the
         bpl     @ok                     ; millisecond: a listener holds it
         lda     #IO_TIMEOUT
         rts
@@ -330,8 +331,9 @@ receive_byte:
         ; A short loop, as a bad line may add some 43 cycles to it: were
         ; CLK let go again before it is seen pulled, a bit would be lost.
 @start:
-        bit     CIA2_PRA
-        bvc     @bits                   ; CLK pulled
+        LINES_LOW
+        asl
+        bpl     @bits                   ; CLK pulled
         lda     TIMER_B_HIGH            ; TIMER_RUNNING
         bmi     @start
         lda     eoi
@@ -348,7 +350,15 @@ receive_byte:
 
 @bits:
         ; Each bit is there while CLK is let go. A wait for either has an
-        ; end, some 3 milliseconds: interrupts are off.
+        ; end, some 4 milliseconds: interrupts are off.
+        ;
+        ; The wait for CLK let go looks once a turn, of 13 cycles: a 1581
+        ; lets it go for so short a time that a turn of 19, held up by a bad
+        ; line, misses a bit (17 does not, in VICE). Once seen, the
+        ; bit is looked at again: when only DATA differs, that was a spike.
+        ; The bit's end takes two looks that agree (bus.inc): CLK let go is
+        ; held up by a resistor only, and a spike there would make one bit
+        ; two.
         ldx     #8
 @bit:
         ldy     #0
@@ -360,11 +370,19 @@ receive_byte:
         bne     @high
         beq     @timeout
 @valid:
+        ror
+        tay
+        eor     CIA2_PRA
+        cmp     #DATA_IN
+        beq     @high                   ; (Y is not 0: CLK's bit)
+        tya
+        asl
         ror     byte
         ldy     #0
 @low:
-        bit     CIA2_PRA
-        bvc     @pulled
+        LINES_LOW
+        asl
+        bpl     @pulled
         dey
         bne     @low
         beq     @timeout
