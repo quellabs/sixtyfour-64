@@ -5571,9 +5571,31 @@ a folder for each kind of file (`applications/`, `library/`, `settings/`), and
 names every file with its whole path. So it does not matter which folder is
 open, and it does not run from a 1541, which has none.
 
+**How it looks** (the user's idea, 2027-01-01: as DOS and Turbo Vision's own
+file dialogs show it):
+
+    #8 /GAMES/PUZZLES/
+    ..                   up
+    OLD/                DIR
+    CHESS.D64           D64
+    SOKOBAN         22  USR
+
+- **`..`** is the first row and goes up, out of an image too. `FILER` puts it
+  there, as the drive does not list it. There is no `.`, which would do
+  nothing and take a row.
+- **Folders** come next, a `/` after their names, then the files. An image
+  opens as a folder does.
+- **A double click opens,** or SPACE, as with a program; a click picks the
+  row, so that a folder can be renamed or deleted.
+- **The title has the path,** with `/`, which the drives use themselves and
+  the C64 has on a key. Where the drive was at the start is not known: from
+  there on it is `.../PUZZLES/`, and `..` is always offered. Whether going
+  up at the very top does no harm is to be tried on an SD2IEC.
+- **On a drive without folders** nothing changes: no `..`, no path.
+
 **What it takes here:**
 
-- **`FILER`:** a row to go up, the folders first, `CD` sent as its other
+- **`FILER`:** the row to go up, the folders first, `CD` sent as its other
   commands are (`UNIT_DOS`), and the listing read again. The title shows
   where one is, as far as `FILER` went there itself.
 - **`DIRECTORY`** keeps the first letter of a type, which `DIR` and `DEL`
