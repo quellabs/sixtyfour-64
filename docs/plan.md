@@ -778,6 +778,25 @@ So an application may take the whole screen but the menu bar.
   `tests/test_chess.s`, with the moves of four positions counted against
   the known numbers; in VICE clicks, dragging, promotion, a game to mate
   and the desktop afterwards, on PAL.
+- **A trial: `EMBER` and `EMBEREDIT`** (`apps/ember.s`, `apps/emberedit.s`;
+  what they share is in `apps/ember_table.inc`), a puzzle and the editor of
+  its levels, to find out whether it is fun. An open board of 10 by 10
+  places: a burning stone goes one step a move, a cold one it touches along a
+  side catches fire and lights those it touches, bricks are in the way, and
+  all have to burn within the level's moves. It is played with a frame, by a
+  joystick in port 2 or the cursor keys and SPACE, not with the pointer: that
+  is hidden and kept at the bottom meanwhile, as a joystick may move it too,
+  and comes back when the mouse is moved. The board is in multicolour, which
+  the menu bar's light blue does not go with: the application makes the bar
+  cyan.
+  - *The levels* are in the file `EMBER.LEVELS` on drive 8, at most 48: the
+    editor draws and saves them, the game only reads them. The editor does
+    not play (the user's choice): the number of moves is set by hand, and
+    a level without one may take as many as the player likes.
+  - *On the disk* it comes from `disk/ember.levels`. A build takes levels
+    that were changed on the last disk over into that file first.
+  - The 24 there are, from a program on the PC, were too weird to the user,
+    who wants to draw their own.
 - **PAL or NTSC** (user's question, from this game's clock): the start
   measures it once (`find_rate`, `system.s`) and leaves the frames in a
   second at `FRAME_RATE` (`$04FE`). The game and the double click's half

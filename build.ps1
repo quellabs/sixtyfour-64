@@ -712,17 +712,39 @@ foreach ($src in $apps + $libraries) {
     }
 }
 
+# The levels of EMBER, disk\ember.levels, which EMBEREDIT writes on the disk.
+# The disk is made anew, so levels that were changed on the one there is are
+# taken over first: those that are not as the last build put them there.
+$d64 = Join-Path $build 'sixtyfour64.d64'
+$levels = @()
+if (-not $elsewhere) {
+    $file = Join-Path $root 'disk\ember.levels'
+    $put = Join-Path $build 'ember.levels.put'
+    $found = Join-Path $build 'ember.levels.found'
+    if ((Test-Path $d64) -and (Test-Path $put)) {
+        Remove-Item $found -ErrorAction SilentlyContinue
+        & $c1541 -attach $d64 -read 'ember.levels,s' $found | Out-Null
+        if ((Test-Path $found) -and (Get-Item $found).Length -gt 5 -and
+                (Get-FileHash $found).Hash -ne (Get-FileHash $put).Hash) {
+            Copy-Item $file (Join-Path $build 'ember.levels.old')
+            Copy-Item $found $file
+            Write-Host "took the levels changed on $d64 into $file (those before: build\ember.levels.old)"
+        }
+    }
+    Copy-Item $file $put
+    $levels = '-write', $file, 'ember.levels,s'
+}
+
 # The disk: the boot loader's first stage first, so LOAD"*",8 finds it,
 # then the libraries and widgets, its second, the system and the
 # extensions. c1541 fills a disk from the directory outwards, and the
 # libraries are read again and again: near it, and early in it, one loads
 # in some 1.7 s instead of 2.4 (a 1541).
-$d64 = Join-Path $build 'sixtyfour64.d64'
 Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd64', $d64,
     '-write', $boot, 'sixtyfour/64') + $shared + @(
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
-    '-write', $settings, 'settings,s') + $extensions) | Out-Null
+    '-write', $settings, 'settings,s') + $extensions + $levels) | Out-Null
 # The same files on a 1581's disk, as sixtyfour64.d81; there the libraries
 # gain nothing by coming first.
 $d81 = Join-Path $build 'sixtyfour64.d81'
@@ -730,7 +752,7 @@ Invoke-Tool $c1541 (@('-format', 'sixtyfour 64,64', 'd81', $d81,
     '-write', $boot, 'sixtyfour/64',
     '-write', $loader, 'loader',
     '-write', $packed, 'system',
-    '-write', $settings, 'settings,s') + $extensions + $shared) | Out-Null
+    '-write', $settings, 'settings,s') + $extensions + $levels + $shared) | Out-Null
 $what = if ($Debug) { 'the debug build, system' } else { 'system' }
 Write-Host ("built $d64 ($what $((Get-Item $prg).Length) bytes, packed " +
     "$((Get-Item $packed).Length); boot loader $((Get-Item $boot).Length) + " +
