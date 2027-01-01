@@ -5588,16 +5588,30 @@ file dialogs show it):
 - **A double click opens,** or SPACE, as with a program; a click picks the
   row, so that a folder can be renamed or deleted.
 - **The title has the path,** with `/`, which the drives use themselves and
-  the C64 has on a key. Where the drive was at the start is not known: from
-  there on it is `.../PUZZLES/`, and `..` is always offered. Whether going
+  the C64 has on a key. Where it is not known (below) it is
+  `.../PUZZLES/`, and `..` is always offered. Whether going
   up at the very top does no harm is to be tried on an SD2IEC.
 - **On a drive without folders** nothing changes: no `..`, no path.
+
+**`IEC` remembers the path** (the user's idea, 2027-01-01), as the drive does
+not tell it. Every command to a drive goes through `IEC`, so it can follow
+each `CD`, and `FILER`, the file dialog and any other program ask it for the
+path. Not measured: room for a path for each drive with folders, and the
+code that follows the commands.
+
+- **At the start** a drive the system did not start from is sent to its very
+  top (`CD//`, up, `CD//` again, in case an image is open), and its path is
+  known from then on. Not the system's own: that could close the image the
+  system is read from. Its path stays unknown.
+- **It can become wrong:** the SD2IEC's buttons change the image, and another
+  card puts it back at the top, with nothing said. If the first line of a
+  listing has the folder's name, which is to be tried, comparing it
+  with the path shows that; then the path is not known any more.
 
 **What it takes here:**
 
 - **`FILER`:** the row to go up, the folders first, `CD` sent as its other
-  commands are (`UNIT_DOS`), and the listing read again. The title shows
-  where one is, as far as `FILER` went there itself.
+  commands are (`UNIT_DOS`), and the listing read again.
 - **`DIRECTORY`** keeps the first letter of a type, which `DIR` and `DEL`
   share, and a listing shows an image as a program: it is told by the end of
   its name.
@@ -5615,7 +5629,8 @@ Three ways:
    and one partition.
 2. *There and back.* The system goes back to its own place before it reads
    a file of its own, and to the user's after. The system's image has to be
-   known by name, and nothing tells it. An open file is in the way, as an
+   known by name, and nothing tells it: a setting, filled in once, could.
+   The way back is known, as `IEC` remembers the path. An open file is in the way, as an
    image that changes may close it.
 3. *The system in a folder on the card,* not in an image, its files named
    with their path. Any folder can be open then, but while an image is, it
