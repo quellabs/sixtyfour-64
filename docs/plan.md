@@ -5489,6 +5489,38 @@ ahead in the background (a large piece of work, for a later game); a
 kernel with parts left out (the room gained is not the heap's); the block
 at `$BFFA` moved (bank 1 does).
 
+## Idea: drives found while running
+
+(Noted 2027-01-01, not planned for now: drives are found at the start only,
+and the user means to keep it so. Nothing of this is built or measured.)
+
+A drive switched on later, or an SD2IEC given another number, shows only
+after the system is started again. Today `LOADER` looks for devices 8 to 15,
+resets each and keeps its start-up message, `IEC` takes those that
+answered, `device_take` refuses from then on, and the shell makes its
+icons once.
+
+**When to look:** when asked, by a *Look for drives* in the desktop's menu.
+Not by itself every few seconds: every drive listens when one is called,
+and it would compete with loading.
+
+**What it takes,** some 200 to 300 bytes by a rough guess:
+
+- **`IEC`:** a request that tells whether a device answers, some
+  milliseconds and no reset. It waits its turn in the queue, so that it
+  never comes into a file being read. What is known of a drive that
+  changed (`dos_kind`, `resident`, `kept_lo` and `kept_hi`) is forgotten.
+- **The kernel:** a device taken, or given back, by an extension after the
+  start.
+- **The shell:** the icons made again. What makes them now is written over
+  once it has run, so it would have to stay.
+- **`FILER` and `FILEDLG`:** the drives to choose from, and what becomes of
+  a window whose drive is gone.
+
+**Open:** an extension for one kind of drive knows it by its start-up
+message, which takes a reset and some three seconds. A drive found later
+could go to `IEC`, which serves any.
+
 ## Idea: office applications
 
 **Ideas, not decided** (talked over on 2026-12-25). Nothing here is
