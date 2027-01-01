@@ -5521,6 +5521,89 @@ and it would compete with loading.
 message, which takes a reset and some three seconds. A drive found later
 could go to `IEC`, which serves any.
 
+## Ideas: small programs, after C64 OS's utilities
+
+(Noted 2027-01-01, from the user's guide of C64 OS,
+<https://www.c64os.com/c64os/usersguide/utilities>. The ideas only: its
+programs are not free to copy. None is designed; each needs the user's yes.
+The user likes the disk images most.)
+
+- **Folders and disk images in `FILER`:** below.
+- **A program runner:** a double click on an ordinary C64 program in `FILER`
+  starts it. It takes the whole machine, so the system is loaded again
+  after it. What it must put back first (the KERNAL's work area, the
+  vectors, the chips) is to be worked out, and how a program that lies
+  where the system does is loaded.
+- **A text viewer:** reads a text of any length, PETSCII or ASCII, by the
+  kernel's reading in parts. `NOTEPAD` stops at 3,072 characters.
+- **A stopwatch and a timer,** with a sound at its end: small, after the
+  menu bar's clock.
+- **A SID player:** many tunes want fixed addresses or exact timing, so only
+  some would play. Large, and a risk.
+
+### Folders and disk images
+
+On a drive that has folders, `FILER` shows them, a double click goes into
+one, and a disk image opens the same way: an SD2IEC treats it as a folder. A
+tester with the system in an image on an SD2IEC (2027-01-01) could not reach
+the files outside it.
+
+**How such a drive works** (read in the SD2IEC manual,
+<https://c64os.com/post/sd2iecdocumentation>, partly through a summary;
+nothing tried). An SD2IEC and the CMD drives have folders; a 1541, 1571
+and 1581 have one directory. Commands go to the command channel, and the
+drive keeps the current folder of each partition itself:
+
+| | |
+|---|---|
+| `CD:NAME` | into a folder, or a disk image (D64, D41, D71, D81, DNP) |
+| `CD` and the left arrow | up one, or out of an image |
+| `CD//` | to the top of the partition, or of an image that has folders |
+| `MD:NAME`, `RD:NAME` | make a folder; remove an empty one |
+| `$//GAMES/:*` | the listing of a folder by its path |
+
+A folder is listed with the type `DIR`. An image hides the rest of its
+partition while it is open, and most SD2IECs have two partitions at most.
+No command was found that tells which folder is the current one.
+
+**C64 OS** keeps itself in a folder, `//os/`, at the top of a partition, with
+a folder for each kind of file (`applications/`, `library/`, `settings/`), and
+names every file with its whole path. So it does not matter which folder is
+open, and it does not run from a 1541, which has none.
+
+**What it takes here:**
+
+- **`FILER`:** a row to go up, the folders first, `CD` sent as its other
+  commands are (`UNIT_DOS`), and the listing read again. The title shows
+  where one is, as far as `FILER` went there itself.
+- **`DIRECTORY`** keeps the first letter of a type, which `DIR` and `DEL`
+  share, and a listing shows an image as a program: it is told by the end of
+  its name.
+- **Which drives:** by the start-up message, which names an SD2IEC. The
+  others show no folders, and cost nothing.
+
+**The hard part: the system's own files.** Applications, libraries and
+settings are read from `SYSTEM_DRIVE` by name alone, when they are needed.
+Once the drive is in another folder or image they are not found: `NOTEPAD`
+would not start, and a save of the settings would go to the wrong disk.
+Three ways:
+
+1. *Another drive or partition only.* `FILER` does not leave the folder the
+   system started from. The smallest, and safe, but no help with one SD2IEC
+   and one partition.
+2. *There and back.* The system goes back to its own place before it reads
+   a file of its own, and to the user's after. The system's image has to be
+   known by name, and nothing tells it. An open file is in the way, as an
+   image that changes may close it.
+3. *The system in a folder on the card,* not in an image, its files named
+   with their path. Any folder can be open then, but while an image is, it
+   hides the system's folder if that is in the same partition.
+
+The first is the one to begin with. To find out before a design: what an
+SD2IEC answers to all this (there is none here; VICE has no SD2IEC, and the
+testers have one), and what its reset at the start (`UJ`) does to an open
+image, though the tester's start from one went well.
+
 ## Idea: office applications
 
 **Ideas, not decided** (talked over on 2026-12-25). Nothing here is
