@@ -5641,6 +5641,59 @@ SD2IEC answers to all this (there is none here; VICE has no SD2IEC, and the
 testers have one), and what its reset at the start (`UJ`) does to an open
 image, though the tester's start from one went well.
 
+## Ideas: after the Amiga's Kickstart
+
+(Noted 2027-01-01. Ideas only: none is designed or measured, and each needs
+the user's yes. Extensions' tags, requests, the system's table and `SETTINGS`
+have their examples there already.) The first is the one to begin with.
+
+### A RAM disk that survives a reset
+
+After the Amiga's `RAD:`. An REU keeps its contents through a reset while the
+power stays on, but `RAMDISK` starts empty each time. It could find its files
+again at start, so that what was saved there is still there after a crash.
+
+- **How it knows them:** a mark and a checksum in the REU, over what it needs
+  to find its files (the map, the directory). If they do not match, it starts
+  empty, as now.
+- **The memory KEXT has to know** which units are the RAM disk's before it
+  gives any away: the clipboard or a block swapped out must not land on them
+  during the start.
+- **A write cut off by the reset** has to be recognised: that file goes, the
+  others stay.
+- **Starting empty on purpose** must stay possible, should its contents be
+  what is wrong.
+
+**Test:** in VICE, a reset with files there, one in the middle of a write, one
+with the mark damaged, and the power off and on.
+
+### Names for places
+
+After the Amiga's assigns (`SYS:`, `LIBS:`). Programs and the system ask for
+"the system's place", and one spot in the kernel knows where that is. Now it
+is `SYSTEM_DRIVE`, a device number only; a folder's path would come with it.
+
+- It is for *Folders and disk images*, above: the system's own files are not
+  found once their drive is in another folder. It serves the third way there,
+  the system in a folder on the card. It does not help while the system is in
+  a disk image and another is open.
+- One or two fixed names, none of the user's own.
+- **To look at:** everything that opens a file on `SYSTEM_DRIVE`, `LOADER`
+  too, and how long a name with its path may get.
+
+### Asking for the disk, for every file of the system
+
+After the Amiga's "Please insert volume". The question "Insert the disk
+with ... in drive 8", Retry or Cancel, is there for an application's segments
+only (`src/desk/seg.s`). Without `FONT`, say, a full-screen application only
+says that it could not be read. Applications and libraries could ask the same
+way, which helps whoever has one 1541 and several disks.
+
+- **The hard part:** not all code that reads such a file can wait for a dialog
+  there, and the dialog must need nothing from the missing disk itself.
+- It asks only when the file is not there, not when there is no room for it.
+- Cancel does what a file not found does now.
+
 ## Idea: office applications
 
 **Ideas, not decided** (talked over on 2026-12-25). Nothing here is
