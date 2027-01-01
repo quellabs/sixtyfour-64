@@ -3381,6 +3381,13 @@ Later, on the list (2026-12-21):
     bytes wrong on a real machine: the KERNAL's, beta 1's and today's; and
     how much room the fast loader's timing has. In VICE all three are
     right on a 1541, 1571 and 1581.
+  - **Not the Kung Fu Flash:** in the tests without an REU it was out of
+    the expansion port, and both failures were the same.
+  - **`tools/bustest` on a second real C64** (2027-01-01, NTSC, an
+    SD2IEC; beta 1 works there): the KERNAL, beta 1 and today's code all
+    read every byte right. So the change does no harm there, but whether
+    it helps, only the Pi1541 can show. Its `SENDING` gave 1017 twice,
+    which means nothing: an SD2IEC has no 1541 memory to read back.
 
 ## Step 9: the REU
 
