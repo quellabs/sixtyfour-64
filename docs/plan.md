@@ -5890,13 +5890,68 @@ work on the network:
 
 **What weighs against it:** sites that are applications (maps, mail) will
 be poor. The proxy sees everything and the C64's link to it is not
-encrypted, so it is best one the user runs, without logins at first; a
-public one would be a service to keep up and guard against abuse.
+encrypted, so no logins at first. A public proxy is a service to keep up
+and guard against abuse (*As a service*).
 
 **Later, perhaps:** a picture full screen as a bitmap (9 or 10 KB).
 `video_mode` and `mem_reserve` are for main programs, so an application
 needs a way to borrow the screen for it. Forms and searching; and by the
 same connection the time, feeds, and files fetched to the disk.
+
+### The proxy
+
+What it does with an address:
+
+1. **Fetch** the page: HTTPS, redirects, the text's encoding, with limits
+   on size and time. Without JavaScript at first: that takes a whole
+   browser (a headless Chromium), much heavier, and would change this step
+   alone.
+2. **Find the article,** without menus, adverts and cookie banners.
+   Mozilla's Readability, of Firefox's reader view, does this and has
+   ports to other languages. Front pages and search results need something
+   simpler that keeps all text and links. Most of the tuning is here.
+3. **Lay out** the rows: wrapped to the screen's width, headings, lists
+   and simple tables, links numbered, all in ASCII.
+4. **Convert the pictures:** scaled, dithered with an ink for each cell,
+   cut into shapes, like ones merged to stay within the 115, and numbered.
+5. **Serve** it: open an address, give these rows, follow this link, later
+   send a form. The C64 knows links by number, never by address.
+6. **Preview** the rows as the C64's screen, on the PC.
+
+Steps 2 and 4 are the real work, and the preview is enough to judge both.
+To begin with: one command, an address in and a preview out, tried on
+sites the user reads.
+
+**Open: the language.** Node was proposed (Readability is JavaScript, and
+it suits a server with open connections); the user is not sure it is the
+best. PHP and Python are others. To be decided before anything is built.
+
+### As a service
+
+The user's idea (2027-01-01): a public proxy, at `proxy.sixtyfouros.com`,
+say, so that the browser works without setting up anything. FrogFind does
+much the same for old computers, with simple HTML. Proposed, not decided:
+the proxy's source open, the public one the browser's default, and the
+address a setting, so anyone can run their own and the browser does not
+depend on the service.
+
+- **Its cost** is small without JavaScript: pages are a few KB and the
+  users few, so a small server should do.
+- **Abuse:** it fetches what strangers ask for. It refuses private and
+  internal addresses, after redirects too, allows only the web's ports,
+  limits requests, pages and pictures, and can leave out a site that
+  complains.
+- **Sites that refuse it:** some turn away servers in data centres; a
+  proxy at home has less of that.
+- **Privacy:** it could see what people read. No logs of addresses, no
+  logins, and a page that says so; IP addresses fall under the GDPR.
+- **Copyright:** pages are converted when asked for, kept briefly, with
+  their source shown. Not looked into further.
+
+**From the start,** so that the same program serves at home and in public:
+a version number in the protocol, the limits and address checks, and
+nothing kept of a user beyond the connection. A start page of its own
+could have a search, sites that work well, and news of the system.
 
 ## Robustness
 
