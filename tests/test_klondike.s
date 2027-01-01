@@ -22,7 +22,6 @@
 
         .segment "BSS"
 
-t_guard:    .res 16             ; right after the board
 t_check:    .res 1
 t_seen:     .res 64
 t_cards:    .res CARDS
@@ -38,6 +37,8 @@ t_left:     .res 1
         .segment "DATA"
 
 t_events:   .res 4 * 4
+
+GUARD       = 16                ; up to the sprites' pointers
 
         .segment "CODE"
 
@@ -136,10 +137,13 @@ _main:
         lda     #0
         sta     t_check
         sta     ticks
-        ldx     #15
-        lda     #$A5
+        ldx     #GUARD - 1              ; the menu bar's row, and what is
+        lda     #$A5                    ; after the board
 @guard:
-        sta     t_guard,x
+        sta     SCREEN,x
+        sta     COLOR_RAM,x
+        sta     SCREEN + 1000,x
+        sta     COLOR_RAM + 1000,x
         dex
         bpl     @guard
         STAND_IN clear_event, t_clear
@@ -161,8 +165,7 @@ _main:
         inx
         bne     @set
         STAND_IN sprite_take, t_clear
-        jsr     make_characters
-        jsr     make_outline
+        jsr     make_characters         ; and the outline
         ldx     #KEPT - 1
 @kept:
         inc     t_check
@@ -198,7 +201,14 @@ _main:
         EXPECT  CHARSET + 8 * C_SPRITE_BOTTOM + 56, %01000000
         EXPECT  CHARSET + 8 * C_SPRITE_BOTTOM + 57, %11111111
         EXPECT  CHARSET + 8 * C_SPRITE_BOTTOM + 60, %01111111
-        EXPECT  CHARSET + 8 * (91 + 8) + 7, %11111111
+        EXPECT  CHARSET + 8 * (91 + 8) + 7, %11111111   ; the queen's last
+        EXPECT  CHARSET + 8 * 82 + 3, $03       ; the jack
+        EXPECT  CHARSET + 8 * 33 + 6, $01       ; spades, and their right side
+        EXPECT  CHARSET + 8 * 34 + 1, $08
+        EXPECT  CHARSET + 8 * 35 + 6, $80
+        EXPECT  CHARSET + 8 * (69 + 6) + 3, $13 ; the king
+        EXPECT  CHARSET + 8 * (69 + 7) + 6, $18
+        EXPECT  CHARSET + 8 * (69 + 8) + 3, $C8
 
         ; Twenty deals, each with all the cards.
         lda     #20
@@ -280,6 +290,11 @@ _main:
         EXPECT_CELL P2 + 2, 7, C_SUITS
         EXPECT_CELL P2 + 3, 7, C_RIGHTS + SH_LINED
         EXPECT_CELL P2, 9, 42
+        EXPECT_CELL P5, 5, C_EMPTY_BOTTOM ; an empty pile's five rows, under
+        EXPECT_CELL P5, 6, C_EMPTY_TOP  ; an empty foundation's
+        EXPECT_CELL P5, 7, C_TABLE
+        EXPECT_CELL P5 - 1, 10, C_LEFTS + SH_EMPTY + SH_BOTTOM
+        EXPECT_CELL P5 - 1, 11, C_TABLE
         QUIET
         DRAG    P2, 7, P0, 7
         NO_SOUND
@@ -444,8 +459,10 @@ _main:
         EXPECT  VIC_SPR_XHI, OUR_SPRITES | 1
         EXPECT  VIC_SPR0_Y + 2, 146
         EXPECT  VIC_SPR0_Y + 6, 167
+        EXPECT  VIC_SPR0_Y + 4, SPRITE_END
         EXPECT  VIC_SPR0_Y + 8, 209
-        EXPECT  VIC_SPR_ENABLE, %00011011
+        EXPECT  VIC_SPR0_Y + 10, SPRITE_END
+        EXPECT  VIC_SPR_ENABLE, %00111111
         ; Two cards at the top left: one side, the bottom 24 lines down.
         lda     #2
         sta     number
@@ -459,6 +476,22 @@ _main:
         EXPECT  VIC_SPR0_Y + 4, 83
         EXPECT  VIC_SPR0_Y + 6, 62
         EXPECT  VIC_SPR_ENABLE, %00111111
+        ; One at the bottom: no sides. Columns 28 and 29, before and past 255.
+        dec     number
+        lda     #28
+        sta     held_x
+        lda     #23
+        sta     held_y
+        jsr     show_outline
+        EXPECT  VIC_SPR0_X + 2, 250
+        EXPECT  VIC_SPR_XHI, 1
+        EXPECT  VIC_SPR0_Y + 2, 242
+        EXPECT  VIC_SPR0_Y + 4, SPRITE_END
+        EXPECT  VIC_SPR_ENABLE, %00000111
+        inc     held_x
+        jsr     show_outline
+        EXPECT  VIC_SPR0_X + 2, <258
+        EXPECT  VIC_SPR_XHI, OUR_SPRITES | 1
 
         ; No move left: black cards on the tableau, one with others under
         ; it, face down.
@@ -594,9 +627,18 @@ _main:
         EXPECT  state, PLAYING
         jsr     t_all_there
 
-        ldx     #15
+        ldx     #GUARD - 1
 @after:
-        lda     t_guard,x
+        lda     SCREEN,x
+        cmp     #$A5
+        bne     t_fail
+        lda     COLOR_RAM,x
+        cmp     #$A5
+        bne     t_fail
+        lda     SCREEN + 1000,x
+        cmp     #$A5
+        bne     t_fail
+        lda     COLOR_RAM + 1000,x
         cmp     #$A5
         bne     t_fail
         dex
@@ -607,6 +649,9 @@ _main:
 
 t_fail:
         lda     t_check
+        bne     @number
+        lda     #$FF                    ; check 256: not a pass
+@number:
         ldx     #0
         jmp     _exit
 

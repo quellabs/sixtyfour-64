@@ -19,8 +19,10 @@
 ; cards jumping off the table. When no move is left that helps, a line above
 ; the cards says so (any_move); Undo goes on working.
 ;
-; The board is made in two buffers (compose), then copied to the screen
-; (show_part), each cell written once, so nothing flickers.
+; The board is worked out a cell at a time as it is drawn (show_all), each
+; cell written once, so nothing flickers; there is no copy of it. What only
+; the start needs, its code and the shapes, is where the moves to undo and
+; the cards are kept after it (once, at the end).
 
         .include "sixtyfour.inc"
         .include "sound.inc"
@@ -111,10 +113,8 @@ FLY_FRAMES      = 1
 GRAVITY         = $48           ; in 1/256 cell a step, each step
 
 ; Zero page, within one call only.
-code_ptr        = PROGRAM_ZP
-ink_ptr         = PROGRAM_ZP + 2
-screen_ptr      = PROGRAM_ZP + 4
-color_ptr       = PROGRAM_ZP + 6
+screen_ptr      = PROGRAM_ZP
+color_ptr       = PROGRAM_ZP + 2
 
         .segment "TAG"
 
@@ -126,9 +126,6 @@ window:     FULL_WINDOW window_class
 table:      VIEW table_class, 0, 0, COLUMNS, ROWS, SF_VISIBLE, CONTROL_OPTIONS, EV_MOUSE_DOWN | EV_KEY_DOWN | EV_BROADCAST
 
 seed:       .word $1D57         ; never 0
-row_shape:  .byte SH_TOP, SH_SIDE, SH_SIDE, SH_SIDE, SH_BOTTOM  ; a card's rows'; the
-                                ; first is SH_LINED for one on another
-line_ink:   .byte COLOR_GREEN, 0, 0, 0, COLOR_GREEN     ; one row's (card_line)
 
         .segment "RODATA"
 
@@ -156,20 +153,8 @@ pile_x:
         .byte   LEFT + n * CARD_W
         .endrepeat
 
-; What a row is made at for each of point_at_row's pointers.
-row_bases:  .word codes, inks, SCREEN + COLUMNS, COLOR_RAM + COLUMNS
-
-side_bit:   .byte 1 << S_SIDES, 2 << S_SIDES, 4 << S_SIDES
-sprite_blocks:
-        .byte   SPRITE_BLOCK(C_SPRITE_TOP), SPRITE_BLOCK(C_SPRITE_BOTTOM)
-        .byte   SPRITE_BLOCK(C_SPRITE_SIDES), SPRITE_BLOCK(C_SPRITE_SIDES), SPRITE_BLOCK(C_SPRITE_SIDES)
-
-; The outline's rows, 24 pixels, each shown two wide: one of the sides; and
-; the first two, with the last two from the second on.
-side_row:   .byte %10000000, %00000000, %01000000
-end_rows:   .byte %01111111, %11111111, %10000000
-last_rows:  .byte %11111111, %11111111, %11000000
-            .byte %01111111, %11111111, %10000000
+; What a card's rows look like; the first is SH_LINED for one on another.
+row_shape:  .byte SH_TOP, SH_SIDE, SH_SIDE, SH_SIDE, SH_BOTTOM
 
 ; The middle of a card's row, for each SH_: a back's, an empty pile's, and
 ; the bottom of any.
@@ -178,12 +163,12 @@ middles:    .byte C_BACK_TOP, C_BACK, C_BOTTOM, C_EMPTY_TOP, C_TABLE, C_EMPTY_BO
 ; The parts of a dropped card tried, the last first: its middle, its sides.
 tries:      .byte CARD_W - 1, 0, CARD_W / 2
 
-; The buttons, and the last words: the column, the characters, 0.
+; What the table shows beside the cards, five cells at a time (place_line).
 BUTTON_X        = LEFT + 2 * CARD_W
 NEW_ROW         = TOP_ROW + 1
 UNDO_ROW        = TOP_ROW + 3
 WON_X           = (COLUMNS - 32) / 2
-STUCK_X         = (COLUMNS - 15) / 2
+STUCK_X         = BUTTON_X      ; three places wide
 STUCK_ROW       = TOP_ROW - 1
 .macro REVERSE text
         .repeat .strlen(text), i
@@ -191,16 +176,16 @@ STUCK_ROW       = TOP_ROW - 1
         .endrepeat
 .endmacro
 texts:
-new_text:   .byte BUTTON_X
-            REVERSE " New "
-            .byte 0
-undo_text:  .byte BUTTON_X, C_UNDO, C_UNDO + 1, C_UNDO + 2, C_UNDO + 3, C_UNDO + 4, 0
-won_text:   .byte WON_X
-            REVERSE " You won! Click for a new game. "
-            .byte 0
-stuck_text: .byte STUCK_X
             REVERSE " No more moves "
-            .byte 0
+T_NEW       = * - texts
+            REVERSE " New "
+T_UNDO      = * - texts
+            .byte C_UNDO, C_UNDO + 1, C_UNDO + 2, C_UNDO + 3, C_UNDO + 4
+T_TABLE     = * - texts
+            .res CARD_W, C_TABLE
+            .assert T_NEW = 3 * CARD_W && T_UNDO = T_NEW + CARD_W && T_TABLE = T_UNDO + CARD_W, error
+won_text:   REVERSE " You won! Click for a new game. "
+WON_W       = * - won_text
 
 ; The sounds: a card home on a foundation, the deck shuffled, the game won.
 s_home:     EFFECT  20, $09, $00, 0, 0
@@ -221,14 +206,9 @@ s_won:      EFFECT  50, $0A, $00, $40, 12
             STEP    40, WAVE_PULSE, NOTE_G5, 0
             EFFECT_END
 
-; What show_all shows: part_x and those after it.
-whole:      .byte 0, 0, COLUMNS, ROWS
-
 ; Each picture's first character; it has nine, row by row.
 picture_char:
-        .byte   33, 42, 51, 60, 69, 82, 91
-
-        .include "klondike.inc" ; the shapes
+        .byte   33, 42, 51, 60, 82, 91, 69
 
         .segment "BSS"
 
@@ -242,13 +222,14 @@ count:      .res PILES          ; how many cards each pile has
 down:       .res PILES          ; how many of them lie face down (tableau)
 CLEARED         = * - state     ; to here a new game clears
 
-cards:      .res CARDS          ; each pile's, the lowest first (pile_base)
-deck:       .res 52
-
-; The moves to undo, a ring: which piles, how many cards.
-undo_from:  .res 256
-undo_to:    .res 256
-undo_cards: .res 256            ; bit 7: a card was turned over
+; In the place of once. The moves to undo, a ring: which piles, how many
+; cards. At a deal there are none, and the deck is there.
+undo_from       = once          ; 256
+undo_to         = once + 256    ; 256
+undo_cards      = once + 512    ; 256; bit 7: a card was turned over
+deck            = undo_from     ; 52
+cards           = once + 768    ; CARDS: each pile's, the lowest first
+KEPT_THERE      = 768 + CARDS   ; (pile_base)
 
 from:       .res 1              ; move's
 to:         .res 1
@@ -256,75 +237,30 @@ number:     .res 1
 last:       .res 1              ; find_pile's: the pile after the last tried
 left:       .res 1              ; scratch
 
+stuck:      .res 1              ; bit 7: no move is left that helps
+
 held:       .res 1              ; the card that moves; of a run the lowest
 held_x:     .res 1              ; where the outline is
 held_y:     .res 1
-grab_x:     .res 1              ; the cell of it the pointer holds
-grab_y:     .res 1
+grab_x:     .res 1              ; the cell of it the pointer holds: its row
+                                ; is card_row
 lowest:     .res 1              ; show_outline's: the last place for a side
-shown:      .res 1              ; and the sprites on
 
-hit_index:  .res 1
-
-card:       .res 1              ; card_line's, and draw_card's
+hit_index:  .res 1              ; card_at's
+card:       .res 1              ; card_line's
 card_row:   .res 1
-card_x:     .res 1
-card_y:     .res 1
-card_rows:  .res 1
-line_code:  .res CARD_W         ; one row of a card
-pile:       .res 1              ; compose's
-
-part_x:     .res 1              ; show_part's: from here
-part_y:     .res 1
-part_right: .res 1              ; to before here
-part_bottom: .res 1
+card_x:     .res 1              ; put_line's
+card_y:     .res 1              ; fly's
+line_code:  .res CARD_W         ; five cells of a row
+line_ink:   .res CARD_W
+row:        .res 1              ; show_all's: the table's row
+place:      .res 1              ; and the place in it, $FF to 7
 
 fly_step:   .res 1              ; 1 or $FF
 fly_y:      .res 1              ; card_y's fraction, in 1/256 cells
 fly_speed:  .res 2
-row_offset: .res 2              ; point_at_row's
-
-codes:      .res COLUMNS * ROWS ; the board
-inks:       .res COLUMNS * ROWS
 
         .segment "CODE"
-
-; ------------------------------------------------------------------------
-; Starts it: takes the screen, makes the characters and deals.
-;
-; @param A  its owner
-; ------------------------------------------------------------------------
-init:
-        pha
-        lda     #<window
-        sta     self
-        lda     #>window
-        sta     self + 1
-        lda     #<table
-        sta     target
-        lda     #>table
-        sta     target + 1
-        jsr     insert
-        lda     #0
-        jsr     select_next
-        pla
-        tay
-        lda     #<window
-        ldx     #>window
-        jsr     screen_take
-        bcs     quit
-        jsr     sound_find
-        jsr     make_characters
-        jsr     make_outline
-        jsr     stir
-        jsr     deal
-        lda     #COLOR_GREEN
-        sta     VIC_BORDER
-        lda     #COLOR_WHITE
-        sta     VIC_PAPER
-        lda     #COLOR_BLACK            ; the pointer: white is the cards'
-        sta     VIC_SPR0_COLOR
-        jmp     compose
 
 ; ------------------------------------------------------------------------
 ; Ends it: the system does all there is to do.
@@ -337,95 +273,6 @@ quit:
 ; (sound.inc).
 ; ------------------------------------------------------------------------
         SOUND_PLAYER
-
-; ------------------------------------------------------------------------
-; Puts the cards' shapes in the character set.
-; ------------------------------------------------------------------------
-make_characters:
-        ; More than there is in some, over what is put there after it. The
-        ; pictures leave the Q the menu bar needs out.
-        ldx     #14 * 8
-@shape:
-        lda     ranks - 1,x
-        sta     CHARSET + 8 * C_RANKS - 1,x
-        lda     suits - 1,x             ; and " Undo "
-        sta     CHARSET + 8 * C_SUITS - 1,x
-        lda     edges - 1,x
-        sta     CHARSET + 8 * C_EDGES - 1,x
-        dex
-        bne     @shape
-        ldx     #180
-@picture:
-        lda     pictures - 1,x
-        sta     CHARSET + 8 * 33 - 1,x
-        lda     pictures + 180 - 1,x
-        sta     CHARSET + 8 * 33 + 180 - 1,x
-        lda     pictures + 360 - 1,x
-        sta     CHARSET + 8 * 82 - 1,x
-        dex
-        bne     @picture
-
-        ; The right edges, from the left.
-        ldx     #8 * SHAPES
-@edge:
-        lda     CHARSET + 8 * C_LEFTS - 1,x
-        ldy     #8
-@bit:
-        lsr     a
-        rol     left
-        dey
-        bne     @bit
-        lda     left
-        sta     CHARSET + 8 * C_RIGHTS - 1,x
-        dex
-        bne     @edge
-        rts
-
-; ------------------------------------------------------------------------
-; Makes the outline's sprites and takes them, hidden yet: black, of double
-; width, the sides' of double height too.
-; ------------------------------------------------------------------------
-make_outline:
-        ldx     #3 * SPRITE_H - 1
-@row:
-        ldy     #2
-@byte:
-        lda     side_row,y
-        sta     CHARSET + 8 * C_SPRITE_TOP,x
-        sta     CHARSET + 8 * C_SPRITE_BOTTOM,x
-        sta     CHARSET + 8 * C_SPRITE_SIDES,x
-        dex
-        dey
-        bpl     @byte
-        txa
-        bpl     @row
-        ldx     #5
-@end:
-        lda     end_rows,x
-        sta     CHARSET + 8 * C_SPRITE_TOP,x
-        lda     last_rows,x
-        sta     CHARSET + 8 * C_SPRITE_BOTTOM + 3 * (SPRITE_H - 2),x
-        dex
-        bpl     @end
-
-        ldx     #SIDES + 2
-@sprite:
-        txa
-        pha
-        jsr     sprite_take             ; only the pointer has one
-        pla
-        tax
-        lda     sprite_blocks - 1,x
-        sta     SPRITE_POINTERS,x
-        lda     #COLOR_BLACK
-        sta     VIC_SPR0_COLOR,x
-        dex
-        bne     @sprite
-        lda     #OUR_SPRITES
-        sta     VIC_SPR_WIDE
-        lda     #%111 << S_SIDES
-        sta     VIC_SPR_TALL
-        rts
 
 ; ------------------------------------------------------------------------
 ; Mixes the moment into the random numbers.
@@ -943,9 +790,11 @@ take_new:
         ldy     #0
         jsr     set_timer
         PLAY_EFFECT s_shuffle
+        jsr     clear_event
+start:                                  ; init goes on here
         jsr     stir
         jsr     deal
-        beq     to_changed              ; always: the deck is out
+        jmp     compose
 
 ; ------------------------------------------------------------------------
 ; Sends one more card to the foundations. Every card lies open, so the
@@ -1060,29 +909,19 @@ timer_done:
 ; them where they may go, if they may.
 ; ------------------------------------------------------------------------
 drag:
-        ; Where they are, and where the pointer has them.
+        ; Where they are, and where the pointer has them: in card_row of a
+        ; card (find_card).
         ldx     from
         lda     pile_x,x
         sta     held_x
-        lda     #TOP_ROW
-        cpx     #TABLEAU
-        bcc     @top
-        jsr     first_shown
-        clc
-        sbc     hit_index               ; its place less 1, negated
-        eor     #$FF
-        clc
-        adc     #TABLEAU_ROW
-@top:
-        sta     held_y
         lda     event + EVENT_COLUMN
         sec
         sbc     held_x
         sta     grab_x
         lda     event + EVENT_ROW
         clc                             ; 1 less, for the menu bar
-        sbc     held_y
-        sta     grab_y
+        sbc     card_row
+        sta     held_y
         jsr     clear_event
         jsr     show_outline
 
@@ -1162,7 +1001,7 @@ follow:
         sta     held_x
         lda     event + EVENT_ROW
         clc
-        sbc     grab_y
+        sbc     card_row
         bcs     @y
         lda     #0                      ; above the table
 @y:
@@ -1171,24 +1010,17 @@ follow:
 
 ; ------------------------------------------------------------------------
 ; Shows the outline of number cards at held_x, held_y: a sprite for its
-; top, one for its bottom, and with more than one card up to three for the
-; sides between, which may lie over each other. What would be under the
-; screen is off, as a sprite's line has no ninth bit.
+; top, one for its bottom, and with more than one card three for the sides
+; between, which may lie over each other. What would be under the screen is
+; at SPRITE_END, as a sprite's line has no ninth bit.
 ; ------------------------------------------------------------------------
 show_outline:
-        ldx     #0                      ; the column, 9 bits
         lda     held_x
         asl     a
         asl     a
-        asl     a
-        bcc     @low
-        inx
+        asl     a                       ; C set from column 32 on
         clc
-@low:
         adc     #SPRITE_X0 + 2
-        bcc     @column
-        inx
-@column:
         php
         sei                             ; the interrupt moves the pointer
         ldy     #2 * (SIDES + 2)
@@ -1199,15 +1031,14 @@ show_outline:
         bne     @sprite
         lda     VIC_SPR_XHI
         and     #<~OUR_SPRITES
-        cpx     #0
-        beq     @bits
+        ldx     held_x
+        cpx     #(256 - SPRITE_X0 - 2 + 7) / 8
+        bcc     @bits
         ora     #OUR_SPRITES
 @bits:
         sta     VIC_SPR_XHI
         plp
 
-        lda     #1 << S_TOP
-        sta     shown
         lda     held_y
         asl     a
         asl     a
@@ -1223,53 +1054,43 @@ show_outline:
         adc     index
         bcs     @no_bottom
         cmp     #SPRITE_END
-        bcs     @no_bottom
+        bcc     @bottom
+@no_bottom:
+        lda     #SPRITE_END
+        sta     VIC_SPR0_Y + 2 * S_BOTTOM
+        bne     @lowest                 ; always
+@bottom:
         sta     VIC_SPR0_Y + 2 * S_BOTTOM
         sbc     #SPRITE_H - 1           ; C clear: as low as a side goes
+@lowest:
         sta     lowest
-        lda     shown
-        ora     #1 << S_BOTTOM
-        sta     shown
-        bne     @sides                  ; always
-@no_bottom:
-        lda     #$FF
-        sta     lowest
-@sides:
-        ldx     number
-        dex
-        beq     @show                   ; the top and bottom meet
-        ldx     #0
+
+        lda     index                   ; the sides
+        sec
+        sbc     #SPRITE_H
         ldy     #2 * S_SIDES
-        lda     index
-        clc
-        adc     #SPRITE_H
 @side:
+        clc
+        adc     #2 * SPRITE_H
         bcs     @far
         cmp     lowest
         bcc     @here
 @far:
         lda     lowest
 @here:
-        cmp     #SPRITE_END
-        bcs     @show
         sta     VIC_SPR0_Y,y
-        pha
-        lda     shown
-        ora     side_bit,x
-        sta     shown
-        pla
         iny
         iny
-        inx
-        cpx     #SIDES
-        beq     @show
-        clc
-        adc     #2 * SPRITE_H
-        jmp     @side
-@show:
+        cpy     #2 * (S_SIDES + SIDES)
+        bne     @side
+
         lda     VIC_SPR_ENABLE
-        and     #<~OUR_SPRITES
-        ora     shown
+        ora     #OUR_SPRITES
+        ldx     number
+        dex
+        bne     @show
+        and     #<~(%111 << S_SIDES)    ; the top and bottom meet
+@show:
         sta     VIC_SPR_ENABLE
         rts
 
@@ -1281,69 +1102,68 @@ show_outline:
 ; @return C          clear when there is a card open to be taken, or the
 ;                    stock, empty or not
 ; @return X          its pile
-; @return hit_index  and which of its cards
+; @return hit_index  which of its cards
+; @return card_row   and the row of that
 ; ------------------------------------------------------------------------
 find_card:
         txa
         jsr     pile_at
         bcs     @done
-        cpx     #TABLEAU
-        tya
-        bcs     @tableau
-        .assert TOP_ROW = 1, error
-        beq     @no
-        ldy     count,x
-        dey
-        sty     hit_index
+        jsr     card_at
+        bcs     @done
         txa
-        beq     @yes                    ; the stock
-        iny
-        beq     @no
-@yes:
-        clc
+        beq     @done                   ; the stock
+        ldy     hit_index
+        bmi     @no
+        lda     down,x                  ; C clear: 1 less, so C is clear
+        sbc     hit_index               ; for the open ones
 @done:
-        rts
-
-@tableau:
-        sbc     #TABLEAU_ROW            ; C set
-        sta     hit_index
-        jsr     first_shown
-        clc
-        adc     hit_index
-        cmp     count,x
-        bcc     @found
-        sbc     #CARD_H - 1             ; C set: on the last one's face?
-        bcc     @last
-        cmp     count,x
-        bcs     @no
-@last:
-        lda     count,x
-        beq     @no
-        sbc     #0                      ; C clear: 1 less
-@found:
-        cmp     down,x
-        bcc     @no
-        sta     hit_index
-        clc
         rts
 @no:
         sec
         rts
 
 ; ------------------------------------------------------------------------
-; Gives the first card of tableau pile X that shows: the lowest, but in
-; the longest pile there can be, of 19, the one after it. Keeps X and Y.
+; Gives which card of a pile is at a row of the table. They lie a row
+; apart, from the lowest; but in the longest pile there can be, of 19, from
+; the one after it. Keeps X.
 ;
-; @return A  its place in the pile
+; @param X           the pile
+; @param Y           the row: from TABLEAU_ROW on for the tableau, before it
+;                    for the others
+; @return C          clear when one is there, or the outline of an empty pile
+; @return hit_index  which; $FF for the outline
+; @return card_row   the row of it
 ; ------------------------------------------------------------------------
-first_shown:
-        lda     count,x
-        sec
-        sbc     #ROWS - TABLEAU_ROW
-        bcs     @done
-        lda     #0
-@done:
+card_at:
+        tya
+        ldy     count,x
+        dey
+        sty     hit_index
+        cpx     #TABLEAU
+        bcs     @tableau
+        .assert TOP_ROW = 1, error
+        sbc     #0                      ; C clear: 1 less
+        bcs     @row                    ; row 0 goes on: far under any card
+@tableau:
+        sbc     #TABLEAU_ROW            ; C set
+        iny
+        cpy     #ROWS - TABLEAU_ROW + 1 ; C set for 19
+        adc     #0
+        cmp     count,x
+        bcc     @covered
+        sbc     count,x
+        cpy     #0                      ; C set
+        beq     @row                    ; an empty one
+        adc     #0                      ; 1 more: the top card's first row is
+@row:                                   ; with the covered ones'
+        sta     card_row
+        cmp     #CARD_H
         rts
+@covered:
+        sta     hit_index
+        lda     #0
+        beq     @row                    ; always
 
 ; ------------------------------------------------------------------------
 ; Gives the pile whose place, down to the table's edge, is at a cell.
@@ -1354,13 +1174,22 @@ first_shown:
 ; ------------------------------------------------------------------------
 pile_at:
         sec
-        sbc     #LEFT
-        bcc     @none
+        sbc     #LEFT                   ; less than 0: past the last place
         ldx     #<-1
+        sec
 @place:
         inx
         sbc     #CARD_W                 ; C set
         bcs     @place
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Gives the pile at a place, 0 to 6 from the left: as pile_at, which goes
+; on here.
+;
+; @param X  the place; from 7 on there is none
+; ------------------------------------------------------------------------
+place_pile:
         cpx     #7
         bcs     @done
         cpy     #TABLEAU_ROW
@@ -1377,259 +1206,167 @@ pile_at:
         adc     #TABLEAU - 1            ; C set
         tax
         rts
-@none:
-        sec
-        rts
-
 ; ------------------------------------------------------------------------
-; Makes the board in the buffers, and shows it.
+; After a change: sees whether a move is left, and shows the table.
 ; ------------------------------------------------------------------------
 compose:
-        ldx     #COLUMNS * ROWS / 4
-@cell:
-        lda     #C_TABLE
-        .repeat 4, n
-        sta     codes + n * COLUMNS * ROWS / 4 - 1,x
-        .endrepeat
-        lda     #COLOR_GREEN
-        .repeat 4, n
-        sta     inks + n * COLUMNS * ROWS / 4 - 1,x
-        .endrepeat
-        dex
-        bne     @cell
-
-@pile:
-        stx     pile
-        jsr     draw_pile
-        ldx     pile
-        inx
-        cpx     #PILES
-        bne     @pile
-
-        lda     #COLOR_BLUE
-        ldx     #NEW_ROW
-        ldy     #<(new_text - texts)
-        jsr     draw_text
-        lda     #COLOR_GREY
-        ldx     undos
-        beq     @grey
-        .assert COLOR_BLUE = COLOR_GREY / 2, error
-        lsr     a
-@grey:
-        ldx     #UNDO_ROW
-        ldy     #<(undo_text - texts)
-        jsr     draw_text
-
         jsr     any_move
-        bcc     show_all
-        lda     #COLOR_BLUE
-        ldx     #STUCK_ROW
-        ldy     #<(stuck_text - texts)
-        jsr     draw_text
+        ror     stuck
         ; fall through
 
 ; ------------------------------------------------------------------------
-; Shows the whole table (the view's draw too).
+; Shows the whole table (the view's draw too): each row in places of five
+; cells, the first and the last partly off it.
 ; ------------------------------------------------------------------------
 show_all:
-        ldx     #3
-@field:
-        lda     whole,x
-        sta     part_x,x
-        dex
-        bpl     @field
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Copies a part of the board to the screen.
-;
-; @param part_x, part_y           its first cell
-; @param part_right, part_bottom  the column and row after its last
-; ------------------------------------------------------------------------
-show_part:
-        ldx     part_y
-        cpx     part_bottom
-        bcs     @done
+        ldx     #0
+@row:
+        stx     row
         jsr     point_at_row
-        ldy     part_x
-@cell:
-        cpy     part_right
-        bcs     @next
-        lda     (code_ptr),y
-        sta     (screen_ptr),y
-        lda     (ink_ptr),y
-        sta     (color_ptr),y
-        iny
-        bne     @cell                   ; always
-@next:
-        inc     part_y
-        bne     show_part               ; always
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Puts a text in the buffers, white on a colour.
-;
-; @param A  the colour
-; @param X  the row
-; @param Y  the text's place in texts
-; ------------------------------------------------------------------------
-draw_text:
-        sta     index
-        jsr     point_at_row
-        tya
-        tax
-        ldy     texts,x
-@char:
-        inx
-        lda     texts,x
-        beq     @done
-        sta     (code_ptr),y
-        lda     index
-        sta     (ink_ptr),y
-        iny
-        bne     @char                   ; always
-@done:
-        rts
-
-; ------------------------------------------------------------------------
-; Points the four pointers at the start of row X: in the buffers and on
-; the screen. Keeps Y.
-; ------------------------------------------------------------------------
-point_at_row:
-        lda     #COLUMNS
-        jsr     mul8
-        sta     row_offset
-        stx     row_offset + 1
-        ldx     #6
-@pointer:
-        lda     row_offset
-        clc
-        adc     row_bases,x
-        sta     code_ptr,x
-        lda     row_offset + 1
-        adc     row_bases + 1,x
-        sta     code_ptr + 1,x
-        dex
-        dex
-        bpl     @pointer
-        rts
-        .assert ink_ptr = code_ptr + 2 && screen_ptr = code_ptr + 4 && color_ptr = code_ptr + 6, error
-
-; ------------------------------------------------------------------------
-; Draws pile X in the buffers.
-; ------------------------------------------------------------------------
-draw_pile:
-        lda     pile_x,x
+        ldx     #<-1
+        lda     #<(LEFT - CARD_W)
+@place:
+        stx     place
         sta     card_x
-        lda     #SH_TOP
-        sta     row_shape
-        lda     #TOP_ROW
-        cpx     #TABLEAU
-        bcs     @tableau
+        jsr     place_line
+        jsr     put_line
+        ldx     place
+        inx
+        lda     card_x
+        clc
+        adc     #CARD_W
+        cpx     #8
+        bne     @place
+        ldx     row
+        inx
+        cpx     #ROWS
+        bne     @row
+        rts
 
-        ; One card high: its top.
-        sta     card_y
-        jsr     top_card
-        cpx     #STOCK
-        bne     draw_whole
-        cmp     #CARD_NONE
-        beq     @no_stock
+; ------------------------------------------------------------------------
+; Makes what is at a place in a row, in line_code and line_ink.
+;
+; @param place, row  the place
+; @param card_x      its column
+; ------------------------------------------------------------------------
+place_line:
+        ldx     place
+        ldy     row
+        jsr     place_pile
+        bcs     @no_card
+        jsr     card_at
+        bcs     @no_card
+        lda     hit_index
+        bmi     @empty
+        cmp     down,x
+        bcc     @back
+        txa
+        beq     @back                   ; the stock
+        jsr     take_cards
+        .byte   $2C                     ; BIT abs: skips the LDA below
+@empty:
+        lda     #CARD_NONE
+        .byte   $2C
+@back:
         lda     #CARD_BACK
-        bne     draw_whole              ; always
-@no_stock:
-        jsr     draw_whole
+        sta     card
+        jsr     card_line
+        lda     row                     ; the sign in the empty stock
+        cmp     #TOP_ROW + 2
+        bne     @done
+        lda     place
+        ora     count + STOCK
+        bne     @done
         lda     count + WASTE
         beq     @done
         lda     #C_SIGN
-        sta     codes + (TOP_ROW + 2) * COLUMNS + LEFT + 2
+        sta     line_code + 2
 @done:
         rts
 
-@tableau:
-        lda     #TABLEAU_ROW
-        sta     card_y
-        jsr     first_shown
-        sta     index
-        jsr     top_card
-        cmp     #CARD_NONE
-        beq     draw_whole
-@card:
-        ; A row of each but the last.
-        ldx     pile
-        lda     index
-        clc
-        adc     pile_base,x
+        ; The table, a button, or a part of the line above the cards.
+@no_card:
+        lda     card_x
+        sec
+        sbc     #BUTTON_X
         tay
-        lda     index
-        cmp     down,x
-        lda     cards,y
-        bcs     @open
-        lda     #CARD_BACK
-@open:
-        inc     index
-        tay
-        lda     index
-        cmp     count,x
-        tya
-        bcs     draw_whole
-        ldx     #1
-        jsr     draw_card
-        lda     #SH_LINED               ; the next lies on it
-        sta     row_shape
-        inc     card_y
-        bne     @card                   ; always
+        ldx     #COLOR_BLUE
+        lda     row
+        bne     @button
+        .assert STUCK_ROW = 0 && STUCK_X = BUTTON_X, error
+        cpy     #T_NEW
+        bcs     @table
+        bit     stuck
+        bmi     @text
+@table:
+        ldy     #T_TABLE
+        ldx     #COLOR_GREEN
+        bne     @text                   ; always
+@button:
+        cpy     #0
+        bne     @table
+        ldy     #T_NEW
+        cmp     #NEW_ROW
+        beq     @text
+        ldy     #T_UNDO
+        cmp     #UNDO_ROW
+        bne     @table
+        lda     undos
+        bne     @text
+        ldx     #COLOR_GREY
+@text:
+        stx     left
+        ldx     #0
+@char:
+        lda     texts,y
+        sta     line_code,x
+        lda     left
+        sta     line_ink,x
+        iny
+        inx
+        cpx     #CARD_W
+        bne     @char
+        rts
 
 ; ------------------------------------------------------------------------
-; Draws a whole card in the buffers.
+; Writes line_code and line_ink on the screen, in the row of
+; point_at_row; what is off it is left out.
 ;
-; @param A               the card, or a CARD_
-; @param card_x, card_y  where; what is off the table is left out
+; @param card_x  the first one's column, less than 0 too
 ; ------------------------------------------------------------------------
-draw_whole:
-        ldx     #CARD_H
-        ; fall through
-
-; ------------------------------------------------------------------------
-; Draws the first rows of a card in the buffers.
-;
-; @param A               the card
-; @param X               how many rows
-; @param card_x, card_y  where
-; ------------------------------------------------------------------------
-draw_card:
-        sta     card
-        stx     card_rows
-        lda     #0
-        sta     card_row
-@row:
-        lda     card_y
-        clc
-        adc     card_row
-        cmp     #ROWS
-        bcs     @done
-        tax
-        jsr     point_at_row
-        jsr     card_line
+put_line:
         ldx     #0
         ldy     card_x
 @cell:
         cpy     #COLUMNS                ; left of the table is above it too
         bcs     @next
         lda     line_code,x
-        sta     (code_ptr),y
+        sta     (screen_ptr),y
         lda     line_ink,x
-        sta     (ink_ptr),y
+        sta     (color_ptr),y
 @next:
         iny
         inx
         cpx     #CARD_W
         bne     @cell
-        inc     card_row
-        lda     card_row
-        cmp     card_rows
-        bne     @row
-@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Points screen_ptr and color_ptr at the start of the table's row X.
+; ------------------------------------------------------------------------
+point_at_row:
+        lda     #COLUMNS
+        jsr     mul8
+        clc
+        adc     #<(SCREEN + COLUMNS)
+        sta     screen_ptr
+        sta     color_ptr
+        txa
+        adc     #>(SCREEN + COLUMNS)
+        sta     screen_ptr + 1
+        adc     #>(COLOR_RAM - SCREEN)  ; C clear
+        sta     color_ptr + 1
+        .assert <SCREEN = <COLOR_RAM, error
         rts
 
 ; ------------------------------------------------------------------------
@@ -1637,10 +1374,19 @@ draw_card:
 ;
 ; @param card      the card, or a CARD_
 ; @param card_row  the row, 0 to CARD_H - 1
+; @param row       the table's: a card that starts under the first row of
+;                  the tableau lies on another
 ; ------------------------------------------------------------------------
 card_line:
         ldy     card_row
         ldx     row_shape,y
+        bne     @shape
+        .assert SH_TOP = 0, error
+        lda     row
+        cmp     #TABLEAU_ROW + 1
+        bcc     @shape
+        ldx     #SH_LINED
+@shape:
         lda     card
         cmp     #CARD_NONE
         bne     @sides
@@ -1733,6 +1479,9 @@ card_line:
         sty     line_ink + 1
         sty     line_ink + 2
         sty     line_ink + 3
+        lda     #COLOR_GREEN
+        sta     line_ink
+        sta     line_ink + 4
         rts
 
 ; ------------------------------------------------------------------------
@@ -1747,26 +1496,30 @@ fly:
         bne     @next
         ldy     #0
         jsr     set_timer
+        ldx     #WON_W
+@won:
+        lda     won_text - 1,x
+        sta     SCREEN + (ROWS / 2 + 1) * COLUMNS + WON_X - 1,x
         lda     #COLOR_BLUE
-        ldx     #ROWS / 2
-        ldy     #<(won_text - texts)
-        jsr     draw_text
-        jmp     show_all
+        sta     COLOR_RAM + (ROWS / 2 + 1) * COLUMNS + WON_X - 1,x
+        dex
+        bne     @won
+        rts
 
 @next:
-        ; The next one, from each foundation in turn; its pile shows the one
-        ; under it.
+        ; The next one, from each foundation in turn.
         inc     fly_count
         inc     flying
         and     #3
         adc     #FOUNDATIONS            ; C clear
         tax
         jsr     top_card
-        pha
+        sta     card
         dec     count,x
-        jsr     draw_pile               ; card_x and card_y: from there
-        pla
-        sta     held
+        lda     pile_x,x
+        sta     card_x
+        lda     #TOP_ROW
+        sta     card_y
         ldx     #1                      ; one in four goes right
         jsr     random
         and     #3
@@ -1839,28 +1592,209 @@ fly:
         inc     fly_speed + 1
 
 @show:
-        lda     #SH_LINED               ; it goes over others
-        sta     row_shape
-        lda     held
-        jsr     draw_whole
-        ; What is on the table of it.
-        ldx     card_x
+        ; With a line at its top, as it goes over others: row is show_all's
+        ; last still.
+        ldx     #0
+@line:
+        stx     card_row
         txa
         clc
-        adc     #CARD_W
-        cpx     #COLUMNS
-        bcc     @left
-        ldx     #0
-@left:
-        stx     part_x
-        cmp     #COLUMNS
-        bcc     @right
-        lda     #COLUMNS
-@right:
-        sta     part_right
-        lda     card_y
-        sta     part_y
+        adc     card_y
+        tax
+        jsr     point_at_row
+        jsr     card_line
+        jsr     put_line
+        ldx     card_row
+        inx
+        cpx     #CARD_H
+        bne     @line
+        rts
+
+; ------------------------------------------------------------------------
+; What only the start needs: its code and the shapes. The moves to undo and
+; the cards take its place, from the first deal on (start).
+; ------------------------------------------------------------------------
+        .segment "DATA"
+once:
+
+; ------------------------------------------------------------------------
+; Starts it: takes the screen, makes the characters and deals.
+;
+; @param A  its owner
+; ------------------------------------------------------------------------
+init:
+        pha
+        lda     #<window
+        sta     self
+        lda     #>window
+        sta     self + 1
+        lda     #<table
+        sta     target
+        lda     #>table
+        sta     target + 1
+        jsr     insert
+        lda     #0
+        jsr     select_next
+        pla
+        tay
+        lda     #<window
+        ldx     #>window
+        jsr     screen_take
+        bcs     @none
+        jsr     sound_find
+        jsr     make_characters
+        lda     #COLOR_GREEN
+        sta     VIC_BORDER
+        lda     #COLOR_WHITE
+        sta     VIC_PAPER
+        lda     #COLOR_BLACK            ; the pointer: white is the cards'
+        sta     VIC_SPR0_COLOR
+        jmp     start
+@none:
+        rts
+
+; ------------------------------------------------------------------------
+; Puts the cards' shapes in the character set, and makes the outline.
+; ------------------------------------------------------------------------
+make_characters:
+        ; More than there is in some, over what is put there after it. The
+        ; pictures leave the Q the menu bar needs out.
+        ldx     #14 * 8
+@shape:
+        lda     ranks - 1,x
+        sta     CHARSET + 8 * C_RANKS - 1,x
+        lda     suits - 1,x             ; and " Undo "
+        sta     CHARSET + 8 * C_SUITS - 1,x
+        lda     edges - 1,x
+        sta     CHARSET + 8 * C_EDGES - 1,x
+        dex
+        bne     @shape
+        ldx     #2 * 72
+@picture:
+        lda     pictures - 1,x
+        sta     CHARSET + 8 * 82 - 1,x
+        dex
+        bne     @picture
+
+        ; The right edges, from the left.
+        ldx     #8 * SHAPES
+@edge:
+        lda     CHARSET + 8 * C_LEFTS - 1,x
+        jsr     mirror
+        sta     CHARSET + 8 * C_RIGHTS - 1,x
+        dex
+        bne     @edge
+
+        ; The pictures with a right side like the left: X the byte in halves,
+        ; screen_ptr where it goes.
+        lda     #<(CHARSET + 8 * 33)
+        sta     screen_ptr
+        lda     #>(CHARSET + 8 * 33)
+        sta     screen_ptr + 1
+@half:
+        ldy     #0
+        lda     halves,x
+        sta     (screen_ptr),y
+        jsr     mirror
+        ldy     #16
+        sta     (screen_ptr),y
+        lda     halves + 8,x
+        ldy     #8
+        sta     (screen_ptr),y
+        inc     screen_ptr
+        bne     @next
+        inc     screen_ptr + 1
+@next:
+        inx
+        txa
+        and     #8
+        beq     @half
+        txa                             ; over the middle, done too
         clc
-        adc     #CARD_H
-        sta     part_bottom
-        jmp     show_part
+        adc     #8
+        tax
+        lda     screen_ptr              ; C clear
+        adc     #16
+        sta     screen_ptr
+        bcc     @page
+        inc     screen_ptr + 1
+@page:
+        cpx     #5 * 48
+        bne     @half
+        ; fall through
+
+; ------------------------------------------------------------------------
+; Makes the outline's sprites and takes them, hidden yet: black, of double
+; width, the sides' of double height too.
+; ------------------------------------------------------------------------
+make_outline:
+        ldx     #3 * SPRITE_H - 1
+@row:
+        ldy     #2
+@byte:
+        lda     side_row,y
+        sta     CHARSET + 8 * C_SPRITE_TOP,x
+        sta     CHARSET + 8 * C_SPRITE_BOTTOM,x
+        sta     CHARSET + 8 * C_SPRITE_SIDES,x
+        dex
+        dey
+        bpl     @byte
+        txa
+        bpl     @row
+        ldx     #5
+@end:
+        lda     end_rows,x
+        sta     CHARSET + 8 * C_SPRITE_TOP,x
+        lda     last_rows,x
+        sta     CHARSET + 8 * C_SPRITE_BOTTOM + 3 * (SPRITE_H - 2),x
+        dex
+        bpl     @end
+
+        ldx     #SIDES + 2
+@sprite:
+        txa
+        pha
+        jsr     sprite_take             ; only the pointer has one
+        pla
+        tax
+        lda     sprite_blocks - 1,x
+        sta     SPRITE_POINTERS,x
+        lda     #COLOR_BLACK
+        sta     VIC_SPR0_COLOR,x
+        dex
+        bne     @sprite
+        lda     #OUR_SPRITES
+        sta     VIC_SPR_WIDE
+        lda     #%111 << S_SIDES
+        sta     VIC_SPR_TALL
+        rts
+
+; ------------------------------------------------------------------------
+; Mirrors a row of 8 pixels. Keeps X; Y 0.
+; ------------------------------------------------------------------------
+mirror:
+        ldy     #8
+@bit:
+        lsr     a
+        rol     left
+        dey
+        bne     @bit
+        lda     left
+        rts
+
+sprite_blocks:
+        .byte   SPRITE_BLOCK(C_SPRITE_TOP), SPRITE_BLOCK(C_SPRITE_BOTTOM)
+        .byte   SPRITE_BLOCK(C_SPRITE_SIDES), SPRITE_BLOCK(C_SPRITE_SIDES), SPRITE_BLOCK(C_SPRITE_SIDES)
+
+; The outline's rows, 24 pixels, each shown two wide: one of the sides; and
+; the first two, with the last two from the second on.
+side_row:   .byte %10000000, %00000000, %01000000
+end_rows:   .byte %01111111, %11111111, %10000000
+last_rows:  .byte %11111111, %11111111, %11000000
+            .byte %01111111, %11111111, %10000000
+
+        .include "klondike.inc" ; the shapes
+
+        .if     * - once < KEPT_THERE
+        .res    KEPT_THERE - (* - once)
+        .endif

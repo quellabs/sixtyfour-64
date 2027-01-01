@@ -750,7 +750,7 @@ So an application may take the whole screen but the menu bar.
   takes much from the heap.
 - The paper's colour, the pointer's and the sprites taken are put back
   too. On white paper the menu's chosen item is black.
-- **The first one: `KLONDIKE`** (`apps/klondike.s`, 12 blocks). The paper
+- **The first one: `KLONDIKE`** (`apps/klondike.s`, 13 blocks). The paper
   is white, the cards', and the table is drawn in green: so red, black,
   green, blue and white show, with one colour a cell. Cards are dragged
   by an outline of five sprites (user's choice). One card at a time from
@@ -758,7 +758,10 @@ So an application may take the whole screen but the menu bar.
   that helps, " No more moves " shows above the cards, and Undo and New go
   on working (`any_move`, looked for after each move: some 1.6 frames with
   a full stock). It is never wrong about that, but does not see every lost
-  game: that would take a search. Tests: `tests/test_klondike.s`; in VICE dragging, a game won, the desktop
+  game: that would take a search. It takes 3.3 KB of memory: there is no
+  copy of the board, each cell is worked out as it is drawn, and the
+  shapes and the start's code lie where the moves to undo and the cards
+  are kept afterwards (`once`). Tests: `tests/test_klondike.s`; in VICE dragging, a game won, the desktop
   afterwards.
 - **The second: `MINESWEEPER`** (`apps/minesweeper.s`, 8 blocks), user's
   request. Fields of 2 by 2 characters, three sizes: 9 by 9 with 10

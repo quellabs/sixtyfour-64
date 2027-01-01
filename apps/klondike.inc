@@ -118,46 +118,6 @@ edges:
 
 ; The pictures, 24 by 24 pixels: 9 characters each, row by row.
 pictures:
-        ; spades
-        .byte   $00, $00, $00, $00, $00, $00, $01, $03
-        .byte   $00, $08, $18, $3C, $7E, $FF, $FF, $FF
-        .byte   $00, $00, $00, $00, $00, $00, $80, $C0
-        .byte   $07, $0F, $1F, $3F, $3F, $3F, $3F, $1F
-        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
-        .byte   $E0, $F0, $F8, $FC, $FC, $FC, $FC, $F8
-        .byte   $1F, $0F, $01, $00, $00, $00, $00, $00
-        .byte   $FF, $DB, $18, $3C, $3C, $7E, $FF, $00
-        .byte   $F8, $F0, $80, $00, $00, $00, $00, $00
-        ; hearts
-        .byte   $00, $00, $00, $07, $0F, $1F, $3F, $3F
-        .byte   $00, $00, $00, $83, $E7, $FF, $FF, $FF
-        .byte   $00, $00, $00, $E0, $F0, $F8, $FC, $FC
-        .byte   $3F, $3F, $1F, $1F, $0F, $07, $03, $03
-        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
-        .byte   $FC, $FC, $F8, $F8, $F0, $E0, $C0, $C0
-        .byte   $01, $00, $00, $00, $00, $00, $00, $00
-        .byte   $FF, $FF, $7E, $3E, $3C, $18, $00, $00
-        .byte   $80, $00, $00, $00, $00, $00, $00, $00
-        ; clubs
-        .byte   $00, $00, $00, $00, $01, $01, $01, $01
-        .byte   $00, $3C, $FF, $FF, $FF, $FF, $FF, $FF
-        .byte   $00, $00, $00, $00, $80, $80, $80, $80
-        .byte   $01, $0F, $1F, $3F, $3F, $3F, $3F, $3F
-        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
-        .byte   $80, $F0, $F8, $FC, $FC, $FC, $FC, $FC
-        .byte   $1F, $0F, $00, $00, $00, $00, $00, $00
-        .byte   $FF, $FF, $3C, $3C, $7E, $FF, $FF, $00
-        .byte   $F8, $F0, $00, $00, $00, $00, $00, $00
-        ; diamonds
-        .byte   $00, $00, $00, $00, $00, $00, $00, $01
-        .byte   $00, $00, $18, $3C, $7E, $7F, $FF, $FF
-        .byte   $00, $00, $00, $00, $00, $00, $00, $80
-        .byte   $03, $07, $07, $0F, $0F, $07, $07, $03
-        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
-        .byte   $C0, $E0, $E0, $F0, $F0, $F0, $E0, $C0
-        .byte   $01, $00, $00, $00, $00, $00, $00, $00
-        .byte   $FF, $FF, $FF, $7E, $3C, $18, $08, $00
-        .byte   $80, $00, $00, $00, $00, $00, $00, $00
         ; the jack
         .byte   $00, $00, $00, $03, $0F, $1F, $3F, $3F
         .byte   $00, $03, $07, $FF, $FF, $FF, $FF, $FF
@@ -178,13 +138,42 @@ pictures:
         .byte   $7C, $7E, $3F, $1D, $7C, $FE, $FF, $FF
         .byte   $3C, $00, $00, $C3, $FF, $3C, $24, $BD
         .byte   $3E, $7E, $FC, $B8, $3E, $7F, $FF, $FF
+
+; Those whose right side is the left's mirror image: without it, so 6
+; characters each.
+halves:
+        ; spades
+        .byte   $00, $00, $00, $00, $00, $00, $01, $03
+        .byte   $00, $08, $18, $3C, $7E, $FF, $FF, $FF
+        .byte   $07, $0F, $1F, $3F, $3F, $3F, $3F, $1F
+        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+        .byte   $1F, $0F, $01, $00, $00, $00, $00, $00
+        .byte   $FF, $DB, $18, $3C, $3C, $7E, $FF, $00
+        ; hearts
+        .byte   $00, $00, $00, $07, $0F, $1F, $3F, $3F
+        .byte   $00, $00, $00, $83, $E7, $FF, $FF, $FF
+        .byte   $3F, $3F, $1F, $1F, $0F, $07, $03, $03
+        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+        .byte   $01, $00, $00, $00, $00, $00, $00, $00
+        .byte   $FF, $FF, $7E, $3E, $3C, $18, $00, $00
+        ; clubs
+        .byte   $00, $00, $00, $00, $01, $01, $01, $01
+        .byte   $00, $3C, $FF, $FF, $FF, $FF, $FF, $FF
+        .byte   $01, $0F, $1F, $3F, $3F, $3F, $3F, $3F
+        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+        .byte   $1F, $0F, $00, $00, $00, $00, $00, $00
+        .byte   $FF, $FF, $3C, $3C, $7E, $FF, $FF, $00
+        ; diamonds
+        .byte   $00, $00, $00, $00, $00, $00, $00, $01
+        .byte   $00, $00, $18, $3C, $7E, $7F, $FF, $FF
+        .byte   $03, $07, $07, $0F, $0F, $07, $07, $03
+        .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+        .byte   $01, $00, $00, $00, $00, $00, $00, $00
+        .byte   $FF, $FF, $FF, $7E, $3C, $18, $08, $00
         ; the king
         .byte   $10, $19, $1E, $1F, $1B, $1F, $08, $08
         .byte   $99, $BD, $FF, $FF, $66, $FF, $00, $00
-        .byte   $08, $98, $78, $F8, $D8, $F8, $10, $10
         .byte   $0B, $08, $09, $08, $08, $0C, $0F, $0F
         .byte   $C3, $00, $C3, $81, $18, $18, $00, $BD
-        .byte   $D0, $10, $90, $10, $10, $30, $F0, $F0
         .byte   $0F, $0F, $07, $13, $79, $FC, $FF, $FF
         .byte   $C3, $FF, $FF, $FF, $FF, $7E, $18, $C3
-        .byte   $F0, $F0, $E0, $C8, $9E, $3F, $FF, $FF
