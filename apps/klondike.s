@@ -16,7 +16,8 @@
 ; the waste back when it is empty. New and Undo are buttons on the table,
 ; and the keys N and U; SPACE turns a card over. When every card lies open
 ; the rest goes to the foundations by itself, and a game won ends with the
-; cards jumping off the table.
+; cards jumping off the table. When no move is left that helps, a line above
+; the cards says so (any_move); Undo goes on working.
 ;
 ; The board is made in two buffers (compose), then copied to the screen
 ; (show_part), each cell written once, so nothing flickers.
@@ -182,6 +183,8 @@ BUTTON_X        = LEFT + 2 * CARD_W
 NEW_ROW         = TOP_ROW + 1
 UNDO_ROW        = TOP_ROW + 3
 WON_X           = (COLUMNS - 32) / 2
+STUCK_X         = (COLUMNS - 15) / 2
+STUCK_ROW       = TOP_ROW - 1
 .macro REVERSE text
         .repeat .strlen(text), i
         .byte   .strat(text, i) | REVERSED
@@ -194,6 +197,9 @@ new_text:   .byte BUTTON_X
 undo_text:  .byte BUTTON_X, C_UNDO, C_UNDO + 1, C_UNDO + 2, C_UNDO + 3, C_UNDO + 4, 0
 won_text:   .byte WON_X
             REVERSE " You won! Click for a new game. "
+            .byte 0
+stuck_text: .byte STUCK_X
+            REVERSE " No more moves "
             .byte 0
 
 ; The sounds: a card home on a foundation, the deck shuffled, the game won.
@@ -247,7 +253,7 @@ undo_cards: .res 256            ; bit 7: a card was turned over
 from:       .res 1              ; move's
 to:         .res 1
 number:     .res 1
-last:       .res 1              ; send_cards': the pile after the last tried
+last:       .res 1              ; find_pile's: the pile after the last tried
 left:       .res 1              ; scratch
 
 held:       .res 1              ; the card that moves; of a run the lowest
@@ -666,15 +672,8 @@ send_cards:
         bne     @search
         ldy     #TABLEAU
 @search:
-        sty     last
-        ldx     #FOUNDATIONS
-@try:
-        lda     held
-        jsr     may_go
-        beq     move_to
-        inx
-        cpx     last
-        bne     @try
+        jsr     find_pile
+        bcc     move_to
         rts
 
 ; ------------------------------------------------------------------------
@@ -720,6 +719,111 @@ move_to:
         PLAY_EFFECT s_home
 @silent:
         lda     #1                      ; Z clear
+        rts
+
+; ------------------------------------------------------------------------
+; Finds the first pile that takes the cards taken, from the foundations on.
+;
+; @param held, number  the cards
+; @param Y             the pile after the last to try
+; @return X            the pile; C set when there is none. Z set.
+; ------------------------------------------------------------------------
+find_pile:
+        sty     last
+        ldx     #FOUNDATIONS
+@try:
+        lda     held
+        jsr     may_go
+        clc
+        beq     @done
+        inx
+        cpx     last                    ; C set at the last
+        bne     @try
+@done:
+        rts
+
+; ------------------------------------------------------------------------
+; Tells whether there is a move left that helps. These do:
+; - any card of the stock or the waste, as each can be turned up, to the
+;   foundations or the tableau;
+; - a pile's top card to a foundation;
+; - all the open cards of a pile to another, but for a king that lies on
+;   the table itself;
+; - some of them, when the card they leave open can go to a foundation:
+;   else one card has only taken the place of its like;
+; - a card back from a foundation, but for an ace or a 2, as what could
+;   lie on those goes to a foundation itself.
+; So without one the game is lost. With one it may be too.
+;
+; @return C  clear when there is one
+; ------------------------------------------------------------------------
+any_move:
+        ldx     #PILES - 1
+@pile:
+        stx     from
+        lda     count,x
+        sta     hit_index
+@card:
+        ldx     from
+        lda     hit_index
+        cmp     down,x                  ; 0 but on the tableau
+        beq     @next
+        dec     hit_index
+        jsr     take_cards
+        cpx     #TABLEAU
+        bcs     @find
+        ldy     number
+        cpx     #FOUNDATIONS
+        bcs     @foundation
+        ldy     #1
+        sty     number
+        bne     @find                   ; always
+@foundation:
+        dey
+        bne     @next                   ; its top card only
+        and     #$0F
+        cmp     #ACE + 2
+        bcc     @next
+@find:
+        ldy     #PILES
+        jsr     find_pile
+        bcs     @card
+        cpx     #TABLEAU
+        bcc     @done                   ; to a foundation
+        ldx     from
+        cpx     #TABLEAU
+        bcc     @done
+        lda     hit_index
+        cmp     down,x
+        bne     @part
+        tay
+        bne     @yes
+        lda     held
+        and     #$0F
+        cmp     #KING
+        beq     @next
+@yes:
+        clc
+@done:
+        rts
+
+@part:
+        ; The card they lie on.
+        dec     hit_index
+        jsr     take_cards
+        inc     hit_index
+        lda     #1
+        sta     number
+        ldy     #TABLEAU
+        jsr     find_pile
+        bcs     @card
+        rts
+
+@next:
+        ldx     from
+        dex
+        bpl     @pile
+        sec
         rts
 
 ; ------------------------------------------------------------------------
@@ -1314,6 +1418,13 @@ compose:
 @grey:
         ldx     #UNDO_ROW
         ldy     #<(undo_text - texts)
+        jsr     draw_text
+
+        jsr     any_move
+        bcc     show_all
+        lda     #COLOR_BLUE
+        ldx     #STUCK_ROW
+        ldy     #<(stuck_text - texts)
         jsr     draw_text
         ; fall through
 

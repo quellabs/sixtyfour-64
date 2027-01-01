@@ -52,7 +52,8 @@ clipboard, between them too: select text or cells by dragging, or with C=
 and a cursor key. A formula pasted has its references moved with it; a
 `$` keeps a part where it was (`=$A$1*B2`). `CALCULATOR` works with whole numbers.
 `KLONDIKE` is the patience, on the whole screen: drag the cards, or
-double-click one to send it where it fits. `MINESWEEPER` opens a field
+double-click one to send it where it fits. It says so when no move is
+left that helps. `MINESWEEPER` opens a field
 with the left button and flags it with the right one or F. `CHESS` is for
 one player against the computer, or for two: click a piece and the board
 shows where it can go.

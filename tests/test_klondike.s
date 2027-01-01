@@ -3,8 +3,8 @@
 ; once, in the right piles; which card may go where; dragging a run, back
 ; when it may not go, the card under it turned over; the stock and the
 ; waste; Undo back to the deal, move by move; the characters clear of the
-; menu bar's; the end by itself, the cards jumping, and nothing written
-; past the board.
+; menu bar's; when no move is left that helps, and the line that says so;
+; the end by itself, the cards jumping, and nothing written past the board.
 ;
 ; Exits with 0 when every check passes, or with the number of the first
 ; check that failed.
@@ -71,6 +71,18 @@ t_events:   .res 4 * 4
         pla
         and     #%00000010              ; Z
         cmp     #2 * yes
+        beq     :+
+        jmp     t_fail
+:
+.endmacro
+
+; Whether there is a move left that helps.
+.macro MOVES yes
+        inc     t_check
+        jsr     any_move
+        lda     #0
+        rol     a
+        cmp     #1 - yes
         beq     :+
         jmp     t_fail
 :
@@ -448,6 +460,87 @@ _main:
         EXPECT  VIC_SPR0_Y + 6, 62
         EXPECT  VIC_SPR_ENABLE, %00111111
 
+        ; No move left: black cards on the tableau, one with others under
+        ; it, face down.
+        jsr     t_stuck
+        MOVES   0
+        PUT     STOCK, 2, 9             ; on no red one, no foundation
+        PUT     WASTE, 0, 9
+        MOVES   0
+        PUT     STOCK, 1, 6             ; under two others it still counts
+        PUT     STOCK, 2, 9
+        PUT     STOCK, 2, 9
+        MOVES   1
+        jsr     t_stuck
+        PUT     WASTE, 1, ACE           ; so does the waste's
+        PUT     WASTE, 2, 9
+        MOVES   1
+
+        ; A top card to a foundation, and not the card under it.
+        jsr     t_stuck
+        PUT     FOUNDATIONS, 0, 6
+        MOVES   1
+        jsr     t_stuck
+        PUT     FOUNDATIONS, 2, 3
+        PUT     TABLEAU + 1, 2, 4
+        PUT     TABLEAU + 1, 1, 3
+        MOVES   0
+
+        ; All the open cards of a pile to another; not some of them, but
+        ; when the card under them can go to a foundation.
+        jsr     t_stuck
+        PUT     TABLEAU + 6, 1, 6
+        MOVES   0
+        PUT     TABLEAU + 6, 0, 5
+        MOVES   0
+        PUT     TABLEAU + 5, 3, 6
+        MOVES   0
+        PUT     FOUNDATIONS + 1, 1, 5
+        MOVES   1
+        jsr     t_stuck
+        PUT     TABLEAU + 6, 1, 6       ; the 8 under it face down
+        inc     down + TABLEAU + 6
+        MOVES   1
+
+        ; A king to an empty pile, but not from the table itself.
+        jsr     t_stuck
+        lda     #0
+        sta     count + TABLEAU
+        MOVES   0
+        PUT     TABLEAU, 0, KING
+        lda     #0
+        sta     count + TABLEAU + 1
+        MOVES   0
+        PUT     TABLEAU + 6, 3, KING
+        inc     down + TABLEAU + 6
+        MOVES   1
+
+        ; Back from a foundation: a 3, not a 2; not the card under the top.
+        jsr     t_stuck
+        PUT     TABLEAU + 1, 0, 3
+        PUT     FOUNDATIONS, 1, 2
+        MOVES   1
+        PUT     FOUNDATIONS, 1, 3
+        MOVES   0
+        jsr     t_stuck
+        PUT     TABLEAU + 1, 0, 2
+        PUT     FOUNDATIONS, 1, 1
+        MOVES   0
+
+        ; The line comes, and goes with Undo; the stock still turns.
+        jsr     t_stuck
+        PUT     WASTE, 1, 6
+        jsr     compose
+        EXPECT_CELL STUCK_X + 1, STUCK_ROW, C_TABLE
+        SEND    EV_MOUSE_DOWN, P1, 3, BUTTON_LEFT | BUTTON_DOUBLE
+        EXPECT  count + WASTE, 0
+        EXPECT_CELL STUCK_X + 1, STUCK_ROW, 'N' | REVERSED
+        EXPECT_CELL STUCK_X + 13, STUCK_ROW, 's' | REVERSED
+        EXPECT  state, PLAYING
+        SEND    EV_KEY_DOWN, 'u', 0, 0
+        EXPECT  count + WASTE, 1
+        EXPECT_CELL STUCK_X + 1, STUCK_ROW, C_TABLE
+
         ; The end by itself: four runs, king to ace, one card a timer
         ; event; the last starts the cards jumping, until the timer stops.
         jsr     t_clear_table
@@ -467,6 +560,7 @@ _main:
         EXPECT  state, FINISHING
         SEND    EV_BROADCAST, CM_TIMER, 0, 0
         EXPECT  state, WON
+        EXPECT_CELL STUCK_X + 1, STUCK_ROW, C_TABLE
         inc     t_check
         IS_EFFECT t_last, s_won
         EXPECT  count + FOUNDATIONS + 3, 13
@@ -651,6 +745,26 @@ t_clear_table:
         rts
 
 ; ------------------------------------------------------------------------
+; Lays a table with no move left: an 8 of spades on each pile, the last
+; with one more under it, face down. (That a card is there more than once
+; is the same to the game.)
+; ------------------------------------------------------------------------
+t_stuck:
+        jsr     t_clear_table
+        ldx     #PILES - 1
+@pile:
+        lda     #7
+        jsr     put_card
+        dex
+        cpx     #TABLEAU
+        bcs     @pile
+        ldx     #PILES - 1
+        lda     #7
+        jsr     put_card
+        inc     down + PILES - 1
+        rts
+
+; ------------------------------------------------------------------------
 ; Puts four runs from king to ace on the tableau, a pile's suits by turns.
 ; ------------------------------------------------------------------------
 t_runs:
@@ -746,4 +860,5 @@ t_kept:     .byte " Quit", CH_SYSTEM, CH_CBM
             .byte '!' | REVERSED, 'C' | REVERSED, 'l' | REVERSED, 'c' | REVERSED
             .byte 'k' | REVERSED, 'f' | REVERSED, 'r' | REVERSED, 'a' | REVERSED
             .byte 'g' | REVERSED, 'm' | REVERSED, '.' | REVERSED
+            .byte 'v' | REVERSED, 's' | REVERSED
 KEPT        = * - t_kept
