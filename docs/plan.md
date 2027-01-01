@@ -5899,9 +5899,11 @@ loading from a disk disturbs the timing.
 | **Taipei** (mahjong solitaire) | Windows Entertainment Pack | clicking pairs away; to find out first: whether stacked tiles can be read in characters |
 | **15-puzzle** | the first Macintosh (Puzzle) | 15 numbered tiles and a gap, 4 by 4. Very small. Half of all arrangements cannot be solved, so it is shuffled by moves, or checked |
 | **TetraVex** | Windows Entertainment Pack | tiles with numbers on their edges, laid so that these match. Small |
+| **Golf**, the sport | the C64's golf games | each hole seen from above on one screen, hit with the mouse; see below |
 
 A possible order: the game like Perplex, Reversi, FreeCell, Taipei, the
-15-puzzle. With the four there are, that makes nine.
+15-puzzle. With the four there are, that makes nine. Golf has no place in it
+yet.
 
 **The game like Perplex** (the user's idea). Perplex is a C64 puzzle by Axel
 Teichmann, published in Magic Disk 64, 1992/09: brown and grey blocks, 64
@@ -5927,6 +5929,39 @@ its own.
 - *First, on the PC:* a program that finds the fewest moves. It shows
   whether the rules are fun, that each level can be solved, and what its
   number of moves should be, and may look for good levels itself.
+
+**Golf** (the sport, not the patience; the user's idea, 2027-01-01). A
+full-screen application, each hole seen from above on one screen, on its
+side: the tee left, the green right. Seen from behind the golfer it would be
+a main program with a bitmap, and a far bigger project. Mock-ups of three
+screens were drawn on the PC; nothing is built.
+
+- *A shot:* choose a club, drag with the mouse for direction and power, let
+  go. Dots show the line, a bar the power. The drag may start anywhere, and
+  only its direction and length count: on the tee there is no room behind
+  the ball.
+- *Chance:* a drag is easy to do exactly, so each shot has some spread,
+  more with the woods, in the rough and at full power. Choosing a safe club
+  is then what the game is about. There is wind too.
+- *The ground* under the ball is the character it is over: it rolls far on
+  the fairway, little in the rough, and not at all in sand.
+- *On the green* the screen changes to an enlarged view, about half a metre
+  a cell, with arrows where the ground slopes.
+- *The screen:* rows 1 to 20 are the hole, some 10 metres a cell, and below
+  a line three rows with the hole, the score, the club, the wind, the power
+  and the distance to the pin. The paper is green, and is the rough;
+  fairway and green are light green, the first as a pattern.
+- *Two colours cannot meet in a cell,* so sand and water keep a strip of
+  rough round them: a bunker lies beside the fairway, not in it.
+- *Characters:* the mock-ups take 104 to 136 of the 236. Fairway, green,
+  sand and water share one set of edges, so another hole needs few more.
+- *Sprites:* aiming takes all eight: the pointer, the ball, the flag and
+  five dots. In flight the ball's shadow comes in place of the dots, and
+  its distance from the ball shows the height.
+- *Open:* the white ball is faint on light green, and a black edge costs a
+  sprite (one dot fewer); how many holes, and whether they all stay in
+  memory (at most 800 bytes each, before packing); its size, guessed at 10
+  to 16 blocks.
 
 **Also possible:** Spider (a patience, once the cards are shared),
 Hearts (three players by the computer), Rodent's Revenge (pushing blocks,
