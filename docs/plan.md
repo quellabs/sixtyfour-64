@@ -5694,6 +5694,68 @@ way, which helps whoever has one 1541 and several disks.
 - It asks only when the file is not there, not when there is no room for it.
 - Cancel does what a file not found does now.
 
+## Ideas: after the first Macintosh's system
+
+(Noted 2027-01-01, from its Systems 1 to 3. Ideas only: none is designed or
+measured, and each needs the user's yes. The menu bar, handles, segments and
+the clipboard have their examples there already.) The first is the one to
+begin with.
+
+### Several files at once in `FILER`
+
+Now one file is worked on at a time, and Copy asks for its name and drive in
+a dialog. In two steps, the first useful without the second:
+
+1. **Selecting several,** for Copy and Delete: a click with SHIFT adds a file
+   or takes it out, a click without leaves that one only. Delete asks once,
+   with how many there are. Rename and Open stay for one.
+2. **Dragging them** to another drive's window, or to its icon on the desktop,
+   copies them there under their own names.
+
+- **The copies** go in the list `FILER` has for those that wait (`JOBS`),
+  which holds a few. More files than that need another way: a longer list, or
+  the files still to come taken from the selection.
+- **The list box** knows one focused item. Several selected is new, in the
+  widget or in `FILER`'s own list.
+- **With the keys** too: which one selects is to be settled, as SPACE opens.
+- **With a joystick** a click with SHIFT has to be seen: `JOY` does not read
+  the port while some keys are held.
+- **To settle:** what happens when files of those names are there already, one
+  question for all or one for each.
+
+### Erasing a disk
+
+`FILER`'s menus cannot format a disk. The drive does it with one command
+(`N:NAME,ID`); without the ID it only empties a disk that was formatted
+before, which is quick.
+
+- **The dialog** names the disk and the drive, says that all on it goes, and
+  asks for the new name. Cancel is the default button.
+- **The drive is busy long,** over a minute for a whole format on a 1541. The
+  time limit on a request must not end it, and other devices on the bus have
+  to wait.
+- The system's own disk is refused, or asked about once more.
+- On the RAM disk it would delete all files; it does not know the command now.
+
+### Undo in `NOTEPAD`
+
+One level, C=+Z, as the first Macintosh's programs had, and again brings the
+change back. It is among the later ideas of step 9 already (*Undo*); one level
+needs no REU. What was typed since the cursor was last moved, a Cut, a Paste
+or a deletion is one change.
+
+- **Its room:** a large deletion has to be kept somewhere, a purgeable handle
+  perhaps. When that was thrown away, Undo is grey.
+
+### Key Caps
+
+A small window with the C64's keyboard, which shows what each key gives, and
+with SHIFT or C= held what it gives then: the graphics characters above all.
+A click on a key could put its character on the clipboard.
+
+- **To look at:** which characters the system's own character set leaves to
+  show, and which of them `NOTEPAD` takes.
+
 ## Idea: office applications
 
 **Ideas, not decided** (talked over on 2026-12-25). Nothing here is
