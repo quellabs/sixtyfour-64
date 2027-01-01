@@ -3362,8 +3362,9 @@ Later, on the list (2026-12-21):
   1541.
 - **The first report from a real C64** (2026-12-31, 1.0 beta 1: a PAL
   C64C, a Pi1541, a Kung Fu Flash 2, a MouSTer). From the `.d64` the
-  desktop came up, but listings were incomplete and programs did not
-  load; from the `.d81` the start froze with `SYSTEM` read, and once the
+  desktop came up, but listings were incomplete and, without an REU,
+  `FILER` did not open. (`HELLO` "could not be started" too, but that is
+  right: it is a main program, not an application.) From the `.d81` the start froze with `SYSTEM` read, and once the
   Datasette's motor ran. What the C64's KERNAL and the boot's fast loader
   read was right; what `ext/buscode.inc` read was not.
   - **The likely cause, not proven:** the KERNAL looks at the lines twice
