@@ -5826,6 +5826,78 @@ code of its own, not a copy (its licence not checked).
 extension), a Telnet or IRC client, and fetching a URL to a file in the
 filer.
 
+## Idea: a web browser
+
+**An idea, not decided** (the user's, talked over on 2027-01-01). Nothing
+here is approved design, and nothing of it is built.
+
+**A proxy does the web.** A program on a PC or a server fetches the page
+and does all a C64 cannot: TLS, JavaScript if wanted, leaving out what is
+not the article, laying out the lines and converting the pictures. The
+C64 has one connection, to the proxy, and shows what it gets.
+
+**A full-screen application with small pictures in the text** (the user's
+choice, 2027-01-01), by `screen_take`, as `CHESS` and `KLONDIKE`. Not
+chosen:
+
+- *a window:* all windows share one character set, nearly all in use, so
+  it would have lines, boxes and colours but no pictures;
+- *the whole page as a bitmap drawn by the proxy:* 9 KB a screen, some
+  2.5 seconds at 38,400 baud, and scrolling moves or fetches all of it.
+
+**What full screen brings:**
+
+- **The characters:** codes 0 to 127 stay, for text (ASCII), lines and
+  scroll bar parts. Of the reversed half the menu bar needs seven; about
+  115 are left for pictures, some 96 by 72 pixels on screen at a time, and
+  more where cells repeat. A cell has one ink on the shared paper.
+- **No reversed text,** so links and buttons stand out by colour.
+- **The paper** is the browser's to choose, but not light blue (the menu
+  bar). Black on white suits reading and dithered pictures.
+- **Its own controls:** the menu bar has Quit alone, and `message_box` and
+  `dialog_run` return at once. The address, Back, loading and errors are
+  on its own screen: a row at the top and one at the bottom leave 22 for
+  the page.
+- **Saving a page** cannot use `FILEDLG`; left out at first.
+
+**The page format:** a list of rows, each with its text, colours, links
+and the new shapes it needs. The browser lays nothing out. The proxy
+numbers the shapes so that no code gets a second shape within any 22 rows,
+and the C64 writes a row's shapes just before the row shows. A screen's
+shapes are under 1 KB. Long pages come in parts; an REU could keep pages
+for Back.
+
+**The connection** is an extension, one interface for all (*Idea:
+networking*). With the proxy the C64 needs no TLS:
+
+- **serial first** (a SwiftLink, with a Wi-Fi modem on a real C64): the
+  smallest extension, needing the NMI and flow control. VICE should be
+  able to join it to a TCP port of the PC; to be tried;
+- **WiC64 and the Ultimate** after it, each doing TCP itself;
+- **RR-Net** not for this: it needs a stack of the system's own.
+
+**In this order,** so that whether it is pleasant to use shows before any
+work on the network:
+
+1. The proxy, on the PC: an address in, rows out, with a preview of the
+   C64's screen.
+2. The browser, reading such a page from the disk: scrolling, links and
+   pictures.
+3. The serial extension, tested in VICE against the proxy.
+4. The two joined; then the other hardware.
+
+**Sizes, guesses:** the browser 5 to 8 KB, the extension 1 to 3 KB.
+
+**What weighs against it:** sites that are applications (maps, mail) will
+be poor. The proxy sees everything and the C64's link to it is not
+encrypted, so it is best one the user runs, without logins at first; a
+public one would be a service to keep up and guard against abuse.
+
+**Later, perhaps:** a picture full screen as a bitmap (9 or 10 KB).
+`video_mode` and `mem_reserve` are for main programs, so an application
+needs a way to borrow the screen for it. Forms and searching; and by the
+same connection the time, feeds, and files fetched to the disk.
+
 ## Robustness
 
 Planned 2026-12-26; the ending of an application (holes 1 to 4, and the
