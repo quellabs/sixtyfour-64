@@ -5918,8 +5918,8 @@ its own.
 - The level is won when all blocks are brown, within its number of moves.
   There is no clock.
 - Grey blocks cannot be moved.
-- *Assumed, to be confirmed:* touching is along the sides, not at the
-  corners.
+- Touching is along the sides only, not at the corners (the user's
+  decision, 2027-01-01).
 - *Levels:* a connected group of grey blocks is one target, so what makes a
   level hard is separate groups, and which is taken first. Walls to begin
   with; blocks that stay where they are, or are two places wide, perhaps
@@ -5928,7 +5928,7 @@ its own.
   whether the rules are fun, that each level can be solved, and what its
   number of moves should be, and may look for good levels itself.
 
-**Also possible:** Spider and Golf (patiences, once the cards are shared),
+**Also possible:** Spider (a patience, once the cards are shared),
 Hearts (three players by the computer), Rodent's Revenge (pushing blocks,
 but not in turns), a code to break (as Mastermind), Lights Out.
 
