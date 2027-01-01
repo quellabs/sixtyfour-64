@@ -5707,6 +5707,14 @@ deleting a word or a line: select, then DEL.
 **In the clipboard** other programs find the plain text; its codes go in the
 own part (`CL_OWN`).
 
+**To look at as well: WordStar 4** (the user's, 2027-01-01, as inspiration),
+MicroPro's text-mode program of 1987: <https://github.com/nampara-ai/wordstar>
+runs the original in a browser or on a PC, and has a manual and a page with
+its keys. What to take from it is not chosen. It is driven by CTRL keys,
+many in two steps (`^K` then `S` saves), against the few shortcuts above.
+For ideas only: the repository's MIT licence is for its wrapping, not for
+WordStar itself.
+
 **Not at first:** a spelling checker (a large dictionary, a slow drive),
 tables, columns, footnotes, pictures, macros.
 
